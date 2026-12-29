@@ -1,0 +1,122 @@
+/** "5 apps", or as many as were read and more. */
+const count = (n: number, more: boolean) =>
+  more ? `More than ${n} apps` : `${n} ${n === 1 ? "app" : "apps"}`;
+const its = (n: number) => (n === 1 ? "it" : "them");
+
+export const words = {
+  title: "The certificate that apps trust",
+  what: "the certificate",
+  none: "There is no certificate yet. It is made with the first app that uses SAML.",
+  good: (day: string) => `It is good until ${day}.`,
+  goodNow: (day: string) => `Good until ${day}`,
+  stayingNow: (n: number) => `${count(n, false)} still ${n === 1 ? "uses" : "use"} the old one`,
+  closedNow: "It does not open, so people cannot sign in",
+  endsNow: (day: string) => `It ends on ${day}`,
+
+  trust: (n: number, more: boolean) =>
+    n === 0
+      ? "No app uses SAML now, so none trusts it."
+      : `${count(n, more)} ${n === 1 && !more ? "trusts" : "trust"} it:`,
+  fingerprint: "Fingerprint",
+  certificate: "certificate",
+  file: "hallkeep-certificate.pem",
+  save: "Save it as a file",
+
+  when: "Change it when it ends soon, or when somebody may have the key that belongs to it.",
+  make: "Make a new certificate",
+  making: "Making…",
+  nobodyNotices: "Nobody notices: each app stays with the old one until you change it.",
+  made: "A new certificate is there, and no app uses it yet.",
+  use: "Begin to use it",
+  using: "Beginning…",
+  drop: "Take it away again",
+  dropping: "Taking it away…",
+  dropped: "The new certificate is gone. Nothing else is changed.",
+  begun:
+    "The new certificate is made. Each app still uses the old one, so nothing is different for anybody yet.",
+  begunAlone: "The new certificate is made. No app used the old one.",
+
+  how: (n: number, all: number, more: boolean) =>
+    `${n} of ${more ? `more than ${all}` : all} ${all === 1 && !more ? "app uses" : "apps use"} the new certificate`,
+  all: (n: number, more: boolean) =>
+    n === 0
+      ? "No app uses the old certificate"
+      : n === 1 && !more
+        ? "The 1 app uses the new certificate"
+        : `All ${more ? "" : `${n} `}apps use the new certificate`,
+  list: "Apps that use SAML",
+  isNew: "The new one",
+  isNewSince: (when: string) => `The new one, since ${when}`,
+  isOld: "The old one",
+  unused: "Nobody can use it",
+  added: "An app that is added now gets the new one.",
+  oldEnds: (day: string) => `The old one ends on ${day}.`,
+
+  change: (app: string) => `Change ${app}`,
+  stay: (app: string) =>
+    `Stay signed in to ${app} as its admin, in another window, until you have tried it.`,
+  put: (app: string) => `Put this certificate into ${app}.`,
+  two: "It takes two: put it beside the old one. Nobody is shut out.",
+  one: "It takes one: put it in place of the old one. From then until the next step nobody new gets in. Whoever is in stays in.",
+  reads: "It reads the metadata address: it may have the new one already. Look which one it shows.",
+  hasIt: (app: string) => `${app} has it: use the new one`,
+  changing: "Changing…",
+  after: (app: string) => `Then open ${app}, and see that it lets you in.`,
+  changed: (app: string) =>
+    `${app} is answered with the new certificate now. Open it, and see that it lets you in. If it does not, put it back to the old one.`,
+  open: (app: string) => `Open ${app}`,
+  back: (app: string) => `Put ${app} back to the old one`,
+  goingBack: "Putting it back…",
+  wentBack: (app: string) => `${app} is answered with the old certificate again.`,
+
+  finish: (n: number) =>
+    n === 0
+      ? "Nothing uses the old one. End it here."
+      : `Take the old certificate out of ${n === 1 ? "the app if it" : "each app that"} has both, then end it here.`,
+  end: "End the old certificate",
+  endTitle: "End the old certificate?",
+  endLost: "There is no way back to it: an app that does not have the new one lets nobody in.",
+  endYes: "Yes, end the old one",
+  ending: "Ending…",
+  keep: "Keep the old one",
+  ended: "The old certificate is ended. One is left, which every app uses.",
+
+  somebody: "Somebody may have the key",
+  /** Said first, since ending the key here does not stop it. */
+  theft: (n: number, more: boolean) =>
+    `With it they can sign in to ${n === 1 && !more ? "this app" : "these apps"} as anybody, until the old certificate is out of the app. Only you can take it out, in ${n === 1 && !more ? "the app itself" : "each app"}:`,
+  know: (n: number, more: boolean) =>
+    `I know that nobody gets in to ${n === 1 && !more ? "this app until it has" : `these ${more ? "" : `${n} `}until each has`} the new one`,
+  knowNote: "Whoever is in an app already stays in.",
+  tickFirst: "Tick this first.",
+  allNow: (n: number, more: boolean) =>
+    n === 0
+      ? "Yes, make a new one and end the old key"
+      : n === 1 && !more
+        ? "Yes, change it now and end the old key"
+        : `Yes, change all ${more ? "" : `${n} `}now and end the old key`,
+  otherKey:
+    "This is about the old one. If somebody may have the key of the new one, end the old one first. Then this stands here for the one that is left.",
+  outNow: (n: number, more: boolean) =>
+    n === 0
+      ? "The old key is ended. No app trusted it."
+      : `The old key is ended, and ${count(n, more).toLowerCase()} let${n === 1 && !more ? "s" : ""} nobody in until the new certificate is there. Take the old certificate out of ${n === 1 && !more ? "it" : "each of these apps"}, and put in the new one, which stands below:`,
+  closedAll: (n: number, more: boolean) =>
+    n === 0
+      ? "Make a new certificate"
+      : `Make a new certificate and change ${n === 1 && !more ? "the 1 app" : `all ${more ? "" : `${n} `}apps`} now`,
+  closedThen: (n: number) =>
+    n === 0 ? "" : `Nobody gets in as it is. Afterwards put the new one into ${its(n)}.`,
+
+  owed: {
+    ends: (day: string) =>
+      `The certificate that your apps trust for SAML ends on ${day}. From then on, those that look at the date let nobody in.`,
+    left: (n: number) =>
+      `${count(n, false)} still ${n === 1 ? "uses" : "use"} the old certificate.`,
+    closed: (n: number) =>
+      n === 0
+        ? "Nobody can sign in to an app with SAML: the key that they trust does not open."
+        : `Nobody can sign in to ${count(n, false)}: the key that ${n === 1 ? "it trusts" : "they trust"} does not open.`,
+    look: "See the certificate",
+  },
+} as const;

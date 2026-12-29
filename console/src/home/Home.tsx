@@ -1,7 +1,10 @@
 import { useOrganization } from "../api/organization.ts";
-import { type ReadList, useList } from "../api/read.ts";
+import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
+import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
+import { type Login, type Owed, owedOf } from "../apps/saml/certificate/keys.ts";
+import { theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
@@ -31,17 +34,23 @@ export default function Home() {
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
 const WhoeverAnswers = () => (
-  <Shown asked={useList("/access-requests", {})} agents={useWaiting()} />
+  <Shown
+    asked={useList("/access-requests", {})}
+    agents={useWaiting()}
+    saml={useRead("/saml", {})}
+  />
 );
-const WhoeverReads = () => <Shown agents={useWaiting()} />;
+const WhoeverReads = () => <Shown agents={useWaiting()} saml={useRead("/saml", {})} />;
 
 /** What waits stands under the title, which then says how much does. */
 const Shown = ({
   asked,
   agents,
+  saml,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
+  saml?: Read<Login>;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -65,12 +74,19 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load].every((one) => one?.state !== "loading");
+  const settled = [load, asked?.load, agents?.load, saml?.load].every(
+    (one) => one?.state !== "loading",
+  );
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
+  const trusted =
+    organization.may("manage_apps") && saml?.load.state === "ready"
+      ? owedOf(saml.load.value)
+      : undefined;
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
-  const owed = list || !settled ? 0 : Number(unverified) + Number(onePasskey);
+  const owed =
+    list || !settled ? 0 : Number(trusted !== undefined) + Number(unverified) + Number(onePasskey);
   return (
     <Page
       title={words.title}
@@ -94,6 +110,7 @@ const Shown = ({
         </div>
       ) : settled ? (
         <>
+          {trusted !== undefined && <Trusted of={trusted} organization={organization.name} />}
           {unverified && (
             <div className="home-owed stack-tight">
               <p>{words.unverified}</p>
@@ -127,3 +144,19 @@ const Shown = ({
     </Page>
   );
 };
+
+/** What is to be done about the certificate that apps trust. */
+const Trusted = ({ of, organization }: { of: Owed; organization: string }) => (
+  <div className="home-owed stack-tight">
+    <p>
+      {of.what === "ends"
+        ? certificate.owed.ends(theDate(of.at))
+        : certificate.owed[of.what](of.apps)}
+    </p>
+    <p>
+      <a href={addressIn(organization, "settings?open=setting.certificate")}>
+        {certificate.owed.look}
+      </a>
+    </p>
+  </div>
+);
