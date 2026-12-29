@@ -149,8 +149,10 @@ struct How {
     by_a_yes: bool,
     /// The app's list as it was a while ago.
     by_a_list: bool,
-    /// Turning off what was to be deleted, since many others were before, or since it is never the same twice.
+    /// Turning off what was to be deleted, since many others were before.
     turns_off: bool,
+    /// That it was otherwise each time so far. It is turned off then as well, and does not stay open for that.
+    is_never_the_same: bool,
 }
 
 /// Why one round came to no end.
@@ -380,6 +382,7 @@ impl<S: Sends> Accounts<'_, S> {
             by_a_yes: true,
             by_a_list: job.attempts <= 1,
             turns_off: false,
+            is_never_the_same: false,
         };
         for round in 1..=ROUNDS {
             let to = self.store.to_settle(self.owner, self.app, member).await;
@@ -397,8 +400,7 @@ impl<S: Sends> Accounts<'_, S> {
             let is_over = match done {
                 Ok(settled) => self.end(job, &to, settled.as_ref()).await?,
                 Err(Stop::Again) => {
-                    // An app can say one account otherwise each time. It does not stay open for that.
-                    how.turns_off |= round + 1 == ROUNDS;
+                    how.is_never_the_same = round + 2 >= ROUNDS;
                     false
                 }
                 Err(Stop::NotAsAgreed) => {
@@ -676,7 +678,7 @@ impl<S: Sends> Accounts<'_, S> {
         // It is turned off for now, and once more when somebody has turned it on again.
         let turns_off = |step: &Step| {
             let is_open = step.account().is_some_and(|account| account.is_open);
-            let is_held = how.turns_off || person.turned_off.is_some();
+            let is_held = how.turns_off || how.is_never_the_same || person.turned_off.is_some();
             deletes(step) && is_held && is_open && !step.waits_for_a_person()
         };
         let step = if agreed.is_none() && is_waiting(&found) && !turns_off(&found) {
@@ -734,6 +736,15 @@ impl<S: Sends> Accounts<'_, S> {
         };
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
+        }
+        if let (Err(Stop::Again), Step::Close { account, .. }) = (&taken, &step)
+            && how.is_never_the_same
+            && person.account.is_none()
+        {
+            // Only a list says that it is theirs. When its number is known it is looked at by itself, and asked about.
+            let found = Found::There(account.id.as_str());
+            let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+            kept.map_err(NotDone::silence)?;
         }
         let taken = taken?;
         let seen = step
