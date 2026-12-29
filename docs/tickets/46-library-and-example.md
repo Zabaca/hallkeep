@@ -200,3 +200,16 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **Another customer** is `hallkeep app customers add` (42c). An agent waits for a person there and at both ends of an offer, and goes on meanwhile.
 - **`scripts/demo customer APP`** opens an app to a second organization and prints links for its owner and for Ana Duarte, who is at both. The page has a script with a virtual passkey that comes in by them.
 - Smaller: types that nothing checks, `node --env-file`, a `.env` that does not end its last line.
+
+### The second trial (2026-12-29)
+
+**A second fresh agent needed 27 minutes** with the mended page, kept two companies apart in Chromium with one person at both, and left no gap open in its app. Mended after it and after the second reading:
+
+- **`no-store` does not do what the pages said.** Measured with Chromium 161: when somebody signs out in Hallkeep, no cookie of the app changes, and Back shows their page as it was. Firefox 162 and WebKit 27.2 ask again. `examples/app/back.js` asks again in all three, the README has the same lines (a test holds them together), and React's provider did it already. On coming back to a tab a page stays when it is still the same person, so nothing that they typed is lost.
+- **An organization has another id in each Hallkeep.** Data moved to that of one to try on would be there in the real one, and no page would show it. Both pages say to move it once, to the real id, and never to go on with a trial's database.
+- **`scripts/demo customer` used up the owner's link** and left no way in. It says so, and `scripts/demo link` works after it.
+- The agents' page says how the library is installed by its path, what an agent meets when it adds a customer (9, or 6 without a mail server), through which groups the demo's people have the app, how to say yes as the demo's owner, and that a role alone counts at the next refresh.
+
+**Tried from start to end as the page has it:** `scripts/demo`, the commands of step 2, an Express app on Node, `scripts/demo customer`, the script with the three people, a yes as the owner, and Ana taken out of the group.
+
+**Weak:** the browser that CI installs keeps no page, so the tests send the event that a kept page gets, and the measurement in the real Chromium was made by hand.

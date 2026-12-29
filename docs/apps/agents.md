@@ -168,9 +168,15 @@ scripts/demo customer tasks-dev   # once the app and its roles are there
 
 The second opens the app to another organization, Lakeside Bakery, and prints three links: Ana Duarte's at Northwind Dental, where she has every role, Ana's at Lakeside Bakery, where she has none, and June Abara's, who owns Lakeside Bakery and has every role. So there is one person at two organizations, and somebody whose data she must not reach. The app was added by you, and its owner here is Robin Vega.
 
-**Ana has the app at Northwind Dental through a group, `app-writers`,** and at Lakeside Bakery through `app-readers`. To see that somebody is out, take her out of the group: `hallkeep group remove-member app-writers --person ana@example.com`. Access that is taken from her alone takes nothing then. `hallkeep access who tasks-dev` says through what each person has the app, and `hallkeep access what ana@example.com` the same for one person.
+**Ana has the app at Northwind Dental through a group, `app-writers`,** and at Lakeside Bakery through `app-readers`. To see that somebody is out, take her out of the group: `hallkeep group remove-member app-writers --person ana@example.com`. Taking access from her by herself takes nothing. From then on the front page of your app signs her in at Lakeside Bakery, where she still has it. `hallkeep access who tasks-dev` says through what each person has the app, and `hallkeep access what ana@example.com` the same for one person.
 
-**To say yes as Robin** (exit code 9), take `scripts/demo link`. It prints a link that lets you in as them, once and within an hour, so it is one more `person(link)` in the script below, which then opens the link that the command printed. With `npm install --no-save playwright` and `npx playwright install chromium`:
+**To say yes as Robin** (exit code 9), take `scripts/demo link`. It prints a link that lets you in as them, once and within an hour. In the script below:
+
+```js
+const robin = await person(link); // what scripts/demo link printed
+await robin.goto(waiting); // what the command printed with exit code 9
+await robin.getByRole("button", { name: /^Yes/ }).click();
+``` With `npm install --no-save playwright` and `npx playwright install chromium`:
 
 ```js
 // people.mjs: node people.mjs LINK LINK LINK, in the order in which they were printed. Each works once.
