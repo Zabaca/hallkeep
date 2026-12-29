@@ -532,3 +532,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The command says what is wrong with a line, but not the API's "the links have places of their own" | Say it there too | PR 226 |
 | The console's browser check on a Mac uses port 5199 and any server that runs there, so beside another worktree's 19 journeys once failed with "connection refused" (the likely cause, not proven) | A port for each worktree | PR 223 |
 | Front check behind nginx: an answer whose headers do not fit its buffer (4 or 8 KB) fails, and `docs/front-check/nginx` sets none; the longest title takes up to 1 KB, beside groups that stand there twice (reckoned, not tried) | Set the buffer in the example, and try it with many groups | PR 227 |
+| What an app calls somebody who left is kept as it is, so that nobody new comes into their account there | A keyed print of the name in place of the name would keep them out as well, and say nothing | 34e |
