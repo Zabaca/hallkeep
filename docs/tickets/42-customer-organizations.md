@@ -168,3 +168,19 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - The ten that someone can wait for are ten answers, so asking two organizations for one app is two of them.
 - SAML's page that asks does not put the last one first.
 - A row of `last_chosen` stays when its app or organization is gone. It puts nothing first.
+
+## Result: 42c (2026-12-28)
+
+**The organization of an app makes its customers and finds them again** (`GET` and `POST /apps/{app}/customers`, `?their_id=`, `PATCH /apps/{app}/customers/{customer}`; `hallkeep app customers list|add|change`; migration 0057).
+
+- A customer is made with the same function as by signing up. With `their_id`, which stands for one customer of the app. With a key, `Idempotency-Key` makes one however often it is sent, and what an agent asks for waits for a person, whose yes makes the id that was shown.
+- **The owner's invitation carries the app,** and its page says who sees that they use it. Accepted or taken by signing up, the app is given once, with the invitation's role. It is given only while the app is still open there (refusal R62), and sent again the invitation still carries it.
+- **It counts for whoever it is to,** also one who is or was at the app's own organization: an invitation is an admin's word, as their yes to a request for access is.
+- With no mail server the link is handed to a person and never to a key (`no_mail_server`).
+
+**Not done, and weak.**
+
+- The list of invitations does not say which app one brings.
+- Only the owner's invitation carries an app. Nobody can yet write one with an app by hand or by a key: 42d.
+- A customer is changed without `If-Match`: one field, which the app's side alone writes, and the last word counts.
+- A configuration file cannot make customers (left out with its reason in `crates/config/src/shape.rs`).
