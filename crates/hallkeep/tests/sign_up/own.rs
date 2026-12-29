@@ -48,7 +48,11 @@ impl Place {
 
     /// Has Kim invite this address there, with the app.
     async fn is_invited(&self, kim: &mut Browser, address: &str) {
-        let hillside = format!("SELECT name FROM organizations WHERE title = '{HILLSIDE}'");
+        self.is_invited_to(kim, HILLSIDE, address).await;
+    }
+
+    async fn is_invited_to(&self, kim: &mut Browser, title: &str, address: &str) {
+        let hillside = format!("SELECT name FROM organizations WHERE title = '{title}'");
         let hillside = self.value(&hillside).await;
         let to = format!("/api/v1/organizations/{hillside}/invitations");
         let sent = json!({ "address": address, "role": "auditor" });
@@ -107,6 +111,26 @@ async fn somebody_new_makes_an_organization_of_their_own() {
     assert!(Place::is_opened(&mut kim, &on).await, "{on}");
     let there = "Hillside Garage: kim@example.com owner 1";
     assert_eq!(place.value(THEIRS).await, there);
+}
+
+/// Refusal: anybody can sign up and call their organization what they like. A letter that Hallkeep sends for it says no
+/// title that a mail program would make a link or a number to call of, and names the app's organization all the same.
+#[tokio::test]
+async fn a_letter_says_no_title_of_theirs_that_reads_as_a_link() {
+    let place = Place::own().await;
+    let mut kim = place.server.browser();
+    let name = place.to_the_name(&mut kim, KIM, 0).await;
+    let title = "Pay at evil.example or 1 800 555 0100";
+    let sent = [("name", "Kim"), ("into", "own"), ("organization", title)];
+    let on = kim.fill_in(&name, &sent).await.onward();
+    assert!(Place::is_opened(&mut kim, &on).await, "{on}");
+    place.is_invited_to(&mut kim, title, ROBIN).await;
+    let letter = place.letter(ROBIN, 0).await;
+    for says in ["evil", "555"] {
+        assert!(!letter.contains(says), "{says}: {letter}");
+    }
+    let says = "is a customer of Northwind Dental's app Notes.";
+    assert!(letter.contains(says), "{letter}");
 }
 
 #[tokio::test]

@@ -1,8 +1,9 @@
 //! Whoever signs up is invited to a customer of the app already.
 
-use hallkeep_core::GoesInto;
+use hallkeep_core::{GoesInto, InvitesToApp, decide_for_customer};
 
 use super::*;
+use crate::customers::tests::key;
 
 /// A customer that Kim made by signing up, where others are invited to.
 struct Hillside {
@@ -304,6 +305,66 @@ async fn whoever_was_ended_at_a_customer_does_not_come_back_by_signing_up() {
     }
     let who = there.who_is_in().await;
     // Belonging nowhere any more, whoever comes with this one is somebody new.
+    assert!(makes_own(&there.may(ROBIN, false).await));
+    let came = stranger(store, app, &there.to(), ROBIN).await;
+    assert_eq!(came, SignedUp::HasLeft);
+    assert_eq!(there.who_is_in().await, who);
+}
+
+/// Refusal: the app's own server invites by its key, and whoever was ended at a customer comes back by none of those,
+/// whatever address it went to, also where that was their own and they belong nowhere any more.
+#[tokio::test]
+async fn an_invitation_of_the_apps_key_leads_nobody_back_who_was_ended() {
+    let there = Hillside::create().await;
+    let (own, app) = (&there.own, there.own.fixture.a.app);
+    let store = &own.fixture.store;
+    let by = own.known().await;
+    let a = &own.fixture.a;
+    let maker = inside(store, a, &a.admin).await;
+    key(store, &maker, Role::Admin, Some(&[app]), 9).await;
+    let at = decide_for_customer(store, [9; 32], app, there.id, now()).await;
+    let key = at.unwrap().unwrap();
+    let invites = async |address: &str| {
+        let new = InvitesToApp {
+            address: address.to_owned(),
+            role: None,
+            link: NewLink {
+                hash: *uuid::Uuid::now_v7()
+                    .as_bytes()
+                    .repeat(2)
+                    .first_chunk()
+                    .unwrap(),
+                letter: None,
+                handed: false,
+            },
+        };
+        store.invite_to_app(&key, &new, now()).await.map(drop)
+    };
+    for address in [B, ROBIN] {
+        invites(address).await.unwrap();
+    }
+    assert!(there.offered(&by, B).await.is_some());
+    let joined = known(store, app, &there.to(), &by, B).await;
+    assert_eq!(joined, Ok(SignedUp::Joined(there.id)));
+    let joined = stranger(store, app, &there.to(), ROBIN).await;
+    assert_eq!(joined, SignedUp::Joined(there.id));
+    let who = format!("kim@example.com true owner 1; {B} true 1; {ROBIN} true 1");
+    assert_eq!(there.who_is_in().await, who);
+
+    for address in [B, ROBIN] {
+        own.ends(&there.kim, address).await;
+        // The key is told of nobody who left with an address, so they had another one there.
+        let other = format!(
+            "SET session_replication_role = replica; UPDATE memberships SET address = 'old.{address}'
+            WHERE organization_id = '{{there}}' AND address = '{address}'"
+        );
+        there.run(&other).await;
+        invites(address).await.unwrap();
+    }
+    let who = there.who_is_in().await;
+    assert_eq!(there.offered(&by, B).await, None);
+    let keeps = own.keeps(&by, B).await;
+    assert_eq!(there.presses(&by, &keeps).await, SignedUp::HasLeft);
     assert!(makes_own(&there.may(ROBIN, false).await));
     let came = stranger(store, app, &there.to(), ROBIN).await;
     assert_eq!(came, SignedUp::HasLeft);
