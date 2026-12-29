@@ -16,6 +16,7 @@ use std::io;
 use std::mem;
 use std::net::IpAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
@@ -52,6 +53,12 @@ const KEPT: u32 = 256;
 /// that is filled, it takes twice the room for the next read and keeps it, up to the longest head, beside
 /// all that is counted of a body.
 const READ_AT_ONCE: usize = 8 * 1024 - 1;
+
+/// Where the rest of a request was not read, so much of it is let go of before the connection ends, or whoever is
+/// still sending it could lose the answer. An answer to a photo that is too large is read.
+const LETS_GO: usize = 8 * 1024 * 1024;
+/// ...for so long at most. All the while the connection is one of those that make room first.
+const LETS_GO_FOR: Duration = Duration::from_secs(2);
 
 /// How many there is room for in so much memory, and whether that is enough.
 fn room_in(memory: u64) -> (u32, bool) {
@@ -147,6 +154,8 @@ pub struct Connection {
     network: Mutex<IpAddr>,
     number: u64,
     close: Arc<Notify>,
+    /// Not all of what it asked last was read.
+    is_unread: AtomicBool,
 }
 
 impl Connections {
@@ -178,6 +187,7 @@ impl Connections {
             network: Mutex::new(network),
             number,
             close,
+            is_unread: AtomicBool::new(false),
         })
     }
 
@@ -244,12 +254,14 @@ impl Connection {
 
     /// From here on it is there for whoever asks from there, until this is dropped.
     pub fn asks(self: &Arc<Self>, asks_from: IpAddr) -> Asks {
+        self.is_unread.store(true, Ordering::Relaxed);
         self.note(Is::New, network(asks_from));
         Asks(self.clone())
     }
 
     /// All of what it asks is there.
     pub fn works(&self) {
+        self.is_unread.store(false, Ordering::Relaxed);
         let whose = *self.network();
         self.note(Is::Works, whose);
     }
@@ -366,6 +378,13 @@ pub struct Impatient<T> {
     connection: Option<Arc<Connection>>,
     limit: Duration,
     waits: Option<Waits>,
+    rest: Option<Rest>,
+}
+
+/// What still comes when the last answer was given.
+struct Rest {
+    until: Pin<Box<Sleep>>,
+    bytes: usize,
 }
 
 /// The other side takes no more.
@@ -381,6 +400,7 @@ impl<T: AsyncWrite + Unpin> Impatient<T> {
             connection,
             limit,
             waits: None,
+            rest: None,
         }
     }
 
@@ -401,6 +421,26 @@ impl<T: AsyncWrite + Unpin> Impatient<T> {
             return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
         }
         done
+    }
+}
+
+impl<T: AsyncRead + Unpin> Impatient<T> {
+    /// Ends when they send no more, or have had their time.
+    fn let_go(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        let rest = self.rest.get_or_insert_with(|| Rest {
+            until: Box::pin(sleep(LETS_GO_FOR)),
+            bytes: 0,
+        });
+        let mut some = [0; READ_AT_ONCE];
+        while rest.bytes < LETS_GO && rest.until.as_mut().poll(context).is_pending() {
+            let mut some = ReadBuf::new(&mut some);
+            let read = ready!(Pin::new(&mut self.inner).poll_read(context, &mut some));
+            if read.is_err() || some.filled().is_empty() {
+                break;
+            }
+            rest.bytes += some.filled().len();
+        }
+        Poll::Ready(())
     }
 }
 
@@ -425,7 +465,7 @@ impl<T: AsyncRead + Unpin> AsyncRead for Impatient<T> {
     }
 }
 
-impl<T: AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
+impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -460,8 +500,17 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Impatient<T> {
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let ended = Pin::new(&mut self.inner).poll_shutdown(context);
-        self.within(context, ended)
+        if self.rest.is_none() {
+            let ended = Pin::new(&mut self.inner).poll_shutdown(context);
+            ready!(self.within(context, ended))?;
+            let connection = self.connection.as_ref();
+            let unread = connection.filter(|one| one.is_unread.load(Ordering::Relaxed));
+            let Some(connection) = unread else {
+                return Poll::Ready(Ok(()));
+            };
+            connection.waited();
+        }
+        self.let_go(context).map(Ok)
     }
 }
 
@@ -614,6 +663,44 @@ mod tests {
         sent.unwrap();
         taken.unwrap();
         assert!(is() == Is::Works);
+    }
+
+    /// Refusal R55. One sends without end, one sends nothing more and does not go either, and of the last all was read.
+    #[tokio::test(start_paused = true)]
+    async fn what_nobody_reads_is_let_go_of_for_a_while() {
+        let all = Connections::default();
+        let as_they_send = [
+            (true, false, LETS_GO, 0),
+            (false, false, 0, 2),
+            (false, true, 0, 0),
+        ];
+        for (sends, is_read, bytes, seconds) in as_they_send {
+            let one = Arc::new(all.take(at("192.0.2.1"), 3).unwrap());
+            let asks = one.asks(one.opened_from);
+            if is_read {
+                one.works();
+            }
+            drop(asks);
+            let (comes, mut theirs) = tokio::io::duplex(READ_AT_ONCE);
+            let mut comes = Impatient::new(comes, Some(one.clone()), Duration::from_mins(1));
+            let mut sent = 0;
+            let sending = async {
+                while sends && sent < 2 * LETS_GO {
+                    let some = tokio::io::AsyncWriteExt::write(&mut theirs, &[b'a'; 1000]).await;
+                    sent += some.unwrap();
+                }
+                std::future::pending().await
+            };
+            let started = tokio::time::Instant::now();
+            tokio::select! {
+                () = sending => {}
+                ended = tokio::io::AsyncWriteExt::shutdown(&mut comes) => ended.unwrap(),
+            }
+            assert_eq!(started.elapsed().as_secs(), seconds);
+            let is = all.open().of[&at("192.0.2.1")][&one.number].is;
+            assert!(is_read || is == Is::Waited);
+            assert!((bytes..=bytes + 2 * READ_AT_ONCE).contains(&sent), "{sent}");
+        }
     }
 
     #[test]

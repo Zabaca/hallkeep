@@ -28,6 +28,7 @@ crates/cli/src/import/check.rs: hallkeep group remove-member {} --person {}
 crates/cli/src/import/check.rs: hallkeep person end {}
 crates/cli/src/import/check.rs: hallkeep person invite {}
 crates/cli/src/import/look.rs: hallkeep plan {}
+crates/cli/src/problem.rs: --at-other-accounts {what}
 crates/cli/src/problem.rs: hallkeep app templates {word}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
@@ -62,6 +63,7 @@ console/src/apps/as-text.ts: hallkeep app change ${app.name}
 console/src/apps/Connect.tsx: hallkeep app add ${app.name}
 console/src/apps/explaining.ts: --was ${one}
 console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} --id-there ID${had}
+console/src/apps/FromOther.tsx: hallkeep access list --app ${app.id}
 console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
@@ -85,6 +87,8 @@ crates/cli/src/problem.rs: --if-version {version}{after}
 crates/cli/src/problem.rs: hallkeep agent show {agent}
 crates/cli/src/problem.rs: hallkeep app change {app}
 crates/cli/src/problem.rs: hallkeep app close {app}
+crates/cli/src/problem.rs: hallkeep app customers list {app}
+crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app new-secret {app}
 crates/cli/src/problem.rs: hallkeep app opened-to {app}
 crates/cli/src/problem.rs: hallkeep app sign-up {app}
@@ -110,6 +114,7 @@ crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
+crates/cli/src/problem.rs: hallkeep saml give-id {app}
 crates/cli/src/problem.rs: hallkeep saml sign-with {key}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
@@ -138,6 +143,7 @@ crates/mcp/src/requests.rs: hallkeep app opened-to {app}
 crates/mcp/src/requests.rs: hallkeep front-check new-key {app}
 crates/mcp/src/requests.rs: hallkeep offer make {app}
 crates/mcp/src/requests.rs: hallkeep person departure {person}
+crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
 crates/signin/templates/trial.html: hallkeep app show {{ name }}

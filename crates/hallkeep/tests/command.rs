@@ -2609,6 +2609,43 @@ async fn a_printed_command_has_only_plain_words_in_it() {
 }
 
 #[tokio::test]
+async fn an_apps_customers_are_made_found_and_named_with_the_command() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let add = "app add wiki --title Wiki --redirect https://wiki.example.com/callback";
+    owner.types(add).good();
+    let list = "app customers list wiki";
+    let said = owner.types(list).good();
+    assert!(said.contains("No organization that was made for the app"));
+    // With no mail server the link would have to be handed to the key, which could then be the owner.
+    let make = "app customers add wiki --title Lakeside --owner sam@example.com --their-id shop-7";
+    owner.types(make).bad(6, "no_mail_server");
+    // Nothing listens there, so the letter waits.
+    server.mail = Some(9);
+    server.start_again();
+    let owner = Someone::with(&server.base, &owner.set[1].1);
+    let said = owner.types(make).good();
+    assert!(said.contains("Lakeside is made, with the id "), "{said}");
+    assert!(!said.contains("/invitation/"), "{said}");
+    owner.types(make).bad(6, "their_id_taken");
+    let found = owner.types("app customers list wiki --their-id shop-7 --json");
+    let found = found.json();
+    let id = found["items"][0]["id"].as_str().unwrap().to_owned();
+    let change = format!("app customers change wiki {id}");
+    // What is there is moved only by whoever says which it is, and with a key only once a person says yes.
+    let moved = format!("{change} --their-id shop-8");
+    owner.types(&moved).bad(6, "their_id_is_another");
+    for one in [moved, format!("{change} --no-their-id")] {
+        let waits = owner.types(&format!("{one} --in-place-of shop-7"));
+        assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    }
+    let said = owner.types("app customers list wiki --their-id shop-7");
+    assert!(said.good().contains(&id));
+    assert!(owner.types(list).good().contains(&id));
+}
+
+#[tokio::test]
 async fn a_picture_is_set_from_a_file_and_taken_away_again() {
     let server = Server::start().await;
     server.set_up().await;
