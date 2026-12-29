@@ -51,4 +51,6 @@ until [ -n "$app" ] && curl --silent --fail --output /dev/null "http://$app/cert
 done
 HALLKEEP_SAML_APP="http://$app" \
   cargo test --quiet --locked --package hallkeep --test saml -- --ignored
+# The same app, added in the console by each of the ways there.
+HALLKEEP_SAML_APP="http://$app" scripts/test-browser console-saml-real
 scripts/test-saml-apps

@@ -14,6 +14,7 @@ import "../kit/RuledList.css";
 
 /** What is chosen when no template is. */
 export const ANY = "any";
+export const ANY_SAML = "any-saml";
 
 export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
   const read = useRead("/templates", {});
@@ -62,6 +63,14 @@ export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
                   <Name kind="app" name={words.any} />
                 </span>
                 <span className="row-meta">{words.anyNote}</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" className="row" onClick={() => choose(ANY_SAML)}>
+                <span className="row-name">
+                  <Name kind="app" name={words.anySaml} />
+                </span>
+                <span className="row-meta">{words.anySamlNote}</span>
               </button>
             </li>
             {offered.map((one) => (
