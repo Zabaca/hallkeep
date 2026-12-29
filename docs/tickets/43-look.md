@@ -176,3 +176,17 @@ Each can go to `main` alone. A second language is not in it.
 **Decided.** Signing out by an app says the line without the app: it is no sign-in to the app. So do "I cannot get in" and what follows. Error pages say no line, since they are not a sign-in and can be drawn when nothing is known. Who knows an app's client id and one of its addresses now learns the title of the organization that it belongs to (CONTEXT.md, "Short name").
 
 **Left.** 42's invitation of a first owner says "This is the sign-in at"; whether it names the app is asked with 43f.
+
+## Result of 43c (2026-12-28): a colour and three links
+
+**What works.** An organization, and each of its apps, has a colour and addresses for help, terms and privacy: `GET` and `PATCH /look` and `/apps/{app}/look` under an organization, and `hallkeep look show`, `set` and `clear`, with `--app` for an app. An app's own stands over its organization's, part by part. The pages that the table above names show them, the links on the side of the question and nothing but the colour on the side of the answer. An address that an agent sets or changes waits for a person, who reads it whole; a colour, and taking anything away, do not wait.
+
+**For 41.** `Waiting::of_app(app)` gives the terms and privacy addresses that the app's pages show (`look.terms_address`, `look.privacy_address`), in the same question that names its owner.
+
+**Built.** Migration 0054: `looks` and `pictures`, and `organizations.look` is gone. `hallkeep_core::Look`, `store/src/looks.rs`, the sheet of a colour at `/assets/VERSION/look/RRGGBB.css`, the entry `look_changed`, the risk `changes_sign_in_page`. A colour is checked by the sums of `hallkeep-look`, which `config` and `signin` may now use.
+
+**Looked at** at 360 x 740 and 1280 x 800, light and dark, with a white, a black and a neon colour: the passkey button stays on a phone's first screen, also with titles of 200 characters and all three links. The colour leaves the words of the line, and the grounds of its titles, as they are without one (`app.spec`, with the forged title of 43b).
+
+**Decided.** A colour is kept as the accent that it comes to, written `#rrggbb`. A link opens where the page is, and tells where it came from to nobody. A page that sets up somebody's own passkey, password or second step takes the look of an app that is being opened, and never that of the only organization, since it is also reached from "how you sign in". A test sign-in signs in before the app is looked up, so those pages look as a sign-in for no app does.
+
+**Left.** Pictures (43d); the line of text, a configuration file and agents' plans (43e: until then a file holds no look, `LEFT_OUT` in `shape.rs`); the console form (43f).

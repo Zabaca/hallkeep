@@ -11,8 +11,9 @@ use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
-    NotAllowed, NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault,
-    SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
+    PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
+    decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -218,6 +219,9 @@ pub struct Details {
     owner: Option<Who>,
     #[schema(nullable = false)]
     agent: Option<Who>,
+    /// The outside login, by its title.
+    #[schema(nullable = false)]
+    login: Option<Who>,
     /// The id of the key.
     #[schema(nullable = false)]
     key: Option<Uuid>,
@@ -404,6 +408,31 @@ pub struct Details {
     /// The apps that let nobody in from then on without the certificate of the key that signs.
     #[schema(nullable = false)]
     given: Option<AppsGiven>,
+    // 44
+    /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
+    #[schema(nullable = false)]
+    set_up: Option<OutsideLoginSetUp>,
+}
+
+/// How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct OutsideLoginSetUp {
+    /// `google`, `github` or `open_id`.
+    #[schema(example = "open_id")]
+    kind: String,
+    /// Of `open_id` alone: the other server by its own name for itself.
+    #[schema(nullable = false, example = "https://login.northwind.example")]
+    issuer: Option<String>,
+    /// Absent until the other server has given one out.
+    #[schema(nullable = false, example = "hallkeep")]
+    client_id: Option<String>,
+    /// The claim that it is narrowed by, with what it has to say. Absent when it is open to everybody there.
+    #[schema(nullable = false, example = "department: sales")]
+    only: Option<String>,
+    /// `here_or_invited` or `everybody`.
+    #[schema(example = "here_or_invited")]
+    lets_in: String,
 }
 
 /// Apps that somebody has, or ever had.
@@ -706,10 +735,24 @@ fn fields(changes: &[Change]) -> String {
         "given_name" => "first name".to_owned(),
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
+        "colour" => "the colour".to_owned(),
+        "help_address" => "the address for help".to_owned(),
+        "terms_address" => "the address of the terms".to_owned(),
+        "privacy_address" => "the address of the privacy notice".to_owned(),
         other => other.to_owned(),
     };
     let fields: Vec<_> = changes.iter().map(word).collect();
     fields.join(", ")
+}
+
+/// What an outside login is called, and where it leads whatever it is called.
+fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String {
+    let to = match (&set_up.issuer, set_up.kind.as_str()) {
+        (Some(issuer), _) => issuer,
+        (None, "github") => "GitHub",
+        (None, _) => "Google",
+    };
+    format!("{}, which leads to {to}", login.name)
 }
 
 /// The role in an app that access came with.
@@ -795,6 +838,10 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
         ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
+        ("changes_sign_in_page", _, _, Some(app)) => {
+            Some(format!("change what the sign-in page of {app} links to"))
+        }
+        ("changes_sign_in_page", ..) => Some("change what the sign-in page links to".to_owned()),
         // From before it was written down, or by a later version.
         _ => None,
     };
@@ -1091,6 +1138,27 @@ pub fn did(event: &Event) -> String {
         }
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
+        // 44
+        Event::OutsideLoginAdded { login, set_up } => {
+            format!("added the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginChanged {
+            login,
+            changes,
+            set_up,
+        } => {
+            format!(
+                "changed {} of the outside login {}",
+                fields(changes),
+                leads_to(login, set_up)
+            )
+        }
+        Event::OutsideLoginTried { login } => {
+            format!("tried the outside login {}", login.name)
+        }
+        Event::OutsideLoginRemoved { login, set_up } => {
+            format!("removed the outside login {}", leads_to(login, set_up))
+        }
         // 32c
         Event::SamlPersonIdChanged {
             app, member, was, ..
@@ -1321,6 +1389,12 @@ pub fn did(event: &Event) -> String {
             format!("changed {} of the mail settings", fields(changes))
         }
         Event::MailSettingsRemoved => "removed the mail settings".to_owned(),
+        Event::LookChanged { app: one, changes } => {
+            let whose = one
+                .as_ref()
+                .map_or_else(|| "the organization".to_owned(), app);
+            format!("changed {} of the look of {whose}", fields(changes))
+        }
         // 14
         Event::OrganizationChanged { changes } => {
             format!("changed {} of the organization", fields(changes))

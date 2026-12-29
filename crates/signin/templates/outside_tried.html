@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+<title>{% if came.is_some() %}{{ title }} works{% else %}Nothing came of it{% endif %}</title>
+</head>
+<body>
+<main class="leaves whole">
+<section class="leaf">
+<h1>{% if came.is_some() %}{{ title }} works{% else %}Nothing came of it{% endif %}</h1>
+<p class="lede">This was a try. Nobody was signed in, connected or let in by it.</p>
+</section>
+<section class="leaf sheet trial" aria-label="What came of it">
+{% if let Some(trouble) = &trouble %}<h2>What does not fit</h2>
+<p role="alert">{{ trouble.detail }}</p>
+<p>{{ trouble.whose }}</p>
+{% endif %}{% if let Some(came) = &came %}<h2>Who came</h2>
+<p>All of this is what the other server says.</p>
+<dl><dt>Name</dt><dd>{% if let Some(name) = &came.name %}<bdi>{{ name }}</bdi>{% else %}It gives none.{% endif %}</dd>
+<dt>Address</dt><dd>{% for (address, verified) in &came.addresses %}<bdi>{{ address }}</bdi> {% if *verified %}(verified, it says){% else %}(not verified, it says){% endif %}{% if !loop.last %}<br>{% endif %}{% else %}It gives none.{% endfor %}</dd>
+<dt>Its own id for them</dt><dd><code>{{ came.subject }}</code></dd></dl>
+<p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
+<h2>Who that would be here</h2>
+<p>{{ came.here }}</p>
+<h2>Who could come</h2>
+<p>{{ came.who_could_come }}</p>
+<h2>What is next</h2>
+<p>Nothing for now. This version of Hallkeep can only try an outside login, and nobody can sign in with it yet. Whoever changes more of it than its title has to try it again.</p>
+{% endif %}{% if let Some(again) = again %}<p><a class="b" href="{{ again }}">Try it again</a></p>
+{% endif %}</section>
+</main>
+</body>
+</html>

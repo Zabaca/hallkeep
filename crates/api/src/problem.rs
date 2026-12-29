@@ -149,7 +149,6 @@ codes! {
     AccessThroughGroup "access_through_group" CONFLICT "The access comes through a group",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
     TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
-    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -238,6 +237,10 @@ codes! {
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
     AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
+
+    // 44
+    OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
 }
@@ -910,6 +913,7 @@ impl From<Failure> for Problem {
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
+            Failure::OutsideLogin(why) => why.into(),
         }
     }
 }

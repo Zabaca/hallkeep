@@ -504,11 +504,11 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{
-        Acting, Customers, Departures, Failure, Invitations, InvitesToApp, Management, NewInvitation,
-        NewLink, Role, decide_for_customer,
-    };
     use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref};
+    use hallkeep_core::{
+        Acting, Customers, Departures, Failure, Invitations, InvitesToApp, Management,
+        NewInvitation, NewLink, Role, decide_for_customer,
+    };
     use hallkeep_core::{InvitationFailure, JobId, Letter, MailRoute, NewJob, Whose, Work};
     use uuid::Uuid;
 
@@ -757,7 +757,10 @@ mod tests {
                 handed: false,
             },
         };
-        store.invite(&there.admin, &back, None, now()).await.unwrap();
+        store
+            .invite(&there.admin, &back, None, now())
+            .await
+            .unwrap();
         let person = full(store, a.member.person, a.member.session).await;
         joins(store, link, &person, None).await.unwrap();
         assert!(there.is_kept().await);
@@ -770,8 +773,8 @@ mod tests {
     /// with the 100,000 of `scripts/large` it takes a few seconds.
     #[tokio::test]
     async fn a_large_group_is_kept_in_one_statement() {
-        let many: usize = std::env::var("HALLKEEP_MANY")
-            .map_or(2_000, |many| many.parse().unwrap());
+        let many: usize =
+            std::env::var("HALLKEEP_MANY").map_or(2_000, |many| many.parse().unwrap());
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         fixture.many_open_many(many, 0).await;
@@ -838,7 +841,10 @@ mod tests {
             through: MailRoute::Installation,
         });
         let made = few.make_customer(&operator, &new, None, now()).await;
-        assert_eq!(made.map(drop), Err(InvitationFailure::TooManyLetters(3).into()));
+        assert_eq!(
+            made.map(drop),
+            Err(InvitationFailure::TooManyLetters(3).into())
+        );
         let logged = format!(
             "SELECT string_agg(details::text, ' ') FROM audit_log
             WHERE organization_id = '{}' AND kind = 'customer_invited'",

@@ -5,9 +5,9 @@ use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
     Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Event, Failure, ForCustomer,
     FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedTo, InvitesToApp, KeyId, Listed,
-    Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission,
-    PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through,
-    ToJoin, WhoSignsUp,
+    Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page,
+    Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing,
+    Through, ToJoin, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;

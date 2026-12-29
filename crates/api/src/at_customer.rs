@@ -235,8 +235,8 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }
     let by = call.at_customer()?;
     let seen = call.storage.seen_by_app(by).await.map_err(failed)?;
-    let app = call.storage.app(&call.by, &Ref::Id(by.app()));
-    let app = app.await.map_err(failed)?;
+    let app = Ref::Id(by.app());
+    let app = call.storage.app(&call.by, &app).await.map_err(failed)?;
     let (of, title) = (by.customer(), seen.title);
     let link = letter_to_owner(&call, of, &title, &app.title, &address).await?;
     let new = InvitesToApp {

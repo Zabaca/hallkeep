@@ -13,6 +13,7 @@ use jsonwebtoken::{Algorithm as Library, DecodingKey, Validation, decode, decode
 use serde_json::Value;
 
 use crate::json::Object;
+use crate::login::LONGEST_OF_A_KEY;
 use crate::{Algorithm, Fault, MOST_KEYS};
 
 /// A key that a server shows, with what it may have signed with.
@@ -101,7 +102,14 @@ fn usable(shown: &Value, algorithms: &[Algorithm]) -> Option<Key> {
         named && algorithms.contains(algorithm)
     };
     let fits: Vec<Algorithm> = of_its_kind.iter().copied().filter(fits).collect();
-    if fits.is_empty() {
+    // A key is kept for as long as its server is known.
+    let is_short = |text: &String| text.len() <= LONGEST_OF_A_KEY;
+    let is_kept = common.key_id.as_ref().is_none_or(is_short)
+        && match &jwk.algorithm {
+            AlgorithmParameters::RSA(key) => is_short(&key.n) && is_short(&key.e),
+            _ => true,
+        };
+    if fits.is_empty() || !is_kept {
         return None;
     }
     Some(Key {
