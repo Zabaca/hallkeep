@@ -620,6 +620,7 @@ pub fn has(address: &str, name: &str) -> Person {
         turned_off: None,
         should: Should::Have(Profile {
             address: address.to_owned(),
+            user_name: None,
             name: name.to_owned(),
             given_name: None,
             family_name: None,
@@ -653,6 +654,14 @@ pub fn named(mut person: Person, given: &str, family: &str) -> Person {
     if let Should::Have(profile) = &mut person.should {
         profile.given_name = Some(given.to_owned());
         profile.family_name = Some(family.to_owned());
+    }
+    person
+}
+
+/// The same person, whom the app hears by this name at sign-in and not by their address.
+pub fn called(mut person: Person, name: &str) -> Person {
+    if let Should::Have(profile) = &mut person.should {
+        profile.user_name = Some(name.to_owned());
     }
     person
 }
@@ -723,13 +732,14 @@ pub fn nobody() -> Everybody {
 }
 
 pub fn somebody(person: &Person) -> Somebody {
-    let address = match &person.should {
-        Should::Have(profile) => Some(profile.address.clone()),
-        Should::HaveNone => None,
+    let (address, called) = match &person.should {
+        Should::Have(profile) => (Some(profile.address.clone()), profile.user_name.clone()),
+        Should::HaveNone => (None, None),
     };
     Somebody {
         who: person.id.into(),
         address,
+        called,
         account: person.account.clone().map(String::from),
         known_as: person.known_as.clone(),
         other_id: person.other_id.clone(),

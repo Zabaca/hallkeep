@@ -596,6 +596,20 @@ impl App {
                 }
             }
         }
+        if let Should::Have(profile) = &person.should
+            && let Some(name) = &profile.user_name
+            && self.ways.keeps_user_name
+        {
+            let has_it = known.is_some_and(|one| matching::has_their_name(person, one, &self.ways));
+            match self.ways.finds_by_address {
+                FindsByAddress::Never if has_it => found.is_part = true,
+                FindsByAddress::Never => questions.push(None),
+                FindsByAddress::Standard | FindsByAddress::Email => {
+                    let name = serde_json::Value::from(name.as_str());
+                    questions.push(Some(format!("userName eq {name}")));
+                }
+            }
+        }
         if questions.contains(&None) {
             questions = vec![None];
         }

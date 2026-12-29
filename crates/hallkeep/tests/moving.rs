@@ -2028,7 +2028,8 @@ async fn that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here() {
         }
         let (_, path) = there.asks();
         let page = there.owner.0.get(&path).await.body;
-        let open = "What Wiki knows people by is not copied while it is open to another organization";
+        let open =
+            "What Wiki knows people by is not copied while it is open to another organization";
         assert!(page.contains(open), "{page}");
         assert!(!page.contains("find their own things again"), "{page}");
         let times = THREE.map(|name| page.matches(name).count());

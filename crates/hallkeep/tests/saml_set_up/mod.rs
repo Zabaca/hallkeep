@@ -4,6 +4,11 @@ use hallkeep_store::testing::{hold_changes, until_changes_wait};
 
 use super::*;
 
+mod theirs;
+
+/// What an organization's own login server says of itself.
+pub const THEIR_METADATA: &str = include_str!("../../../../tests/saml/metadata/northwind.xml");
+
 /// What an app says of itself.
 pub const METADATA: &str = r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://notes.example.com">
 <md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">

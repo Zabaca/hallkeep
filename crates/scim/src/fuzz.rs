@@ -152,6 +152,7 @@ pub fn answers(sent: &[u8]) {
     let apps = [app(Closing::Deactivate), app(Closing::Delete)];
     let has = Should::Have(Profile {
         address: ADDRESS.to_owned(),
+        user_name: None,
         name: "Robin Vega".to_owned(),
         given_name: None,
         family_name: None,
