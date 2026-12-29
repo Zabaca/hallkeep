@@ -18,6 +18,8 @@ export interface Customer {
   said?: (person: string) => string | undefined;
   /** Stands in place of the way to add people. */
   invite?: ReactNode;
+  /** Said while nobody else is there, in place of what is said of the way to add people. */
+  alone?: string;
 }
 
 export const CustomerPeople = ({
@@ -39,7 +41,7 @@ export const CustomerPeople = ({
     );
     return words.can(app.title, called.join(", "));
   };
-  return <List said={said} invite={<Invite app={app} />} />;
+  return <List said={said} invite={<Invite app={app} />} alone={words.alone} />;
 };
 
 /** One field and one button: whoever is invited comes as a member, with the app unless that is unticked. */
@@ -63,7 +65,12 @@ const Invite = ({ app }: { app: NonNullable<MyOrganization["customer_of"]> }) =>
         labels={{ address: words.address, opens: words.opens(app.title) }}
       >
         <Field {...adding.field("address")} label={words.address} />
-        <Tick {...adding.field("opens")} label={words.opens(app.title)} note={words.opensNot} />
+        <Tick
+          {...adding.field("opens")}
+          label={words.opens(app.title)}
+          note={words.opensNot}
+          under
+        />
       </SavingForm>
       {made !== undefined && (
         <div className="named" role="status">

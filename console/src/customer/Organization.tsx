@@ -42,9 +42,11 @@ const Ending = () => {
   const [taken, setTaken] = useState(false);
   const { id, name, title } = organization;
   const app = organization.customerOf?.title ?? "";
+  const from = organization.customerOf?.from ?? "";
   return (
     <Section title={words.end.title}>
       <p>{words.end.what(title)}</p>
+      <p>{words.end.stays(app, from)}</p>
       <div className="buttons">
         <a
           className={buttonClass()}

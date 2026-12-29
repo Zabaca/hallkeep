@@ -84,7 +84,7 @@ export default function People() {
   return customerOf ? <CustomerPeople app={customerOf} list={List} /> : <List />;
 }
 
-const List = ({ said, invite }: Customer) => {
+const List = ({ said, invite, alone: theyAdd = words.alone }: Customer) => {
   const organization = useOrganization();
   const { open, show } = useOpen();
   const [typed, setTyped] = useState("");
@@ -190,7 +190,7 @@ const List = ({ said, invite }: Customer) => {
         </PageHead>
         {!came.current && <span data-coming hidden />}
         {organization.may("manage_people") && invite}
-        {alone && organization.may("manage_people") && <p>{words.alone}</p>}
+        {alone && organization.may("manage_people") && <p>{theyAdd}</p>}
         {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
         {brought > 0 && search === "" && (
           <p>

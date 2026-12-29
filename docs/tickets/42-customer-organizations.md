@@ -231,7 +231,7 @@ What differs from the paper, or it did not say:
 - An app's page has the switch for making customers, among its settings, for OpenID and SAML apps. Turning it on asks for a fresh sign-in, as the API does.
 - Where it is on, the yes to a new admin key that names the app says that its server then makes customers without asking anybody, and so do the console's words where such a key is made and on the agent's page.
 - The admin of a customer has three places, People, Sign-in (how people sign in and how long it lasts) and Organization (the name, the log, ending it after the log was downloaded), with "in <app>" under the organization's name, on a phone too, and in the tab's title. The app stands beside each customer in the list of their organizations.
-- People says of each whether they can open the app and as what, and invites with one field.
+- People says of each whether they can open the app and as what, and invites with one field. Where a person is open, a button takes the app from them or lets them open it.
 - `/console/{organization id}`, with or without `/people`, is the way in. An address that is not theirs, or is none, has a page that says so.
 
 **Decided while building.**
@@ -239,10 +239,12 @@ What differs from the paper, or it did not say:
 - `POST /invitations` has `app` (`hallkeep person invite --app`, and the agent's tool), for the app that the organization is a customer of and has open, and no other: of another the invitation's page would not say who sees them there. Without it an invitation gives no app, as before. It takes `manage_access` too, and an agent's waits where giving the app would. The answer, the log, the page of a yes and the invitation's page name the app. The console's form for a customer sends it and says so, with a tick that leaves it out.
 - `GET /me` has `customer_of` (the app, its title and whose it is) for an organization that was made for an app and has it open still. After it closed the app it is an ordinary organization again, in the console too.
 - A short name that is changed leaves the pages where they are.
+- The app's key is told of no invitation that an admin or an agent of the customer made, and invites nobody again whose invitation was ended or sent again there, for as long as that one is kept (R58).
+- Ending says what it does not reach: whoever is in an app that hears no sign-outs, what the app keeps itself, and the people's own ways to sign in.
 
 **Weak or left.**
 
-- A customer's admin has no Home, so what waits for a yes in the customer is listed nowhere in its console. The link that the asking agent was given still opens it.
+- A customer's admin has no Home, so what waits for a yes in the customer is listed nowhere in its console, and no letter goes out for it. The server's page `/approvals` (from My apps) lists it, and so does the link that the asking agent was given; nothing says that something waits.
 - The app's look on these pages is not here (after 43).
-- Ending uses 40-3's route. Nothing here tells the app.
+- Ending uses 40-3's route. The app is told to sign people out, as whenever a sign-in ends; nothing tells its server that the organization ended.
 

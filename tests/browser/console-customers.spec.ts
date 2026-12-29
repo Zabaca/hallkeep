@@ -36,7 +36,6 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await expect(sam).toHaveTitle("People · Lakeside Bakery in Wiki");
   await expect(sam.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toContainText("Can open Wiki");
   await expect(sam.getByRole("button", { name: "Add people" })).toHaveCount(0);
-
   await expect(sam.getByRole("checkbox", { name: /They can open Wiki once they join/ })).toBeChecked();
   await sam.getByLabel("Email address").fill("kim@example.com");
   await sam.getByLabel("Email address").press("Enter");
@@ -103,9 +102,34 @@ test("the admin of a customer has three places, and sees who can open the app", 
   const taken = sam.waitForEvent("download");
   await sam.getByRole("link", { name: "Download the log" }).click();
   await taken;
+  await expect(sam.getByText("ask Northwind Dental about that.")).toBeVisible();
   await sam.getByRole("button", { name: "End Lakeside Breads" }).click();
+  await expect(sam.getByText("Wiki is told to sign everybody of it out.")).toBeVisible();
   await sam.getByRole("button", { name: "Yes, end Lakeside Breads" }).click();
   await expect(sam).not.toHaveURL(/\/console\//);
+});
+
+/** The app stands in no list of theirs, so it is taken and given where the person is. */
+test("the app is taken from a person and given back where they are open", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { apps } = await northwind(hallkeep, page);
+  const { sam, home } = await lakeside(browser, hallkeep, page, apps.get("wiki") ?? "");
+  await sam.goto(home);
+  await expect(sam.getByText("by their email addresses, one at a time.")).toBeVisible();
+
+  // Beside them the list is narrow, and the tick is read there all the same.
+  await sam.getByRole("main").getByRole("button", { name: /Sam Ito/ }).click();
+  const tick = sam.getByText("They can open Wiki once they join", { exact: true });
+  expect((await tick.boundingBox())?.height).toBeLessThan(80);
+  await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
+  await expect(beside(sam).getByText("Let them, or put them in a group that opens Wiki.")).toBeVisible();
+  await held(sam, "customer-person", "1440");
+  await beside(sam).getByRole("button", { name: "Let them open Wiki" }).click();
+  await expect(beside(sam).getByRole("button", { name: "Take Wiki away" })).toBeVisible();
 });
 
 test("an app's own key is let make customers, and the words about a key for it say so", async ({

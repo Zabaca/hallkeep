@@ -7,6 +7,12 @@ export const words = {
   opens: (app: string) => `They can open ${app} once they join`,
   opensNot: "Untick it, and they join without it until somebody gives it to them.",
   invite: "Invite",
+  alone: "So far it is only you. Add your colleagues by their email addresses, one at a time.",
+  let: (app: string) => `Let them open ${app}`,
+  letting: "Letting them…",
+  take: (app: string) => `Take ${app} away`,
+  taking: "Taking it away…",
+  noneHelp: (app: string) => `Let them, or put them in a group that opens ${app}.`,
   busy: "Inviting…",
   sent: (address: string) => `A link to join is on its way to ${address}.`,
   pass: (address: string) =>
