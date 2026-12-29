@@ -1,15 +1,14 @@
 //! Somebody new who comes by an outside login (ticket 44, part 3; refusal R60), through the pages and the database that
 //! Hallkeep has, with the made-up server of `outside_try`.
 
-use hallkeep_core::{
-    Acting, Invitations, LetsIn, NewInvitation, NewLink, OutsideLoginChange, Role,
-};
+use hallkeep_core::{Acting, Invitations, NewInvitation, NewLink, Role};
 use hallkeep_keys::{RandomToken, TokenKind, open_digits};
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
 
 use crate::outside_coming::{
-    ADDRESS, comes, connected, connects, field, location, noted, on, stranger, unknown, who,
+    ADDRESS, comes, connected, connects, field, leaves_by, location, noted, on, on_the_way,
+    stranger, unknown, way, who,
 };
 use crate::outside_try::{All, Browser, ISSUER, Page, leads_nowhere};
 
@@ -403,7 +402,7 @@ async fn an_account_that_joins_many_times_at_once_is_one_person() {
     let done = at_once.join_all().await;
     assert_eq!(done.iter().flatten().count(), 1, "{done:?}");
     assert_eq!(people(&all).await, (before + 1).to_string());
-    assert_eq!(noted(&all, "outside_login_connected").await, "1");
+    assert_eq!(noted(&all, "joined_by_outside_login").await, "1");
 }
 
 /// Refusal R60: the link of a letter has shown the address already, and one that was passed on by hand has not.
@@ -493,6 +492,7 @@ async fn an_open_invitation_is_taken_with_the_digits() {
     let done = joins(&all, &browser, &to).await;
     assert!(who(&all, &done).await.is_some(), "{}", done.body);
     assert_eq!(noted(&all, "invitation_accepted").await, "1");
+    assert_eq!(noted(&all, "outside_login_connected").await, "1");
     assert_eq!(noted(&all, "joined_by_outside_login").await, "0");
 }
 
@@ -517,20 +517,21 @@ async fn the_domains_of_an_app_hold_for_whoever_comes_by_a_login() {
     }
 }
 
-/// Some servers call the same person otherwise for each client, so whoever was ended would come as somebody new.
+/// Whoever was on the way to an app goes on to it once they have joined.
 #[tokio::test]
-async fn another_client_id_lets_in_nobody_new_until_somebody_says_so() {
+async fn joining_by_a_login_leads_on_to_the_app() {
     let all = start().await;
-    let mut login = all.login.clone();
-    login.lets_in = LetsIn::Everybody;
-    let with = |lets_in| OutsideLoginChange {
-        client_id: Some("another".to_owned()),
-        lets_in,
-        ..OutsideLoginChange::default()
-    };
-    let mut said = login.clone();
-    login.apply(&with(None)).unwrap();
-    assert_eq!(login.lets_in, LetsIn::HereOrInvited);
-    said.apply(&with(Some(LetsIn::Everybody))).unwrap();
-    assert_eq!(said.lets_in, LetsIn::Everybody);
+    let browser = stranger();
+    let kept = on_the_way(&all, &browser).await;
+    all.theirs.is("kims", ADDRESS);
+    let by = format!("{}?request={kept}", way(all.login.id));
+    let query = leaves_by(&all, &browser, &by).await;
+    let came = all.returns(&browser, &query).await;
+    let at = location(&came).to_owned();
+    let to = shows(&all, &browser, &at, NEW).await;
+    let done = joins(&all, &browser, &to).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let going = format!("content=\"0;url={ISSUER}/oauth/authorize?request={kept}\"");
+    assert!(done.body.contains(&going), "{}", done.body);
+    assert!(who(&all, &done).await.is_some());
 }

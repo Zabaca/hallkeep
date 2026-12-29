@@ -15,11 +15,11 @@ use std::pin::Pin;
 
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
-    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
-    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OrganizationId,
-    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, PersonId, RequestId, SamlApps,
-    SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns, SignUps, StepId, Tokens, Tries, Try,
-    Visitor, Waiting, Whose, WhoseLogins, Work,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, JoinsBy, KeyStorage, MailedCode,
+    MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
+    OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, PendingRequest,
+    PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns,
+    SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -196,6 +196,30 @@ const UNKNOWN_ACCOUNT: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
         assert_eq!(store.unknown_account(Uuid::now_v7(), now).await, Ok(None));
+    })
+};
+const JOIN_BY_ACCOUNT: Ask = |store, known| {
+    Box::pin(async move {
+        let unknown = hallkeep_core::UnknownAccount {
+            id: Uuid::now_v7(),
+            browser: made_up(),
+            login: OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7()),
+            sealed: vec![1],
+        };
+        let account = hallkeep_core::OutsideAccount {
+            issuer: "https://accounts.google.com".to_owned(),
+            subject: Uuid::now_v7().to_string(),
+        };
+        let code = hallkeep_core::ShownCode {
+            id: Uuid::now_v7(),
+            browser: unknown.browser,
+        };
+        let now = OffsetDateTime::now_utc();
+        let shown = store.digits_to_join_were_right(&unknown, code, now).await;
+        assert_eq!(shown, Ok(None));
+        let by = JoinsBy::Digits(code);
+        let may = store.may_join_by_account(&unknown, &account, by, now).await;
+        assert_eq!(may, Ok(MayJoin::No(StaysOut::Over)));
     })
 };
 const REQUEST: Ask = |store, _| {
@@ -619,6 +643,22 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_people::unknown_account",
         After(&[Try::SignInBegun], &[UNKNOWN_ACCOUNT]),
+    ),
+    (
+        "outside_new::digits_to_join_were_right",
+        After(&[Try::EmailCode], &[JOIN_BY_ACCOUNT]),
+    ),
+    (
+        "outside_new::brought_by_account",
+        After(&[Try::EmailCode], &[JOIN_BY_ACCOUNT]),
+    ),
+    (
+        "outside_new::joins_by_account",
+        Not("someone who came with an account, and was looked at first"),
+    ),
+    (
+        "outside_new::whose_account",
+        Not("someone who came with an account that waits here"),
     ),
     ("waiting::requests", Together(&[REQUEST])),
     (

@@ -1630,6 +1630,10 @@ async fn the_description_is_true() {
         ("organization_ended", json!({ "organization": wiki })),
         ("organization_brought_back", json!({ "organization": wiki })),
         ("signed_up", json!({ "member": robin, "app": wiki })),
+        (
+            "joined_by_outside_login",
+            json!({ "member": robin, "login": { "id": uuid::Uuid::nil(), "name": "Google" } }),
+        ),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
         (

@@ -281,6 +281,8 @@ impl Tx<InOrganization> {
         match &brought.invited {
             Some(used) => {
                 tx.use_up(used, member, now).await?;
+                tx.record(actor, &Event::OutsideLoginConnected { login })
+                    .await?;
             }
             None => {
                 sqlx::query(
@@ -290,13 +292,11 @@ impl Tx<InOrganization> {
                 .bind(member.id.as_uuid())
                 .execute(tx.connection())
                 .await?;
-                let login = login.clone();
+                // It says that they connected the account as well.
                 tx.record(actor, &Event::JoinedByOutsideLogin { member, login })
                     .await?;
             }
         }
-        tx.record(actor, &Event::OutsideLoginConnected { login })
-            .await?;
         Ok((tx, Ok(())))
     }
 
@@ -331,5 +331,186 @@ impl Tx<System> {
         .await?;
         let tx = tx.in_organization(here).await?;
         Ok((tx, whose.map(PersonId::from_uuid)))
+    }
+}
+
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    use hallkeep_core::{NotAllowed, OutsideLoginChange, OutsideLogins};
+    let (store, side) = (walk.store, walk.side);
+    let as_it_is = OutsideLoginChange::default();
+    let changed = store.change_outside_login(walk.by, side.outside.id, None, &as_it_is);
+    let stands_no_more = matches!(changed.await, Err(Error::NotAllowed(_)));
+    let was = format!(
+        "SELECT rules::text FROM organizations WHERE id = '{}'",
+        side.organization
+    );
+    let was = walk.fixture.database.value(was).await;
+    let login = tests::open(walk.fixture, side).await;
+    let unknown = crate::outside_people::tests::came(store, login).await;
+    let shown = tests::shows(walk.fixture, &unknown, "outside-new@example.com").await;
+    // Whoever is new stands on what waits for them, so here that is what has ended.
+    let ends = "UPDATE outside_begun SET expires_at = now() WHERE what = 'unknown'";
+    let ends = if stands_no_more { ends } else { "SELECT 1" };
+    walk.prepare(ends.to_owned()).await;
+    let done = tests::joins(store, &unknown, "outside-new", JoinsBy::Digits(shown)).await;
+    let done = match done {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(StaysOut::Over)) => Err(Error::NotAllowed(NotAllowed::Permission)),
+        Ok(Err(why)) => panic!("{why:?}"),
+        Err(error) => Err(error),
+    };
+    walk.did("join_by_account", done).await;
+    let as_before = format!(
+        "UPDATE organizations SET rules = '{was}' WHERE id = '{}';
+        UPDATE outside_logins SET disabled_at = now() WHERE id = '{}'",
+        side.organization, side.outside.id
+    );
+    walk.prepare(as_before).await;
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use hallkeep_core::{
+        CodeFor, JobId, MailedCode, Means, NameParts, NewJob, OutsideLogin, OutsidePeople, Whose,
+        Work,
+    };
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::outside_people::tests::{account, came};
+    use crate::testing::{Fixture, Side};
+
+    /// Turns the login on for everybody who comes by it, and gives it as it is from then on.
+    pub(crate) async fn open(fixture: &Fixture, side: &Side) -> OutsideLogin {
+        let (of, id) = (side.organization, side.outside.id);
+        let open = format!(
+            "UPDATE outside_logins SET disabled_at = NULL, lets_in = 'everybody', only_claim = 'hd',
+                only_is = 'northwind.example' WHERE id = '{id}';
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"]}}'
+                WHERE id = '{of}'"
+        );
+        fixture.database.run(open).await;
+        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
+        let edition = fixture.database.value(edition).await;
+        OutsideLogin::of(of, id, edition.parse().unwrap())
+    }
+
+    /// Has a letter sent, and types what it says.
+    pub(crate) async fn shows(
+        fixture: &Fixture,
+        unknown: &UnknownAccount,
+        address: &str,
+    ) -> ShownCode {
+        let (id, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+        let code = MailedCode {
+            id,
+            browser: unknown.browser,
+            address: address.to_owned(),
+            purpose: CodeFor::Join,
+            person: None,
+            app: None,
+            account: Some(unknown.id),
+            sealed: b"sealed".to_vec(),
+        };
+        let job = JobId::new();
+        let job = NewJob {
+            id: job,
+            whose: Whose::Nobody,
+            app: None,
+            key: job.to_string(),
+            work: Work::SendCode {
+                code: id,
+                signs_up: true,
+            },
+            sealed: None,
+        };
+        let store = &fixture.store;
+        store.keep_code(&code, &job, None, now).await.unwrap();
+        let shown = ShownCode {
+            id,
+            browser: unknown.browser,
+        };
+        let first = store.digits_to_join_were_right(unknown, shown, now).await;
+        assert_eq!(first, Ok(Some(true)));
+        shown
+    }
+
+    pub(crate) async fn joins(
+        store: &Store,
+        unknown: &UnknownAccount,
+        subject: &str,
+        by: JoinsBy,
+    ) -> Result<std::result::Result<(), StaysOut>> {
+        let account = account(subject);
+        let new = NewByAccount {
+            person: PersonId::new(),
+            name: "Kim".to_owned(),
+            parts: NameParts::default(),
+            account: &account,
+            their_address: None,
+            by,
+        };
+        let now = OffsetDateTime::now_utc();
+        store.join_by_account(unknown, &new, now).await
+    }
+
+    /// Refusal R60: one account in many browsers, or many accounts with one address, all at once: one person joins,
+    /// and what the others came with stays as it was.
+    #[tokio::test]
+    async fn of_many_at_once_one_joins() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let login = open(&fixture, &fixture.a).await;
+        for same_account in [true, false] {
+            let mut at_once = JoinSet::new();
+            for n in 0..12_u8 {
+                let mut unknown = came(store, login).await;
+                // Each in a browser of its own.
+                unknown.browser = [100 + n; 32];
+                unknown.id = Uuid::now_v7();
+                store
+                    .keep_unknown_account(&unknown, None, OffsetDateTime::now_utc())
+                    .await
+                    .unwrap();
+                let (subject, address) = match same_account {
+                    true => ("one".to_owned(), format!("new-{n}@example.com")),
+                    false => (format!("many-{n}"), "one@example.com".to_owned()),
+                };
+                let shown = shows(&fixture, &unknown, &address).await;
+                let store = store.clone();
+                at_once.spawn(async move {
+                    joins(&store, &unknown, &subject, JoinsBy::Digits(shown)).await
+                });
+            }
+            let done = at_once.join_all().await;
+            let is_in = done.iter().filter(|done| **done == Ok(Ok(()))).count();
+            let is_known = done
+                .iter()
+                .filter(|done| **done == Ok(Err(StaysOut::IsKnown)));
+            assert_eq!((is_in, is_known.count()), (1, 11), "{done:?}");
+        }
+    }
+
+    /// Refusal R60: digits are right for the account that they were asked for with, and are never kept without one.
+    #[tokio::test]
+    async fn digits_belong_to_one_account() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let login = open(&fixture, &fixture.a).await;
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, "kim@example.com").await;
+        let now = OffsetDateTime::now_utc();
+        let again = store.digits_to_join_were_right(&unknown, shown, now).await;
+        assert_eq!(again, Ok(Some(false)));
+        let mut other = unknown.clone();
+        other.id = Uuid::now_v7();
+        let wrong = store.digits_to_join_were_right(&other, shown, now).await;
+        assert_eq!(wrong, Ok(None));
+        // Whoever comes again in this browser begins anew, and the digits went with what they came with.
+        came(store, login).await;
+        let left = "SELECT count(*) FROM email_codes WHERE purpose = 'join'";
+        assert_eq!(fixture.database.value(left).await, "0");
     }
 }

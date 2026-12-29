@@ -56,7 +56,7 @@ pub async fn leaves(all: &All, browser: &Browser) -> String {
     leaves_by(all, browser, &way(all.login.id)).await
 }
 
-async fn leaves_by(all: &All, browser: &Browser, path: &str) -> String {
+pub async fn leaves_by(all: &All, browser: &Browser, path: &str) -> String {
     let page = all.asks(browser, path, None).await;
     all.there(location(&page))
 }
@@ -645,17 +645,13 @@ async fn only_whoever_is_there_now_connects_an_account() {
     assert_eq!(all.asks(&member, &at, None).await.status, 404);
 }
 
-/// Somebody was on the way to an app when they left, in a browser that has a cookie of its own for that.
-#[tokio::test]
-async fn connecting_an_account_leads_on_to_the_app() {
-    let all = start().await;
-    let a = &all.fixture.a;
-    let member = all.signed_in(a.member.session).await;
-    let (_, token) = member.known_by.split_once('=').unwrap();
+/// Somebody is on the way to an app in this browser. Gives the request that says so.
+pub async fn on_the_way(all: &All, browser: &Browser) -> String {
+    let (_, token) = browser.known_by.split_once('=').unwrap();
     let hash = TokenHash::of_presented(TokenKind::Browser, token).unwrap();
     let request = PendingRequest {
         app: Some(Mention {
-            id: a.app,
+            id: all.fixture.a.app,
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         }),
@@ -669,8 +665,16 @@ async fn connecting_an_account_leads_on_to_the_app() {
         person: None,
     };
     let now = OffsetDateTime::now_utc();
-    let store = &all.fixture.store;
-    let kept = store.keep_request(visitor, &request, now).await.unwrap();
+    let kept = all.fixture.store.keep_request(visitor, &request, now).await;
+    kept.unwrap().to_string()
+}
+
+/// Somebody was on the way to an app when they left, in a browser that has a cookie of its own for that.
+#[tokio::test]
+async fn connecting_an_account_leads_on_to_the_app() {
+    let all = start().await;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    let kept = on_the_way(&all, &member).await;
     let page = format!("/sign-in?request={kept}");
     let page = all.asks(&member, &page, None).await.body;
     let (_, link) = page
@@ -685,15 +689,15 @@ async fn connecting_an_account_leads_on_to_the_app() {
     let query = leaves_by(&all, &member, &link).await;
     let came = all.returns(&member, &query).await;
     let (at, page) = unknown(&all, &member, &came).await;
-    let on_the_way = format!("{ISSUER}/oauth/authorize?request={kept}");
+    let to_app = format!("{ISSUER}/oauth/authorize?request={kept}");
     let done = press(&all, &member, &at, &page.body, "connect").await;
     assert_eq!(done.status, 200, "{}", done.body);
-    let going = format!("content=\"0;url={on_the_way}\"");
+    let going = format!("content=\"0;url={to_app}\"");
     assert!(done.body.contains(&going), "{}", done.body);
 
     let query = leaves_by(&all, &member, &link).await;
     let came = all.returns(&member, &query).await;
-    assert_eq!(location(&came), on_the_way);
+    assert_eq!(location(&came), to_app);
     // They came by it just now, so the page does not offer it again to whom that was not enough.
     let session = session_of(&came).unwrap();
     let member = Browser {

@@ -13,6 +13,7 @@ const WALKS: &str = concat!(
     include_str!("../../../tests/browser/journeys/onward.spec.ts"),
     include_str!("../../../tests/browser/connect.spec.ts"),
     include_str!("../src/outside_coming.rs"),
+    include_str!("../src/outside_new.rs"),
 );
 
 enum Leads {
@@ -47,6 +48,13 @@ const FORMS: &[(&str, Leads)] = &[
     (
         "/outside/account/{id}/connect",
         On("connecting_an_account_leads_on_to_the_app"),
+    ),
+    ("/outside/account/{id}/new", Here),
+    ("/outside/account/{id}/new/{code}", Here),
+    ("/outside/account/{id}/join", Here),
+    (
+        "/outside/account/{id}/join/{code}",
+        On("joining_by_a_login_leads_on_to_the_app"),
     ),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),

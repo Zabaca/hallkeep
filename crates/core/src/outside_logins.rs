@@ -432,6 +432,33 @@ mod tests {
         assert_eq!(google.apply(&wider).map(|_| 0), world);
     }
 
+    /// Refusal R60: some servers call the same person otherwise for each client, so whoever was ended would come as
+    /// somebody new.
+    #[test]
+    fn another_client_id_lets_in_nobody_new_until_somebody_says_so() {
+        let with = |client_id: &str, lets_in| OutsideLoginChange {
+            client_id: Some(client_id.to_owned()),
+            lets_in,
+            ..OutsideLoginChange::default()
+        };
+        let everybody = Some(LetsIn::Everybody);
+        let mut login = login(other());
+        for (client_id, says, expected, changes) in [
+            ("first", everybody, LetsIn::Everybody, 2),
+            ("first", None, LetsIn::Everybody, 0),
+            ("second", None, LetsIn::HereOrInvited, 2),
+            ("third", everybody, LetsIn::Everybody, 2),
+            ("fourth", everybody, LetsIn::Everybody, 1),
+        ] {
+            let changed = login.apply(&with(client_id, says)).unwrap();
+            assert_eq!(
+                (login.lets_in, changed.len()),
+                (expected, changes),
+                "{client_id}"
+            );
+        }
+    }
+
     #[test]
     fn a_secret_is_told_of_and_never_told() {
         let mut login = login(OutsideKind::Google);

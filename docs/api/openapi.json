@@ -1866,6 +1866,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "is_from_outside": {
+            "description": "Whether they signed up from outside by themselves, and nobody here has let them into an app yet.",
+            "example": false,
+            "type": "boolean"
+          },
           "name": {
             "example": "Robin Vega",
             "type": "string"
@@ -1881,7 +1886,8 @@
           "name",
           "address",
           "address_is_verified",
-          "name_is_shared"
+          "name_is_shared",
+          "is_from_outside"
         ],
         "type": "object"
       },
@@ -2035,6 +2041,16 @@
           "customer": {
             "$ref": "#/components/schemas/Short",
             "description": "The organization that was made for the app, of which the app's own id changed."
+          },
+          "domains": {
+            "description": "Of which domains an address has to be to sign up. Not there when each could.",
+            "example": [
+              "northwind.example"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "elsewhere": {
             "description": "Whether somebody of another organization is called so too, whom nobody here can see.",
@@ -2236,6 +2252,10 @@
           },
           "told_app": {
             "$ref": "#/components/schemas/ToldApp"
+          },
+          "waits": {
+            "description": "Whether whoever signs up waits for a yes. Not there when they did not.",
+            "type": "boolean"
           },
           "was": {
             "description": "Who was called so at the app before, the last one last. The member opens there what was theirs, and is\namong them when they got back what they were called. Of somebody who could not open the app, it is who\nis called there what they would be.",
@@ -2450,6 +2470,7 @@
               "account_deletion_sent",
               "account_stays",
               "signed_up",
+              "joined_by_outside_login",
               "look_changed",
               "organization_ended",
               "organization_brought_back",
@@ -2461,6 +2482,7 @@
               "outside_login_disconnected",
               "outside_login_failed",
               "sign_up_turned_on",
+              "sign_up_changed",
               "sign_up_turned_off",
               "customer_changed"
             ],
@@ -6082,6 +6104,7 @@
         },
         "properties": {
           "client_id": {
+            "description": "Another one than before sets `lets_in` of an `open_id` login back to `here_or_invited`, unless you send that too:\nsome servers call the same person otherwise for each client, so nobody whose membership ended is known again.",
             "maxLength": 2048,
             "type": "string"
           },
@@ -7488,6 +7511,7 @@
           "changes_sign_in_rules",
           "opens_to_others",
           "takes_in_app",
+          "lets_in_stranger",
           "shortens_log",
           "loses_for_good",
           "takes_from_many",
@@ -8768,6 +8792,16 @@
           "app": {
             "$ref": "#/components/schemas/Short"
           },
+          "domains": {
+            "description": "Of which domains an address has to be. Empty when each can sign up.",
+            "example": [
+              "northwind.example"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "notes": {
             "items": {
               "$ref": "#/components/schemas/Note"
@@ -8797,6 +8831,18 @@
               "string",
               "null"
             ]
+          },
+          "waiting": {
+            "description": "How many have signed up and wait for that.",
+            "example": 3,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waits": {
+            "description": "Whether whoever signs up waits until somebody there gives them access.",
+            "example": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -8804,18 +8850,37 @@
           "open",
           "since",
           "organization",
+          "domains",
+          "waits",
+          "waiting",
           "notes"
         ],
         "type": "object"
       },
       "SignUpToOpen": {
         "example": {
-          "owner": "robin@example.com"
+          "domains": [
+            "northwind.example"
+          ],
+          "owner": "robin@example.com",
+          "waits": true
         },
         "properties": {
+          "domains": {
+            "description": "Only addresses at these domains can sign up, each meant exactly and nothing below it. An empty list means\nevery address. Left out, it stays as it is, also from before it was turned off.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "owner": {
             "description": "Who is to own the organization of those who sign up. They get a letter with an invitation. It is needed\nthe first time, and later it changes nothing.",
             "type": "string"
+          },
+          "waits": {
+            "description": "Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -9928,6 +9993,16 @@
             }
           },
           {
+            "description": "Only who has an address at this domain, and at none below it.",
+            "example": "northwind.example",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "How many to give, from 1 to 200. Without it, 50.",
             "example": 50,
             "in": "query",
@@ -9969,6 +10044,7 @@
                         "address": "robin@example.com",
                         "address_is_verified": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "is_from_outside": false,
                         "name": "Robin Vega",
                         "name_is_shared": false
                       },
@@ -10033,6 +10109,7 @@
                     "address": "robin@example.com",
                     "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "is_from_outside": false,
                     "name": "Robin Vega",
                     "name_is_shared": false
                   },
@@ -10251,6 +10328,7 @@
                     "address": "robin@example.com",
                     "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "is_from_outside": false,
                     "name": "Robin Vega",
                     "name_is_shared": false
                   },
@@ -17185,6 +17263,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "domains": [
+                    "northwind.example"
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -17198,7 +17279,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
-                  "since": "2026-08-23T09:30:00Z"
+                  "since": "2026-08-23T09:30:00Z",
+                  "waiting": 3,
+                  "waits": true
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignUp"
@@ -17315,6 +17398,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "domains": [
+                    "northwind.example"
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -17328,7 +17414,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
-                  "since": "2026-08-23T09:30:00Z"
+                  "since": "2026-08-23T09:30:00Z",
+                  "waiting": 3,
+                  "waits": true
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignUp"
@@ -17345,7 +17433,7 @@
         "summary": "Shows whether people can sign up to an app by themselves, and where they belong then."
       },
       "post": {
-        "description": "The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. Needs the permission `manage_apps`.",
+        "description": "The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do. Needs the permission `manage_apps`.",
         "operationId": "let_people_sign_up",
         "parameters": [
           {
@@ -17371,7 +17459,11 @@
           "content": {
             "application/json": {
               "example": {
-                "owner": "robin@example.com"
+                "domains": [
+                  "northwind.example"
+                ],
+                "owner": "robin@example.com",
+                "waits": true
               },
               "schema": {
                 "$ref": "#/components/schemas/SignUpToOpen"
@@ -17390,6 +17482,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "domains": [
+                    "northwind.example"
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -17403,7 +17498,9 @@
                     "name": "staff",
                     "title": "Staff"
                   },
-                  "since": "2026-08-23T09:30:00Z"
+                  "since": "2026-08-23T09:30:00Z",
+                  "waiting": 3,
+                  "waits": true
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignUp"
@@ -17606,6 +17703,7 @@
                 "account_deletion_sent",
                 "account_stays",
                 "signed_up",
+                "joined_by_outside_login",
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
@@ -17617,6 +17715,7 @@
                 "outside_login_disconnected",
                 "outside_login_failed",
                 "sign_up_turned_on",
+                "sign_up_changed",
                 "sign_up_turned_off",
                 "customer_changed"
               ],
@@ -17875,6 +17974,7 @@
                 "account_deletion_sent",
                 "account_stays",
                 "signed_up",
+                "joined_by_outside_login",
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
@@ -17886,6 +17986,7 @@
                 "outside_login_disconnected",
                 "outside_login_failed",
                 "sign_up_turned_on",
+                "sign_up_changed",
                 "sign_up_turned_off",
                 "customer_changed"
               ],

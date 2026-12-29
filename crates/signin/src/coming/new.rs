@@ -344,10 +344,10 @@ async fn joins_by<S: Storage>(
     app: &App<S>,
     is: &Waiting,
     code: Option<Uuid>,
-) -> Result<(JoinsBy, Option<ByLink>), Problem> {
+) -> Result<JoinsBy, Problem> {
     let invited = is.may_be_new(app).await?;
     let shown = code.map(|code| is.shown(code));
-    let by = match (&invited, shown) {
+    Ok(match (&invited, shown) {
         (Some(one), None) if one.shows_first(app) => return Err((&NOT_SHOWN).into()),
         (Some(one), shown) => JoinsBy::Link {
             link: one.link,
@@ -355,8 +355,7 @@ async fn joins_by<S: Storage>(
         },
         (None, Some(shown)) => JoinsBy::Digits(shown),
         (None, None) => return Err((&NOT_SHOWN).into()),
-    };
-    Ok((by, invited))
+    })
 }
 
 /// The last page as it is now, or why there is none.
@@ -365,7 +364,11 @@ async fn may_join<S: Storage>(
     is: &Waiting,
     code: Option<Uuid>,
 ) -> Result<Result<(JoinsBy, JoinPage), StaysOut>, Problem> {
-    let (by, _) = joins_by(app, is, code).await?;
+    let attempt = is
+        .here
+        .attempt(Try::EmailCode, Some(is.unknown.id.as_bytes()));
+    app.may_try(attempt).await?;
+    let by = joins_by(app, is, code).await?;
     let now = OffsetDateTime::now_utc();
     let account = is.came.account();
     let may = app
@@ -375,6 +378,7 @@ async fn may_join<S: Storage>(
         MayJoin::Yes { address, invited } => (address, invited),
         MayJoin::No(why) => return Ok(Err(why)),
     };
+    app.storage.it_worked(attempt).await;
     let name = invited.as_ref().and_then(|one| one.name.clone());
     let name = name.or_else(|| is.came.name_there.clone());
     let step = code.map_or("join".to_owned(), |code| format!("join/{code}"));

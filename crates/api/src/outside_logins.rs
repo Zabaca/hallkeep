@@ -244,6 +244,8 @@ struct OutsideLoginToAdd {
 struct OutsideLoginToChange {
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
+    /// Another one than before sets `lets_in` of an `open_id` login back to `here_or_invited`, unless you send that too:
+    /// some servers call the same person otherwise for each client, so nobody whose membership ended is known again.
     #[schema(max_length = 2048, nullable = false)]
     client_id: Option<String>,
     /// It is kept sealed, and never shown again.
