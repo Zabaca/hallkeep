@@ -303,7 +303,8 @@
           "being_closed",
           "waits_for_person",
           "not_sure",
-          "none_known"
+          "none_known",
+          "customer"
         ],
         "example": "by_hand",
         "type": "string"
