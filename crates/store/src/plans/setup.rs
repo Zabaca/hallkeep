@@ -17,6 +17,7 @@ use crate::access::role;
 use crate::apps::{read_app, read_here};
 use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::Result;
+use crate::looks::look_of;
 use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
@@ -105,6 +106,7 @@ pub(super) struct Rows {
     marks: Vec<PgRow>,
     keys: Vec<PgRow>,
     own_mail: Vec<PgRow>,
+    looks: Vec<PgRow>,
 }
 
 impl Tx<InOrganization> {
@@ -133,6 +135,7 @@ impl Tx<InOrganization> {
             marks,
             keys: self.rows(KEYS).await?,
             own_mail: self.rows(OWN_MAIL).await?,
+            looks: self.every_look().await?,
         })
     }
 
@@ -144,10 +147,22 @@ impl Tx<InOrganization> {
 
 impl Rows {
     pub fn read(self) -> Result<Setup> {
+        let looks = self.looks.iter().map(|row| {
+            let app: Option<Uuid> = row.try_get("app_id")?;
+            Ok((app.map(AppId::from_uuid), look_of(row)?))
+        });
+        let mut looks: HashMap<_, _> = looks.collect::<Result<_>>()?;
+        let mut apps = self.read_apps()?;
+        for (id, there) in &mut apps {
+            if let Some(own) = &mut there.own {
+                *own.look = looks.remove(&Some(*id)).unwrap_or_default();
+            }
+        }
         Ok(Setup {
+            look: Box::new(looks.remove(&None).unwrap_or_default()),
             people: self.read_people()?,
             groups: self.groups.iter().map(group).collect::<Result<_>>()?,
-            apps: self.read_apps()?,
+            apps,
             marks: read_marks(&self.marks)?,
             for_good: self.for_good.into_iter().collect(),
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
@@ -211,6 +226,7 @@ impl Rows {
                             another_says_so: row.try_get("another_says_so")?,
                         },
                         open_to: Vec::new(),
+                        look: Box::default(),
                     }),
                     None => None,
                 },
