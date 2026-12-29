@@ -3761,6 +3761,30 @@ mod tests {
         );
     }
 
+    /// Refusal R60: what they did not say is theirs is gone, also for whoever is on their way back with it.
+    #[tokio::test]
+    async fn nobody_comes_in_by_an_account_that_they_did_not_say_is_theirs() {
+        use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.database.run("DELETE FROM outside_people").await;
+        let done = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(done, hallkeep_core::Connected::Done);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = decide_fully_signed_in(store, a.member.person, a.member.session, now()).await;
+        let member = member.unwrap().unwrap();
+        let joins = asked(store, hash(1), &member).await;
+        let keeps = ticks(&joins, |one| !matches!(one, Opens::Account(_)));
+        comes_as_it_goes(&fixture, a.outside, "0042", async {
+            let parts = NameParts::default();
+            let joined = store.join(hash(1), &member, &keeps, None, &parts, now());
+            assert_eq!(joined.await, Ok(Accepted::Joined));
+        })
+        .await;
+    }
+
     /// And what is theirs stays, each by itself.
     #[tokio::test]
     async fn only_what_they_did_not_say_is_theirs_stops_working_when_they_join() {

@@ -335,6 +335,7 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 - **It counts at every place that ends or lists what gets somebody in, or here is why not.** Taking one off ends all other sessions, the recovery links that wait and what the login proved in the session that goes on, like a passkey. A new passkey, a new password and "Sign out everywhere else" leave accounts as they leave the other passkeys, and their pages promise no more. The advice to add a second passkey does not count them: they are no means of one's own. The report on leaving is about apps and keys, and whoever was ended comes in by no account. An admin's page of a person says nothing of how they sign in; since when they are connected comes with part 4.
 - **The pages before Connect say when the other server does not call the address verified,** and show the name there beside the address.
 - That a waiting account is taken only as of the edition that it came by is looked at twice, there and by whether the login still stands as it was. A test holds the first by itself: `outside_people::nothing_is_connected_but_by_whoever_belongs_there_as_it_is_now`.
+- **The account and the number that a session is held against are read at one moment** (hk-r11-1, the same day), so nobody who is on their way back when an account goes gets in by it. Every other place that reads that number was looked through: each reads it in one statement with what was shown, or behind the hold on the person.
 
 **And after the second** (hk-r12-1, the same day)
 

@@ -239,11 +239,16 @@ impl OutsidePeople for Store {
             .bind(login.edition)
             .execute(tx.connection())
             .await?;
-            let version: Option<i64> =
-                sqlx::query_scalar("SELECT means_version FROM people WHERE id = $1")
-                    .bind(tx.person())
-                    .fetch_optional(tx.connection())
-                    .await?;
+            // It can have been taken off since, so it is looked at again together with the number.
+            let version: Option<i64> = sqlx::query_scalar(
+                "SELECT means_version FROM people WHERE id = $1 AND EXISTS (
+                    SELECT FROM outside_people WHERE person_id = $1 AND id = $2 AND login_id = $3)",
+            )
+            .bind(tx.person())
+            .bind(id)
+            .bind(login.id.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
             Ok((tx, person.zip(version.map(MeansVersion::from_i64))))
         })
         .await
@@ -573,7 +578,7 @@ impl Tx<AsPerson> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         Acting, Changed, Means, MeansChange, OutsideLogins, SessionId, Sessions, SignInRefusal,
         SignedInBy, decide_fully_signed_in,
@@ -616,7 +621,7 @@ mod tests {
     }
 
     /// Somebody comes with this account, and says that it is theirs.
-    async fn connects(
+    pub(crate) async fn connects(
         store: &Store,
         member: &Member,
         login: OutsideLogin,
@@ -975,6 +980,51 @@ mod tests {
         });
         let state = "42501".to_owned();
         assert_eq!(again.await, Err(Error::Refused { state }));
+    }
+
+    /// Somebody comes back with this account at the moment in which it is taken off, just after that and before anybody
+    /// can see it. They are not known.
+    pub(crate) async fn comes_as_it_goes(
+        fixture: &Fixture,
+        login: OutsideLogin,
+        subject: &str,
+        goes: impl Future<Output = ()>,
+    ) {
+        let (store, database) = (&fixture.store, &fixture.database);
+        assert!(whose(store, login, subject).await.is_some());
+        // Only the order is made: both wait for the row, and whoever takes it off came first.
+        let mut other = database.superuser().await;
+        let hold = "BEGIN; SELECT id FROM outside_people FOR UPDATE";
+        other.execute(hold).await.unwrap();
+        let comes = async {
+            database.until_one_waits().await;
+            whose(store, login, subject).await
+        };
+        let lets_go = async {
+            database.until_waiting(2, || false).await;
+            other.execute("COMMIT").await.unwrap();
+        };
+        let ((), came, ()) = tokio::join!(goes, comes, lets_go);
+        assert_eq!(came, None);
+    }
+
+    #[tokio::test]
+    async fn nobody_comes_in_by_an_account_that_is_taken_off_meanwhile() {
+        let fixture = Fixture::create().await;
+        fixture.database.run("DELETE FROM outside_people").await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let member = &a.member;
+        let done = connects(store, member, a.outside, "0042").await;
+        assert_eq!(done, Connected::Done);
+        let id = store.own_accounts(member.person).await.unwrap()[0].id;
+        let by = decide_fully_signed_in(store, member.person, member.session, now()).await;
+        let by = by.unwrap().unwrap();
+        comes_as_it_goes(&fixture, a.outside, "0042", async {
+            let off = MeansChange::TakeAccountOff { id };
+            let done = store.change_means(&by, &off, now()).await;
+            assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
+        })
+        .await;
     }
 
     /// Refusal R60: in this version nobody turns a login on but by SQL, as somebody who runs the database. Nothing
