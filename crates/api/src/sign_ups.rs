@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, MOST_SIGN_UP_DOMAINS, NewCustomer, OrganizationId, Permission, Ref, SignUpRulesChange,
-    SignUpSet, Thing, customers_of,
+    AppId, MOST_SIGN_UP_DOMAINS, NewCustomer, OrganizationId, Permission, Ref, SignUpFailure,
+    SignUpRulesChange, SignUpSet, Thing, customers_of,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -99,7 +99,7 @@ pub struct SignUp {
 
 impl SignUp {
     fn of(set: SignUpSet) -> Self {
-        let is_over = set.on_since.is_none() || !set.rules.waits;
+        let is_over = set.on_since.is_none() || !set.rules.waits_for_a_yes();
         let notes = match &set.into {
             Some(into) if is_over && set.waiting > 0 => vec![still_wait(set.waiting, &into.title)],
             _ => Vec::new(),
@@ -111,8 +111,8 @@ impl SignUp {
             organization: set
                 .into
                 .map(|into| Short::of(into, OrganizationId::as_uuid)),
+            waits: set.rules.waits_for_a_yes(),
             domains: set.rules.domains.into_iter().collect(),
-            waits: set.rules.waits,
             waiting: set.waiting,
             notes,
         }
@@ -141,6 +141,28 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&SignUp::of(set.map_err(failed)?)))
 }
 
+impl From<SignUpFailure> for Problem {
+    fn from(why: SignUpFailure) -> Self {
+        match why {
+            SignUpFailure::HasToKeepApart => Self::new(
+                Code::HasToKeepApart,
+                "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it looks at the person alone, whoever was ended at one customer gets back what they had there once they have made another. Nothing was changed.",
+                "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so.",
+            ),
+            SignUpFailure::NobodySaysYes => Self::new(
+                Code::NobodySaysYes,
+                "Whoever signs up would make an organization of their own and wait there for a yes, and nobody else is there to say it. Nothing was changed.",
+                "Choose one of the two: an organization for each, or one for all in which they wait. With one for each, leave \"waits\" out.",
+            ),
+            SignUpFailure::MadeBySigningUp => Self::new(
+                Code::MadeBySigningUp,
+                "This organization was made by somebody who signed up, or as a customer of such an organization. Whoever signs up to one of its apps cannot make an organization of their own. Nothing was changed.",
+                "Have everybody who signs up go into one organization, which is made for them, or make each customer yourself.",
+            ),
+        }
+    }
+}
+
 fn needs_owner() -> Problem {
     Fault::new(
         "owner",
@@ -162,6 +184,9 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let change = SignUpRulesChange {
         domains: domains.map(|all| all.into_iter().collect()),
         waits: body.may("waits", flag),
+        // Neither can be said here yet, so nobody turns it on.
+        own: None,
+        keeps_apart: false,
     };
     body.done(Some(()))?;
     if !call.post.has_server() {

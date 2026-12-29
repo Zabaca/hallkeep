@@ -12,8 +12,9 @@ use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_WAITS, SamlAccount, SamlIdHolder,
-    SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside, host_in,
+    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount,
+    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
+    host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -805,6 +806,7 @@ fn fields(changes: &[Change]) -> String {
         "privacy_address" => "the address of the privacy notice".to_owned(),
         SIGN_UP_DOMAINS => "of which domains".to_owned(),
         SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
+        SIGN_UP_OWN => "whether each makes an organization of their own".to_owned(),
         other => other.to_owned(),
     };
     let fields: Vec<_> = changes.iter().map(word).collect();
@@ -1109,7 +1111,12 @@ pub fn did(event: &Event) -> String {
             for_app: Some(one),
             their_id,
             had_by,
+            had_app,
         } => {
+            let before = match had_app {
+                true => ", by somebody who belonged to another customer of it before",
+                false => "",
+            };
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
                 let before = had_by.as_ref().map_or_else(String::new, |had| {
                     format!(", as it called {} before", whose(had, str::to_owned))
@@ -1117,7 +1124,7 @@ pub fn did(event: &Event) -> String {
                 format!(", which calls it {}{before}", quoted(theirs))
             });
             format!(
-                "made the organization {} as a customer of {}{theirs}",
+                "made the organization {} as a customer of {}{theirs}{before}",
                 organization.title,
                 app(one)
             )
@@ -1648,11 +1655,11 @@ pub fn did(event: &Event) -> String {
             } else {
                 ""
             };
-            format!(
-                "let people{who} sign up to {}, who then belong to the organization {}{waits}",
-                app(one),
-                into.title
-            )
+            let into = match into {
+                Some(into) => format!("then belong to the organization {}", into.title),
+                None => "each make an organization of their own".to_owned(),
+            };
+            format!("let people{who} sign up to {}, who {into}{waits}", app(one))
         }
         Event::SignUpChanged { app: one, changes } => {
             format!(
