@@ -515,6 +515,7 @@ const WORDS: &[&str] = &[
     "refuse_sent_headers",
     "refused",
     "remove",
+    "remove-name",
     "removed_meanwhile",
     "renamed_from",
     "renewed",

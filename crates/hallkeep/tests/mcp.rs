@@ -1478,7 +1478,7 @@ fn about_a_person(
             .into_iter()
             .chain([(None, json!({ "name": "Another" }))])
             .collect(),
-        ("delete", "/people/{person}" | "/people/{person}/name") => vec![(None, nothing)],
+        ("delete", "/people/{person}") => vec![(None, nothing)],
         ("post", "/people/{person}/recovery") => vec![(None, nothing)],
         ("delete", "/people/{person}/recovery") => after(
             "/api/v1/organizations/{organization}/people/{person}/recovery",
@@ -1529,6 +1529,8 @@ fn about_a_person(
             "/api/v1/organizations/{organization}/apps/{app}/saml/people",
             &json!({ "person": person, "id_there": "guess-7" }),
         ),
+        // No key reaches it, and nobody but an owner, who is told the same of everybody who has not left.
+        ("delete", "/people/{person}/name") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
