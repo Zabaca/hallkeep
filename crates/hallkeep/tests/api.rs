@@ -5376,8 +5376,16 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(elsewhere).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "can_be_used_elsewhere");
-    // It is not said that another organization has the app.
-    assert!(!why.to_string().contains("rganization"), "{why}");
+    // That is all that is said: neither that another organization has the app, nor where.
+    let said = "Hallkeep cannot see whether this account is used by somebody else.";
+    assert_eq!(why["detail"], said);
+    let is_told = |word: &str| why.to_string().contains(word);
+    assert!(
+        !["rganization", "ustomer", "elsewhere too"]
+            .into_iter()
+            .any(is_told),
+        "{why}"
+    );
     // Nobody is asked without a reason.
     let nothing = "UPDATE provisioning_steps SET step = '{ \"kind\": \"asks\", \"should\": \"have_none\", \"step\": \"nothing\" }'";
     api.fixture.database.run(nothing).await;

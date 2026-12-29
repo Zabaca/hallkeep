@@ -1059,7 +1059,7 @@ fn can_be_somebody_elses() -> Note {
 fn can_be_used_elsewhere() -> Note {
     Note::new(
         "can_be_used_elsewhere",
-        "Several customers of an app can have one address there, so Hallkeep cannot tell whether this account is used elsewhere too.",
+        "Hallkeep cannot see whether this account is used by somebody else.",
         "Look in the app whether anybody still works with it. Hallkeep turns it off only when a person has said so, which can be undone, and does not delete it. If you cannot tell, have it turned off.",
     )
 }

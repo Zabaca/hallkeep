@@ -546,7 +546,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
   - the same id at both is one workspace, so the account stays. The id has to say something: not digits alone, not under 8 characters, and neither the address, the sign-in name nor our id, nor made of one. The other connection has to be agreed to;
   - another id with the same address is two workspaces, so the account is closed as any other;
   - everything else cannot be told (`StillUsed::PerhapsElsewhere`). A person is asked, who can have it turned off. Nobody deletes it.
-- **The question says the same in each case,** and not that another organization has the app: many customers can have one address there, so it cannot be told whether the account is used elsewhere too.
+- **The question has the same words in each case.** It says only that Hallkeep cannot see whether the account is used by somebody else.
 - **It is asked wherever another organization is connected at the same place,** since nothing says which apps have one address for all. An app with an address for each customer is asked about too, where nobody else is known at both. The price is one question more.
 - **An admin who is asked and does not know** looks in the app whether anybody still works with the account. If that does not tell either, they have it turned off: that can be undone in the app, and whoever misses it will say so. Leaving it is right only for somebody who is known to use it.
 - **What is known of accounts belongs to a place, and not to a host.** With another path all of it is forgotten, as with another host, and the accounts at the old one stay as they are, which the answer says. The token is the host's as before, so it is kept.

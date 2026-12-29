@@ -1737,3 +1737,49 @@ async fn a_line_that_asks_already_says_that_somebody_uses_the_account() {
         }
     }
 }
+
+/// Refusal R40. The account has an address that is not known as Robin's, and the app was told Robin's of somebody who had it
+/// before and still has the app. The preview says what the job asks: whether it is turned off, and that it can be somebody
+/// else's, not only that an address is strange.
+#[tokio::test]
+async fn a_line_that_asks_already_says_that_the_account_can_be_an_earlier_persons() {
+    let robins = "member-a@example.com";
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        for is_told in [true, false] {
+            let what = format!("{closing:?} {is_told}");
+            let (peer, world, _) = all_have_one(KEEPS_NO_ID, closing).await;
+            let id = id_of(&peer, robins).await;
+            world.is_open_elsewhere(Through::AnotherOrganization).await;
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            if is_told {
+                world.was_told_of_kim(robins, "now()").await;
+            }
+            world
+                .run("UPDATE app_accounts SET made_id = NULL, made_at = NULL")
+                .await;
+            let two =
+                json!([{ "value": robins, "primary": true }, { "value": "office@example.com" }]);
+            peer.alter(&id, json!({ "emails": two })).await;
+            world.robin_leaves().await;
+            let preview = world.reads(&peer).await;
+            let lines = world.lines(preview).await;
+            let robin = world.robin().membership;
+            let of_robin =
+                |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
+            let line = lines.iter().find(of_robin).unwrap();
+            let used = if is_told {
+                StillUsed::Unsure
+            } else {
+                StillUsed::No
+            };
+            assert_eq!((line.kind, line.used), (Kind::Asks, used), "{what}");
+            let step: Step = serde_json::from_str(line.step.as_deref().unwrap()).unwrap();
+            world.hours(&peer).await;
+            let asked = world.asked().await;
+            assert_eq!((asked.len(), asked[0].used), (1, Some(used)), "{what}");
+            let turns_off = matches!(&step, Step::Close { how, .. } if *how == Closing::Deactivate);
+            assert_eq!(turns_off, asked[0].answer == Some(YesTo::TurnOff), "{what}");
+            assert!(turns_off || !is_told, "{what}");
+        }
+    }
+}
