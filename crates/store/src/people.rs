@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
-    LINK_LASTS, Lacking, LeaveDate, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
+    LINK_LASTS, Lacking, LeaveDate, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter,
+    MemberKnown, MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
     RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, plain_part,
 };
 use sqlx::Row;

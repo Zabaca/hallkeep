@@ -478,10 +478,11 @@ mod tests {
         );
         let mut holder = fixture.database.superuser().await;
         holder.execute(AssertSqlSafe(held)).await.unwrap();
-        let (first, second, ()) = tokio::join!(store.end_who_is_due(), other.end_who_is_due(), async {
-            fixture.database.until_waiting(2, || false).await;
-            holder.execute("COMMIT").await.unwrap();
-        });
+        let (first, second, ()) =
+            tokio::join!(store.end_who_is_due(), other.end_who_is_due(), async {
+                fixture.database.until_waiting(2, || false).await;
+                holder.execute("COMMIT").await.unwrap();
+            });
         assert_eq!(first.unwrap() + second.unwrap(), 1);
         assert_eq!(entries(&fixture, "membership_ended").await, "1");
         let reports = "SELECT count(*)::text FROM departures WHERE membership_id = ";
@@ -549,11 +550,23 @@ mod tests {
         let at = in_days(1);
         let (theirs, me) = (a.shared.membership, a.member.membership);
         let set = async |by: &Acting, who, at| store.set_leave_date(by, who, at).await;
-        assert_eq!(set(&admin, theirs, at).await, refused(NotAllowed::AboveOwnRole));
-        assert_eq!(set(&owner, theirs, at).await, refused(NotAllowed::LastOwner));
-        assert_eq!(set(&operator, theirs, at).await, refused(NotAllowed::LastOwner));
+        assert_eq!(
+            set(&admin, theirs, at).await,
+            refused(NotAllowed::AboveOwnRole)
+        );
+        assert_eq!(
+            set(&owner, theirs, at).await,
+            refused(NotAllowed::LastOwner)
+        );
+        assert_eq!(
+            set(&operator, theirs, at).await,
+            refused(NotAllowed::LastOwner)
+        );
         let passed = refused(OrganizationFailure::LeaveDatePassed);
-        assert_eq!(set(&admin, me, now() - time::Duration::seconds(1)).await, passed);
+        assert_eq!(
+            set(&admin, me, now() - time::Duration::seconds(1)).await,
+            passed
+        );
         let missing = refused(Failure::NotFound(Thing::Person));
         for gone in [a.ended.membership, fixture.b.member.membership] {
             assert_eq!(set(&admin, gone, at).await, missing);
@@ -568,10 +581,7 @@ mod tests {
             .give_role(&operator, a.admin.membership, Role::Owner)
             .await
             .unwrap();
-        store
-            .give_role(&operator, me, Role::Admin)
-            .await
-            .unwrap();
+        store.give_role(&operator, me, Role::Admin).await.unwrap();
         let lower = inside(store, a, &a.member).await;
         let back = store.take_back_leave_date(&lower, a.admin.membership).await;
         assert_eq!(back, refused(NotAllowed::AboveOwnRole));
@@ -585,11 +595,17 @@ mod tests {
         let operator = Acting::operator(a.organization);
         let (first, second) = (a.admin.membership, a.shared.membership);
         for owner in [first, second] {
-            store.give_role(&operator, owner, Role::Owner).await.unwrap();
+            store
+                .give_role(&operator, owner, Role::Owner)
+                .await
+                .unwrap();
         }
         let by = inside(store, a, &a.admin).await;
         store.set_leave_date(&by, second, in_days(1)).await.unwrap();
-        store.take_role(&operator, first, Role::Owner).await.unwrap();
+        store
+            .take_role(&operator, first, Role::Owner)
+            .await
+            .unwrap();
         come(&fixture, second, "1 second").await;
         assert_eq!(store.end_who_is_due().await, Ok(0));
         assert!(is_here(&fixture, second).await);

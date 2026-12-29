@@ -1265,6 +1265,10 @@ fn people(people: &[Value]) -> String {
             if !text(person, "/ended_at").is_empty() {
                 roles = "has left".to_owned();
             }
+            let leaves = time(person, "/leaving/at");
+            if !leaves.is_empty() {
+                roles = format!("{roles}; leaves {leaves}");
+            }
             [
                 text(person, "/name"),
                 text(person, "/address"),
@@ -1366,6 +1370,16 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 let left = time(person, "/ended_at");
                 if !left.is_empty() {
                     about.push(("Left", left));
+                }
+                let leaves = time(person, "/leaving/at");
+                if !leaves.is_empty() {
+                    let by = whoever(person, "/leaving/by");
+                    let held = if flag(person, "/leaving/held") {
+                        ". That time came and they were the only owner, so nothing was done"
+                    } else {
+                        ""
+                    };
+                    about.push(("Leaves", format!("{leaves}, set {by}{held}")));
                 }
                 let started = time(person, "/recovery/started_at");
                 if !started.is_empty() {

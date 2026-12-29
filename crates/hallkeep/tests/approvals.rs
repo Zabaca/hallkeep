@@ -3417,6 +3417,9 @@ async fn whoever_is_due_is_ended_while_it_runs_and_before_it_answers_after_a_sto
         assert_eq!(shown["leaving"], Value::Null);
         let report = place.get(&format!("{person}/departure"), &key).await;
         assert!(report["due"].is_string(), "{report}");
-        assert_eq!(report["by"]["id"], json!(place.a.admin.membership.as_uuid()));
+        assert_eq!(
+            report["by"]["id"],
+            json!(place.a.admin.membership.as_uuid())
+        );
     }
 }

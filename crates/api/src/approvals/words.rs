@@ -73,11 +73,15 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::MembershipEnded { member: one, .. } => {
             format!("End the membership of {}", member(one))
         }
-        Event::LeaveDateSet { member: one, at, .. } => {
+        Event::LeaveDateSet {
+            member: one, at, ..
+        } => {
             let on = day_and_time(*at);
             format!("End the membership of {} on {on}", member(one))
         }
-        Event::LeaveDateTakenBack { member: one, at, .. } => {
+        Event::LeaveDateTakenBack {
+            member: one, at, ..
+        } => {
             let on = day_and_time(*at);
             format!("Let {} stay, who was to leave on {on}", member(one))
         }

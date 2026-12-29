@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId,
-    InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, Named,
-    Part, Permission, Reported, RoleChange, SignInsLeft, Through,
+    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationId,
+    InvitationLeft, Left, Maker, MembershipId, Mention, Named, Part, Permission, Reported,
+    RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;

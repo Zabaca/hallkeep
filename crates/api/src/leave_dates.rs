@@ -140,7 +140,10 @@ async fn take_back<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     std::mem::take(&mut call.query).done(Some(()))?;
     let dates = call.storage.dates_to_know(&call.by).await;
-    let items = dates.map_err(failed)?.into_iter().map(DateToKnowShown::from);
+    let items = dates
+        .map_err(failed)?
+        .into_iter()
+        .map(DateToKnowShown::from);
     Ok(Answer::of(&DatesToKnowShown {
         items: items.collect(),
     }))

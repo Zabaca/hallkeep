@@ -106,7 +106,11 @@ fn first(report: &Value) -> String {
         ("person", name) => name,
         (kind, name) => format!("The {kind} {name}"),
     };
-    let left = format!("{who} left the organization at {at}. {by} ended it");
+    let due = match time(report, "/due") {
+        none if none.is_empty() => String::new(),
+        due => format!(" by the date that was set, {due}"),
+    };
+    let left = format!("{who} left the organization at {at}. {by} ended it{due}");
     if !flag(report, "/person/is_here") {
         return format!(
             "{left}, and Hallkeep lets them into none of its apps any more. To have them back, invite them again."

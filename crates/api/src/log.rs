@@ -12,7 +12,7 @@ use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault,
-    SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside, day_and_time,
+    SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -775,9 +775,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
         ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
-        ("changes_leaving", Some(member), ..) => {
-            Some(format!("set or take back the date on which {member} leaves"))
-        }
+        ("changes_leaving", Some(member), ..) => Some(format!(
+            "set or take back the date on which {member} leaves"
+        )),
         // From before it was written down, or by a later version.
         _ => None,
     };
