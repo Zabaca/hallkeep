@@ -23,6 +23,10 @@ const CHOSEN: &[&str] = &[
     "smtp.example.com",
     "staff",
     "wiki.example.com",
+    // Of a customer that a fix shows how to ask for.
+    "Bakery",
+    "Lakeside",
+    "shop-7",
 ];
 
 fn sources(folder: &Path, files: &mut Vec<PathBuf>) {

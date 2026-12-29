@@ -11,9 +11,9 @@ use crate::Look;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, JobId, Listed, Made, Maker,
-    Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
-    OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
+    Acting, ByName, Change, ConnectedAccount, FullySignedIn, GroupId, InvitationId, JobId, Listed,
+    Made, Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed,
+    Once, OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
     SecondStep, SignedInBy, Sorted, Storage,
 };
 
@@ -240,6 +240,20 @@ pub struct Invited {
     /// How the organization's pages look.
     pub look: Look,
     pub expires_at: OffsetDateTime,
+    /// The app that they have by joining, when the invitation brings one. They read who then sees that they
+    /// use it, before they join.
+    pub app: Option<InvitedTo>,
+    /// The app that the organization was made for, when it is a customer of one. A customer can call itself like
+    /// any other organization, so whoever is invited reads whose it is.
+    pub customer_of: Option<InvitedTo>,
+}
+
+/// An app, and whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedTo {
+    pub title: String,
+    /// The organization that the app belongs to.
+    pub owner_title: String,
 }
 
 impl Invited {
@@ -282,6 +296,8 @@ pub struct WaysIn {
     pub codes_made_at: Option<OffsetDateTime>,
     /// Each address that counts as theirs.
     pub addresses: Vec<(Uuid, String)>,
+    /// Each account at another server that they are connected to.
+    pub accounts: Vec<ConnectedAccount>,
 }
 
 /// One thing that lets somebody in as a person, and that whoever joins did not show in this sign-in. Whoever
@@ -307,6 +323,7 @@ pub enum Opens {
         id: Uuid,
         address: String,
     },
+    Account(ConnectedAccount),
 }
 
 /// What a page showed to somebody who joins, and what of it they said is theirs. Each by its [`Opens::key`].
@@ -321,7 +338,8 @@ impl WaysIn {
     /// invited with, which they say is theirs by accepting.
     ///
     /// A passkey was shown when the proof names it. Where it does not, each is asked about, also an only
-    /// one: theirs can have been removed. A code by mail does not say to which address it went.
+    /// one: theirs can have been removed. A code by mail does not say to which address it went, and an outside
+    /// login not which account came.
     pub fn besides(self, shown: &[ProofRow], invited: &str) -> Vec<Opens> {
         let shows = |is: &dyn Fn(&ProofRow) -> bool| shown.iter().any(is);
         let passkeys = self.passkeys.into_iter();
@@ -359,6 +377,7 @@ impl WaysIn {
             .chain(password.map(|since| Opens::Password { since }))
             .chain(second)
             .chain(addresses.map(|(id, address)| Opens::Address { id, address }))
+            .chain(self.accounts.into_iter().map(Opens::Account))
             .collect()
     }
 }
@@ -379,6 +398,9 @@ impl Opens {
             }
             Self::RecoveryCodes { made_at } => format!("codes-{}", at(*made_at)),
             Self::Address { id, .. } => format!("address-{id}"),
+            Self::Account(account) => {
+                format!("account-{}-{}", account.id, at(account.connected_at))
+            }
         }
     }
 }
@@ -436,7 +458,8 @@ impl ToJoin {
                     left.recovery_codes = 0;
                 }
                 Opens::RecoveryCodes { .. } => left.recovery_codes = 0,
-                Opens::Address { .. } => {}
+                // It was no way in that counts here: they come back by means of their own.
+                Opens::Address { .. } | Opens::Account(_) => {}
             }
         }
         let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
@@ -653,7 +676,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::OutsideLogin;
+    use crate::{OutsideLogin, OutsideLoginId};
 
     const DAY: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -663,6 +686,24 @@ mod tests {
             name: "a passkey".to_owned(),
             created_at: DAY,
             last_used_at: None,
+        }
+    }
+
+    fn account() -> ConnectedAccount {
+        ConnectedAccount {
+            id: Uuid::nil(),
+            organization: OrganizationId::new(),
+            membership: MembershipId::new(),
+            login: Named {
+                id: OutsideLoginId::new(),
+                name: "Google".to_owned(),
+            },
+            place: "Northwind".to_owned(),
+            address: None,
+            subject: "0042".to_owned(),
+            connected_at: DAY,
+            last_used_at: None,
+            lets_in: true,
         }
     }
 
@@ -688,6 +729,7 @@ mod tests {
                 (Uuid::nil(), "work@example.com".to_owned()),
                 (Uuid::nil(), "home@example.com".to_owned()),
             ],
+            accounts: vec![account()],
         };
         let later = DAY + Duration::HOUR;
         let sign_in = |by, at| ProofRow::new(Proven::SignIn(by), at);
@@ -699,28 +741,31 @@ mod tests {
         let before = DAY - Duration::HOUR;
         let other = SignedInBy::OutsideLogin(OutsideLogin::only(OrganizationId::new()));
         for (shown, asks) in [
-            (vec![], "passkey1 passkey2 password step address"),
-            (vec![with(1)], "passkey2 password step address"),
-            (vec![with(3)], "passkey1 passkey2 password step address"),
+            (vec![], "passkey1 passkey2 password step address account"),
+            (vec![with(1)], "passkey2 password step address account"),
+            (
+                vec![with(3)],
+                "passkey1 passkey2 password step address account",
+            ),
             // Which one it was is not known.
             (
                 vec![sign_in(SignedInBy::Passkey, later)],
-                "passkey1 passkey2 password step address",
+                "passkey1 passkey2 password step address account",
             ),
             (
                 vec![sign_in(SignedInBy::EmailCode, later), sign_in(other, later)],
-                "passkey1 passkey2 password step address",
+                "passkey1 passkey2 password step address account",
             ),
             (
                 vec![
                     sign_in(SignedInBy::Password, DAY),
                     step(SecondStep::Totp, DAY),
                 ],
-                "passkey1 passkey2 address",
+                "passkey1 passkey2 address account",
             ),
             (
                 vec![step(SecondStep::RecoveryCode, later)],
-                "passkey1 passkey2 password address",
+                "passkey1 passkey2 password address account",
             ),
             // They were replaced since.
             (
@@ -729,7 +774,7 @@ mod tests {
                     step(SecondStep::Totp, before),
                     step(SecondStep::RecoveryCode, before),
                 ],
-                "passkey1 passkey2 password step address",
+                "passkey1 passkey2 password step address account",
             ),
         ] {
             assert_eq!(asked(&all, &shown), asks, "{shown:?}");
@@ -775,6 +820,8 @@ mod tests {
                     is_known: false,
                     has_left: false,
                     was_here: false,
+                    app: None,
+                    customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
                     look: Look::default(),
@@ -950,6 +997,7 @@ mod tests {
             groups: Vec::new(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             ended_at: None,
+            leaving: None,
             changed: None,
         };
         let same = MemberChange {

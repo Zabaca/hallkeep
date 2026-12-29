@@ -110,6 +110,14 @@ fn one(change: &Change) -> (String, Option<String>) {
             };
             return (format!("{what} {now}."), None);
         }
+        "line" => {
+            let now = if to.is_empty() {
+                "No line of text is set any more.".to_owned()
+            } else {
+                format!("The line of text says {}.", quoted(to))
+            };
+            return (now, (!from.is_empty()).then(|| quoted(from)));
+        }
         part @ ("help_address" | "terms_address" | "privacy_address") => {
             let what = match part {
                 "help_address" => "help",

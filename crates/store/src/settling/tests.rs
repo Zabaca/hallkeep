@@ -648,6 +648,16 @@ async fn a_connection_from_before_there_was_a_setting_is_stopped_as_well() {
 
 #[tokio::test]
 async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
+    is_given_up_for_all(Settles::Have, "2 1", "have, have").await;
+}
+
+/// That the account of one stays is said of nobody who waits in the same line, and whose stays waits for nothing.
+#[tokio::test]
+async fn whose_account_stays_is_not_said_of_all_who_wait() {
+    is_given_up_for_all(Settles::Stays, "1 2", "have_none").await;
+}
+
+async fn is_given_up_for_all(side: Settles, many: &str, sides: &str) {
     let setup = Setup::new().await;
     let store = setup.store();
     let of_app = (setup.a().organization, setup.a().app);
@@ -680,7 +690,7 @@ async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
     setup.fixture.database.run(sql).await;
     let was = setup.read(of(&jobs[0])).await;
     let settled = Settled {
-        side: Settles::Have,
+        side,
         account: None,
         waits: Some("{\"given_up\": {\"why\": \"No answer.\"}}".to_owned()),
     };
@@ -688,7 +698,11 @@ async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
     assert!(given_up.await.unwrap());
     let waits = "SELECT count(*) FILTER (WHERE waits #>> '{given_up,why}' = 'No answer.') || ' '
         || count(*) FILTER (WHERE waits IS NULL) FROM app_accounts";
-    assert_eq!(setup.value(waits).await, "2 1");
+    assert_eq!(setup.value(waits).await, many);
+    let said =
+        "SELECT string_agg(seen ->> 'should', ', ' ORDER BY seen ->> 'should') FROM app_accounts
+        WHERE waits IS NOT NULL";
+    assert_eq!(setup.value(said).await, sides);
     // They wait for a person, or until something changes, and not for the next hour.
     assert_eq!(setup.found().await.len(), 1);
 }
@@ -921,4 +935,227 @@ async fn each_app_is_looked_at_at_a_moment_of_its_own_between_midnight_and_six()
             AND count(DISTINCT extract(hour FROM at AT TIME ZONE 'UTC')) = 6)::text FROM nights"
     );
     assert_eq!(setup.fixture.database.value(sql).await, "true");
+}
+
+/// Refusal R40. An account is still used by whoever has the app elsewhere when an address in it is theirs and the app was
+/// told so, however it is written, and whether or not they belong here. Of every other address nothing is said.
+#[tokio::test]
+async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let (robin, kim) = (a.member.membership, a.shared.membership);
+    let is_used = async |own: MembershipId, others: &[MembershipId], account: &[&str]| {
+        let account: Vec<_> = account.iter().map(|one| (*one).to_owned()).collect();
+        let store = setup.store();
+        let is = store.is_still_used(a.organization, a.app, own, others, &account);
+        is.await.unwrap()
+    };
+    const KIM: &str = "Shared@Example.com";
+    assert!(!is_used(robin, &[kim], &[KIM]).await);
+    let opened = setup
+        .fixture
+        .open_app(a.app, a.organization, b.organization);
+    opened.await;
+    let elsewhere = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+        b.organization, a.app, b.shared.membership
+    );
+    setup.fixture.database.run(elsewhere).await;
+    let run = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    // They have never opened it, so the app does not know the address.
+    assert!(!is_used(robin, &[], &[KIM]).await);
+    let made_for = |made: bool| {
+        format!(
+            "UPDATE app_organizations SET made_for_app = {made}
+        WHERE served_organization_id = '{}'",
+            b.organization
+        )
+    };
+    run(&made_for(true)).await;
+    assert!(is_used(robin, &[], &[KIM]).await);
+    run(&made_for(false)).await;
+    // What let them in tells it, and once that has ended the last time that they opened it does.
+    let (at, kim_there, person) = (
+        b.organization,
+        b.shared.membership,
+        b.shared.person.as_uuid(),
+    );
+    run(&format!(
+        "INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
+        VALUES (gen_random_uuid(), '{at}', '{}', '{kim_there}', '{person}', gen_random_uuid())",
+        a.app
+    ))
+    .await;
+    assert!(is_used(robin, &[], &[KIM]).await);
+    run("DELETE FROM admissions").await;
+    assert!(!is_used(robin, &[], &[KIM]).await);
+    run(&format!(
+        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        VALUES ('{at}', '{kim_there}', '{}', now(), 'wiki', 'Wiki')",
+        a.app
+    ))
+    .await;
+    assert!(is_used(robin, &[], &["kim", KIM]).await);
+    assert!(is_used(robin, &[kim], &[]).await);
+    assert!(!is_used(robin, &[], &["kim", "somebody@example.com", ""]).await);
+    // It is theirs by right. Whether they are to have it is another question.
+    assert!(!is_used(kim, &[], &[KIM]).await);
+    // The other organization shows another one, or put this one there itself, or they have not shown it.
+    for (from, to) in [
+        (
+            "memberships SET address = 'k@example.com'",
+            "memberships SET address = 'Shared@Example.com'",
+        ),
+        (
+            "memberships SET address_said = false",
+            "memberships SET address_said = true",
+        ),
+        (
+            "person_emails SET verified_at = NULL",
+            "person_emails SET verified_at = now()",
+        ),
+    ] {
+        let whose = if from.starts_with("memberships") {
+            format!("id = '{kim_there}'")
+        } else {
+            format!("person_id = '{person}'")
+        };
+        run(&format!("UPDATE {from} WHERE {whose}")).await;
+        assert!(!is_used(robin, &[], &[KIM]).await, "{from}");
+        run(&format!("UPDATE {to} WHERE {whose}")).await;
+        assert!(is_used(robin, &[], &[KIM]).await, "{to}");
+    }
+    // They have another address, which is shown there. The app knows that one, and of the first it was told nothing.
+    run(&format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{person}', 'other@example.com', now());
+        UPDATE memberships SET address = 'other@example.com' WHERE id = '{kim_there}'"
+    ))
+    .await;
+    assert!(!is_used(robin, &[], &[KIM]).await);
+    assert!(is_used(robin, &[], &["other@example.com"]).await);
+    // Shown there and never proven, beside one that is.
+    run("UPDATE person_emails SET verified_at = NULL WHERE address_key = 'other@example.com'")
+        .await;
+    assert!(!is_used(robin, &[], &[KIM, "other@example.com"]).await);
+}
+
+/// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
+/// second still uses it, whoever's the second is, and also when its organization has ended. Another place, or another
+/// account at the same one, is none of theirs.
+#[tokio::test]
+async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let kim = a.shared.membership;
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let stays = async || {
+        let whom = [kim];
+        let have = setup.store().who_still_has(a.organization, a.app, &whom);
+        let have = have.await.unwrap();
+        assert!(have.is_empty() || have == [kim].into());
+        !have.is_empty()
+    };
+    let mut there = Vec::new();
+    // One of another organization, and another one here.
+    for (owner, member) in [(b.organization, b.shared.membership), (a.organization, kim)] {
+        let app = AppId::new();
+        run(format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{app}', '{owner}', id, 'second', 'Second' FROM issuers LIMIT 1;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id) VALUES ('{owner}', '{app}', '{owner}')"
+        ))
+        .await;
+        there.push((owner, app, member));
+    }
+    // The same of an account that has nothing of theirs but an address, which the owner of the app can know only from an app
+    // of its own.
+    let robin = a.member.membership;
+    let by_address = async || {
+        let address = ["shared@example.com".to_owned()];
+        let store = setup.store();
+        let is = store.is_still_used(a.organization, a.app, robin, &[], &address);
+        is.await.unwrap()
+    };
+    for (owner, app, member) in there {
+        let connected = async |address: &str| {
+            run(format!(
+                "DELETE FROM provisioning WHERE app_id = '{app}';
+                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+            ))
+            .await;
+        };
+        connected(HERE).await;
+        assert!(!stays().await, "Kim does not have the second one yet");
+        run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id) VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}')"
+        ))
+        .await;
+        assert!(stays().await);
+        assert!(!by_address().await, "they have never opened it");
+        run(format!(
+            "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+                VALUES ('{owner}', '{member}', '{app}', now(), 'second', 'Second')"
+        ))
+        .await;
+        assert_eq!(by_address().await, owner == a.organization);
+        for (address, is_one) in [
+            ("https://APP.example.com:443/scim/v2/", true),
+            ("https://app.example.com/scim", false),
+            ("https://app.example.com:8443/scim/v2", false),
+            ("https://other.example.com/scim/v2", false),
+        ] {
+            connected(address).await;
+            assert_eq!(stays().await, is_one, "{address}");
+        }
+        connected(HERE).await;
+        // Another account by its id is another one, and only when both are known.
+        for (here, at_the_other, is_one) in [
+            ("'kims'", "'kims'", true),
+            ("'kims'", "'another'", false),
+            ("'kims'", "NULL", true),
+            ("NULL", "'another'", true),
+        ] {
+            run(format!(
+                "DELETE FROM app_accounts WHERE membership_id IN ('{kim}', '{member}') AND app_id IN ('{0}', '{app}');
+                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    VALUES ('{1}', '{0}', '{kim}', {here}), ('{owner}', '{app}', '{member}', {at_the_other})",
+                a.app, a.organization
+            ))
+            .await;
+            assert_eq!(stays().await, is_one, "{here} {at_the_other}");
+        }
+        run(format!(
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}')",
+            a.app
+        ))
+        .await;
+        if owner == b.organization {
+            let end = |at: &str| {
+                format!(
+                    "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{owner}', {at})"
+                )
+            };
+            run(format!(
+                "DELETE FROM organization_ends WHERE organization_id = '{owner}'; {}",
+                end("now()")
+            ))
+            .await;
+            assert!(stays().await, "it can be brought back");
+            run(format!(
+                "DELETE FROM organization_ends WHERE organization_id = '{owner}'"
+            ))
+            .await;
+        }
+        run(format!("DELETE FROM access WHERE app_id = '{app}'")).await;
+        assert!(!stays().await);
+    }
 }

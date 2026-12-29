@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
-    MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, InvitationFailure, KeyId,
+    LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
     OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
     SamlKeyFailure, Session, Storage, provisioning::ProvisioningFailure,
 };
@@ -105,6 +105,8 @@ pub struct Member {
     pub groups: Vec<Mention<GroupId>>,
     pub created_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    /// The date on which they are to leave. None for almost everybody.
+    pub leaving: Option<LeaveDate>,
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,
@@ -547,6 +549,10 @@ pub enum Thing {
     // 24
     /// An entry of the audit log.
     Entry,
+
+    // 42
+    /// A customer of an app.
+    Customer,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -563,6 +569,14 @@ pub enum Failure {
     NotAllowed(NotAllowed),
     /// The short name is in use.
     NameTaken,
+    /// Another customer of the app has this `their_id`.
+    TheirIdTaken,
+    /// The customer's `their_id` is not the one that the change says it takes the place of.
+    TheirIdIsAnother,
+    /// Another customer had this `their_id`, and the change does not say that it knows which.
+    TheirIdWasAnothers(HadBy),
+    /// The app is turned off, so nobody could open what would be made for it.
+    CustomerAppOff,
     AlreadyInGroup,
     AlreadyHasAccess,
     NotInGroup,

@@ -21,7 +21,9 @@ mod password;
 mod said;
 mod second_step;
 
-pub use own::{NotFresh, Said, fresh, fresh_to_change, next_shown, page_for, who_is_fresh};
+pub use own::{
+    FRESH_FOR, NotFresh, Said, fresh, fresh_to_change, next_shown, page_for, who_is_fresh,
+};
 pub use password::{New, new_password};
 pub use second_step::{check, in_form, wrong_code};
 
@@ -132,6 +134,10 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/ways-in/sessions/end-others", post(own::end_others::<S>))
         .route("/ways-in/passkeys/{id}/name", post(own::rename::<S>))
         .route("/ways-in/passkeys/{id}/remove", post(own::remove::<S>))
+        .route(
+            "/ways-in/accounts/{id}/remove",
+            post(own::take_account_off::<S>),
+        )
         .route(
             "/ways-in/password",
             get(password::set_page::<S>).post(password::set::<S>),

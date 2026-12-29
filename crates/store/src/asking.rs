@@ -1621,6 +1621,45 @@ mod tests {
         assert_ne!(all[0], all[1]);
     }
 
+    /// Whoever asked for an app at two organizations, which the app had named one after the other, is told of each
+    /// yes, by a letter for each.
+    #[tokio::test]
+    async fn whoever_asked_at_two_organizations_is_told_of_each_yes() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let person = a.shared.person.as_uuid();
+        let named = "UPDATE memberships SET name = 'At-' || organization_id";
+        database
+            .run(format!("{named} WHERE person_id = '{person}'"))
+            .await;
+        let app = payroll(&fixture).await;
+        fixture.open_app(app, a.organization, b.organization).await;
+        for side in [a, b] {
+            let (who, named) = (a.shared.person, Some(side.organization));
+            let asked = store.ask_for_access(who, app, "Payroll", None, named, now());
+            asked.await.unwrap();
+        }
+        pass_on(&fixture, now()).await;
+        for side in [a, b] {
+            let request = one(&fixture, side).await.id;
+            let by = Acting::operator(side.organization);
+            let done = store.answer_access_request(&by, request, &YES, now());
+            done.await.unwrap();
+        }
+        let mut names = [a, b].map(|side| format!("At-{}", side.organization));
+        names.sort();
+        assert_eq!(answers(&fixture).await, names.join(" "));
+        for side in [a, b] {
+            let from = side.organization;
+            let asked = format!("SELECT id FROM asked_access WHERE named = '{from}'");
+            let asked = database.value(asked).await;
+            let member = side.shared.membership;
+            let told = store.answer_to_tell(from, member, asked.parse().unwrap(), now());
+            let told = told.await.unwrap().map(|told| told.said);
+            assert_eq!(told, Some(Said::Yes), "{from}");
+        }
+    }
+
     /// Only the functions of migration 0037 go by this name, and it opens nothing more than they need.
     #[tokio::test]
     async fn the_scope_that_notes_a_yes_may_do_no_more_than_that() {

@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, AppId, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId,
+    Word,
 };
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::QueryScalar;
@@ -37,6 +38,7 @@ const IDLE: Duration = Duration::from_secs(5);
 pub(crate) struct Limits {
     lock: Duration,
     statement: Duration,
+    idle: Duration,
 }
 
 impl Limits {
@@ -45,6 +47,7 @@ impl Limits {
     pub const USUAL: Self = Self {
         lock: Duration::from_secs(4),
         statement: Duration::from_secs(15),
+        idle: IDLE,
     };
     /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
     /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
@@ -52,23 +55,27 @@ impl Limits {
     pub const STRANGER: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(2),
+        idle: IDLE,
     };
     /// A change that hangs lets go of its organization after this, in every copy of the program, so
     /// that what takes something away is waited for no longer than that for each copy.
     const CHANGE: Self = Self {
         lock: Duration::from_secs(2),
         statement: Duration::from_secs(4),
+        idle: IDLE,
     };
     /// Every list has an index in its order. What takes longer reads far more than it answers with.
     const LIST: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(1),
+        idle: IDLE,
     };
     /// See [`crate::testing::patient`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub const PATIENT: Self = Self {
         lock: Duration::from_secs(60),
         statement: Duration::from_secs(60),
+        idle: Duration::from_secs(60),
     };
 
     /// For the transaction from here on. Nobody waits for a lock for longer than until then.
@@ -79,7 +86,7 @@ impl Limits {
         let statement = self.statement.as_millis();
         format!(
             "{}; SET LOCAL statement_timeout = {statement}",
-            limits(lock, IDLE)
+            limits(lock, self.idle)
         )
     }
 }
@@ -106,6 +113,11 @@ pub struct InOrganization {
 /// One person, their memberships, and what hangs on those that have not ended.
 #[derive(Clone, Copy, Debug)]
 pub struct AsPerson(PersonId);
+
+/// The same person, with what they have through an organization that has ended and is not removed yet. It is for asking
+/// whether they still have an app, and nothing that somebody is shown comes from here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AsOneWhoStillHas(PersonId);
 
 /// Both of the above, for one person becoming a member of one organization. A membership can be
 /// created in no other scope.
@@ -134,6 +146,9 @@ pub enum System {
     FindKey,
     /// An invitation by its link.
     FindInvitation,
+    /// Whose customer an organization is: the titles of one organization and of one app, and nothing else. See
+    /// [`Maker`].
+    Maker,
     /// What a browser is in the middle of, before it is known who is there.
     SignIn,
     /// The issuer's signing keys, and the check values of the key ring.
@@ -146,6 +161,8 @@ pub enum System {
     Upkeep,
     /// Removing all that an organization had which ended long ago (refusal R53).
     Removal,
+    /// Whether one person still has an app: see [`AsOneWhoStillHas`]. Without a person it sees nothing.
+    StillHas,
 }
 
 impl System {
@@ -160,12 +177,14 @@ impl System {
         Self::FindToken,
         Self::FindKey,
         Self::FindInvitation,
+        Self::Maker,
         Self::SignIn,
         Self::Signing,
         Self::Jobs,
         Self::Tries,
         Self::Upkeep,
         Self::Removal,
+        Self::StillHas,
     ];
 
     /// Whether somebody can cause it who has not shown who they are. The rest is for the machine itself
@@ -180,9 +199,15 @@ impl System {
             | Self::FindToken
             | Self::FindKey
             | Self::FindInvitation
+            | Self::Maker
             | Self::SignIn
             | Self::Tries => true,
-            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep | Self::Removal => false,
+            Self::Operator
+            | Self::Signing
+            | Self::Jobs
+            | Self::Upkeep
+            | Self::Removal
+            | Self::StillHas => false,
         }
     }
 
@@ -194,7 +219,8 @@ impl System {
             | Self::FindSession
             | Self::FindToken
             | Self::FindKey
-            | Self::FindInvitation => true,
+            | Self::FindInvitation
+            | Self::Maker => true,
             Self::Operator
             | Self::NewCustomer
             | Self::FindApp
@@ -204,7 +230,8 @@ impl System {
             | Self::Jobs
             | Self::Tries
             | Self::Upkeep
-            | Self::Removal => false,
+            | Self::Removal
+            | Self::StillHas => false,
         }
     }
 
@@ -219,12 +246,14 @@ impl System {
             Self::FindToken => "find_token",
             Self::FindKey => "find_key",
             Self::FindInvitation => "find_invitation",
+            Self::Maker => "maker",
             Self::SignIn => "sign_in",
             Self::Signing => "signing",
             Self::Jobs => "jobs",
             Self::Tries => "tries",
             Self::Upkeep => "upkeep",
             Self::Removal => "removal",
+            Self::StillHas => "still_has",
         }
     }
 }
@@ -253,6 +282,8 @@ pub(crate) struct Settings {
     pub organization: Option<Uuid>,
     pub person: Option<Uuid>,
     pub system: Option<System>,
+    /// The organization and the app that [`System::Maker`] reads.
+    pub maker: Option<(Uuid, Uuid)>,
     /// Whether nobody gets into the organization once it has ended (refusal R53).
     pub refuses_ended: bool,
 }
@@ -273,11 +304,14 @@ impl Settings {
             Some(System::Tries) => "; SET LOCAL synchronous_commit = off",
             _ => "",
         };
+        let (maker, made_for) = self.maker.unzip();
         format!(
-            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'{saved}",
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'; SET LOCAL hallkeep.maker = '{}'; SET LOCAL hallkeep.made_for = '{}'{saved}",
             uuid(self.organization),
             uuid(self.person),
             self.system.map(System::name).unwrap_or_default(),
+            uuid(maker),
+            uuid(made_for),
         )
     }
 
@@ -287,6 +321,21 @@ impl Settings {
         match self.organization.filter(|_| self.refuses_ended) {
             Some(id) => format!("{sql}; SELECT hallkeep.refuse_ended_organization('{id}')"),
             None => sql,
+        }
+    }
+}
+
+/// The organization and the app that another organization was made for, as its customer. Who may read that
+/// organization reads what these two are called, and nothing else of them.
+#[derive(Clone, Copy, Debug)]
+pub struct Maker(pub OrganizationId, pub AppId);
+
+impl From<Maker> for Settings {
+    fn from(scope: Maker) -> Self {
+        Self {
+            system: Some(System::Maker),
+            maker: Some((scope.0.as_uuid(), scope.1.as_uuid())),
+            ..Self::default()
         }
     }
 }
@@ -310,12 +359,23 @@ impl From<AsPerson> for Settings {
     }
 }
 
+impl From<AsOneWhoStillHas> for Settings {
+    fn from(scope: AsOneWhoStillHas) -> Self {
+        Self {
+            person: Some(scope.0.as_uuid()),
+            system: Some(System::StillHas),
+            ..Self::default()
+        }
+    }
+}
+
 impl From<Joining> for Settings {
     fn from(scope: Joining) -> Self {
         Self {
             organization: Some(scope.0.as_uuid()),
             person: Some(scope.1.as_uuid()),
             system: None,
+            maker: None,
             refuses_ended: true,
         }
     }
@@ -423,6 +483,11 @@ impl<S> Tx<S> {
     /// Goes on as a person, in the same transaction.
     pub async fn as_person(self, id: PersonId) -> Result<Tx<AsPerson>> {
         self.enter(AsPerson(id)).await
+    }
+
+    /// The same, to ask whether they still have an app.
+    pub(crate) async fn for_who_still_has(self, id: PersonId) -> Result<Tx<AsOneWhoStillHas>> {
+        self.enter(AsOneWhoStillHas(id)).await
     }
 
     /// Goes on with a person joining an organization, in the same transaction.
@@ -636,6 +701,23 @@ impl Tx<InOrganization> {
         returned?;
         Ok(answer)
     }
+
+    /// The same for a list of ids. It is asked inside a savepoint: when the question fails, the way back fails
+    /// too, and the savepoint takes both back.
+    pub(crate) async fn ids_as(
+        &mut self,
+        id: PersonId,
+        question: QueryScalar<'_, Postgres, Uuid, PgArguments>,
+    ) -> Result<Vec<Uuid>> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = question.fetch_all(&mut *self.inner).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
 }
 
 impl Tx<InOrganization> {
@@ -715,14 +797,17 @@ impl Tx<InOrganization> {
     }
 }
 
-impl Tx<System> {
+impl<S: Copy> Tx<S> {
     /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
     /// answer. It is not refused as at the door, or all others in the same trip would have none either.
     pub(crate) async fn of_each_organization(
         &mut self,
         organizations: &BTreeSet<Uuid>,
         question: impl Fn(Uuid) -> String,
-    ) -> Result<Vec<PgRow>> {
+    ) -> Result<Vec<PgRow>>
+    where
+        S: Into<Settings>,
+    {
         let mut asked = String::new();
         for id in organizations {
             let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();
@@ -744,6 +829,12 @@ impl Tx<System> {
 impl Tx<Joining> {
     pub(crate) fn both(&self) -> (Uuid, Uuid) {
         (self.scope.0.as_uuid(), self.scope.1.as_uuid())
+    }
+}
+
+impl Tx<AsOneWhoStillHas> {
+    pub(crate) fn person(&self) -> Uuid {
+        self.scope.0.as_uuid()
     }
 }
 
@@ -1843,7 +1934,8 @@ mod tests {
                 | System::Signing
                 | System::Jobs
                 | System::Upkeep
-                | System::Removal => "4s 15s",
+                | System::Removal
+                | System::StillHas => "4s 15s",
                 _ => "1s 2s",
             };
             assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
@@ -1873,7 +1965,8 @@ mod tests {
                 | System::Signing
                 | System::Jobs
                 | System::Upkeep
-                | System::Removal => "4s 15s",
+                | System::Removal
+                | System::StillHas => "4s 15s",
                 _ => "1s 2s",
             };
             for (person, expected) in [(a.member.person, short), (nobody, without)] {

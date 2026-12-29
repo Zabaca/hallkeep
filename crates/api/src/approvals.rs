@@ -171,6 +171,8 @@ pub enum RiskShown {
     /// What the pages of the way in show is set anew: they link to another address.
     ChangesSignInPage,
     ChangesApproval,
+    /// A date on which somebody leaves is set, moved or taken back.
+    ChangesLeaving,
     /// The organization ends. No key does that, whoever says yes to it.
     EndsOrganization,
 }
@@ -199,6 +201,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesSignInPage => Self::ChangesSignInPage,
             Risk::ChangesApproval => Self::ChangesApproval,
+            Risk::ChangesLeaving => Self::ChangesLeaving,
             Risk::EndsOrganization => Self::EndsOrganization,
         }
     }
@@ -563,6 +566,9 @@ pub struct Request {
     pub asked_at: OffsetDateTime,
     /// The hash of the secret that was shown when it was asked for.
     pub secret: Option<[u8; 32]>,
+    /// The id of what it makes, where whoever is asked is shown it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_id: Option<Uuid>,
 }
 
 /// [`Once`] as it is kept.
@@ -714,6 +720,8 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         Code::PlanOutdated => return Some(problem.detail.clone()),
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
+        // The fault is in who says yes, so it waits for somebody else.
+        Code::LeaveDateDecided => return None,
         Code::SamlKeySigns => "This key signs already.",
         Code::PlanApplied => {
             "This file was applied, and something has changed since, so it can no longer be applied as it was asked for. A new plan of the file shows what is left to do."

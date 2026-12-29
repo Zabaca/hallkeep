@@ -366,7 +366,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         };
         let someone = Some(session.person);
         let is_back = turn.returned.is_some();
-        let signed_in_at = session.proofs.iter().map(|proof| proof.at).max();
+        let signed_in_at = session.last_shown(request.again);
         // Before they are asked to choose anything, which they would be asked again after signing in.
         if !signed_in_at.is_some_and(|at| request.takes(at, is_back)) {
             return self.sign_in(headers, turn, someone).await;

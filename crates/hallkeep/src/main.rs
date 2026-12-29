@@ -26,6 +26,8 @@ mod memory;
 mod moving;
 mod outgoing;
 #[cfg(test)]
+mod outside_coming;
+#[cfg(test)]
 mod outside_try;
 mod owner_key;
 mod pages;
@@ -293,7 +295,7 @@ async fn remote(
     let told = |problem: Problem| {
         let said = if json {
             problem.to_json()
-        } else if problem.exit == Exit::Waits {
+        } else if problem.exit.is_answer() {
             problem.to_string()
         } else {
             format!("hallkeep: {problem}")
@@ -357,7 +359,7 @@ fn end(done: Result<String, (String, Exit)>) -> ExitCode {
             ExitCode::SUCCESS
         }
         // It is no error, and can have a new key in it, which is for whoever reads the answer.
-        Err((said, exit @ Exit::Waits)) => {
+        Err((said, exit)) if exit.is_answer() => {
             let _ = writeln!(io::stdout(), "{said}");
             ExitCode::from(exit as u8)
         }

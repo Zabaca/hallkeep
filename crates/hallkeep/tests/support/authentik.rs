@@ -119,7 +119,9 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 };
                 let mut told = json!({ "sub": who[sub] });
                 if who["is_told_by_login"] == true {
-                    told["preferred_username"] = who["username"].clone();
+                    // A mapping of the company's own can make it of anything.
+                    let mapped = who.get("told_name").unwrap_or(&who["username"]);
+                    told["preferred_username"] = mapped.clone();
                 }
                 if who["is_not_told"] == true {
                     told = json!({});

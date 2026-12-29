@@ -7,7 +7,7 @@ use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
 };
 use hallkeep_scim::{Answer, Method, NotSent, Request, Waits};
-use hallkeep_store::testing::{Fixture, Member, end_membership};
+use hallkeep_store::testing::{Fixture, Member, end_membership, patient};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -19,6 +19,7 @@ mod answers;
 mod app;
 mod deletions;
 mod leaving;
+mod stays;
 mod yes;
 
 /// An app that keeps no id of ours, as some do.
@@ -36,7 +37,9 @@ struct World {
 
 impl World {
     async fn new(ways: Ways) -> Self {
-        let fixture = Fixture::create().await;
+        let mut fixture = Fixture::create().await;
+        // What the program could not do since the database stood still it does later, and nobody here waits for that.
+        fixture.store = patient(&fixture.store);
         let sql = "SET session_replication_role = replica;
             DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
@@ -61,11 +64,7 @@ impl World {
 
     /// The right one, sealed anew.
     fn token(&self) -> ConnectionChange {
-        let place = Place {
-            purpose: Purpose::AppToken,
-            owner: self.fixture.a.organization.as_uuid(),
-            row: self.fixture.a.app.as_uuid(),
-        };
+        let place = app_token_place(self.fixture.a.organization, self.fixture.a.app);
         let sealed = self.ring.seal(&place, TOKEN.as_bytes()).unwrap();
         ConnectionChange {
             token: Some(SealedToken(sealed.as_bytes().to_vec())),

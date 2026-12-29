@@ -58,6 +58,40 @@ The routes are new ones, under the app. So no route that is there now changes wh
 
 **What holds the table to the code.** `AT_A_CUSTOMER` in `crates/hallkeep/tests/api.rs` lists these routes with their line of `ForCustomer`, and a test fails when a route with `{customer}` in its path is missing there, or a line of `ForCustomer` has no route. Each is tried with a key of each role, a key that does not name the app, a key of another app, and at an organization that was not made for the app, has closed it or ended, and with the app off; the customer's rows are the same after each refusal. What writes asks again in the transaction that holds the customer (`change_for_app`, beside `change`). The store's functions take `&ActingForApp` and nothing else.
 
+#### 42d, agreed (2026-12-28)
+
+Where this differs from what is above, this is newer. The routes of the key, under `…/{customer}`; the three of the maker are 42c's and go by the usual door.
+
+| Route | `ForCustomer` | What the store does | Answers | The customer's log | Needs of 42c |
+|---|---|---|---|---|---|
+| `GET …` | `SeeTitle` | reads the customer as the app sees it | id, title, `their_id` | nothing | `their_id`, the path |
+| `GET …/people` | `SeeAccess` | reads who can open the app there | members with their roles in it, by name or through a group; the invitations that carry the app and wait | nothing | the invitation that carries the app |
+| `POST …/invitations` | `InviteMembers` and `ChangeAccess` | invites to the app | the invitation, or the same shape for a member | `invitation_made` with the app | the invitation that carries the app and a role |
+| `PUT …/people/{membership}` | `ChangeAccess` | gives the app | the person as `GET` shows them | `access_given` with the app | the path |
+| `DELETE …/people/{membership}` | `ChangeAccess` | takes the app, and ends the sign-ins that rest on it | 204 | `access_taken` with the app | the path |
+
+The same refusals for all five:
+
+| Who or where | Code | Status |
+|---|---|---|
+| No key, or one that is none or ended | the usual refusals of a key | 401 |
+| A person's session, also the owner's, before the customer is looked at | `key_not_of_app` | 403 |
+| A key that names no app, or another app of the same organization | `key_not_of_app` | 403 |
+| A key of another organization | `organization_not_found` | 404 |
+| A customer that is none, another app's, not made for this app, closed or ended, all alike | `customer_not_found` | 404 |
+| The app turned off | `customer_app_off` | 403 |
+| A role of the key that does not allow the line | `not_permitted` | 403 |
+| A membership that is not there, has ended or is of another organization | as for one that is none | 404 |
+
+- **`change_for_app` holds the customer**, as every change there does, and reads the key and the opening again with a share lock on the key's row, so that ending the key waits for the change or the change sees the end. It joins `changes::no_change_is_made_by_someone_who_stands_there_no_more`. It does not hold the app's organization: the maker's admins would wait behind every customer's invitations.
+- **The key does not give back what the customer's side took away** (migration 0065). What counts is what comes of it, not which way it went: whoever had the app and has it no more by any act on that side is remembered, whether it was taken by name, they were taken out of a group, the app was taken off a group or the group was deleted, and whether an admin did it, an agent of theirs or a plan. Whoever still has it another way is not. A giving on that side forgets it, by a group too. For a large group it is one statement for all of them, tried with the 100,000 of `scripts/large`. The invitation and `PUT` are then refused, with one code, the same as for an address that somebody left with, and words that fit both ("An admin there has to let them in"). "Given" would be false, and the maker's server would tell people so; one code does not say which it was. What the key took itself is not remembered, and it may give that back.
+- **Each letter that the key causes** is a row in the log of the app's organization, with the customer and no address. The letters of a day are counted there.
+- **In the customer's log** `system` did it, with the field for the app: the key's agent is of another organization.
+- **The test** goes over `AT_A_CUSTOMER`: a key of each role that a key can have, and each row of the refusals, with the customer's rows as before after each. The route table gets a third kind beside those of oneself and inside an organization, one that knows its line of `ForCustomer`.
+- **R58:** an app's key that reads or changes more at a customer than the table says; that acts after it was ended, the app was turned off or the customer closed the app, also while that happens; that gives the app back to somebody from whom the customer's side took it; that learns that somebody left.
+- **Signing up (41) has the same question.** If the memory is made there first, 42d takes it over.
+- **For 42d or 42f:** "My apps" can show two lines for one app, one for each organization that was asked, without saying which.
+
 ### 2. The switch
 
 - **Where:** `apps.makes_customers`, off.
@@ -103,7 +137,7 @@ Lines are a guess, with tests. Each can go to `main` alone.
 | **42b** | `organization` in an app's request, the last one first. Of use today to any app that is open to several | 500 | |
 | **42c** | The app's organization makes its customers and sees them (`POST`, `GET`, `PATCH`), `their_id`, the invitation that carries the app, the page for a yes, the command | 1,300 | 40-2 |
 | **42d** | The app's key at a customer: the five routes, `change_for_app`, the table and its test (R58) | 1,400 | 42c |
-| **42e** | The switch, and the limit for one address | 600 | 42c, 42a |
+| **42e** | The switch, and the limit for one address, which counts what the five routes of the key do too | 600 | 42c, 42a |
 | **42f** | The console for a customer's admin, and the link into it | 1,200 | 40-3 for ending |
 | **42g** | A proven domain (section 5) | | 41; before 45 |
 
@@ -135,3 +169,23 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - The ten that someone can wait for are ten answers, so asking two organizations for one app is two of them.
 - SAML's page that asks does not put the last one first.
 - A row of `last_chosen` stays when its app or organization is gone. It puts nothing first.
+
+## Result: 42c (2026-12-28)
+
+**The organization of an app makes its customers and finds them again** (`GET` and `POST /apps/{app}/customers`, `?their_id=`, `PATCH /apps/{app}/customers/{customer}`; `hallkeep app customers list|add|change`; migration 0057).
+
+- A customer is made with the same function as by signing up. With `their_id`, which stands for one customer of the app. With a key, `Idempotency-Key` makes one however often it is sent, and what an agent asks for waits for a person, whose yes makes the id that was shown.
+- **The owner's invitation carries the app,** and its page says who sees that they use it. Accepted or taken by signing up, the app is given once, with the invitation's role. It is given only while the app is still open there (refusal R62), and sent again the invitation still carries it.
+- **It counts for whoever it is to,** also one who is or was at the app's own organization: an invitation is an admin's word, as their yes to a request for access is.
+- With no mail server the link is handed to a person and never to a key (`no_mail_server`).
+- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids. An id that another customer had is no first one (`app_their_ids`, which keeps each id and whose it was, and nothing more of them): an agent waits and a person is refused once, and both read whose it was: by the name that its yes told this organization and not one it took since (ADR 0002), or that it is gone for good. The person then says it (`had_by`, which the command has no flag for: its key is always an agent's). The same customer gets its own again without either.
+- **A customer can call itself like any other organization,** so its invitations, by letter and on the page, say whose customer it is. The organization keeps which app and whose it was made for, also once the app is closed to it, and both empty when either is removed. The walls let what the two are called be read, and nothing else of them.
+- No customer is made for an app that is turned off (`customer_app_off`).
+
+**Not done, and weak.**
+
+- The list of invitations does not say which app one brings.
+- Only the owner's invitation carries an app. Nobody can yet write one with an app by hand or by a key: 42d.
+- Each id stays written down as long as the app does.
+- The pages of signing up (41) say which organization an invitation is to, and not whose customer it is; they are pages of the app itself.
+- A configuration file cannot make customers (left out with its reason in `crates/config/src/shape.rs`).

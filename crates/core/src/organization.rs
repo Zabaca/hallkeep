@@ -9,9 +9,10 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
-    MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once, OrganizationId, Page,
-    Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
+    AccessId, Acting, AppId, AskedAgain, Change, Group, GroupId, KeyLowered, KnownAgain, Listed,
+    Made, Member, MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once,
+    OrganizationId, Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage,
+    Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -297,6 +298,16 @@ impl EndedOrganization {
 /// What the API needs of the database for them. `version` is the one that a change was made for:
 /// without it, any will do.
 pub trait Organizations: Storage {
+    /// Of each of these whether an app of this organization would know them again, in the order in which they were
+    /// given. What is kept is never told, and nothing is changed. Whoever is no member is not found. That one of them
+    /// opened the app through another organization is not looked at: the answer would say that they belong to it.
+    fn known_again(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        asked: &[AskedAgain],
+    ) -> impl Future<Output = Result<Vec<KnownAgain>, Self::Error>> + Send;
+
     fn settings(&self, by: &Acting) -> impl Future<Output = Result<Settings, Self::Error>> + Send;
 
     fn change_settings(
@@ -504,6 +515,12 @@ pub enum OrganizationFailure {
     ExternalIdTaken,
     AlreadyHasRole,
     RoleNotHeld,
+    /// There is no date on which this person is to leave.
+    NoLeaveDate,
+    /// The time that a date names has come already.
+    LeaveDatePassed,
+    /// Somebody else decided the date on which they leave, so they do not take it back or move it.
+    LeaveDateDecided,
     /// Shortening the log removes what is older, and only an owner may.
     LogShortenedByOwner,
     RulesNobodyMeets(RulesFault),

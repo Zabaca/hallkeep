@@ -1,11 +1,11 @@
 //! An organization's outside logins as rows, and the tries of them (ticket 44, part 1). What a login proves of
-//! people is in [`crate::sessions`], and nothing here leads there: a try is kept with who tried, and gives that back.
+//! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
 use hallkeep_core::{
     Acting, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Made, Named,
-    NewOutsideLogin, NotAllowed, Once, OnlyIf, OrganizationId, OutsideKind, OutsideLoginChange,
+    NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, PersonId, SealedOutsideSecret, WAITING_OF_A_PERSON,
+    Permission, SealedOutsideSecret, WAITING_OF_A_PERSON,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -160,16 +160,8 @@ impl OutsideLogins for Store {
             return Err(NotAllowed::Permission.into());
         }
         self.read(by, |mut tx| async move {
-            let settings = tx.outside_login(login).await?;
-            let secret: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT sealed FROM outside_secrets WHERE organization_id = $1 AND login_id = $2",
-            )
-            .bind(tx.organization())
-            .bind(login.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let secret = secret.map(SealedOutsideSecret);
-            Ok((tx, OutsideLoginToTry { settings, secret }))
+            let login = tx.outside_login_to_try(login).await?;
+            Ok((tx, login))
         })
         .await
     }
@@ -197,38 +189,6 @@ impl OutsideLogins for Store {
             .execute(tx.connection())
             .await?;
             Ok((tx.enter(System::SignIn).await?, ()))
-        })
-        .await
-    }
-
-    async fn take_outside_try(
-        &self,
-        state: [u8; 32],
-        now: OffsetDateTime,
-    ) -> Result<Option<BegunTry>> {
-        self.system(System::SignIn, |mut tx| async move {
-            let row = sqlx::query(
-                "DELETE FROM outside_begun
-                WHERE state_hash = $1 AND what = 'try' AND expires_at > $2
-                RETURNING id, organization_id, login_id, version, person_id, sealed",
-            )
-            .bind(state.as_slice())
-            .bind(now)
-            .fetch_optional(tx.connection())
-            .await?;
-            let begun = |row: PgRow| {
-                Ok::<_, Error>(BegunTry {
-                    id: row.try_get("id")?,
-                    state,
-                    organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
-                    login: OutsideLoginId::from_uuid(row.try_get("login_id")?),
-                    version: row.try_get("version")?,
-                    person: PersonId::from_uuid(row.try_get("person_id")?),
-                    sealed: row.try_get("sealed")?,
-                })
-            };
-            let begun = row.map(begun).transpose()?;
-            Ok((tx, begun))
         })
         .await
     }
@@ -322,6 +282,23 @@ impl Tx<InOrganization> {
         settings(&row.ok_or(OutsideLoginFailure::NotThere)?)
     }
 
+    /// The same with its secret.
+    pub(crate) async fn outside_login_to_try(
+        &mut self,
+        login: OutsideLoginId,
+    ) -> Result<OutsideLoginToTry> {
+        let settings = self.outside_login(login).await?;
+        let secret: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT sealed FROM outside_secrets WHERE organization_id = $1 AND login_id = $2",
+        )
+        .bind(self.organization())
+        .bind(login.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let secret = secret.map(SealedOutsideSecret);
+        Ok(OutsideLoginToTry { settings, secret })
+    }
+
     /// Whether it was tried is not written here: the database takes that away with whatever counts.
     async fn save_outside_login(
         &mut self,
@@ -385,6 +362,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use time::Duration;
+
+    use hallkeep_core::{BegunOutside, OutsidePeople};
 
     use super::*;
     use crate::manage::tests::inside;
@@ -570,11 +549,11 @@ mod tests {
         let login = login.unwrap().into_inner();
         let one = begun(a, login.id, login.version, 7);
         store.begin_outside_try(&one, now).await.unwrap();
-        assert_eq!(store.take_outside_try([8; 32], now).await, Ok(None));
+        assert_eq!(store.take_outside_begun([8; 32], now).await, Ok(None));
         let mut all = tokio::task::JoinSet::new();
         for _ in 0..50 {
             let store = store.clone();
-            all.spawn(async move { store.take_outside_try([7; 32], now).await });
+            all.spawn(async move { store.take_outside_begun([7; 32], now).await });
         }
         let came: Vec<_> = all
             .join_all()
@@ -582,14 +561,17 @@ mod tests {
             .into_iter()
             .filter_map(Result::unwrap)
             .collect();
-        assert_eq!(came, [one]);
+        assert_eq!(came, [BegunOutside::Try(one)]);
 
         let late = begun(a, login.id, login.version, 9);
         store.begin_outside_try(&late, now).await.unwrap();
-        let over = store.take_outside_try([9; 32], now + BEGUN_LASTS).await;
+        let over = store.take_outside_begun([9; 32], now + BEGUN_LASTS).await;
         assert_eq!(over, Ok(None));
         let just = now + BEGUN_LASTS - Duration::seconds(1);
-        assert_eq!(store.take_outside_try([9; 32], just).await, Ok(Some(late)));
+        assert_eq!(
+            store.take_outside_begun([9; 32], just).await,
+            Ok(Some(BegunOutside::Try(late)))
+        );
 
         // With the login goes whoever is on the way.
         let gone = begun(a, login.id, login.version, 10);
@@ -598,7 +580,7 @@ mod tests {
             .remove_outside_login(&by, login.id, None)
             .await
             .unwrap();
-        assert_eq!(store.take_outside_try([10; 32], now).await, Ok(None));
+        assert_eq!(store.take_outside_begun([10; 32], now).await, Ok(None));
     }
 
     /// Refusal R60: whoever is not an admin of this very organization sets up nothing, tries nothing and is not
