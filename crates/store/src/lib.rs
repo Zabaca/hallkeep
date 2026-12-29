@@ -272,7 +272,7 @@ impl Store {
     /// The same, over the connections of another kind of work.
     fn over(&self, lane: &Lane, limits: scope::Limits) -> Self {
         let Lane { pool, open } = lane.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         let limits = match self.limits {
             scope::Limits::PATIENT => scope::Limits::PATIENT,
             _ => limits,
