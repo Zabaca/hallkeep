@@ -647,6 +647,19 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 Left: somebody who has only the guide. `scripts/try-app --move --stop APP` ends for them once two people are in by authentik, with an empty Hallkeep beside it, and says where everything is and how to take it down. What the guide has to say it does not. In Grafana somebody is an admin by a group there, and the trial goes by that too, there and back.
 
+## 36e-3, what somebody was told who had only the guide: built
+
+Somebody moved Grafana, Gitea and Home Assistant there and back with `docs/moving` alone, and then once more in a hurry. Nothing was lost where every step was done. This is what was said wrongly, or not at all, and what it is now.
+
+- **An admin silently was none any more,** since the group that made them one has another name here. `check` names every group of those who can open the app that is called otherwise here, or that is not here, and ends with 11 until somebody has noted it (`--noted groups`). It cannot see into the app, so it does not say that it was done. An app whose template reads no groups is not held up by it.
+- **An app that needs more than three settings got a plain yes.** A template says so now (`moving`): Home Assistant's file of accounts, Vaultwarden's links. `look` says it with the settings, and `check` wants `--noted accounts`.
+- **The ids could be passed over.** That step has a number, and `hallkeep app new-secret` makes none for an app that people from authentik can open, that nobody has opened from here, and at which no id is kept. `--without-ids` is for one that never was at authentik. The server says whether an app is untouched in that way (`is_untouched`), in the answer that `check` asks for already. Whoever may not ask it is not held up. The button in the console does not ask.
+- **"That cannot be put right here" was not so.** Removed, applied from its file again and with the ids kept anew, the app knows everybody. The guide says how and what it costs.
+- **After that the command failed** ("The database refused this (decode)"), and so did every new page. The ids at an app that was removed stay for 30 days, and `ids_kept` read the app's name, which is gone. The test for it does what was done by hand.
+- **Nothing was in the log,** because a command at the machine is a program of its own, with no log. It writes what it logged after its error now, or as `log` in JSON: the kind of fault, the column, and where in the code. It never has the text of the error, which can hold a value of the row.
+- **The page said that all come, and the command left the owner out.** The page went by whether somebody said that the address is theirs. The command also asks whether it was shown, and so does the page now. Both say what ends it, `hallkeep vouch` too.
+- **The warning about a configuration file** said that the next plan changes back what it does not name. What a file named is not kept once it was applied, so the warning says "if it says anything of what was changed".
+
 ## 36d-2c, the name: built
 
 2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.
