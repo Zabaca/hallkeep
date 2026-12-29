@@ -93,6 +93,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Apps with SAML do not move over from an authentik by themselves | They are set up here by hand; the guide says it before anybody begins | 36 |
 | An organization is not told that somebody of theirs is disabled in the whole installation | Their admin sees that no letter goes and is told that whoever runs Hallkeep knows why | 36 |
 | An organization connects one app at a time to one address for provisioning | Two workspaces of one service that share an address cannot both be kept up to date from here | 33 |
+| Whoever was taken out at one customer of an app can sign up as a customer of their own, where the app allows that | The app knows them by the same id; whoever turns it on has to say first that the app keeps its customers apart | 41 |
+| Customers who signed up by themselves share 1,000 letters a day for one app, an eighth for each and 20 always | A large app needs a higher number from whoever runs Hallkeep | 41 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 
