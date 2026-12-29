@@ -1,4 +1,5 @@
-//! An organization's outside logins as an admin sets them up and tries them (ticket 44, part 1).
+//! An organization's outside logins as an admin sets them up, tries them (ticket 44, part 1) and turns them off
+//! (part 2b).
 //!
 //! Nothing here turns one on. Whoever tries one is signed in already, and coming back by it makes no session,
 //! connects nobody and lets nobody join: [`BegunTry`] names who tried, and there is no way from it to a sign-in.
@@ -10,7 +11,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::manage::Setter;
-use crate::{Acting, Change, Made, Once, OrganizationId, OutsideLoginId, PersonId, Storage};
+use crate::{
+    Acting, Agent, AgentId, Change, Made, MembershipId, Named, Once, OrganizationId,
+    OutsideLoginId, PersonId, Storage,
+};
 
 /// How many an organization can have. A sign-in page with more buttons than this helps nobody.
 pub const MOST_OUTSIDE_LOGINS: u32 = 20;
@@ -122,6 +126,8 @@ pub struct OutsideLoginSettings {
     pub has_secret: bool,
     pub only: Option<OnlyIf>,
     pub lets_in: LetsIn,
+    /// Whether people come in by it.
+    pub on: bool,
     /// When somebody went there and came back with all of it as it is now.
     pub tried_at: Option<OffsetDateTime>,
     pub version: i64,
@@ -142,6 +148,9 @@ pub struct OutsideLoginNoted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<String>,
     pub lets_in: String,
+    /// Whether people came in by it when this was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
 }
 
 impl From<&OutsideLoginSettings> for OutsideLoginNoted {
@@ -156,6 +165,7 @@ impl From<&OutsideLoginSettings> for OutsideLoginNoted {
             client_id: login.client_id.clone(),
             only: login.only.as_ref().map(OnlyIf::in_a_line),
             lets_in: login.lets_in.as_str().to_owned(),
+            on: login.on,
         }
     }
 }
@@ -201,6 +211,7 @@ impl OutsideLoginSettings {
             has_secret: false,
             only: None,
             lets_in: LetsIn::default(),
+            on: false,
             tried_at: None,
             version: 0,
             created_at: now,
@@ -233,6 +244,10 @@ impl OutsideLoginSettings {
         set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
             who.as_str().to_owned()
         });
+        // What else there is says who is believed and who may come, and what they proved would end with it.
+        if self.on && (change.secret.is_some() || changes.iter().any(|one| one.field != "title")) {
+            return Err(OutsideLoginFailure::IsOn);
+        }
         if change.secret.is_some() {
             // What it is does not go into a log, only that it was given.
             changes.push(Change {
@@ -274,7 +289,44 @@ pub enum OutsideLoginFailure {
     OpenToTheWorld,
     /// GitHub signs nothing that could be asked for, and Google only whose accounts it is.
     CannotNarrow,
+    /// People come in by it, so it is turned off before anything but its title changes.
+    IsOn,
+    /// Somebody is connected by it, or an agent that it let in goes on.
+    WasUsed,
+    /// Without it no owner could come in any more.
+    NoOwnerLeft,
 }
+
+/// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to
+/// sign in with:** that is theirs (ticket 24).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideLetIn {
+    /// Who has connected an account to come in by it, and belongs to the organization.
+    pub people: u64,
+    /// Of them, who joined or came back within [`crate::JOINED_LATELY`]. They are in none of the two below.
+    pub joined_lately: u64,
+    /// Of the others, who have not said here that their address is theirs. They are in none of the two below.
+    pub address_not_said: u64,
+    /// Who has to set something up first once it is off.
+    pub sets_up: u64,
+    /// Who has nothing left that lets them in once it is off.
+    pub no_way: u64,
+    /// The agents of which a key was made by somebody who had come by it, or with such a key, and that go on.
+    pub agents: u64,
+}
+
+/// The same with whom and which. As many as [`MOST_SHOWN`] of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhoCameBy {
+    pub counts: OutsideLetIn,
+    /// Who is connected and since when, the newest first.
+    pub people: Vec<(Named<MembershipId>, OffsetDateTime)>,
+    /// Each with all that ends when it does, the newest first.
+    pub agents: Vec<Agent>,
+}
+
+/// How many people and how many agents are named of those that a login let in. The counts are of all.
+pub const MOST_SHOWN: u16 = 100;
 
 /// What it takes to send somebody there and to believe them when they are back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -338,6 +390,24 @@ pub trait OutsideLogins: Storage {
         version: Option<i64>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Turns one off, and ends these agents in the same step. What it proved counts for nothing from then on. One
+    /// that is off already stays so, and the agents end all the same.
+    fn turn_off_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        end: &[AgentId],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
+
+    /// What a login let in, while it is on and after it.
+    fn who_came_by(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<WhoCameBy, Self::Error>> + Send;
+
     /// The login with its secret, for somebody who may change it.
     fn outside_login_to_try(
         &self,
@@ -397,6 +467,52 @@ mod tests {
                 (title, LetsIn::HereOrInvited)
             );
             assert!(login.tried_at.is_none() && !login.has_secret);
+        }
+    }
+
+    /// What changes who is believed waits until the login is off. Its title does not.
+    #[test]
+    fn of_one_that_is_on_only_the_title_changes() {
+        let secret = Some(SealedOutsideSecret(b"new".to_vec()));
+        let none = OutsideLoginChange::default;
+        let is_on = Err(OutsideLoginFailure::IsOn);
+        for (change, expected) in [
+            (
+                OutsideLoginChange {
+                    title: Some("Work".to_owned()),
+                    ..none()
+                },
+                Ok(1),
+            ),
+            (OutsideLoginChange { secret, ..none() }, is_on),
+            (
+                OutsideLoginChange {
+                    client_id: Some("another".to_owned()),
+                    ..none()
+                },
+                is_on,
+            ),
+            (
+                OutsideLoginChange {
+                    only: only("team"),
+                    ..none()
+                },
+                is_on,
+            ),
+            (
+                OutsideLoginChange {
+                    lets_in: Some(LetsIn::Everybody),
+                    ..none()
+                },
+                is_on,
+            ),
+        ] {
+            let mut login = OutsideLoginSettings {
+                on: true,
+                ..login(other())
+            };
+            let changed = login.apply(&change).map(|changes| changes.len());
+            assert_eq!(changed, expected, "{change:?}");
         }
     }
 

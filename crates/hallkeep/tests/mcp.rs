@@ -1464,6 +1464,8 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "app") => vec![app],
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
+            // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
+            (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
             (.., "address" | "their_id") => vec!["guess@example.com"],
             (.., "domain") => vec!["example.com"],
@@ -1627,6 +1629,7 @@ fn about_a_person(
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"
             | "/outside-logins"
+            | "/outside-logins/{outside_login}/turn-off"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",

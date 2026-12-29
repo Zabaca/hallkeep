@@ -3,6 +3,7 @@
 //! What counts as risky is said here and nowhere else, by what a change writes in the audit log. So
 //! it is the same for each way that a change can be asked for, and for each line of a plan.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -44,7 +45,8 @@ pub enum Risk {
     HandsLink,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
-    /// Everybody signs in by other rules, or an app that asks for more than those is not held to it any more.
+    /// Everybody signs in by other rules, or by an outside login no longer, or an app that asks for more than the rules
+    /// is not held to it any more.
     ChangesSignInRules,
     /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
@@ -317,6 +319,7 @@ impl Event {
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
+            Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -428,8 +431,8 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
-            // None can be turned on yet, and one that is off believes nobody and lets nobody in. Whoever makes
-            // it possible to turn one on says here what waits: see the ticket (44, section 4).
+            // One that is off believes nobody and lets nobody in, and of one that is on only the title changes.
+            // Whoever makes it possible to turn one on says here that it waits: see the ticket (44, section 4).
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
@@ -498,7 +501,9 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::LeaveDateSet { .. }
-            | Self::LeaveDateTakenBack { .. } => true,
+            | Self::LeaveDateTakenBack { .. }
+            // Everybody who comes by it is out at that moment.
+            | Self::OutsideLoginTurnedOff { .. } => true,
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             _ => false,
         }
@@ -531,6 +536,17 @@ impl Event {
             if roles.iter().any(|role| *role >= Role::Admin))
     }
 
+    /// The same as the log has it: whom an outside login let in is counted for whoever says yes, and for nobody who
+    /// reads the log.
+    pub fn as_logged(&self) -> Cow<'_, Self> {
+        match self {
+            Self::OutsideLoginTurnedOff {
+                let_in: Some(_), ..
+            } => Cow::Owned(self.without_counts()),
+            _ => Cow::Borrowed(self),
+        }
+    }
+
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
     pub fn without_counts(&self) -> Self {
         let mut same = self.clone();
@@ -545,6 +561,8 @@ impl Event {
             Self::SamlKeyActivated {
                 given: Some(given), ..
             } => given.more = 0,
+            // Whoever turns one off means it, however many come by it until then.
+            Self::OutsideLoginTurnedOff { let_in, .. } => *let_in = None,
             _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
@@ -1219,6 +1237,9 @@ impl Asked {
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
             Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
                 about.saml_key = Some(*key);
+            }
+            Some(Event::OutsideLoginTurnedOff { login, .. }) => {
+                about.outside_login = Some(login.clone());
             }
             _ => {}
         }
@@ -1968,6 +1989,7 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            on: false,
         };
         let google = || Named {
             id: crate::OutsideLoginId::new(),
@@ -2063,6 +2085,15 @@ mod tests {
                     set_up: at_google(),
                 },
                 None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginTurnedOff {
+                    login: google(),
+                    set_up: at_google(),
+                    let_in: None,
+                },
+                Some(Risk::ChangesSignInRules),
                 admin,
             ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
@@ -2608,6 +2639,7 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            on: false,
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {

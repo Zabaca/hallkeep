@@ -111,6 +111,7 @@ pub fn router(
         ring.clone(),
         post.clone(),
         Arc::new(saml),
+        Arc::new(Drawn),
         Arc::new(apps),
     );
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());

@@ -253,6 +253,7 @@ impl All {
             ring.clone(),
             post,
             Arc::new(saml),
+            Arc::new(crate::pages::Drawn),
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {
@@ -301,6 +302,57 @@ impl All {
 
     pub async fn admin(&self) -> Browser {
         self.signed_in(self.fixture.a.admin.session).await
+    }
+
+    /// The secret of a new agent's key, which may do what an admin may.
+    pub async fn key(&self) -> RandomToken {
+        self.key_as("ops", Role::Admin).await
+    }
+
+    pub async fn key_as(&self, agent: &str, role: Role) -> RandomToken {
+        let secret = RandomToken::new(TokenKind::Key).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let key = NewKey {
+            agent: agent.to_owned(),
+            role: Some(role),
+            read_only: false,
+            apps: None,
+            expires_at: now + time::Duration::days(1),
+            may_end_sooner: false,
+            hash: *secret.hash().as_bytes(),
+        };
+        let made = self.fixture.store.add_key(&self.by, &key, None, now).await;
+        made.unwrap();
+        secret
+    }
+
+    /// Asks the API for the organization's outside logins, or for one of them. Null is a question.
+    pub async fn asks_api(&self, key: &RandomToken, path: &str, body: Value) -> (u16, Value) {
+        self.asks_of(key, &format!("outside-logins{path}"), body)
+            .await
+    }
+
+    /// The same for anything else that the organization has.
+    pub async fn asks_of(&self, key: &RandomToken, path: &str, body: Value) -> (u16, Value) {
+        let from = CameFrom([192, 0, 2, 1].into());
+        let asked = Request::builder()
+            .method(if body.is_null() { "GET" } else { "POST" })
+            .uri(format!(
+                "/api/v1/organizations/{}/{path}",
+                self.by.organization()
+            ))
+            .extension(from)
+            .extension(ConnectedFrom(from.0))
+            .header("authorization", format!("Bearer {}", key.expose()))
+            .header("content-type", "application/json");
+        let body = match body {
+            Value::Null => Body::empty(),
+            body => Body::from(body.to_string()),
+        };
+        let said = self.api.call(asked.body(body).unwrap()).await.unwrap();
+        let status = said.status().as_u16();
+        let said = to_bytes(said.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&said).unwrap())
     }
 
     pub async fn asks(&self, browser: &Browser, path: &str, form: Option<String>) -> Page {
@@ -909,37 +961,12 @@ async fn what_a_browser_brings_back_is_written_down_nowhere() {
 async fn a_login_that_the_api_made_is_tried_on_its_page() {
     let mut all = All::start().await;
     let admin = all.admin().await;
-    let secret = RandomToken::new(TokenKind::Key).unwrap();
-    let now = OffsetDateTime::now_utc();
-    let key = NewKey {
-        agent: "ops".to_owned(),
-        role: Some(Role::Admin),
-        read_only: false,
-        apps: None,
-        expires_at: now + time::Duration::days(1),
-        may_end_sooner: false,
-        hash: *secret.hash().as_bytes(),
-    };
-    let made = all.fixture.store.add_key(&all.by, &key, None, now).await;
-    made.unwrap();
     let login = json!({
         "kind": "open_id", "issuer": THEIRS, "title": "People", "client_id": US,
         "client_secret": OUR_SECRET,
     });
-    let from = CameFrom([192, 0, 2, 1].into());
-    let asked = Request::post(format!(
-        "/api/v1/organizations/{}/outside-logins",
-        all.by.organization()
-    ))
-    .extension(from)
-    .extension(ConnectedFrom(from.0))
-    .header("authorization", format!("Bearer {}", secret.expose()))
-    .header("content-type", "application/json");
-    let asked = asked.body(Body::from(login.to_string())).unwrap();
-    let made = all.api.call(asked).await.unwrap();
-    let status = made.status();
-    let made = to_bytes(made.into_body(), usize::MAX).await.unwrap();
-    let made: Value = serde_json::from_slice(&made).unwrap();
+    let key = all.key().await;
+    let (status, made) = all.asks_api(&key, "", login).await;
     assert_eq!(status, 201, "{made}");
     all.login.id = made["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(made["try_address"], format!("{ISSUER}{}", all.page()));

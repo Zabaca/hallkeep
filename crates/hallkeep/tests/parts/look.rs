@@ -16,8 +16,10 @@ PUT    /api/v1/organizations/{organization}/apps/{app}/look/picture manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}/look/picture manage_apps
 PUT    /api/v1/organizations/{organization}/apps/{app}/look/picture-dark manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}/look/picture-dark manage_apps
+GET    /api/v1/organizations/{organization}/look/preview                 read
+GET    /api/v1/organizations/{organization}/apps/{app}/look/preview      read
 ",
-    held: 6,
+    held: 7,
     headers: &[
         "change_look If-Match",
         "change_app_look If-Match",

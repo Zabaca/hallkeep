@@ -1,12 +1,12 @@
-//! An organization's outside logins, as an admin sets them up (ticket 44, part 1). None can be turned on yet, and
-//! trying one is a page of its own: that takes a person with a browser.
+//! An organization's outside logins, as an admin sets them up and turns them off (ticket 44). None can be turned on
+//! yet, and trying one is a page of its own: that takes a person with a browser.
 
 use axum::http::Method;
 use hallkeep_config::values::uuid;
 use hallkeep_core::{
-    GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, Made, NewOutsideLogin, OnlyIf, OutsideKind,
-    OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission,
-    SealedOutsideSecret, outside_returns_to, outside_tried_at,
+    AgentId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN, Made, NewOutsideLogin,
+    OnlyIf, OutsideKind, OutsideLetIn, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId,
+    OutsideLoginSettings, Permission, SealedOutsideSecret, outside_returns_to, outside_tried_at,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -19,9 +19,10 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::AgentShown;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Fields, Read, text, wrong};
+use crate::fields::{Fields, Read, each, text, wrong};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::Note;
@@ -77,7 +78,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. While people sign in by it, only its title changes.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -90,8 +91,29 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found.")
         .versioned(),
+        Route::inside(
+            Method::POST,
+            "/outside-logins/{outside_login}/turn-off",
+            "turn_off_outside_login",
+            "Turns an outside login off at once, for everybody.",
+            Permission::ChangeOrganization,
+            Shape::of::<OutsideLoginShown>(),
+            turn_off,
+        )
+        .more("Whoever is signed in by it alone is asked to sign in again, and when no other is on, the sign-in rules take no outside login any more. Apps are told nothing: somebody who is in one stays there until it asks again. The agents that it let in go on, unless they are named in `end_agents`, which takes a role that may manage agents. `GET .../outside-logins/{outside_login}/let-in` lists them, before and afterwards. When the other server may have been broken into, turn it off first and read that then. One that is off stays off.")
+        .takes::<TurnOffSent>(),
+        Route::inside(
+            Method::GET,
+            "/outside-logins/{outside_login}/let-in",
+            "get_outside_login_let_in",
+            "Shows whom an outside login let in, and the agents that go on without it.",
+            Permission::ChangeOrganization,
+            Shape::of::<LetInShown>(),
+            let_in,
+        )
+        .more("It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have invited somebody or made them an admin: that is in the audit log."),
     ]
 }
 
@@ -193,6 +215,9 @@ struct OutsideLoginShown {
     #[schema(required = true)]
     only_with: Option<OnlyWithShown>,
     lets_in: LetsInShown,
+    /// Whether people sign in by it.
+    #[schema(example = false)]
+    enabled: bool,
     /// Whose accounts can come as far as the door, in words.
     #[schema(example = "Everybody with an account of northwind.example at Google.")]
     who_could_come: String,
@@ -206,6 +231,65 @@ struct OutsideLoginShown {
     version: i64,
     /// What is to be done.
     notes: Vec<Note>,
+}
+
+/// What to do beside turning it off.
+#[derive(ToSchema)]
+#[schema(as = OutsideLoginTurnOff, example = json!({}))]
+#[allow(dead_code, reason = "it describes what `turn_off` reads")]
+struct TurnOffSent {
+    /// Agents to end in the same step, by their ids. When one of them cannot be ended, nothing is done, and the login
+    /// stays on.
+    #[schema(max_items = 100, nullable = false)]
+    end_agents: Option<Vec<Uuid>>,
+}
+
+/// Whom an outside login let in, and what goes on without it.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginLetIn)]
+struct LetInShown {
+    people: PeopleLetIn,
+    /// Who is connected, the last one first, and no more than 100.
+    connected: Vec<ConnectedShown>,
+    /// How many agents go on of which a key was made by somebody who had come in by it, or with such a key.
+    #[schema(example = 0)]
+    agents_in_all: u64,
+    /// Those, the newest first, and no more than 100.
+    agents: Vec<AgentShown>,
+}
+
+/// Of those who are connected to an outside login, how many could sign in without it.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginPeople)]
+struct PeopleLetIn {
+    #[schema(example = 12)]
+    connected: u64,
+    /// Of them, who joined or came back within the last seven days. They are in none of the other counts, since what
+    /// somebody new has set up would tell whether they were here before.
+    #[schema(example = 1)]
+    joined_lately: u64,
+    /// Of the others, who have not said here that their address is theirs. They are in none of the counts below.
+    #[schema(example = 0)]
+    address_not_said: u64,
+    /// They get in without it, and have to set something up first, such as a second step.
+    #[schema(example = 3)]
+    sets_up: u64,
+    /// Nothing else that they have gets them in, so they need a recovery.
+    #[schema(example = 2)]
+    no_way: u64,
+}
+
+/// Somebody who is connected to an outside login.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginConnected)]
+struct ConnectedShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    member: Uuid,
+    #[schema(example = "Robin Vega")]
+    name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T12:00:00Z")]
+    connected_at: OffsetDateTime,
 }
 
 /// An outside login to add.
@@ -262,11 +346,14 @@ struct OutsideLoginToChange {
 
 fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     let organization = call.organization();
-    let mut notes = vec![Note::new(
-        "only_to_try",
-        "Nobody can sign in with it yet: this version of Hallkeep can only try an outside login.",
-        "Nothing is to be done about that.",
-    )];
+    let mut notes = Vec::new();
+    if !login.on {
+        notes.push(Note::new(
+            "only_to_try",
+            "Nobody can sign in with it: this version of Hallkeep can only try an outside login.",
+            "Nothing is to be done about that.",
+        ));
+    }
     let at = format!(
         "\"PATCH /api/v1/organizations/{organization}/outside-logins/{}\"",
         login.id
@@ -313,6 +400,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             LetsIn::HereOrInvited => LetsInShown::HereOrInvited,
             LetsIn::Everybody => LetsInShown::Everybody,
         },
+        enabled: login.on,
         who_could_come,
         tried_at: login.tried_at,
         version: login.version,
@@ -627,6 +715,74 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&was))
 }
 
+async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let login = wanted(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let end = body.may("end_agents", |value| {
+        let fewer = "Turn it off with no more than 100, and end the others by themselves.";
+        each(value, usize::from(MOST_SHOWN), fewer, |agent| {
+            let id = uuid(text(agent)?).map(AgentId::from_uuid);
+            id.map_or_else(
+                || {
+                    wrong(
+                        "This is not the id of an agent.",
+                        "Give the \"id\" of each, as the list of whom the login let in has it.",
+                    )
+                },
+                Ok,
+            )
+        })
+    });
+    let end = body.done(Some(end))?.unwrap_or_default();
+    let off = call
+        .storage
+        .turn_off_outside_login(&call.by, login, &end, call.now);
+    let login = off.await.map_err(|why| match failed(why) {
+        // Whoever comes by the login alone could sign in again by it for ever.
+        again if again.code == Code::SignInAgain => Problem {
+            fix: "Sign in again by something of your own, such as a passkey, then turn it off. An outside login does not count for this. If you have nothing else, ask an owner or another admin to do it.".to_owned(),
+            ..again
+        },
+        problem => problem,
+    })?;
+    Ok(Answer::of(&shown(&call, login)))
+}
+
+async fn let_in<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let came = call
+        .storage
+        .who_came_by(&call.by, wanted(&call)?, call.now)
+        .await
+        .map_err(failed)?;
+    let OutsideLetIn {
+        people,
+        joined_lately,
+        address_not_said,
+        sets_up,
+        no_way,
+        agents,
+    } = came.counts;
+    let connected = came.people.into_iter();
+    let connected = connected.map(|(member, connected_at)| ConnectedShown {
+        member: member.id.as_uuid(),
+        name: member.name,
+        connected_at,
+    });
+    let each = came.agents.into_iter();
+    Ok(Answer::of(&LetInShown {
+        people: PeopleLetIn {
+            connected: people,
+            joined_lately,
+            address_not_said,
+            sets_up,
+            no_way,
+        },
+        connected: connected.collect(),
+        agents_in_all: agents,
+        agents: each.map(|agent| AgentShown::of(agent, call.now)).collect(),
+    }))
+}
+
 impl From<OutsideLoginFailure> for Problem {
     fn from(why: OutsideLoginFailure) -> Self {
         match why {
@@ -639,6 +795,21 @@ impl From<OutsideLoginFailure> for Problem {
                 Code::TooManyOutsideLogins,
                 format!("The organization has {MOST_OUTSIDE_LOGINS} outside logins, which is the most there can be. Nothing was added."),
                 "Remove one that nobody needs with \"DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login}\".",
+            ),
+            OutsideLoginFailure::IsOn => Self::new(
+                Code::OutsideLoginIsOn,
+                "People sign in by it, so only its title can be changed. Nothing was changed.",
+                "Turn it off first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Everybody who is signed in by it alone is out then.",
+            ),
+            OutsideLoginFailure::WasUsed => Self::new(
+                Code::OutsideLoginWasUsed,
+                "Somebody is connected to it, or an agent that it let in goes on, and they are found by it. Nothing was removed.",
+                "It is off and lets nobody in, so it can stay. \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\" lists them.",
+            ),
+            OutsideLoginFailure::NoOwnerLeft => Self::new(
+                Code::NoOwnerLeft,
+                "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. It stays on.",
+                "An owner adds a passkey on their own page at /ways-in, or a second step beside their password, and then turns it off themselves, signed in. When none can sign in, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner turns it off.",
             ),
             OutsideLoginFailure::OpenToTheWorld => Fault::new(
                 "lets_in",

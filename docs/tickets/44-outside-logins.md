@@ -353,6 +353,55 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 - **No real server through the program, and nobody signed in to Google or GitHub,** as in part 1.
 - In three real browsers somebody leaves by the link and comes back with a no. The pages after a yes were looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe. No test does that again.
 
+## Result of part 2b-1, turning off
+
+Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off, and 2b-2 turns one on (0075). Until then only whoever runs the database turns one on, and this has no migration.
+
+- `POST /outside-logins/{outside_login}/turn-off` is an admin's word and **works at once**. Nothing is counted before it: the other server may have been broken into. The edition goes with it, and with that everything that it proved. One that is off stays off and says nothing twice.
+- `GET /outside-logins/{outside_login}/let-in` says whom it let in, and **the same before and after:** who is connected and since when, how many of them have to set something up or need a recovery, and the agents that go on, by any key that they have or had. Named agents end in the same step (`end_agents`) or later.
+- When none that is on is left, **the rules take no outside login any more.** Rules that took nothing else become the usual ones, with their second step.
+- **Refused when no owner could come in any more** who came by it, with what to do then. An owner who comes by another login that is on, or has means of their own, is enough. An owner of the last seven days counts to nobody but themselves, so they turn it off signed in, and the refusal says so to the operator too.
+- **An agent waits for a person, also where agents need no yes.** Whoever says yes reads the counts. They are not held against the yes: whoever turns it off means it, however many came by it until then. Where the request has become another one meanwhile, whoever reads it anew reads the counts of now. Whoever reads the list of requests and may not ask for the counts is told that an admin reads them, and the log has none. When somebody else turned it off first, the request says who.
+- While one is on only its title changes. One that somebody is connected to, or whose agents go on, is not removed: by it they are found. Part 4 removes such a one.
+
+**Other than on paper**
+
+- **No name stands beside "has nothing else".** Section 5 names the owner among them. What somebody has to sign in with is theirs (ticket 24), so it is counted, and whoever joined within seven days or has not said that their address is theirs is counted apart.
+- **A new secret for one that is on is in 2b-2,** with everything else that takes an owner's word. Until then it is refused like any other change.
+- The agents are listed by the logins that stood behind a key. **Not listed:** whom somebody invited while they were in by the login, and what they changed. The audit log has it, and the text of the address says so. A passkey is not among it, since adding one asks for means of one's own.
+
+**Not there yet**
+
+- Apps are told nothing. Whoever is in one stays there until it asks again. The page of the yes says so.
+- The console has no button for it: part 4.
+- What an organization of thousands waits for the counts was not measured. They end after five seconds. Whoever turns it off themselves waits for no count.
+
+## Result of part 3, somebody new
+
+Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can turn a login on yet (2b-3), so nobody meets it before that.
+
+**Where things are:** the pages in `signin` `coming/new.rs`, nothing there knows OpenID; what decides in `store` `outside_new.rs`, one function for the page and for the button, asked again behind the hold on the organization; the walks in `hallkeep` `outside_new.rs`.
+
+**Decided here**
+
+- **An invitation goes with somebody as what they are on the way to.** "Join with Google" on its page keeps the link's hash as a request, and the address that leads out names the request, never the link. So the way out and the way back are those of part 2.
+- **The digits belong to the account that waits,** not only to the browser (`email_codes.account_id`), and go with it. For a link that was passed on by hand they go to the address that was invited, whatever the browser sends.
+- **Without the installation's mail server a link that was passed on by hand joins without digits,** and the address is kept as one that was not shown, as it is with a passkey.
+- **An account that was somebody's there says "You do not belong to Northwind any more". An address that was somebody's says less:** "Somebody belonged there with it before, or still does", as signing up does, since a member may have an address that they never showed.
+- **Whoever was ended and is invited again joins as before,** by means of their own. The account alone does not bring them back, and by a link they are told so.
+- **Whoever comes uninvited is marked as a stranger,** like whoever signs up, so what gives them access waits for a person where 41 says so. Where an app signs people up into the organization, its domains hold here too. Such an app's "wait for a yes" does not: it is about the app, and nobody gets an app by this.
+- **Another client ID at any OpenID server turns "everybody" off,** unless the same change says it again: which servers give each client other subjects is not kept.
+- Letters and joins count under 41's limits, with the login in place of the app, and throwaway domains are refused alike.
+- One entry in the log, `joined_by_outside_login`, which says that the account was connected as well. Whoever is invited has the entry of the invitation, and `outside_login_connected`.
+
+**Checked with:** the made-up server of part 1, and twenty-two of the lines that decide broken by hand, one after the other. Eighteen were seen by a test. The other four are looked at twice, and one of the two is enough: the edition of the waiting account, that the login still stands, that an account is used up once, and that the rules take the login (by the page of an invitation).
+
+**Not checked**
+
+- No real server, and nobody signed in to Google or GitHub, as in the parts before.
+- The new pages were looked at in no browser, and not held to WCAG. No test in a browser walks them.
+- How long the page takes for a known address and an unknown one after the digits: by then it says which it is.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.

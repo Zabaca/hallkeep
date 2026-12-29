@@ -14,6 +14,8 @@ export const words = {
   logWords: "audit retention",
   name: "Rename the organization",
   nameWords: "name title",
+  look: "Change how the sign-in pages look",
+  lookWords: "logo picture colour brand theme look line terms privacy help",
   told: {
     organization_changed: "changed the organization: {changes}",
     sign_in_rules_changed: "changed the sign-in rules: {changes}",

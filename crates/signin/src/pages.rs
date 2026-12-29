@@ -8,8 +8,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
-    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show,
-    ToShow,
+    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId,
+    SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -320,6 +320,70 @@ pub struct SignInPage {
     pub takes_code: bool,
     /// The app takes people whom nobody invited.
     pub takes_new: bool,
+    /// It is drawn for whoever changes the look, and nobody signs in on it.
+    pub preview: bool,
+}
+
+/// The first page of a sign-in as it would look, by the template of the page itself: with no form token, no
+/// request and no script, so that nothing on it is anybody's, and every link and form leading nowhere.
+pub fn preview(of: &Preview) -> Result<String, askama::Error> {
+    let by = of.app.clone().map(|app| AskedBy {
+        app,
+        owner: of.owner.clone(),
+    });
+    let frame = Frame {
+        assets: assets::version(),
+        issuer: of.issuer.clone(),
+        place: of.place.clone(),
+        form: String::new(),
+        script_lost: false,
+        line: Line::at(&of.issuer),
+        look: Look::default(),
+        owner: String::new(),
+    };
+    SignInPage {
+        frame: frame.on(Way {
+            by,
+            look: of.look.clone(),
+            owner: of.owner.clone(),
+        }),
+        app: of.app.clone(),
+        asked: Asked::default(),
+        signed_out: false,
+        name: None,
+        instead: None,
+        has_passkey: true,
+        has_password: false,
+        new_passkey: None,
+        takes_password: false,
+        takes_code: false,
+        takes_new: false,
+        outside: Vec::new(),
+        preview: true,
+    }
+    .render()
+    .map(|page| leading_nowhere(&page))
+}
+
+/// Where each link and form of the preview leads. A link without an address would not look like one.
+const NOWHERE: &str = "about:invalid";
+
+/// The page with the address of every link and form put to [`NOWHERE`]. What anybody wrote stands escaped in a
+/// page, so no tag in it is theirs.
+fn leading_nowhere(page: &str) -> String {
+    let parts = page.split('<').map(|part| {
+        let name = match part.split_whitespace().next() {
+            Some("a") => " href=\"",
+            Some("form") => " action=\"",
+            _ => return part.to_owned(),
+        };
+        let Some((before, rest)) = part.split_once(name) else {
+            return part.to_owned();
+        };
+        let after = rest.split_once('"').map_or("", |(_, after)| after);
+        format!("{before}{name}{NOWHERE}\"{after}")
+    });
+    parts.collect::<Vec<_>>().join("<")
 }
 
 const BY_PASSWORD: &str = "Use your password";
