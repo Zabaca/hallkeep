@@ -578,3 +578,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The tests' client asks again when a connection goes under a body over 512 KB, also where the body was not too long | A second try may only end in a refusal: `zz239-line.diff`, tried | PR 239 |
 | A program that sends the API a body that is far too long gets a lost connection in place of "The body is too long" | Read on for a little before closing | PR 239 |
 | `saml_explained::each_fault_of_an_app_is_explained_and_the_fix_mends_it` was red once on a loaded Mac, its message not kept; seven runs since were green | Look when it comes again | PR 239 |
+| Outside logins: apps are not told when one is turned off | Say it to those that listen, when an app asks for it | ticket 44, part 2b |
+| Outside logins: a stranger in the office's own network with made-up codes slows down that office alone | The number stands in the ticket | ticket 44, part 2b |
+| `rounds::nobody_is_sent_round_in_a_circle` was red once on a loaded Mac, by a page with 500 or above; its words were not kept, five runs since were green | Look when it comes again | ticket 44, part 2b |
