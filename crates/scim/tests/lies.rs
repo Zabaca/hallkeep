@@ -550,7 +550,7 @@ async fn an_account_that_was_there_is_not_taken_for_a_new_one() {
 async fn an_account_with_the_name_that_it_was_sent_is_a_new_one() {
     let mut robin = has(ROBIN, "Robin Vega");
     let Should::Have(profile) = &mut robin.should else {
-        unreachable!()
+        panic!("Robin should have one")
     };
     profile.user_name = Some("robin@old.example.com".to_owned());
     for (named, is_new) in [("robin@old.example.com", true), (KIM, false)] {
