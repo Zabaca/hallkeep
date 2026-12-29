@@ -160,7 +160,10 @@ async fn a_yes_to_what_is_no_longer_so_is_none() {
     let stop = "UPDATE provisioning SET stopped = 'token_refused'";
     setup.fixture.database.run(stop).await;
     let stopped = ProvisioningFailure::HasStopped(Stopped::TokenRefused);
-    assert_eq!(setup.agree(next, Part::Usual).await, Err(stopped.into()));
+    assert_eq!(
+        setup.agree(next, Part::Usual).await,
+        Err(stopped.clone().into())
+    );
     let asked = store.ask_for_preview(&setup.by, &setup.app).await;
     assert_eq!(asked, Err(stopped.into()));
     nothing_was_agreed().await;

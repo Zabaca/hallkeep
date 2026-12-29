@@ -488,3 +488,61 @@ async fn a_deletion_that_was_not_done_says_which_account_it_is() {
         assert_eq!(asked.accounts[0].id, "7", "{why}");
     }
 }
+
+/// Refusal R40. Whatever waits for a person says that somebody still uses the account that it is about, also when no yes
+/// answers it and it can only be put right in the app. Whoever goes by it would close it there.
+#[tokio::test]
+async fn whatever_waits_says_that_its_account_is_still_used() {
+    let fixture = Fixture::create().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let has_it = format!(
+        "SET session_replication_role = replica;
+        UPDATE app_organizations SET made_for_app = true WHERE served_organization_id = '{0}' AND app_id = '{1}';
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{0}', '{1}', '{2}')",
+        b.organization, a.app, b.shared.membership
+    );
+    fixture.database.run(has_it).await;
+    let shapes = |account: &Value| {
+        let by = json!({ "account": account, "by": "known", "strange": [], "how": "delete", "differences": [] });
+        let steps = [
+            json!({ "matched": by }),
+            json!({ "change": by }),
+            json!({ "close": by }),
+            json!({ "unclear": { "another_id": account } }),
+            json!({ "unclear": { "no_longer_fits": account } }),
+            json!({ "unclear": { "several_people": { "who": [], "account": account } } }),
+        ];
+        let mut all = vec![json!({ "may_be_there": account })];
+        for step in steps {
+            all.push(json!({ "step": step }));
+            all.push(json!({ "refused": { "why": "", "step": step } }));
+            all.push(json!({ "given_up": { "why": "", "step": step } }));
+        }
+        all
+    };
+    let has = |address: &str| json!({ "id": "7", "name": null, "user_name": "someone", "addresses": [address] });
+    for (address, is_used) in [
+        ("Shared@Example.com", true),
+        ("somebody@example.com", false),
+    ] {
+        for waits in shapes(&has(address)) {
+            let asked = waits_with(&fixture, a, &waits).await;
+            assert_eq!(asked.is_still_used, is_used, "{waits}");
+        }
+    }
+    for waits in [
+        json!({ "may_be_there": null }),
+        json!({ "step": { "unclear": { "several_people": { "who": [], "account": null } } } }),
+        json!({ "step": { "unclear": { "several_accounts": ["7", "8"] } } }),
+        json!({ "refused": { "why": "", "step": null } }),
+    ] {
+        assert!(
+            !waits_with(&fixture, a, &waits).await.is_still_used,
+            "{waits}"
+        );
+    }
+}

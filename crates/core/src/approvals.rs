@@ -162,8 +162,9 @@ pub struct ForGood {
     /// How it signs people in by SAML, its addresses and its certificates, once somebody came to it so or has an
     /// id of their own there. Before that, whoever set it up can do so again.
     pub saml: bool,
-    /// Of how many people an account there is known, or an address by which there can be one. People said yes to
-    /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
+    /// Of how many people an account there is known, or was when it was connected before, or an address by which there
+    /// can be one. People said yes to it, or it is found again only for those who are still here: nobody closes the
+    /// account of whoever has left.
     pub accounts: usize,
     /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
     /// preview showed is not counted, since a person can say it again.
@@ -325,6 +326,7 @@ impl Event {
             | Self::SignedUp { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -555,6 +557,7 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
+            | Self::AccountStays { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -697,6 +700,7 @@ impl Event {
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
+            | Self::AccountStays { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
