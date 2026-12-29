@@ -38,12 +38,12 @@ const Days = ({ settings, read }: { settings: Organization; read: Read<Organizat
     read,
     value: settings,
     fields: (it) => ({ days: String(it.audit_kept_days) }),
-    send: async (changes, version) => {
+    send: async (changes, version, there) => {
       const days = changes.days ?? "";
       const wrong = (title: string) =>
         new ProblemError({ code: "value_wrong", title, detail: "", field: "days" });
       if (!/^\d{1,5}$/.test(days.trim())) throw wrong(text.notANumber);
-      if (Number(days) < settings.audit_kept_days && ticked !== days) throw wrong(text.tickFirst);
+      if (Number(days) < there.audit_kept_days && ticked !== days) throw wrong(text.tickFirst);
       try {
         const body = { audit_kept_days: Number(days) };
         return file.heard(await api.patch("", {}, body, { version }));
