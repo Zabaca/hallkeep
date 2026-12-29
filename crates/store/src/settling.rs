@@ -115,7 +115,17 @@ impl Tx<AsOneWhoStillHas> {
     /// app. It is read as the person, who sees all that they belong to, and no more than the yes or no may be told
     /// (ADR 0002). That the app is turned off for now changes nothing, and neither does that the other organization has
     /// ended, until it is removed.
-    async fn has_without(&mut self, owner: OrganizationId, app: AppId) -> Result<bool> {
+    ///
+    /// With `told`, only where the owner of the app knows one of these addresses to be theirs already: the other
+    /// organization shows it, they said there that it is theirs, and they have opened the app through it or it was made for
+    /// the app. Of any other address nothing is said, because whoever may write into an account of the app would learn from
+    /// it who else has the app (ADR 0002).
+    async fn has_without(
+        &mut self,
+        owner: OrganizationId,
+        app: AppId,
+        told: Option<&[String]>,
+    ) -> Result<bool> {
         let has = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM memberships m
                 JOIN app_organizations o ON o.served_organization_id = m.organization_id
@@ -124,11 +134,20 @@ impl Tx<AsOneWhoStillHas> {
                     AND EXISTS (SELECT FROM access g
                         WHERE g.organization_id = m.organization_id AND g.app_id = $3
                             AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
-                                WHERE i.organization_id = m.organization_id AND i.membership_id = m.id))))",
+                                WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
+                    AND ($4::text[] IS NULL OR m.address_said AND m.address_key = ANY ($4)
+                        AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+                            AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
+                        AND (o.made_for_app
+                            OR EXISTS (SELECT FROM admissions a WHERE a.organization_id = m.organization_id
+                                AND a.membership_id = m.id AND a.app_id = $3)
+                            OR EXISTS (SELECT FROM last_opened l WHERE l.organization_id = m.organization_id
+                                AND l.membership_id = m.id AND l.app_id = $3))))",
         )
         .bind(self.person())
         .bind(owner.as_uuid())
         .bind(app.as_uuid())
+        .bind(told)
         .fetch_one(self.connection())
         .await?;
         Ok(has)
@@ -156,7 +175,7 @@ impl Tx<InOrganization> {
         .await?;
         for (member, person) in people {
             let mut theirs = self.for_who_still_has(PersonId::from_uuid(person)).await?;
-            if theirs.has_without(owner, app).await? {
+            if theirs.has_without(owner, app, None).await? {
                 have.insert(MembershipId::from_uuid(member));
             }
             self = theirs.in_organization(owner).await?;
@@ -165,8 +184,8 @@ impl Tx<InOrganization> {
     }
 
     /// Whether somebody has the app without this organization who has to do with an account in it: one of these members, or
-    /// whoever has shown that one of these addresses is theirs. `own` is whose account it is to be, whose own addresses are
-    /// in it by right. They need not belong here, and what is told is no more than the yes or no.
+    /// whoever one of these addresses belongs to, as far as the app was told so. `own` is whose account it is to be, whose own
+    /// addresses are in it by right. They need not belong here, and what is told is no more than the yes or no.
     ///
     /// The app is told no address that is not in here as [`compared`] has it.
     pub(crate) async fn still_used_by_others(
@@ -202,7 +221,7 @@ impl Tx<InOrganization> {
         let mut at = finding.anywhere();
         for person in people {
             let mut theirs = at.for_who_still_has(PersonId::from_uuid(person)).await?;
-            is_used |= theirs.has_without(owner, app).await?;
+            is_used |= theirs.has_without(owner, app, Some(&addresses)).await?;
             at = theirs.anywhere();
         }
         Ok((at.in_organization(owner).await?, is_used))
@@ -306,7 +325,7 @@ impl Tx<InOrganization> {
             ShouldBe::Have(profile)
         } else {
             let mut theirs = self.for_who_still_has(person).await?;
-            let still_has = theirs.has_without(owner, app).await?;
+            let still_has = theirs.has_without(owner, app, None).await?;
             self = theirs.in_organization(owner).await?;
             if still_has {
                 ShouldBe::Stays

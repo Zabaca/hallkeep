@@ -31,3 +31,7 @@ CREATE POLICY removal_removes ON accounts_once_known FOR DELETE
 -- all else (0001). What it is asked for says yes or no, and never which.
 CREATE POLICY still_has ON memberships FOR SELECT
     USING (scope_purpose() = 'still_has' AND person_id = scope_person());
+-- And whether they have opened the app, by which it was told their address. The log of an organization that has ended
+-- is there until it is removed, and what let them in is not.
+CREATE POLICY still_has ON last_opened FOR SELECT
+    USING (scope_purpose() = 'still_has' AND membership_id IN (SELECT person_memberships()));
