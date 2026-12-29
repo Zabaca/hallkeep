@@ -283,7 +283,8 @@ impl Try {
             // A large company on its first day.
             Self::SignUpOfDomain => TryLimits {
                 of_person: Some(rate(500, Duration::MINUTE)),
-                ..network(500, Duration::seconds(5))
+                is_of_each: true,
+                ..network(500, Duration::MINUTE)
             },
             // Half of the line that they wait in, which is done with two in a tenth of a second: no network fills
             // it, and none keeps up with it. A hall of 300 is through in two minutes.

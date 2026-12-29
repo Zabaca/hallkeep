@@ -570,11 +570,13 @@ mod tests {
     fn whoever_waits_for_a_moment_did_nothing_too_often() {
         let tried = |wait| Problem::TooManyTries { wait };
         let held = |by| move |wait| Problem::SignUpHeld { by, wait };
-        let all: [(&dyn Fn(Duration) -> Problem, &str); 4] = [
+        let all: [(&dyn Fn(Duration) -> Problem, &str); 6] = [
             (&tried, "too_many_tries"),
             (&held(Held::Address), "sign_up_address_held"),
             (&held(Held::Network), "sign_up_network_held"),
             (&held(Held::App), "sign_up_app_held"),
+            (&held(Held::Everybody), "sign_up_all_held"),
+            (&held(Held::Domain), "sign_up_domain_held"),
         ];
         for (problem, code) in all {
             assert_eq!(problem(A_MOMENT).shown().code, "try_again");

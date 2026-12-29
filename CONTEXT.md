@@ -176,7 +176,7 @@ One attempt at something by someone who has not shown who they are, such as a pa
 _Avoid_: Login attempt, rate limit hit
 
 **Throwaway address**:
-An address at a service that gives one to whoever opens its page, for a few minutes. Hallkeep knows them by their domain, from a list that comes with it, which the operator turns on and can add to. An address that passes letters on to one that somebody keeps is none.
+An address at a service that gives one to whoever opens its page, for a few minutes. Hallkeep knows them by their domain, from a list that comes with it, which the operator turns on and can add to. Those of Apple, Firefox and DuckDuckGo, which pass letters on to an address that somebody keeps, are none.
 _Avoid_: Disposable, temporary or fake email
 
 **Session**:

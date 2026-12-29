@@ -348,7 +348,7 @@ async fn asked<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
     let takes = app.signs_up_to(&here, &asked).await?;
-    let address = typed_address(&typed.address).map_err(Cow::from);
+    let address = typed_address(&typed.address);
     let address = address.and_then(|address| match app.domains.throwaway.has(&address) {
         true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
         false => Ok(address),

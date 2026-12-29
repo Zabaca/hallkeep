@@ -81,6 +81,8 @@ pub struct Server {
     pub threads: Option<u8>,
     /// How many letters may be on their way at once, in place of the usual number.
     pub letters_at_once: Option<u16>,
+    /// Any others, by their variables.
+    pub settings: Vec<(&'static str, &'static str)>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
     /// Of every browser, so that they share their connections, and the program closes those when it ends.
@@ -176,6 +178,7 @@ impl Server {
             proxies: None,
             threads: None,
             letters_at_once: None,
+            settings: Vec::new(),
             process: None,
             log: Arc::default(),
             http: http.build().unwrap(),
@@ -189,7 +192,8 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
-            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs);
+            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs)
+            .envs(self.settings.iter().copied());
         if let Some(port) = self.mail {
             command
                 .env("HALLKEEP_MAIL_HOST", "127.0.0.1")

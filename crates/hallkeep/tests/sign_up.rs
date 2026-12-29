@@ -4,6 +4,8 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+#[path = "sign_up/fakes.rs"]
+mod fakes;
 #[path = "sign_up/known.rs"]
 mod known;
 mod support;
@@ -61,6 +63,13 @@ impl Place {
         let on = place.owner.post(&sign_up, &sent).await;
         assert_eq!(on.status, 200, "{}", on.body);
         place
+    }
+
+    fn with_letters_at_once(&mut self, letters: u16) {
+        self.server.stop();
+        self.server.letters_at_once = Some(letters);
+        self.server.start_again();
+        self.owner.base.clone_from(&self.server.base);
     }
 
     async fn run(&self, sql: &str) {
@@ -395,14 +404,14 @@ fn seen(page: &Page, address: &str) -> (u16, Vec<String>, String) {
 /// what the letter says, and one goes out to each.
 #[tokio::test]
 async fn nobody_learns_from_the_pages_who_is_known() {
-    const EACH: usize = 50;
+    const EACH: usize = 125;
     const KINDS: [&str; 4] = ["fresh", "known", "asked", "ended"];
     let place = Place::open().await;
     place
         .run(
             "SET session_replication_role = replica;
             CREATE TABLE public.some AS SELECT kind || n AS called, md5(kind || n)::uuid AS id, kind
-                FROM unnest(ARRAY['known', 'ended']) kind, generate_series(11, 60) n;
+                FROM unnest(ARRAY['known', 'ended']) kind, generate_series(101, 225) n;
             INSERT INTO people (id, name) SELECT id, called FROM public.some;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), id, called || '@example.com', now() FROM public.some;
@@ -413,7 +422,7 @@ async fn nobody_learns_from_the_pages_who_is_known() {
             INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at)
                 SELECT gen_random_uuid(), o.id, 'asked' || n || '@example.com', r.id,
                     sha256(('asked' || n)::bytea), now(), now() + interval '7 days'
-                FROM generate_series(11, 60) n, organizations o
+                FROM generate_series(101, 225) n, organizations o
                 JOIN roles r ON r.organization_id = o.id AND r.key = 'member' AND r.app_id IS NULL
                 WHERE o.title = 'Customers of Notes'",
         )
@@ -427,7 +436,11 @@ async fn nobody_learns_from_the_pages_who_is_known() {
     }
     let mut times = [const { Vec::new() }; 4];
     let mut first = None;
-    for n in 11..11 + EACH {
+    for n in 101..101 + EACH {
+        // So many are more than one network has.
+        if n % 20 == 0 {
+            place.run("DELETE FROM tries").await;
+        }
         // Whoever comes first in a round is another each time, so that no kind has the best place.
         for turn in 0..KINDS.len() {
             let which = (turn + n) % KINDS.len();
@@ -469,7 +482,7 @@ async fn nobody_learns_from_the_pages_who_is_known() {
 
     // One letter to each, and it alone says who is known.
     for (which, kind) in KINDS.into_iter().enumerate() {
-        let letter = place.letter(&format!("{kind}11@example.com"), 0).await;
+        let letter = place.letter(&format!("{kind}101@example.com"), 0).await;
         assert_eq!(letter.contains("already"), which == 1, "{letter}");
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
@@ -528,7 +541,14 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         );
         place.value(&sql).await
     };
-    let kinds = ["sign_up_from", "sign_up_letter", "sign_up_of_app"];
+    let kinds = [
+        "sign_up_from",
+        "sign_up_domain",
+        "sign_up_letter",
+        "sign_up_of_all",
+        "sign_up_of_app",
+        "sign_up_share",
+    ];
     let mut browser = place.server.browser();
     let to = place.asks(&mut browser, KIM).await;
     let digits = place.digits(KIM, 0).await;
@@ -537,13 +557,16 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         sent.push(left(&place, kind).await);
     }
     browser.fill_in(&to, &[("code", &digits)]).await.onward();
-    let is_kept = [true, false, false];
+    let is_kept = [true, true, false, false, false, false];
     for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
         assert_eq!(left(&place, kind).await == before, kept, "{kind}");
     }
 
     let used_up = [
         ("sign_up_of_app", "Many are signing up to this app"),
+        ("sign_up_of_all", "Many are signing up just now"),
+        ("sign_up_share", "Many are signing up from where you are"),
+        ("sign_up_domain", "Many are signing up from where you are"),
         ("sign_up_from", "Many are signing up from where you are"),
     ];
     for (kind, title) in used_up {
@@ -555,13 +578,18 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         let mut other = place.server.browser();
         let to = place.signs_up(&mut other).await;
         let page = other.fill_in(&to, &[("address", "new@example.com")]).await;
-        assert_eq!(page.status, 429, "{}", page.body);
+        assert_eq!(page.status, 429, "{kind}: {}", page.body);
         assert!(page.body.contains(title), "{}", page.body);
         assert!(page.body.contains("in 10 minutes"), "{}", page.body);
         assert!(page.body.contains("Nothing is wrong with your address"));
-        // Where several hold it back it says one of them, so only the next one does after this.
+        // Where several hold it back it says one of them, so only the next one does after this. All of it is back: a
+        // network has less of an app that is short.
         place
-            .run(&all.replace(" + interval '9 minutes 30 seconds'", ""))
+            .run(&all.replace("+ interval '9 minutes 30 seconds'", "- interval '30 days'"))
+            .await;
+        // The next one has to be there still: what is all left again is forgotten when the program starts.
+        place
+            .run("UPDATE tries SET kept_until = now() + interval '1 hour'")
             .await;
         place.server.start_again();
     }
@@ -679,6 +707,10 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }
     assert_eq!(place.value(THERE).await, "");
+    // Nor has it cost their domain anything: it has all of its 500, of which one comes back each minute.
+    let used = "SELECT count(*) FROM tries
+        WHERE kind = 'sign_up_of_domain' AND held_until > now() - interval '498 minutes 30 seconds'";
+    assert_eq!(place.value(used).await, "0");
     let good = "SELECT count(*) FROM email_codes WHERE used_at IS NULL AND shown_until > now()";
     assert_eq!(place.value(good).await, (SENT + 1).to_string());
     assert!(!browser.cookies.contains_key(SESSION));
