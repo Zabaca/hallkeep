@@ -617,3 +617,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | SAML metadata, theirs: a text whose first line declares `iso-8859-1` or `utf-16` is "not SAML metadata, or a part of it is missing", though it is whole | Name the first line in the sentence, or read it | PR 248 |
 | SAML metadata, theirs: one Ed25519 certificate beside a good RSA one refuses the whole file, and the sentence does not name the way out | Say that the three values can be typed | PR 248 |
 | `--test mcp`, `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` was red once at a load of 40, cause not seen; green alone and in a second whole run | Keep the output when it comes again | PR 247 |
+| An admin of a customer ends an invitation that an app's key made, and the key makes the same one again at once | Think about whether a no to an invitation should hold for some days | PR 247 |
