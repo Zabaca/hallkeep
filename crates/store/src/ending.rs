@@ -95,6 +95,8 @@ const TABLES: &[(&str, &[&str])] = &[
         &["organization_id", "served_organization_id"],
     ),
     ("roles", ITS_OWN),
+    ("looks", ITS_OWN),
+    ("pictures", ITS_OWN),
     ("apps", ITS_OWN),
 ];
 const ITS_OWN: &[&str] = &["organization_id"];

@@ -1471,6 +1471,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "hallkeep-core",
+ "hallkeep-look",
  "ipnet",
  "proptest",
  "regex-lite",
@@ -1695,6 +1696,7 @@ dependencies = [
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
+ "hallkeep-look",
  "qrcodegen",
  "rustix",
  "serde",

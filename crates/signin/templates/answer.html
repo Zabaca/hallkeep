@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 {% include "head.html" %}
+{% include "sheet.html" %}
 <title>Going on to {{ app }}</title>
 <script src="/assets/{{ assets }}/scripts/answer.js" defer></script>
 </head>
@@ -11,6 +12,7 @@
 <p class="place">Hallkeep</p>
 <div><h1>Going on to {{ app }}</h1></div>
 <div class="last">
+{% include "links.html" %}
 <p class="soft small">If this page stays, press the button.</p>
 {% include "line.html" %}
 </div>
