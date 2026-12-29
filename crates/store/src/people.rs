@@ -1,6 +1,6 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
@@ -719,19 +719,45 @@ impl Tx<InOrganization> {
         read(&row.ok_or(missing(Thing::Person))?)
     }
 
-    /// The highest role that any of these people has.
+    /// The highest role that any of these people has, or had when they left.
     pub(crate) async fn highest_of(&mut self, people: &[MembershipId]) -> Result<Role> {
-        let roles: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT r.key::text FROM membership_roles h
-            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-            WHERE h.organization_id = $1 AND h.membership_id = ANY ($2)",
+        let roles = self.highest_of_each(people).await?;
+        Ok(roles.into_values().max().unwrap_or(Role::Member))
+    }
+
+    /// The same for each of them. An ended membership holds no role, and what the person has in an app is as much as it
+    /// was, so the log says what they were. An owner's is only asked for by an owner, so where the log does not go back
+    /// that far, they count as one.
+    pub(crate) async fn highest_of_each(
+        &mut self,
+        people: &[MembershipId],
+    ) -> Result<HashMap<MembershipId, Role>> {
+        let rows: Vec<(Uuid, Option<Vec<String>>)> = sqlx::query_as(
+            "SELECT m.id, CASE WHEN m.ended_at IS NULL THEN ARRAY(
+                    SELECT r.key::text FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = $1 AND h.membership_id = m.id)
+                ELSE (SELECT ARRAY(SELECT jsonb_array_elements_text(l.details -> 'roles'))
+                    FROM audit_log_about a JOIN audit_log l ON l.id = a.entry_id
+                    WHERE a.organization_id = $1 AND a.about = m.id AND l.kind = 'membership_ended'
+                        AND l.details -> 'member' ->> 'id' = m.id::text
+                    ORDER BY a.at DESC, a.entry_id DESC LIMIT 1) END
+            FROM memberships m WHERE m.organization_id = $1 AND m.id = ANY ($2)",
         )
         .bind(self.organization())
         .bind(each(people, |id| id.as_uuid()))
         .fetch_all(self.connection())
         .await?;
-        let roles = roles.iter().map(|name| role(name));
-        Ok(highest(&roles.collect::<Result<_, _>>()?))
+        let of = |(id, roles): (Uuid, Option<Vec<String>>)| {
+            let id = MembershipId::from_uuid(id);
+            let Some(roles) = roles else {
+                return Ok((id, Role::Owner));
+            };
+            let roles = roles.iter().map(|name| role(name));
+            let roles = roles.collect::<Result<_, _>>()?;
+            Ok((id, highest(&roles)))
+        };
+        rows.into_iter().map(of).collect()
     }
 
     /// Someone whose membership has not ended.

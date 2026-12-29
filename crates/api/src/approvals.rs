@@ -165,6 +165,8 @@ pub enum RiskShown {
     ChangesWayIn,
     ChangesMail,
     ChangesApproval,
+    /// The organization ends. No key does that, whoever says yes to it.
+    EndsOrganization,
 }
 
 impl From<Risk> for RiskShown {
@@ -189,6 +191,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,
+            Risk::EndsOrganization => Self::EndsOrganization,
         }
     }
 }
