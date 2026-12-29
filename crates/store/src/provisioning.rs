@@ -281,8 +281,9 @@ impl EverybodyStorage for Store {
     async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
         self.in_organization(owner, |mut tx| async move {
             // One statement, so that nobody who joins by an invitation meanwhile is in neither half of it. Whoever
-            // has left counts for as long as an account is known as theirs, and a yes takes that from them. An
-            // invitation to the address of a member is nobody beside them.
+            // has left counts for as long as an account is known as theirs, and a yes takes that from them. In an app
+            // that is said to keep no ids they always do, since nothing else tells that one of ours is in an account.
+            // An invitation to the address of a member is nobody beside them.
             let rows = sqlx::query(
                 "SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
@@ -294,7 +295,9 @@ impl EverybodyStorage for Store {
                 FROM memberships m
                 LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
                     AND k.app_id = $2 AND k.membership_id = m.id
-                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
+                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL
+                    OR EXISTS (SELECT FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2
+                        AND c.ways ->> 'external_ids' = 'not_kept'))
                 UNION ALL
                 SELECT i.id, true, i.address::text, NULL, '{}', NULL, NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL

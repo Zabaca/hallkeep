@@ -175,14 +175,24 @@ impl Places {
         places
     }
 
+    /// Each that has our id of this person in it.
+    fn with_id_of(&self, person: &Person) -> &[usize] {
+        let ours = self.by_external_id.get(&person.id.as_uuid().to_string());
+        ours.map_or(&[], Vec::as_slice)
+    }
+
     /// Each that something may lead to from this person, in the order of the list.
     pub fn led_to(&self, person: &Person) -> BTreeSet<usize> {
         let kept = person.account.as_ref();
         let kept = kept.and_then(|id| self.by_id.get(id.as_str()));
-        let ours = self.by_external_id.get(&person.id.as_uuid().to_string());
+        let ours = self.with_id_of(person).iter();
         let address = told(person).and_then(|own| self.by_address.get(&compared(own)?));
-        let lists = [ours, address].into_iter().flatten().flatten();
-        kept.into_iter().chain(lists).copied().collect()
+        let address = address.into_iter().flatten();
+        kept.into_iter()
+            .chain(ours)
+            .chain(address)
+            .copied()
+            .collect()
     }
 }
 
@@ -317,7 +327,8 @@ pub fn steps(
     let mut owners: HashMap<usize, Vec<Who>> = HashMap::new();
     // Whom somebody has given an account that another id stays in for good. It says nothing more of whoever's it is.
     let mut given: HashMap<usize, Who> = HashMap::new();
-    // Those who had it and whom nothing in it leads to any more. It is not theirs, and still known as theirs.
+    // Those who had it and whom nothing in it leads to any more. It is not theirs, and still known as theirs. Our id of
+    // somebody says the same in an app that is said to keep none, which is no more than what somebody has set.
     let mut had: HashMap<usize, Vec<Who>> = HashMap::new();
     // Those whom nothing but an address leads to it.
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
@@ -337,6 +348,12 @@ pub fn steps(
                 _ => &mut others_there,
             };
             all.entry(one.at).or_default().push(who);
+        }
+        if ways.external_ids == ExternalIds::NotKept {
+            let with_id = accounts.places.with_id_of(person).iter().copied();
+            for at in with_id.filter(|at| found.iter().all(|one| one.at != *at)) {
+                had.entry(at).or_default().push(who);
+            }
         }
         if let Some(address) = &address {
             let all = with_address.entry(address.clone()).or_default();

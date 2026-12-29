@@ -400,6 +400,7 @@ async fn a_yes_to_a_whole_preview_gives_nobodys_account_to_another() {
                     Part::ALL.iter().any(|part| part.covers(step.kind()))
                         && step.asks_about().is_some()
                 };
+                let is_known_there = |whose: &_| *whose == robin.id && is_known;
                 let taken: Vec<_> = whole
                     .steps
                     .iter()
@@ -423,7 +424,9 @@ async fn a_yes_to_a_whole_preview_gives_nobodys_account_to_another() {
                     let is_known = other.account.as_ref() == Some(&account.id);
                     assert!(!is_known || has_own && step.strange().is_empty(), "{case}");
                     let is_theirs = account.external_id == Some(id(other));
-                    assert!(!is_theirs || external_ids == ExternalIds::NotKept, "{case}");
+                    // Where our ids stay for good, somebody has said since that it is theirs all the same.
+                    let was_theirs = is_known_there(whose) && external_ids == ExternalIds::NotKept;
+                    assert!(!is_theirs || was_theirs, "{case}");
                 }
             }
         }
