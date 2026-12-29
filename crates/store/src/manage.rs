@@ -48,6 +48,7 @@ impl From<Error> for Failure {
             Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,
+            Error::Ended => Self::Organization(OrganizationFailure::Ended),
             Error::Invalid { rule } => Self::Invalid(rule),
             Error::Taken(Taken::Name) => Self::NameTaken,
             Error::Taken(Taken::GroupMember) => Self::AlreadyInGroup,

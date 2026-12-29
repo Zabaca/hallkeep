@@ -51,6 +51,8 @@ impl Customers for Store {
                 FROM keys k
                 LEFT JOIN (app_organizations o JOIN apps a ON a.organization_id = $1 AND a.id = o.app_id)
                     ON o.organization_id = $1 AND o.app_id = $3 AND o.served_organization_id = $4
+                        AND NOT EXISTS (SELECT FROM organization_ends e
+                            WHERE e.organization_id = $4 AND e.taken_back_at IS NULL)
                 WHERE k.organization_id = $1 AND k.id = $2",
             )
             .bind(tx.organization())
@@ -94,7 +96,7 @@ impl Customers for Store {
         now: OffsetDateTime,
     ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
-        match to {
+        let asked = match to {
             SignsUpTo::Customer(id) => {
                 self.in_organization(*id, |mut tx| async move {
                     let Some(app) = tx.app_that_takes_people(app).await? else {
@@ -142,6 +144,11 @@ impl Customers for Store {
                 })
                 .await
             }
+        };
+        match asked {
+            // No other answer than for one that never was.
+            Err(Error::Ended) => Ok(Err(SignedUp::NotOpen)),
+            asked => asked,
         }
     }
 
@@ -189,6 +196,7 @@ impl Customers for Store {
         match done {
             // Somebody else has shown at the same moment that it is theirs.
             Err(Error::Taken(Taken::Address)) => Ok(SignedUp::Not(Accepted::IsKnown)),
+            Err(Error::Ended) => Ok(SignedUp::NotOpen),
             // They signed out meanwhile, or were disabled.
             Err(Error::NotAllowed(NotAllowed::Permission)) => {
                 Ok(SignedUp::Not(Accepted::SignedOut))
@@ -760,7 +768,7 @@ pub(crate) mod tests {
         let kept = sqlx::query(
             "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, app_id, shown_until,
                 expires_at)
-            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now())",
+            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now() - interval '1 minute')",
         )
         .bind(code.id)
         .bind(code.browser.as_slice())
