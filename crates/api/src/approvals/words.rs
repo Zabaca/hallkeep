@@ -210,10 +210,6 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             member(one),
             short(&app.title)
         ),
-        Event::AccessGiven { app, .. } => format!(
-            "Let people into {} who signed up from outside",
-            short(&app.title)
-        ),
         Event::GroupMemberAdded { group, member: one } => format!(
             "Put {} into the group {}, who signed up from outside",
             member(one),
