@@ -118,100 +118,6 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("change_look of a picture", done).await;
 }
 
-/// A picture as the store is handed it. It reads none of its bytes.
-#[cfg(test)]
-fn picture(which: u8) -> NewPicture {
-    NewPicture {
-        png: vec![which; 64],
-        width: 16,
-        height: u32::from(which),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hallkeep_core::{Management, Waiting};
-
-    use super::*;
-    use crate::manage::tests::inside;
-    use crate::testing::Fixture;
-
-    fn set(light: Option<u8>, dark: Option<u8>) -> LookChange {
-        LookChange {
-            picture: Some(light.map(picture)),
-            picture_dark: Some(dark.map(picture)),
-            ..LookChange::default()
-        }
-    }
-
-    #[tokio::test]
-    async fn a_picture_is_given_out_for_as_long_as_a_look_names_it_and_as_its_own_organizations() {
-        let fixture = Fixture::create().await;
-        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let by = inside(store, a, &a.admin).await;
-        let app = Ref::Id(a.app);
-
-        let own = store
-            .change_look(&by, None, None, &set(Some(1), Some(2)))
-            .await;
-        let own = own.unwrap().shown;
-        let (one, two) = (own.picture.unwrap(), own.picture_dark.unwrap());
-        assert_eq!(
-            (one.organization, one.width, one.height),
-            (a.organization, 16, 1)
-        );
-        assert_eq!(two.height, 2);
-        // The app shows them until it has one of its own, and then neither.
-        let shown = |store: &Store| {
-            let store = store.clone();
-            async move { store.of_app(a.app).await.unwrap().unwrap().look }
-        };
-        assert_eq!(shown(store).await.picture_dark, Some(two.clone()));
-        let change = set(Some(3), None);
-        let changed = store.change_look(&by, Some(&app), None, &change).await;
-        let three = changed.unwrap().shown.picture.unwrap();
-        let look = shown(store).await;
-        assert_eq!(
-            (look.picture, look.picture_dark),
-            (Some(three.clone()), None)
-        );
-
-        let bytes = |organization, hash: &str| {
-            let (store, hash) = (store.clone(), hash.to_owned());
-            async move { store.picture(organization, &hash).await.unwrap() }
-        };
-        let of_one = bytes(a.organization, &one.hash).await.unwrap();
-        assert_eq!(*of_one, [1; 64]);
-        // Under another organization, or none, there is nothing.
-        assert_eq!(bytes(b.organization, &one.hash).await, None);
-        assert_eq!(bytes(OrganizationId::new(), &one.hash).await, None);
-        // What is not a hash is not asked about.
-        assert_eq!(bytes(a.organization, "' OR true --").await, None);
-        assert_eq!(bytes(a.organization, &one.hash.to_uppercase()).await, None);
-
-        // What no look names any more is gone with the change. What two name stays for the other.
-        let change = set(Some(3), Some(2));
-        store.change_look(&by, None, None, &change).await.unwrap();
-        assert_eq!(bytes(a.organization, &one.hash).await, None);
-        store
-            .change_look(&by, None, None, &set(None, None))
-            .await
-            .unwrap();
-        assert_eq!(bytes(a.organization, &two.hash).await, None);
-        assert!(bytes(a.organization, &three.hash).await.is_some());
-        let kept = "SELECT count(*) FROM hallkeep.pictures WHERE organization_id = ";
-        let kept = format!(
-            "{kept}'{}' AND png IN (decode(repeat('01', 64), 'hex'), decode(repeat('02', 64), 'hex'))",
-            a.organization
-        );
-        assert_eq!(fixture.database.value(&kept).await, "0");
-
-        // An app that is removed takes its look, and with it what only that one named.
-        store.remove_app(&by, &app, None).await.unwrap();
-        assert_eq!(bytes(a.organization, &three.hash).await, None);
-    }
-}
-
 impl Tx<InOrganization> {
     /// What is set for the app, or for the organization itself where `app` is None.
     pub(crate) async fn look_set(&mut self, app: Option<AppId>) -> Result<Look> {
@@ -462,5 +368,99 @@ impl Store {
             Ok((inside.anywhere(), HashMap::from([((), look)])))
         })
         .await
+    }
+}
+
+/// A picture as the store is handed it. It reads none of its bytes.
+#[cfg(test)]
+fn picture(which: u8) -> NewPicture {
+    NewPicture {
+        png: vec![which; 64],
+        width: 16,
+        height: u32::from(which),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{Management, Waiting};
+
+    use super::*;
+    use crate::manage::tests::inside;
+    use crate::testing::Fixture;
+
+    fn set(light: Option<u8>, dark: Option<u8>) -> LookChange {
+        LookChange {
+            picture: Some(light.map(picture)),
+            picture_dark: Some(dark.map(picture)),
+            ..LookChange::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_given_out_for_as_long_as_a_look_names_it_and_as_its_own_organizations() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let app = Ref::Id(a.app);
+
+        let own = store
+            .change_look(&by, None, None, &set(Some(1), Some(2)))
+            .await;
+        let own = own.unwrap().shown;
+        let (one, two) = (own.picture.unwrap(), own.picture_dark.unwrap());
+        assert_eq!(
+            (one.organization, one.width, one.height),
+            (a.organization, 16, 1)
+        );
+        assert_eq!(two.height, 2);
+        // The app shows them until it has one of its own, and then neither.
+        let shown = |store: &Store| {
+            let store = store.clone();
+            async move { store.of_app(a.app).await.unwrap().unwrap().look }
+        };
+        assert_eq!(shown(store).await.picture_dark, Some(two.clone()));
+        let change = set(Some(3), None);
+        let changed = store.change_look(&by, Some(&app), None, &change).await;
+        let three = changed.unwrap().shown.picture.unwrap();
+        let look = shown(store).await;
+        assert_eq!(
+            (look.picture, look.picture_dark),
+            (Some(three.clone()), None)
+        );
+
+        let bytes = |organization, hash: &str| {
+            let (store, hash) = (store.clone(), hash.to_owned());
+            async move { store.picture(organization, &hash).await.unwrap() }
+        };
+        let of_one = bytes(a.organization, &one.hash).await.unwrap();
+        assert_eq!(*of_one, [1; 64]);
+        // Under another organization, or none, there is nothing.
+        assert_eq!(bytes(b.organization, &one.hash).await, None);
+        assert_eq!(bytes(OrganizationId::new(), &one.hash).await, None);
+        // What is not a hash is not asked about.
+        assert_eq!(bytes(a.organization, "' OR true --").await, None);
+        assert_eq!(bytes(a.organization, &one.hash.to_uppercase()).await, None);
+
+        // What no look names any more is gone with the change. What two name stays for the other.
+        let change = set(Some(3), Some(2));
+        store.change_look(&by, None, None, &change).await.unwrap();
+        assert_eq!(bytes(a.organization, &one.hash).await, None);
+        store
+            .change_look(&by, None, None, &set(None, None))
+            .await
+            .unwrap();
+        assert_eq!(bytes(a.organization, &two.hash).await, None);
+        assert!(bytes(a.organization, &three.hash).await.is_some());
+        let kept = "SELECT count(*) FROM hallkeep.pictures WHERE organization_id = ";
+        let kept = format!(
+            "{kept}'{}' AND png IN (decode(repeat('01', 64), 'hex'), decode(repeat('02', 64), 'hex'))",
+            a.organization
+        );
+        assert_eq!(fixture.database.value(&kept).await, "0");
+
+        // An app that is removed takes its look, and with it what only that one named.
+        store.remove_app(&by, &app, None).await.unwrap();
+        assert_eq!(bytes(a.organization, &three.hash).await, None);
     }
 }
