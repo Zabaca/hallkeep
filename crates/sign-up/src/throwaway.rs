@@ -1,8 +1,9 @@
 //! The domains of addresses that anybody can have for ten minutes.
 //!
 //! The list is `data/throwaway.txt`, and its head says where it comes from. `scripts/throwaway-domains` makes it
-//! anew. It names services that give an address to whoever opens a page. Services that pass letters on to an address
-//! that somebody keeps, such as those of Apple, Firefox and DuckDuckGo, are not on it and do not belong there.
+//! anew. It names services that give an address to whoever opens a page. Those of Apple, Firefox and DuckDuckGo, which
+//! pass letters on to an address that somebody keeps, are not on it. A few smaller ones are, such as `e4ward.com`, so
+//! nobody may be told that letters to their address reach nobody.
 //!
 //! It stops whoever does not think about it. A domain of one's own costs a few dollars and takes letters for any
 //! number of addresses, and no list has it: that is what the limit by domain is for.
@@ -10,6 +11,8 @@
 use std::collections::BTreeMap;
 
 use hallkeep_core::mail_address;
+
+use crate::domains::bought;
 
 /// Sorted by their bytes, one on each line, after lines that begin with `#`.
 const SHIPPED: &str = include_str!("../data/throwaway.txt");
@@ -37,6 +40,10 @@ pub enum WrongList {
     )]
     Both(usize),
     #[error(
+        "Line {0} is an ending under which domains are sold, such as com or co.uk. It would count for everybody there. Name the domains themselves."
+    )]
+    Ending(usize),
+    #[error(
         "The list of throwaway domains has more than {MOST_LINES} lines. Hallkeep reads no more."
     )]
     TooLong,
@@ -47,8 +54,33 @@ impl WrongList {
         match self {
             Self::Line(_) => "throwaway_line_wrong",
             Self::Both(_) => "throwaway_line_twice",
+            Self::Ending(_) => "throwaway_line_ending",
             Self::TooLong => "throwaway_too_long",
         }
+    }
+}
+
+/// The lines of an operator's list that say something, each with its number.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = (Result<usize, WrongList>, &str)> {
+    // Some editors write a mark before the first line that nobody sees.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let all = text.lines().zip(1..=MOST_LINES + 1);
+    all.filter_map(|(line, number)| {
+        if number > MOST_LINES {
+            return Some((Err(WrongList::TooLong), line));
+        }
+        let line = line.split('#').next().unwrap_or_default().trim();
+        (!line.is_empty()).then_some((Ok(number), line))
+    })
+}
+
+/// Written as in an address, so that both are found alike.
+pub(crate) fn domain_on(line: &str, number: usize) -> Result<String, WrongList> {
+    let domain = mail_address(&format!("a@{line}")).map_err(|_| WrongList::Line(number))?;
+    let domain = domain.strip_prefix("a@").unwrap_or_default().to_owned();
+    match bought(&domain) {
+        Some(_) => Ok(domain),
+        None => Err(WrongList::Ending(number)),
     }
 }
 
@@ -58,14 +90,8 @@ impl Throwaway {
     /// list's. What follows a `#` is not read.
     pub fn with(text: &str) -> Result<Self, WrongList> {
         let mut list = Self::default();
-        for (line, number) in text.lines().zip(1..) {
-            if number > MOST_LINES {
-                return Err(WrongList::TooLong);
-            }
-            let line = line.split('#').next().unwrap_or_default().trim();
-            if line.is_empty() {
-                continue;
-            }
+        for (number, line) in lines(text) {
+            let number = number?;
             if line == "*" {
                 list.ships = true;
                 continue;
@@ -73,10 +99,7 @@ impl Throwaway {
             let (named, is_throwaway) = line
                 .strip_prefix('!')
                 .map_or((line, true), |of| (of, false));
-            // Written as in an address, so that both are found alike.
-            let domain = mail_address(&format!("a@{}", named.trim()));
-            let domain = domain.map_err(|_| WrongList::Line(number))?;
-            let domain = domain.strip_prefix("a@").unwrap_or_default().to_owned();
+            let domain = domain_on(named.trim(), number)?;
             if list.own.insert(domain, is_throwaway) == Some(!is_throwaway) {
                 return Err(WrongList::Both(number));
             }
@@ -142,6 +165,9 @@ mod tests {
             assert!(is_shipped(domain), "{domain}");
             // Kept as an address has it, or it would never be the same as one.
             assert_eq!(of(domain), format!("mary.smith@{domain}"));
+            // Or everybody under it would be turned away. These two only look like an ending of a country.
+            let is_one = bought(domain).is_none() && !["co.cc", "gob.re"].contains(domain);
+            assert!(!is_one, "{domain} is an ending");
             count += 1;
         }
         assert!(count > 10_000, "{count}");
@@ -224,7 +250,7 @@ mod tests {
     #[test]
     fn an_operator_adds_to_the_list_and_takes_out_of_it() {
         let list = Throwaway::with(
-            "# ours\n\n*\nbad.example\r\n !mailinator.com # a customer tests with it\nx.mailinator.com\nBÜCHER.example",
+            "\u{feff}bad.example\n# ours\n\n*\nworse.example\r\n !mailinator.com # a customer tests with it\nx.mailinator.com\nBÜCHER.example",
         )
         .unwrap();
         for (domain, is_throwaway) in [
@@ -252,11 +278,14 @@ mod tests {
             ("someone@example.com", WrongList::Line(1)),
             ("!", WrongList::Line(1)),
             ("a.example\n\n!a.example", WrongList::Both(3)),
+            ("a.example\nco.uk", WrongList::Ending(2)),
+            ("!com", WrongList::Ending(1)),
         ] {
             assert_eq!(Throwaway::with(text).unwrap_err(), wrong, "{text:?}");
             let code = match wrong {
                 WrongList::Line(_) => "throwaway_line_wrong",
                 WrongList::Both(_) => "throwaway_line_twice",
+                WrongList::Ending(_) => "throwaway_line_ending",
                 WrongList::TooLong => "throwaway_too_long",
             };
             assert_eq!(wrong.code(), code);
