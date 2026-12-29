@@ -36,8 +36,12 @@ BEGIN
         WHERE a.attrelid = format('hallkeep.%I', t)::regclass AND a.attnum > 0
             AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = '';
         EXECUTE format('INSERT INTO %I (%s) SELECT %s FROM (SELECT * FROM %I %s LIMIT 1) one,
-            generate_series(1, %s) n ON CONFLICT DO NOTHING', t, cols, vals, t,
+            generate_series(1, %s) n %s', t, cols, vals, t,
             -- Those inside Hallkeep have the names that they have.
-            CASE t WHEN 'roles' THEN 'WHERE app_id IS NOT NULL' END, many);
+            CASE t WHEN 'roles' THEN 'WHERE app_id IS NOT NULL' END, many,
+            -- Postgres takes no such words where a constraint is looked at as the statement ends.
+            CASE WHEN NOT EXISTS (SELECT FROM pg_constraint c
+                    WHERE c.conrelid = format('hallkeep.%I', t)::regclass AND c.condeferrable)
+                THEN 'ON CONFLICT DO NOTHING' END);
     END LOOP;
 END $$;

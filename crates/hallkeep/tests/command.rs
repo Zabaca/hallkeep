@@ -334,6 +334,32 @@ async fn the_key_for_saml_is_changed_with_the_command() {
     assert!(over.contains(&format!("Key {} (signed before)", id(0))));
     let ended = owner.types(&format!("saml end-key {}", id(0))).good();
     assert!(!ended.contains(&id(0)), "{ended}");
+
+    // Once more, and each app by itself.
+    owner
+        .types("saml add notes --title Notes --id https://notes.example.com --address https://notes.example.com/saml")
+        .good();
+    let both = owner.types("saml new-key --json").json();
+    let id = |at: usize| both["keys"][at]["id"].as_str().unwrap().to_owned();
+    let (before, next) = (id(0), id(1));
+    let either = format!("saml sign-with {next} --apps-stay --app notes");
+    assert_eq!(owner.types(&either).exit, 2);
+    let begun = owner
+        .types(&format!("saml sign-with {next} --apps-stay"))
+        .good();
+    let still = format!("Key {before} (signed before, and still does for Notes)");
+    assert!(begun.contains(&still), "{begun}");
+    owner
+        .types(&format!("saml end-key {before}"))
+        .bad(6, "saml_key_signs");
+    let over = owner
+        .types(&format!("saml sign-with {next} --app notes"))
+        .good();
+    assert!(
+        over.contains(&format!("Key {before} (signed before)")),
+        "{over}"
+    );
+    owner.types(&format!("saml end-key {before}")).good();
 }
 
 /// What an app says of itself, with something in its id that a shell would run.

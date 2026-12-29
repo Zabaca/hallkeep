@@ -324,6 +324,47 @@ test("the page says who was last sent there, and never that they got in", async 
   wiki.stop();
 });
 
+test("whoever may read the log gets to the trial of this very app, with access to it or without", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const notes = await add(page, hallkeep, "notes");
+  await add(page, hallkeep, "ledger", { id: "https://ledger.example.com" });
+  hallkeep.manage();
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  const link = page.getByRole("link", { name: "See what Notes would be told of you" });
+  const tried = async (title: string) => {
+    await page.goto(`${home}/apps?open=app.${notes.id}`);
+    const opened = page.waitForEvent("popup");
+    await link.press("Enter");
+    const trial = await opened;
+    await expect(trial.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expect(trial.getByText(`${ID}/notes`, { exact: true })).toBeVisible();
+    await trial.close();
+  };
+  await tried("Notes does not open for you yet");
+  hallkeep.run("access", "grant", "--app", "notes", "--person", "robin@example.com");
+  await tried("Notes opens for you");
+  // It was a trial: nobody was sent there by it.
+  await page.reload();
+  await expect(beside(page)).toContainText("Nobody of Northwind Dental has been sent to Notes");
+
+  // Whoever may not read the log would be told no there, so they are not sent.
+  await page.route("**/api/v1/me", async (route) => {
+    const answer = await route.fetch();
+    const me = await answer.json();
+    for (const one of me.organizations) {
+      one.permissions = one.permissions.filter((may: string) => may !== "read_audit_log");
+    }
+    await route.fulfill({ response: answer, json: me });
+  });
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Open Notes" })).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
 test("whoever another organization sent there is nothing that the page says", async ({
   hallkeep,
   device: _,
