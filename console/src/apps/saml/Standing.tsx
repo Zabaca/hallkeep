@@ -52,7 +52,7 @@ const newer = (one: AuditEntry | null, than: AuditEntry | null): boolean =>
   one !== null && (than === null || Date.parse(one.at) > Date.parse(than.at));
 
 const Last = ({ app }: { app: AppInFull }) => {
-  const { caller } = useOrganization();
+  const organization = useOrganization().title;
   const sent = useLast(app.id, "app_opened");
   const theirs = [
     useLast(app.id, "app_refused"),
@@ -69,14 +69,12 @@ const Last = ({ app }: { app: AppInFull }) => {
   const asked = newer(request, sent) ? request : null;
   const stopped = newer(refused, sent) ? refused : sent === null ? asked : null;
   if (stopped !== null) return <Stop app={app.title} of={stopped} />;
-  if (sent === null) return <Says>{words.nobody(app.title)}</Says>;
+  if (sent === null) return <Says>{words.nobody(app.title, organization)}</Says>;
   const when = inASentence(sent.at);
   return (
     <>
       <Says>
-        {sent.actor.id === caller.id
-          ? words.you(app.title, when)
-          : words.last(sent.actor.name ?? words.somebody, app.title, when)}
+        {words.last(sent.actor.name ?? words.somebody, app.title, organization, when)}
       </Says>
       <p>{words.onlyIt(app.title)}</p>
       {asked !== null && asked.reference !== null && (
@@ -98,7 +96,7 @@ const Says = ({ bad = false, children }: { bad?: boolean; children: string }) =>
   </p>
 );
 
-/** The last sign-in stopped here: why, and what mends it. */
+/** Nobody was sent there since one was stopped here: why, and what mends it. */
 const Stop = ({ app, of }: { app: string; of: AuditEntry }) => (
   <>
     <Says bad>{words.stopped(app, inASentence(of.at))}</Says>

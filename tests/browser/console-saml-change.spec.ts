@@ -276,20 +276,20 @@ test("the page says who was last sent there, and never that they got in", async 
   const wiki = await SamlApp.add(hallkeep);
   const app = await ask(page, hallkeep, "GET", "/apps/wiki");
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await expect(beside(page)).toContainText("Nobody has been sent to Wiki yet.");
+  await expect(beside(page)).toContainText("Nobody of Northwind Dental has been sent to Wiki, as far as the log goes back.");
   await expect(page.getByRole("link", { name: "Open Wiki" })).toHaveCount(0);
 
   // Without access they are stopped here, and it says what mends it.
   await page.goto(wiki.address);
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await expect(beside(page)).toContainText("The last sign-in to Wiki stopped here, today at");
+  await expect(beside(page)).toContainText("A sign-in to Wiki stopped here, today at");
   hallkeep.run("vouch", "robin@example.com", "--yes");
   await beside(page).getByRole("button", { name: "Give yourself access" }).click();
   const link = await page.getByRole("link", { name: "Open Wiki" }).getAttribute("href");
   await page.goto(`${hallkeep.address}${new URL(link ?? "").pathname}`);
   await expect.poll(() => wiki.answers).toBe(1);
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await expect(beside(page)).toContainText("You were the last who was sent to Wiki, today at");
+  await expect(beside(page)).toContainText("Robin Vega was the last of Northwind Dental who was sent to Wiki, today at");
   await expect(beside(page)).toContainText("Only Wiki knows whether it let them in.");
 
   // Robin's address is what Wiki calls Ana now, and there are two ways on.
@@ -303,7 +303,7 @@ test("the page says who was last sent there, and never that they got in", async 
     FROM memberships m WHERE m.id = ${ana}::uuid`;
   await page.goto(wiki.address);
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await expect(beside(page)).toContainText("The last sign-in to Wiki stopped here, today at");
+  await expect(beside(page)).toContainText("A sign-in to Wiki stopped here, today at");
   await expect(beside(page)).toContainText("is what it calls Ana Duarte");
   await expect(beside(page)).toContainText("give them that name, with the command below");
   await expect(beside(page)).toContainText("make an id for Robin Vega in Wiki that nobody had");
@@ -317,10 +317,46 @@ test("the page says who was last sent there, and never that they got in", async 
   wiki.wants = "https://elsewhere.example.com/acs";
   await page.goto(wiki.address);
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await expect(beside(page)).toContainText("You were the last who was sent to Wiki");
+  await expect(beside(page)).toContainText("Robin Vega was the last of Northwind Dental who was sent to Wiki");
   await expect(beside(page)).not.toContainText("stopped here");
   await beside(page).getByText("A request in its name was refused since, today at").click();
   await expect(beside(page)).toContainText("leave this as it is. Nothing is broken by it.");
+  wiki.stop();
+});
+
+test("whoever another organization sent there is nothing that the page says", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "DELETE", "/apps/wiki");
+  const wiki = await SamlApp.add(hallkeep);
+  const app = await ask(page, hallkeep, "GET", "/apps/wiki");
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  // Robin has it through Southwind alone.
+  const db = hallkeep.database;
+  const south = crypto.randomUUID();
+  await db`INSERT INTO organizations (id, name, title) VALUES (${south}, 'southwind', 'Southwind')`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+    SELECT gen_random_uuid(), ${south}, person_id, name, address, true FROM memberships WHERE name = 'Robin Vega'`;
+  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT organization_id, id, ${south} FROM apps WHERE id = ${app.id}::uuid`;
+  await db`INSERT INTO access (id, organization_id, app_id, membership_id)
+    SELECT gen_random_uuid(), ${south}, ${app.id}::uuid, id FROM memberships WHERE organization_id = ${south}`;
+  const says = async () => {
+    await page.goto(`${home}/apps?open=app.${app.id}`);
+    await expect(beside(page)).toContainText("Nobody of Northwind Dental has been sent to Wiki");
+    // All of the page is there, down to whom it can be opened to.
+    await expect(beside(page)).toContainText("Front desk");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(".skeleton")).toHaveCount(0);
+    return beside(page).innerText();
+  };
+  const before = await says();
+  await page.goto(wiki.address);
+  await expect.poll(() => wiki.answers).toBe(1);
+  expect(await says()).toBe(before);
   wiki.stop();
 });
 

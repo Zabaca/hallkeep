@@ -596,7 +596,7 @@ Built 2026-12-28. Any app with SAML is added in the console, without a template 
 
 Built 2026-12-28. The page of an app with SAML says how it stands, and how it is connected is changed there.
 
-- **The first line** comes from the log: nobody was sent there yet, who was last and when, or that the last sign-in stopped here, with why. It never says that somebody got in, since the app does not tell. Then the way to open it.
+- **The first line** comes from the log: nobody was sent there, who was last and when, or that a sign-in stopped here, with why. The log is of this organization alone, so the line speaks of its people alone, and says nothing of another one that has the app too. It never says that somebody got in, since the app does not tell. Then the way to open it.
 - **Advanced is a form,** with the fields of adding. Its one button is "See what this does". That asks the check and shows corrections; the button that saves stands under them and says what it does.
 - **What was looked at is what is saved.** Whoever types on, or whose app was changed meanwhile by somebody else, looks again. When people would be called something else, or would wait for somebody's word, a tick comes first.
 - **Another account:** the page names each app with the same id, and of which it was said (`same_saml_id` in `GET /apps/{app}`). A new address ends that word, so the look offers to say it again.
@@ -613,5 +613,7 @@ Built 2026-12-28. The page of an app with SAML says how it stands, and how it is
 **Tried:** `console-saml-change.spec.ts`, at 360 and 1440 px, light and dark, by keyboard and with axe. Eight deciding lines were broken one at a time. One was held by nothing, the colour of a stranger's request; it has a test now, and each of the eight is red.
 
 **Not checked:** Firefox and WebKit. A change against an app that others make, as python3-saml. The whole browser suite: only the tests of apps, the picker, the log and the settings ran.
+
+**Mended after its review:** the number of people whom an app knows, which somebody ticks before the kind of name is changed, was only of those who came since the app has the id of now. An app that got another id knows the others still, so all are counted, by the console, the command and the API alike.
 
 **Left:** "See what Notes would be told of you" waits for the second part of 32f, and "nobody was sent there since it has the new certificate" for 32g-5.
