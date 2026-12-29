@@ -1,0 +1,4 @@
+https://auth.example.com {
+	tls /certs/leaf.crt /certs/leaf.key
+	reverse_proxy authentik:9000
+}

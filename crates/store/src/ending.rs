@@ -63,6 +63,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("last_told", ITS_OWN),
     ("leaving_dates", ITS_OWN),
     ("log_to_read", ITS_OWN),
+    ("told_addresses", ITS_OWN),
     ("told_to_read", ITS_OWN),
     ("mail_settings", ITS_OWN),
     ("managed", ITS_OWN),
@@ -97,7 +98,8 @@ const TABLES: &[(&str, &[&str])] = &[
     ("keys", ITS_OWN),
     ("memberships", ITS_OWN),
     ("agents", ITS_OWN),
-    ("sign_ups", &["organization_id", "into_organization_id"]),
+    // Of the app that people signed up to. Where they went into this one, it goes on without it.
+    ("sign_ups", ITS_OWN),
     (
         "app_organizations",
         &["organization_id", "served_organization_id"],

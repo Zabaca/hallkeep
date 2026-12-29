@@ -27,6 +27,7 @@ use crate::manage::missing;
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
+use crate::sign_ups::SHOWN_LASTS;
 use crate::tokens::Ended;
 use crate::tries::{person as of_person, site};
 
@@ -341,12 +342,13 @@ impl Means for Store {
     async fn use_code(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<UsedCode>> {
         self.system(System::SignIn, |mut tx| async move {
             let address: Option<String> = sqlx::query_scalar(
-                "UPDATE email_codes SET used_at = $2
+                "UPDATE email_codes SET used_at = $2, shown_until = $3
                 WHERE id = $1 AND used_at IS NULL AND expires_at > $2
                 RETURNING address::text",
             )
             .bind(id)
             .bind(now)
+            .bind(now + SHOWN_LASTS)
             .fetch_optional(tx.connection())
             .await?;
             let Some(address) = address else {

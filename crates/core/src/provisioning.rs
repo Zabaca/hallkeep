@@ -30,7 +30,7 @@ pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
 };
-pub use settling::{Found, MADE_LATE, Settled, ShouldBe, Side, ToSettle};
+pub use settling::{AccountThere, Found, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle};
 pub use setup::{AppSetup, Untried};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.

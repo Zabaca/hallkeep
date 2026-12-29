@@ -109,8 +109,8 @@ UPDATE large.members SET is_ended = false WHERE place <= 3;
 CREATE UNIQUE INDEX ON large.members (o, place) INCLUDE (id);
 CREATE INDEX ON large.members (p);
 ANALYZE large.members;
-INSERT INTO memberships (id, organization_id, person_id, name, address, created_at, ended_at, last_ended_at)
-    SELECT m.id, o.id, p.id, p.name, large.address(m.p), p.created_at, e.at, e.at
+INSERT INTO memberships (id, organization_id, person_id, name, address, address_said, created_at, ended_at, last_ended_at)
+    SELECT m.id, o.id, p.id, p.name, large.address(m.p), true, p.created_at, e.at, e.at
     FROM large.members m JOIN large.organizations o USING (o) JOIN large.people p USING (p)
     CROSS JOIN LATERAL (SELECT CASE WHEN m.is_ended THEN now() - large.dice(10, m.n) * interval '100 days' END AS at) e
     ORDER BY m.n;
@@ -205,6 +205,9 @@ ANALYZE large.opened;
 INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground, created_at)
     SELECT a.id, a.served, a.app, a.member, p.id, a.ground, now() - interval '100 days'
     FROM large.opened a JOIN large.people p USING (p) ORDER BY a.n;
+INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+    SELECT a.served, a.member, p.id, a.app, told_address(a.app, large.address(a.p))
+    FROM large.opened a JOIN large.people p USING (p) WHERE a.p % 33 <> 9 ORDER BY a.n;
 INSERT INTO subjects (organization_id, person_id, subject)
     SELECT owner, person, large.id('subject', row_number() OVER (ORDER BY owner, person)) FROM (
         SELECT DISTINCT s.owner, p.id AS person
@@ -248,17 +251,17 @@ INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
     SELECT s.id, s.served, s.app, s.member, p.id, s.session, large.id('issuer', 1), large.id('sid', s.n), s.made_at,
         ARRAY[s.method], s.made_at, s.ended_at, s.admission
     FROM large.app_sessions s JOIN large.people p USING (p) ORDER BY s.n;
-INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id, scopes, created_at, expires_at,
-        used_at, revoked_at)
-    SELECT large.hash('refresh', s.n * 4 + k), s.served, p.id, s.app, s.id, '{openid,offline_access}',
+INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id, scopes, id_token_claims, created_at,
+        expires_at, used_at, revoked_at)
+    SELECT large.hash('refresh', s.n * 4 + k), s.served, p.id, s.app, s.id, '{openid,offline_access,email}', '{email}',
         s.made_at + k * interval '1 minute', s.made_at + interval '30 days',
         CASE WHEN k < 2 THEN s.made_at + (k + 1) * interval '1 minute' END, s.ended_at
     FROM large.app_sessions s JOIN large.people p USING (p), generate_series(0, 2) k
     WHERE s.app_n % 1000 % 3 = 1 AND s.app_n % 1000 % 7 <> 0 AND s.n % 5 < 3;
-INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id, redirect_address, scopes, created_at,
-        expires_at, used_at)
+INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id, redirect_address, scopes, id_token_claims,
+        created_at, expires_at, used_at)
     SELECT large.hash('code', s.n), s.served, p.id, s.app, s.id, 'https://app-' || s.app_n || '.example.com/callback',
-        '{openid}', s.made_at, s.made_at + interval '1 minute', s.made_at + interval '1 second'
+        '{openid,email}', '{email}', s.made_at, s.made_at + interval '1 minute', s.made_at + interval '1 second'
     FROM large.app_sessions s JOIN large.people p USING (p)
     WHERE s.n > :sessions * 1.96 AND s.app_n % 1000 % 7 <> 0;
 INSERT INTO front_sessions (cookie_hash, organization_id, person_id, app_id, app_session_id, host, created_at, expires_at)

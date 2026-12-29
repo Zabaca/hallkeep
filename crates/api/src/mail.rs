@@ -479,6 +479,7 @@ async fn test<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         code: None,
         link: None,
         good_until: None,
+        look: None,
     };
     let sent = call.post.send_through(organization, server, &mail).await;
     // What was not sent does not count, but for what may have been.

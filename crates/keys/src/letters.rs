@@ -120,6 +120,7 @@ mod tests {
             code: None,
             link: Some(("Join".to_owned(), "https://login.example.com/".to_owned())),
             good_until: None,
+            look: None,
         };
         let person = PersonId::new();
         for whose in [

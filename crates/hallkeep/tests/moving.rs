@@ -66,7 +66,7 @@ impl Move {
 
     fn command(&self, more: &str) -> Command {
         let typed = format!(
-            "import authentik people {} --authentik-database {} {more}",
+            "import authentik people {} --authentik-database {} --organization northwind-dental {more}",
             self.authentik,
             self.its.address()
         );
@@ -208,6 +208,29 @@ impl Move {
             self.value(SLEEPS).await == "1"
         })
         .await;
+    }
+
+    /// They open the app as a member of this organization, and it gets a code.
+    async fn opens_from(&self, browser: &mut Browser, organization: &str) {
+        let of = format!("SELECT id FROM organizations WHERE name = '{organization}'");
+        let of = self.value(&of).await;
+        let about = "SELECT client_id || ' ' || redirect_addresses[1] FROM oidc_connections";
+        let about = self.value(about).await;
+        let (client, back) = about.split_once(' ').unwrap();
+        let asks = format!(
+            "/oauth/authorize?client_id={client}&redirect_uri={back}&response_type=code&scope=openid%20profile\
+            &state=s&nonce=n&organization={of}&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\
+            &code_challenge_method=S256"
+        );
+        let mut page = browser.get(&asks).await;
+        if let Some((_, on)) = page.header("location").split_once("/address?") {
+            let on = on.to_owned();
+            let form = browser.get(&format!("/address?{on}")).await.form_token();
+            let not_now = format!("/address/not-now?{on}");
+            let not_now = browser.send_in(&not_now, &form, &[]).await;
+            page = browser.get(&not_now.onward()).await;
+        }
+        assert!(page.header("location").contains("code="), "{}", page.body);
     }
 
     /// Not by who sleeps: Postgres wakes everybody for a moment when any database goes, and whoever sleeps on is
@@ -815,7 +838,7 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
     let (_, said) = there.types(&format!("--move {third}"));
     assert!(
         said.contains(
-            "They came with the sign-in name max, and have max.roth there by now. An app was told the sign-in name with which they came"
+            "They came with the sign-in name max, and have max.roth there by now. An app was told the sign-in name with which they came, or can have been,"
         ),
         "{said}"
     );
@@ -1543,8 +1566,7 @@ async fn ids_that_are_kept_are_not_said_to_be_missing() {
         }
         let mut there = Move::of(all).await;
         let id = there.whole().await;
-        // There is a second organization by then.
-        let again = format!("--move {id} --organization northwind-dental");
+        let again = format!("--move {id}");
         let (_, said) = there.types(&again);
         assert!(said.contains("it knows 2 of 2 again"), "{said}");
         if by_username {
@@ -1864,5 +1886,92 @@ async fn ids_that_are_kept_are_not_said_to_be_missing_when_the_app_cannot_be_rea
     );
     for untrue in ["no ids are kept", "takes everybody"] {
         assert!(!said.contains(untrue), "{untrue}: {said}");
+    }
+}
+
+/// Refusal R41: once an app is open to another organization, the names and the ids that are kept for it stay for
+/// everybody alike, whoever opened it from where, also when it is closed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
+    for closes in [false, true] {
+        let names = ["Kim Aziz", "Lee Hart", "Max Roth"];
+        let all = (1..).zip(names).map(|(at, name)| {
+            let mut one = person(at, name);
+            one["is_told_by_login"] = json!(true);
+            one["has_digits"] = json!(true);
+            one
+        });
+        let mut there = Move::of(all.collect()).await;
+        there.whole().await;
+        let key = there.key().await;
+        // Two of them belong to the other one too, and can open it from there.
+        let other = "INSERT INTO organizations (id, name, title) VALUES (gen_random_uuid(), 'southwind', 'Southwind');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address, true
+                FROM organizations o, memberships m
+                WHERE o.name = 'southwind' AND m.name IN ('Kim Aziz', 'Max Roth');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT a.organization_id, a.id, o.id FROM apps a, organizations o WHERE o.name = 'southwind';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), o.id, a.id, m.id FROM apps a, organizations o
+                JOIN memberships m ON m.organization_id = o.id WHERE o.name = 'southwind'";
+        there.server.database.run(other).await;
+        for (at, login) in ["kim.a", "lee.h", "max.r"].into_iter().enumerate() {
+            let mut people = there.people.lock().unwrap();
+            people[at]["username"] = json!(login);
+            people[at]["uid"] = json!(format!("hash-new-{at}"));
+        }
+        let mut max = there.server.browser();
+        let sent = [("address", "person3@example.com"), ("password", PASSWORD)];
+        let page = max.fill_in("/sign-in/password", &sent).await;
+        let digits = Totp::kept(ItsDatabase::KEY).unwrap();
+        let digits = digits.digits_at(OffsetDateTime::now_utc());
+        max.fill_in(&page.onward(), &[("code", &digits)]).await;
+
+        let mut before = None;
+        for opens in [false, true] {
+            if opens {
+                there.opens_from(&mut max, "southwind").await;
+            }
+            if opens && closes {
+                let closed = "DELETE FROM app_organizations
+                    WHERE organization_id <> served_organization_id";
+                there.server.database.run(closed).await;
+            }
+            let (_, path) = there.asks();
+            let page = there.owner.0.get(&path).await.body;
+            assert!(
+                page.contains("3 people keep another sign-in name here"),
+                "{page}"
+            );
+            let wrong = "What was copied for Wiki is not right any more for 3 people";
+            assert!(page.contains(wrong), "{page}");
+            for right in [
+                "is put right for",
+                "gets another sign-in name",
+                "get another sign-in name",
+            ] {
+                assert!(!page.contains(right), "{right}: {page}");
+            }
+            let of = |line: &&str| names.iter().any(|name| line.contains(name));
+            let lines: Vec<_> = page.lines().filter(of).map(ToOwned::to_owned).collect();
+            let (_, _, mut check) = there.checks(&key, "wiki");
+            // That it is open to others is said of the app, and no more once it is closed.
+            check["other_organizations"].take();
+            let read = (lines, check);
+            assert_eq!(*before.get_or_insert_with(|| read.clone()), read);
+        }
+
+        let (id, path) = there.asks();
+        there.says_yes(&path).await;
+        let done = there.brings(&id, "");
+        assert_eq!(done["sign_in_names_put_right"], 0, "{done:#}");
+        assert_eq!(done["other_sign_in_name"].as_array().unwrap().len(), 3);
+        let changed = "SELECT count(*) FROM audit_log WHERE kind = 'brought_name_changed'";
+        assert_eq!(there.value(changed).await, "0");
+        let kept = "SELECT string_agg(k.name_there || ' ' || i.called, ', ' ORDER BY k.id_there)
+            FROM known_elsewhere k JOIN app_person_ids i USING (organization_id, person_id)";
+        let as_they_came = "login1 hash-1, login2 hash-2, login3 hash-3";
+        assert_eq!(there.value(kept).await, as_they_came);
     }
 }

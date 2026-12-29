@@ -2,7 +2,8 @@
 //! nothing that tells anybody when it is read.
 
 use askama::Template;
-use hallkeep_core::{Mail, MailServer, mail_address};
+use hallkeep_core::{Mail, MailServer, cut_title, mail_address};
+use hallkeep_look::colour::{Shades, accent_for};
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::{Address, Message};
@@ -12,9 +13,34 @@ use uuid::Uuid;
 #[template(path = "letter.html")]
 struct Html<'a> {
     subject: &'a str,
+    /// Whose it is, at the top.
+    title: Option<String>,
+    /// Their colour with what is written on it, by the sums of the pages.
+    shades: Option<Shades>,
     paragraphs: Vec<&'a str>,
     code: Option<&'a str>,
     link: Option<&'a (String, String)>,
+}
+
+/// So many characters of a title stand at the top of a letter.
+const AT_THE_TOP: usize = 80;
+
+fn html<'a>(mail: &'a Mail, subject: &'a str) -> Html<'a> {
+    let look = mail.look.as_ref();
+    let colour = look.and_then(|look| look.colour.as_deref());
+    Html {
+        subject,
+        title: title_of(mail),
+        shades: colour.and_then(|colour| accent_for(colour).ok()),
+        paragraphs: mail.text.split("\n\n").collect(),
+        code: mail.code.as_deref(),
+        link: mail.link.as_ref(),
+    }
+}
+
+fn title_of(mail: &Mail) -> Option<String> {
+    let title = mail.look.as_ref().and_then(|look| look.title.as_deref());
+    title.map(|title| cut_title(title, AT_THE_TOP).replace(char::is_control, " "))
 }
 
 /// None when one of its addresses is none.
@@ -24,12 +50,7 @@ pub fn write(server: &MailServer, mail: &Mail) -> Option<Message> {
     // Names that people chose are in it, and the end of a line would begin something else.
     let one_line = |text: &str| text.replace(char::is_control, " ");
     let subject = one_line(&mail.subject);
-    let html = Html {
-        subject: &subject,
-        paragraphs: mail.text.split("\n\n").collect(),
-        code: mail.code.as_deref(),
-        link: mail.link.as_ref(),
-    };
+    let html = html(mail, &subject);
     // Its number would otherwise end in what this machine is called.
     let number = format!("<{}@{}>", Uuid::now_v7(), sender.domain());
     let name = one_line(&server.sender_name);
@@ -49,7 +70,8 @@ pub fn write(server: &MailServer, mail: &Mail) -> Option<Message> {
 }
 
 fn plain(mail: &Mail) -> String {
-    let mut text = mail.text.clone();
+    let title = title_of(mail).map(|title| format!("{title}\n\n"));
+    let mut text = title.unwrap_or_default() + &mail.text;
     if let Some(code) = &mail.code {
         text.push_str(&format!("\n\n    {code}"));
     }
@@ -62,7 +84,7 @@ fn plain(mail: &Mail) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::MailSecurity;
+    use hallkeep_core::{LetterLook, MailSecurity};
 
     use super::*;
 
@@ -88,6 +110,7 @@ mod tests {
                 "https://login.example.com/invitation/abc".to_owned(),
             )),
             good_until: None,
+            look: None,
         }
     }
 
@@ -122,13 +145,7 @@ mod tests {
             "Sam invites you.\n\nIt works until Friday.\n\n    123456\n\nJoin:\nhttps://login.example.com/invitation/abc\n"
         );
         let mail = mail();
-        let html = Html {
-            subject: &mail.subject,
-            paragraphs: mail.text.split("\n\n").collect(),
-            code: mail.code.as_deref(),
-            link: mail.link.as_ref(),
-        };
-        let html = html.render().unwrap();
+        let html = html(&mail, &mail.subject).render().unwrap();
         for part in ["Sam invites you.", "It works until Friday.", "123456"] {
             assert!(html.contains(part), "{part}");
         }
@@ -136,6 +153,50 @@ mod tests {
         for loads in ["src=", "<img", "<link", "<script", "url("] {
             assert!(!html.contains(loads), "{loads}");
         }
+    }
+
+    /// Ticket 43: a title and a colour, which are read by whatever pair the pages have, in light and in dark,
+    /// and still nothing that is loaded.
+    #[test]
+    fn a_letter_of_an_organization_has_its_title_and_colour_and_loads_nothing() {
+        let looking = |colour: &str| Mail {
+            look: Some(LetterLook {
+                title: Some("Northwind <b>Dental</b>".to_owned()),
+                colour: Some(colour.to_owned()),
+            }),
+            ..mail()
+        };
+        let dressed = looking("#ffee00");
+        let shades = accent_for("#ffee00").unwrap();
+        let shown = html(&dressed, &dressed.subject).render().unwrap();
+        let pair = format!("background:{};color:{}", shades.accent, shades.on_accent);
+        // At the top and on the button.
+        assert_eq!(shown.matches(&pair).count(), 2, "{shown}");
+        assert!(shown.contains("Northwind &#60;b&#62;Dental"), "{shown}");
+        assert!(shown.contains("prefers-color-scheme: dark"), "{shown}");
+        // The address is read as it is, under the button.
+        assert!(shown.contains("<br>https://login.example.com/invitation/abc<"));
+        for loads in ["src=", "<img", "<link", "<script", "url(", "@import"] {
+            assert!(!shown.contains(loads), "{loads}");
+        }
+        let said = plain(&dressed);
+        assert!(
+            said.starts_with("Northwind <b>Dental</b>\n\nSam invites you."),
+            "{said}"
+        );
+        // A colour that is none paints nothing, and a long title is cut.
+        let odd = looking("red;}body{display:none");
+        let shown = html(&odd, &odd.subject).render().unwrap();
+        assert!(!shown.contains("display:none"), "{shown}");
+        let long = Mail {
+            look: Some(LetterLook {
+                title: Some("N".repeat(200)),
+                colour: None,
+            }),
+            ..mail()
+        };
+        let top = format!("{}...\n\n", "N".repeat(80));
+        assert!(plain(&long).starts_with(&top), "{}", plain(&long));
     }
 
     /// An organization's title and a person's name are in letters, and add nothing to them.

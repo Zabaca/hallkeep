@@ -13,3 +13,6 @@ https://{$APP_HOST} {
 	tls /certs/leaf.crt /certs/leaf.key
 	reverse_proxy {$APP_UPSTREAM}
 }
+
+# The authentik of `scripts/try-app --move`. Without it there is nothing here.
+import /etc/caddy/more/*.caddy

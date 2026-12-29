@@ -83,11 +83,27 @@ const IS_KNOWN: Told = Told {
     detail: "Nothing was changed. If that is you, open the app again and sign in.",
 };
 
+/// Only for whoever has just shown that they read the mail there. Which domains those are is not said.
+const WRONG_DOMAIN: Told = Told {
+    status: StatusCode::FORBIDDEN,
+    code: "sign_up_wrong_domain",
+    title: "This address cannot sign up",
+    detail: "Only addresses at certain domains can sign up to this app, and yours is at none of them. If you have one that is, open the app again and sign up with it. Or ask whoever told you about the app to invite you.",
+};
+
+const WAITS_FOR_MOST: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "sign_up_waits_for_most",
+    title: "You wait for ten answers already",
+    detail: "Somebody has to say yes before this app opens to you, and nobody can wait for more than ten answers. You have not signed up. Open the app again when one has come, or when its 30 days are over.",
+};
+
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/sign-up", get(ask::<S>).post(asked::<S>))
         .route("/sign-up/as-i-am", post(known::page_again::<S>))
         .route("/sign-up/as-i-am/join", post(known::join::<S>))
+        .route("/sign-up/as-i-am/show", post(known::show_again::<S>))
         .route("/sign-up/as-i-am/start", post(known::start::<S>))
         .route("/sign-up/as-i-am/finish", post(known::finish::<S>))
         .route("/sign-up/{code}", get(digits_page::<S>).post(typed::<S>))
@@ -104,7 +120,7 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
 struct SignUpPage {
     frame: Frame,
     asked: Asked,
-    app: String,
+    takes: TakesPeople,
     address: String,
     wrong: Option<Cow<'static, str>>,
 }
@@ -119,6 +135,8 @@ struct NamePage {
     address: String,
     takes: TakesPeople,
     invited: Option<InvitedThere>,
+    /// Somebody there says yes before the app opens.
+    waits: bool,
     name: String,
     wrong_name: Option<&'static str>,
     typed: Typed,
@@ -256,12 +274,14 @@ impl<S: Storage> App<S> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
         let may = self.storage.may_sign_up(shown(here, id), now()).await;
-        let (address, takes, invited) = match may.map_err(Problem::stored::<S>)? {
+        let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
             MaySignUp::Yes {
                 address,
                 takes,
                 invited,
-            } => (address, takes, invited),
+                waits,
+            } => (address, takes, invited, waits),
+            MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
             MaySignUp::Over => return Err(Problem::from(&OVER)),
@@ -276,6 +296,7 @@ impl<S: Storage> App<S> {
             takes,
             name: name.unwrap_or_default(),
             invited,
+            waits,
             wrong_name: None,
             typed: Typed::default(),
         })
@@ -317,6 +338,9 @@ impl<S: Storage> App<S> {
             SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
             SignedUp::Not(_) => &IS_KNOWN,
             SignedUp::NotOpen => &NOT_OPEN,
+            // Whoever is new has just shown it, and waits for nothing.
+            SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
+            SignedUp::WaitsForMost => &WAITS_FOR_MOST,
         }))
     }
 }
@@ -348,7 +372,7 @@ async fn ask<S: Storage>(
     show(&SignUpPage {
         frame: frame_for(&here, &takes),
         asked,
-        app: takes.app.title,
+        takes,
         address: After::address(after, &here),
         wrong: None,
     })
@@ -371,7 +395,7 @@ async fn asked<S: Storage>(
             let page = SignUpPage {
                 frame: frame_for(&here, &takes),
                 asked,
-                app: takes.app.title,
+                takes,
                 address: typed.address.trim().to_owned(),
                 wrong: Some(message),
             };
