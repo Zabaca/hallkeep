@@ -377,24 +377,44 @@ async fn an_app_is_told_through_which_organization_someone_came_and_that_stays()
     let own = server.database.value(own).await;
     let name = format!("SELECT name FROM organizations WHERE id = '{own}'");
     let name = server.database.value(name).await;
+    let title = format!("SELECT title FROM organizations WHERE id = '{own}'");
+    let title = server.database.value(title).await;
     let told = async |tokens: &Value| {
         let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
         let info = userinfo(&server, &tokens["access_token"]).await.json();
         assert_eq!(id["organization"], info["organization"]);
+        // An API that checks the token by itself, or asks about it, can tell them apart too.
+        let access = claims(&server, &app, &tokens["access_token"], "at+jwt").await;
+        let about = app.about(&server, &tokens["access_token"]).await;
+        for says in [&access, &about] {
+            let which = json!({ "id": id["organization"]["id"] });
+            assert_eq!(says["organization"], which, "{says}");
+        }
         // Nothing of any other is anywhere.
-        let all = format!("{id} {info}");
+        let all = format!("{id} {info} {access} {about}");
         (id["organization"].clone(), all)
     };
     // Open to one, and asked for nothing.
     let page = browser.get(&app.asking(&[("scope", "openid")])).await;
     let tokens = app.tokens(&server, &app.code(&page)).await;
-    assert_eq!(told(&tokens).await.0, json!({ "id": own, "name": name }));
+    let expected = json!({ "id": own, "name": name, "title": title });
+    assert_eq!(told(&tokens).await.0, expected);
 
     let south = second_organization(&server, &app).await;
     let mut open = Vec::new();
-    for (through, name, other) in [
-        (&own, name.as_str(), [&south, "southwind"]),
-        (&south, "southwind", [&own, name.as_str()]),
+    for (through, name, title, other) in [
+        (
+            &own,
+            name.as_str(),
+            title.as_str(),
+            [&south, "southwind", "Southwind <Dental>"],
+        ),
+        (
+            &south,
+            "southwind",
+            "Southwind <Dental>",
+            [&own, name.as_str(), title.as_str()],
+        ),
     ] {
         let to = browser.get(&app.asking(&[("scope", OFFLINE)])).await;
         let choice = format!("{}&through={through}", to.onward());
@@ -406,7 +426,8 @@ async fn an_app_is_told_through_which_organization_someone_came_and_that_stays()
         let narrow = narrow.json();
         for tokens in [&first, &next, &narrow] {
             let (organization, all) = told(tokens).await;
-            assert_eq!(organization, json!({ "id": through, "name": name }));
+            let expected = json!({ "id": through, "name": name, "title": title });
+            assert_eq!(organization, expected);
             assert!(!other.iter().any(|other| all.contains(*other)), "{all}");
         }
         open.push(narrow);
@@ -418,8 +439,12 @@ async fn an_app_is_told_through_which_organization_someone_came_and_that_stays()
     assert_eq!(error, "invalid_grant");
     assert_eq!(said["reason"], "no_access", "{said}");
     assert!(!is_open(&server, &open[1]).await);
+    // What it is called is as it is now, and its id stays.
+    let called = format!("UPDATE organizations SET title = 'North <b>' WHERE id = '{own}'");
+    server.database.run(called).await;
     let next = app.next(&server, &open[0]).await;
-    assert_eq!(told(&next).await.0["id"], own);
+    let expected = json!({ "id": own, "name": name, "title": "North <b>" });
+    assert_eq!(told(&next).await.0, expected);
 }
 
 /// What signing out of Hallkeep ends, also for a code that was given just before.
@@ -525,6 +550,7 @@ async fn an_app_gives_back_and_asks_about_its_own_tokens_only() {
             ("sid", &id["sid"]),
             ("scope", &json!(OFFLINE)),
             ("client_id", &json!(wiki.client_id)),
+            ("organization", &json!({ "id": id["organization"]["id"] })),
         ] {
             assert_eq!(&about[name], expected, "{kind} {name}");
         }

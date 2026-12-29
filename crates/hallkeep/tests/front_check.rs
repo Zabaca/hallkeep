@@ -446,8 +446,11 @@ async fn an_app_is_told_through_which_organization_someone_came() {
     server.database.run(both).await;
 
     for (name, groups) in [("northwind-dental", Some("staff")), ("southwind", None)] {
-        let id = format!("SELECT id FROM organizations WHERE name = '{name}'");
-        let id = server.database.value(id).await;
+        let is = async |what: &str| {
+            let is = format!("SELECT {what} FROM organizations WHERE name = '{name}'");
+            server.database.value(is).await
+        };
+        let (id, title) = (is("id").await, is("title").await);
         let asked = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
         let mut there = wiki.browser(&server);
         let asks = there.get(&wiki.onward(&asked)).await.onward();
@@ -464,7 +467,10 @@ async fn an_app_is_told_through_which_organization_someone_came() {
             assert_eq!(told.map(|told| told.to_str().unwrap()), groups, "{name}");
             let token = page.header("hallkeep-token");
             let claims = claims(&server, &wiki.client_id, token).await;
-            assert_eq!(claims["organization"], json!({ "id": id, "name": name }));
+            assert_eq!(
+                claims["organization"],
+                json!({ "id": id, "name": name, "title": title })
+            );
             let told = claims.get("groups").map(Value::to_string);
             assert_eq!(told, groups.map(|group| json!([group]).to_string()));
         }

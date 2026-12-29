@@ -38,6 +38,7 @@ const IDLE: Duration = Duration::from_secs(5);
 pub(crate) struct Limits {
     lock: Duration,
     statement: Duration,
+    idle: Duration,
 }
 
 impl Limits {
@@ -46,6 +47,7 @@ impl Limits {
     pub const USUAL: Self = Self {
         lock: Duration::from_secs(4),
         statement: Duration::from_secs(15),
+        idle: IDLE,
     };
     /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
     /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
@@ -53,23 +55,27 @@ impl Limits {
     pub const STRANGER: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(2),
+        idle: IDLE,
     };
     /// A change that hangs lets go of its organization after this, in every copy of the program, so
     /// that what takes something away is waited for no longer than that for each copy.
     const CHANGE: Self = Self {
         lock: Duration::from_secs(2),
         statement: Duration::from_secs(4),
+        idle: IDLE,
     };
     /// Every list has an index in its order. What takes longer reads far more than it answers with.
     const LIST: Self = Self {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(1),
+        idle: IDLE,
     };
     /// See [`crate::testing::patient`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub const PATIENT: Self = Self {
         lock: Duration::from_secs(60),
         statement: Duration::from_secs(60),
+        idle: Duration::from_secs(60),
     };
 
     /// For the transaction from here on. Nobody waits for a lock for longer than until then.
@@ -80,7 +86,7 @@ impl Limits {
         let statement = self.statement.as_millis();
         format!(
             "{}; SET LOCAL statement_timeout = {statement}",
-            limits(lock, IDLE)
+            limits(lock, self.idle)
         )
     }
 }
