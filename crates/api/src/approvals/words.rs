@@ -7,7 +7,7 @@ use hallkeep_core::provisioning::Part;
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -72,6 +72,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::MembershipEnded { member: one, .. } => {
             format!("End the membership of {}", member(one))
+        }
+        Event::LeaveDateSet { member: one, at, .. } => {
+            let on = day_and_time(*at);
+            format!("End the membership of {} on {on}", member(one))
+        }
+        Event::LeaveDateTakenBack { member: one, at, .. } => {
+            let on = day_and_time(*at);
+            format!("Let {} stay, who was to leave on {on}", member(one))
         }
         Event::KeyMade { agent, .. } => format!("Give the agent {} a key", short(&agent.name)),
         Event::InvitationMade { address, .. } if risk == Risk::HandsLink => {
@@ -817,6 +825,16 @@ fn will(event: &Event, known: &[Known]) -> String {
         Event::MembershipEnded { member, .. } => format!(
             "End the membership of {}, who loses everything here.",
             person(member)
+        ),
+        Event::LeaveDateSet { member, at, .. } => format!(
+            "End the membership of {} on {}. Nothing changes until then, and then they lose everything here.",
+            person(member),
+            day_and_time(*at)
+        ),
+        Event::LeaveDateTakenBack { member, at, .. } => format!(
+            "Take back the date on which {} was to leave, {}. They stay.",
+            person(member),
+            day_and_time(*at)
         ),
         Event::GroupAdded { group } => format!("Add the group {}.", of(group)),
         Event::GroupRemoved { group } => {

@@ -77,6 +77,10 @@ pub struct DepartureShown {
     /// What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.
     /// In a report from before Hallkeep kept these there are none.
     requests: Vec<RequestLeftShown>,
+    /// The date that was set, when Hallkeep ended them by it: `at` says when it did. Null otherwise.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    due: Option<OffsetDateTime>,
     /// Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
     #[schema(example = false)]
     stops_your_key: bool,
@@ -365,6 +369,7 @@ impl DepartureShown {
             at,
             tokens_until: at.map(|at| at + TOKEN_LASTS),
             kept_until: left.as_ref().and_then(|left| left.kept_until),
+            due: left.as_ref().and_then(|left| left.due),
             by: left.map(|left| left.by.into()),
             roles: departure.roles.into_iter().map(RoleShown::from).collect(),
             groups: groups

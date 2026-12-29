@@ -165,6 +165,8 @@ pub enum RiskShown {
     ChangesWayIn,
     ChangesMail,
     ChangesApproval,
+    /// A date on which somebody leaves is set, moved or taken back.
+    ChangesLeaving,
 }
 
 impl From<Risk> for RiskShown {
@@ -189,6 +191,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,
+            Risk::ChangesLeaving => Self::ChangesLeaving,
         }
     }
 }

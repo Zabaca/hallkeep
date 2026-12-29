@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::{SignIns, Tokens};
+use hallkeep_core::{LeaveDates, SignIns, Tokens};
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::{LockedOut, Store};
@@ -115,6 +115,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     tokio::select! {
         () = server::run(listener, router, limits, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
+        () = keep_leaving(store) => {}
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
@@ -170,6 +171,8 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         .with_letters_a_day(config.letters_a_day);
     let store = opened.store();
     same_address(store, &config.address).await?;
+    // Whoever's date came while Hallkeep was off is out before anybody is answered.
+    let _ = end_who_is_due(store).await;
     // So that the first who asks finds keys. What goes wrong is tried again, and is said then.
     let _ = opened.rotate_signing_keys(OffsetDateTime::now_utc()).await;
     let listener = TcpListener::bind(config.listen).await.map_err(|error| {
@@ -227,6 +230,32 @@ async fn forget_salts(store: &Store) {
             tracing::error!(code = error.code(), "{error}");
         }
         sleep(SALTS_EVERY).await;
+    }
+}
+
+/// How often it is looked whether somebody's date has come, and after that did not work, how much later.
+const LEAVING_EVERY: Duration = Duration::from_secs(1);
+const LEAVING_AGAIN: Duration = Duration::from_secs(10);
+
+/// Ends whoever's date has come, until there is none. False when one of them could not be ended, which is said
+/// and tried again later.
+async fn end_who_is_due(store: &Store) -> bool {
+    loop {
+        match store.end_who_is_due().await {
+            Ok(0) => return true,
+            Ok(ended) => tracing::info!(ended, "people whose date of leaving had come were ended"),
+            Err(error) => {
+                tracing::error!(code = error.code(), "{error}");
+                return false;
+            }
+        }
+    }
+}
+
+async fn keep_leaving(store: &Store) {
+    loop {
+        let done = end_who_is_due(store).await;
+        sleep(if done { LEAVING_EVERY } else { LEAVING_AGAIN }).await;
     }
 }
 

@@ -1413,6 +1413,16 @@ impl From<OrganizationFailure> for Problem {
                 "The person has this role already. Nothing was changed.",
                 "There is nothing left to do.",
             ),
+            OrganizationFailure::NoLeaveDate => Self::new(
+                Code::NoLeaveDate,
+                "No date is set on which this person leaves. Nothing was changed.",
+                "There is nothing to take back. \"GET /api/v1/organizations/{organization}/people/{person}\" says whether there is one.",
+            ),
+            OrganizationFailure::LeaveDatePassed => Self::new(
+                Code::LeaveDatePassed,
+                "This time has come already. Nothing was changed.",
+                "Give a time that is still to come, or end their membership now with \"DELETE /api/v1/organizations/{organization}/people/{person}\".",
+            ),
             OrganizationFailure::RoleNotHeld => Self::new(
                 Code::RoleNotHeld,
                 "The person does not have this role. Nothing was changed.",
