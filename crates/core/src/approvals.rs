@@ -2281,6 +2281,18 @@ mod tests {
         let both = |ago| shown(&[(SignedInBy::Passkey, ago), (outside, Duration::ZERO)]);
         assert!(!both(Duration::HOUR));
         assert!(both(Duration::MINUTE));
+        // Nor for an app that asks for a sign-in from just now.
+        let at = |ago: Duration| now - ago;
+        let session = crate::Session {
+            id: crate::SessionId::new(),
+            person: crate::PersonId::new(),
+            proofs: vec![
+                ProofRow::new(Proven::SignIn(SignedInBy::Passkey), at(Duration::HOUR)),
+                ProofRow::new(Proven::SignIn(outside), at(Duration::ZERO)),
+            ],
+        };
+        assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
+        assert_eq!(session.last_shown(false), Some(now));
         assert!(!shown_to(&only_outside, &[(outside, Duration::ZERO)]));
         assert!(shown_to(
             &only_outside,

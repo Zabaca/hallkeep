@@ -631,6 +631,11 @@ async fn an_app_that_wants_no_page_is_told_that_nobody_came() {
     app.answer(&page);
     let both = app.asking("ForceAuthn=\"true\" IsPassive=\"true\"", "");
     assert_eq!(app.error(&browser.get(&both).await), "NoPassive");
+    // Refusal R60: an outside login says that a browser was open at that server, and not that they are here.
+    let sign_in = browser.get(&app.asking(forced, "")).await.onward();
+    server.comes_by_an_outside_login().await;
+    let back = sign_in.replace("/sign-in", "/saml/continue");
+    assert_eq!(browser.get(&back).await.onward(), sign_in);
 }
 
 /// Refusal R48. `decide_access` says yes first, by the organization's own rules, and only then is it looked at

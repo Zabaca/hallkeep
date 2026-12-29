@@ -197,7 +197,7 @@ async fn an_account_signs_in_whoever_connected_it_and_no_address_does() {
     assert!(
         connected(&all)
             .await
-            .starts_with(&mine[..mine.find(',').unwrap()])
+            .starts_with(mine.split(',').next().unwrap())
     );
 }
 
@@ -450,7 +450,8 @@ async fn only_whoever_is_there_now_connects_an_account() {
     assert_eq!(connected(&all).await, "");
 
     // On the way there no outside login is offered, which would lead round in a circle.
-    let page_to_sign_in = all.asks(&member, to, None).await.body;
+    let named = format!("{to}&through={}", a.organization);
+    let page_to_sign_in = all.asks(&member, &named, None).await.body;
     assert!(!page_to_sign_in.contains("Go on with"), "{page_to_sign_in}");
 
     // Somebody who belongs only elsewhere.

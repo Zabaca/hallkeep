@@ -1705,6 +1705,27 @@ async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
     assert_eq!(app.error(&page), "login_required");
 }
 
+/// Refusal R60: coming back from another server shows that a browser was open there. An app that asks for a sign-in
+/// from just now does not get that for one, and any other app opens.
+#[tokio::test]
+async fn an_outside_login_is_no_sign_in_from_just_now() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let old = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
+    server.database.run(old).await;
+    server.comes_by_an_outside_login().await;
+    app.code(&browser.get(&app.asking(&[])).await);
+    let quiet = app.asking(&[("prompt", "none"), ("max_age", "60")]);
+    let page = browser.get(&quiet).await;
+    assert_eq!(app.error(&page), "login_required");
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    server.comes_by_an_outside_login().await;
+    let back = sign_in.replace("/sign-in", "/oauth/continue");
+    assert_eq!(browser.get(&back).await.onward(), sign_in);
+}
+
 /// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of
 /// another kind that it would have to look for.
 #[tokio::test]

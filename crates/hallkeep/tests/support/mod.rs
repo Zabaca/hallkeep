@@ -128,6 +128,22 @@ impl Drop for Server {
 }
 
 impl Server {
+    /// Whoever is signed in anywhere comes by an outside login besides, just now, and the rules take that too.
+    pub async fn comes_by_an_outside_login(&self) {
+        let organization = "SELECT id FROM organizations";
+        let organization = self.database.value(organization).await;
+        self.database
+            .outside_login(organization.parse().unwrap())
+            .await;
+        let came = r#"UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.revoked_at IS NULL"#;
+        self.database.run(came).await;
+    }
+
     pub async fn start() -> Self {
         Self::start_with(None).await
     }
