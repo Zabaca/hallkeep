@@ -98,6 +98,26 @@ Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. It
 
 **Left:** everything under "What is accepted" that needs a database or a browser, the weekly job, the eight-hour run, and the night run of the fuzzers, which the repository does not have yet for any target.
 
+## Result of 45c, the crate's other half
+
+Built 2026-12-29: `Login::begin`, `outside::Ours` and `outside::Theirs` in `crates/saml`. Nothing calls them yet.
+
+| What 45d and 45e have to know | |
+|---|---|
+| The request | `login.begin(now, again)` gives two things at once: the `Begun` to keep, and the whole address to send the browser to. `again` is "Use another account" |
+| The address where people sign in | `SetUp::sign_in`. Only `https://`, at most 1,024 bytes, with a query of its own if it has one, but no `SAMLRequest`, `RelayState` or the like in it and no `;`. An address with letters outside of ASCII has to be typed in the form that begins with `xn--` |
+| Our metadata | `Ours { id, back_to }.write()`, without a `Login`, since their side often comes later. It has no key and no end, says that we sign no request and want the assertion signed, and names `persistent` as the only kind of name. That is a hint to the server: the request itself asks for none |
+| Their metadata | `Theirs::read` gives the id, the first address by redirect and each certificate that signs, all fit for a `SetUp`, or a `NotRead`, whose sentence can stand on the page as it is. It reads the list of a file as well, when one login server is in it |
+| Nothing shows whose file it is | A signature on it is not checked and its last day is passed over. What protects is that somebody looks at the address before it is saved |
+
+**Decided here**
+
+- **One certificate that is no good refuses the file,** as with the metadata of apps. Leaving it out would let an admin believe that all are there.
+- **A file without a certificate, or with only a POST address, is refused whole,** and the admin types the three. Nothing half read is handed out.
+- **`WantAuthnRequestsSigned` is passed over.** By memory Keycloak says it of itself also where it takes unsigned ones, so a warning would often be false. It was not looked up. A server that means it shows its own error at the try.
+
+**Tried:** the public metadata of Entra ID, SSOCircle and MockSAML, read whole; they are not in the repository. The new target `saml_their_metadata` for nine minutes on a Mac, 11 million runs from those three and one of ours: nothing found. No server was asked to take our request or our metadata: that is 45f's.
+
 ## On paper (2026-12-29), agreed
 
 Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.

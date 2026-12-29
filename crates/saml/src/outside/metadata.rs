@@ -42,8 +42,6 @@ impl Theirs {
         if sent.len() > LONGEST_METADATA {
             return Err(NotRead::TooLong);
         }
-        // Windows begins a file with it.
-        let sent = sent.strip_prefix('\u{feff}').unwrap_or(sent);
         let read = library::read_their_metadata(sent, LONGEST_METADATA)?;
         if !text::is_entity_id(&read.id) {
             return Err(NotRead::UnfitIssuer);
