@@ -50,6 +50,9 @@ pub enum Risk {
     OpensToOthers,
     /// An app of another organization is opened to the people of this one. Its owner learns who they are.
     TakesInApp,
+    /// Somebody can open an app who signed up from outside by themselves, and whom nobody here has let in before.
+    /// It waits for an agent's sake alone: a person who lets them in has looked at who that is.
+    LetsInStranger,
     /// The entries of the audit log that are older go for good.
     ShortensLog,
     /// An app is removed, and something with it that nobody can make again.
@@ -95,6 +98,7 @@ impl Risk {
             Self::ChangesSignInRules => "changes_sign_in_rules",
             Self::OpensToOthers => "opens_to_others",
             Self::TakesInApp => "takes_in_app",
+            Self::LetsInStranger => "lets_in_stranger",
             Self::ShortensLog => "shortens_log",
             Self::LosesForGood => "loses_for_good",
             Self::TakesFromMany => "takes_from_many",
@@ -139,6 +143,27 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
         field if LEADS.contains(&field) => each.map(|one| origin_in(one).to_owned()).collect(),
         _ => BTreeSet::new(),
     }
+}
+
+/// How the settings of signing up are called where a change is written down.
+pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
+pub const SIGN_UP_WAITS: &str = "sign_up.waits";
+
+/// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
+/// off the list opens it to all. Of several changes one that lets in more is enough.
+fn lets_more_sign_up(changes: &[Change]) -> bool {
+    changes.iter().any(|change| match change.field.as_str() {
+        SIGN_UP_DOMAINS => {
+            let [from, to] = [&change.from, &change.to].map(|all| {
+                let each = all.split(' ').filter(|one| !one.is_empty());
+                each.collect::<BTreeSet<_>>()
+            });
+            !from.is_empty() && (to.is_empty() || !to.is_subset(&from))
+        }
+        SIGN_UP_WAITS => change.to != "true",
+        // Of what is not known here it is not known either.
+        _ => true,
+    })
 }
 
 /// The setting of an organization that says whether what its agents do waits.
@@ -242,6 +267,9 @@ impl Event {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
+            Self::SignUpChanged { changes, .. } => {
+                lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
+            }
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -436,8 +464,17 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. } => true,
+            Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             _ => false,
         }
+    }
+
+    /// Whether somebody may be able to open an app by it who could open none before.
+    pub fn lets_people_in(&self) -> bool {
+        matches!(
+            self,
+            Self::AccessGiven { .. } | Self::GroupMemberAdded { .. }
+        )
     }
 
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
@@ -673,6 +710,7 @@ impl Event {
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::SignUpChanged { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -728,6 +766,8 @@ pub struct Did {
     pub names_given: Vec<String>,
     /// The accounts in an app that it says whose they are.
     pub accounts: Vec<AccountShown>,
+    /// Who signed up from outside and can open an app for the first time by it.
+    pub strangers: Vec<Named<MembershipId>>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -747,6 +787,9 @@ impl Did {
     /// Why this part of it is risky, with whom it is about. An app that nobody has yet can be set up
     /// without a word, and one of which it is not known who has it cannot.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
+        if !self.strangers.is_empty() && event.lets_people_in() {
+            return Some(Risk::LetsInStranger);
+        }
         let risk = event.risk()?;
         // Nobody signs in with a key while nobody has an app that knows it.
         let nobody = SamlGiven::default();
@@ -854,6 +897,9 @@ pub struct Came {
     pub invited: Option<InvitedBy>,
     /// They have shown that the address is theirs.
     pub shown: bool,
+    /// They signed up from outside, and nobody here has let them into any app before.
+    #[serde(default)]
+    pub is_stranger: bool,
     /// Who has the same name or address and is here too, without an `until`, or left within
     /// [`NAMES_TOLD`].
     pub like_them: Vec<Before>,
@@ -999,8 +1045,10 @@ impl Asked {
         let who = event.changes_who_is_who().then_some(Risk::ChangesWhoIsWho);
         let less = event.asks_less().then_some(Risk::ChangesSignInRules);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
+        let lets_in = event.lets_people_in().then_some(Risk::LetsInStranger);
         event
             .risk()
+            .or(lets_in)
             .filter(has)
             .or(who.filter(has))
             .or(less.filter(has))
@@ -1040,9 +1088,15 @@ impl Asked {
                 about.member = Some(who.clone());
                 about.role = Some(*role);
             }
-            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
-                about.member = Some(member.clone());
-            }
+            Some(
+                Event::MembershipEnded { member, .. }
+                | Event::RecoveryStarted { member }
+                | Event::GroupMemberAdded { member, .. }
+                | Event::AccessGiven {
+                    to: Holder::Person(member),
+                    ..
+                },
+            ) => about.member = Some(member.clone()),
             Some(Event::MemberChanged { member, changes }) => {
                 about.member = Some(member.clone());
                 let address = changes.iter().find(|change| change.field == "address");

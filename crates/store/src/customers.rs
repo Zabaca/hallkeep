@@ -3,9 +3,10 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, CustomerOpening, CustomerRow, Customers, Event,
-    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedThere, KeyId, Mention, Named,
-    NewCustomer, NotAllowed, OrganizationId, Permission, PersonId, Ref, Role, RoleId, Rules,
-    ShownCode, SignedUp, SignsUp, SignsUpTo, Through, ToSignUp, WhoSignsUp,
+    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedThere, KeyId, MembershipId,
+    Mention, Named, NewCustomer, NotAllowed, OrganizationId, Permission, PersonId, Ref, Role,
+    RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Through, ToSignUp,
+    WhoSignsUp, waits_for_most,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -16,6 +17,7 @@ use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used};
 use crate::manage::mention;
 use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
+use crate::sign_ups::rules_in;
 
 /// What an address that was shown brings in an organization.
 pub(crate) enum ByAddress {
@@ -32,6 +34,8 @@ struct ForApp {
     app: Mention<AppId>,
     owner: OrganizationId,
     owner_title: String,
+    /// Of whoever signs up by themselves.
+    rules: SignUpRules,
 }
 
 impl Customers for Store {
@@ -93,6 +97,7 @@ impl Customers for Store {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
+        browser: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
@@ -117,12 +122,28 @@ impl Customers for Store {
                             return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
                         }
                         (tx, invited) = tx.invited_at(address, now).await?;
+                        if invited.is_none() {
+                            let why_not;
+                            (tx, why_not) =
+                                tx.keeps_out(&app, person, address, browser, now).await?;
+                            if let Some(why_not) = why_not {
+                                return Ok((tx.anywhere(), Err(why_not)));
+                            }
+                        }
                     }
+                    let waits = app.rules.waits && invited.is_none();
                     let invited = invited.map(|used| InvitedThere {
                         role: used.role,
                         name: used.name,
                     });
-                    Ok((tx.anywhere(), Ok(ToSignUp { joins, invited })))
+                    Ok((
+                        tx.anywhere(),
+                        Ok(ToSignUp {
+                            joins,
+                            invited,
+                            waits,
+                        }),
+                    ))
                 })
                 .await
             }
@@ -139,8 +160,12 @@ impl Customers for Store {
                     let mut own = tx.as_person(person).await?;
                     let rules = Rules::of_new_customer();
                     let joins = own.joins_by(rules, Some(by), address).await?;
-                    let invited = None;
-                    Ok((own.anywhere(), Ok(ToSignUp { joins, invited })))
+                    let asked = ToSignUp {
+                        joins,
+                        invited: None,
+                        waits: false,
+                    };
+                    Ok((own.anywhere(), Ok(asked)))
                 })
                 .await
             }
@@ -278,6 +303,7 @@ impl Tx<System> {
             app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             owner,
             owner_title: tx.settings(None).await?.organization.title,
+            rules: SignUpRules::default(),
         };
         Ok((tx.anywhere(), Some(app)))
     }
@@ -298,6 +324,7 @@ impl Tx<InOrganization> {
             app,
             owner: by.organization(),
             owner_title: tx.settings(None).await?.organization.title,
+            rules: SignUpRules::default(),
         };
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
@@ -372,7 +399,8 @@ impl Tx<InOrganization> {
     /// and when it is on.
     async fn app_that_takes_people(&mut self, app: AppId) -> Result<Option<ForApp>> {
         let row = sqlx::query(
-            "SELECT a.id, a.name::text, a.title::text, o.organization_id, o.owner_title::text
+            "SELECT a.id, a.name::text, a.title::text, o.organization_id, o.owner_title::text,
+                s.domains, s.waits
             FROM app_organizations o JOIN apps a ON a.id = o.app_id
             JOIN sign_ups s ON s.app_id = o.app_id AND s.into_organization_id = $1
                 AND s.on_since IS NOT NULL
@@ -388,6 +416,7 @@ impl Tx<InOrganization> {
             app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
             owner_title: row.try_get("owner_title")?,
+            rules: rules_in(&row)?,
         }))
     }
 
@@ -397,6 +426,50 @@ impl Tx<InOrganization> {
         let mut owner = self.in_organization(app.owner).await?;
         let is = owner.place_of(person).await?.is_some();
         Ok((owner.in_organization(here).await?, is))
+    }
+
+    /// What the app says of somebody known who has an address of theirs and no invitation, when it keeps them out.
+    /// Which domains it names is said to nobody who has not just read a letter there.
+    async fn keeps_out(
+        self,
+        app: &ForApp,
+        person: PersonId,
+        address: &str,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<(Self, Option<SignedUp>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut tx = self;
+        if !app.rules.domains.is_empty() {
+            let mut signing_in = tx.enter(System::SignIn).await?;
+            let has_shown: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM email_codes WHERE address_key = lower($1 COLLATE \"C\")
+                    AND browser_hash = $2 AND used_at IS NOT NULL AND shown_until > $3)",
+            )
+            .bind(address)
+            .bind(browser.as_slice())
+            .bind(now)
+            .fetch_one(signing_in.connection())
+            .await?;
+            tx = signing_in.in_organization(here).await?;
+            if !has_shown {
+                return Ok((tx, Some(SignedUp::ShowAgain)));
+            }
+            if !app.rules.takes(address) {
+                return Ok((tx, Some(SignedUp::WrongDomain)));
+            }
+        }
+        if app.rules.waits {
+            let mut own = tx.as_person(person).await?;
+            let mut all = own.asked_for().await?;
+            tx = own.in_organization(here).await?;
+            // That one gives way to the new one.
+            all.retain(|one| (one.app, one.named) != (app.app.id, Some(here)));
+            if waits_for_most(&all, now) {
+                return Ok((tx, Some(SignedUp::WaitsForMost)));
+            }
+        }
+        Ok((tx, None))
     }
 
     /// Whoever belongs here gains nothing by signing up, nor does whoever did once: they were ended, or left, and
@@ -504,6 +577,9 @@ impl Tx<InOrganization> {
                     ByAddress::Known => return Ok((tx, SignedUp::Not(Accepted::IsKnown))),
                     ByAddress::WasThere => return Ok((tx, SignedUp::HasLeft)),
                     ByAddress::Invited(used) => invited = Some(used),
+                    ByAddress::Nobody if !app.rules.takes(&address) => {
+                        return Ok((tx, SignedUp::WrongDomain));
+                    }
                     ByAddress::Nobody => {}
                 }
                 let brings = Brings {
@@ -523,6 +599,7 @@ impl Tx<InOrganization> {
             WhoSignsUp::Known {
                 by,
                 address,
+                browser,
                 keeps,
                 passkey,
             } => {
@@ -554,6 +631,15 @@ impl Tx<InOrganization> {
                     return Ok((inside, SignedUp::HasLeft));
                 }
                 (inside, invited) = inside.invited_at(address, now).await?;
+                if invited.is_none() {
+                    let why_not;
+                    (inside, why_not) = inside
+                        .keeps_out(app, person, address, *browser, now)
+                        .await?;
+                    if let Some(why_not) = why_not {
+                        return Ok((inside, why_not));
+                    }
+                }
                 let mut joining = inside.joining(here, person).await?;
                 let id = joining.join_as(&new.name, address, true).await?;
                 joining.set_name_parts(id, &new.parts).await?;
@@ -568,15 +654,23 @@ impl Tx<InOrganization> {
         if let Some(used) = &invited {
             tx.use_up(used, member.clone(), now).await?;
         }
-        let to = Holder::Person(member.id);
-        tx.create_grant(AccessId::new(), app.app.id, &to, None)
-            .await?;
-        let given = Event::AccessGiven {
-            app: app.app.clone(),
-            to: Holder::Person(member.clone()),
-            role: None,
-        };
-        tx.record(Actor::System, &given).await?;
+        if app.rules.waits && invited.is_none() {
+            let person = match &new.who {
+                WhoSignsUp::New { person, .. } => *person,
+                WhoSignsUp::Known { by, .. } => by.person(),
+            };
+            tx = tx.has_to_wait(member.id, person, &app.app, now).await?;
+        } else {
+            let to = Holder::Person(member.id);
+            tx.create_grant(AccessId::new(), app.app.id, &to, None)
+                .await?;
+            let given = Event::AccessGiven {
+                app: app.app.clone(),
+                to: Holder::Person(member.clone()),
+                role: None,
+            };
+            tx.record(Actor::System, &given).await?;
+        }
         let actor = Actor::Person(member.id);
         let event = Event::SignedUp {
             member,
@@ -584,6 +678,29 @@ impl Tx<InOrganization> {
         };
         tx.record(actor, &event).await?;
         Ok((tx, SignedUp::Joined(here)))
+    }
+
+    /// They belong here now, and ask for the app as if they had pressed the button on its page (ticket 25b). It takes
+    /// the place of one that they asked for here before they did, which has reached nobody.
+    async fn has_to_wait(
+        mut self,
+        member: MembershipId,
+        person: PersonId,
+        app: &Mention<AppId>,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        let here = OrganizationId::from_uuid(self.organization());
+        sqlx::query(
+            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        let mut own = self.as_person(person).await?;
+        own.note_asking(app.id, &app.title, None, Some(here), now)
+            .await?;
+        own.in_organization(here).await
     }
 }
 
@@ -682,6 +799,8 @@ pub(crate) mod tests {
     use crate::scope::Settings;
     use crate::testing::{Fixture, Member, Side, until, until_changes_wait};
 
+    const BROWSER: [u8; 32] = [7; 32];
+
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
     }
@@ -728,7 +847,9 @@ pub(crate) mod tests {
         by: &FullySignedIn,
         address: &str,
     ) -> Result<SignedUp> {
-        let asked = store.asked_at_sign_up(by, app, to, address, now()).await?;
+        let asked = store
+            .asked_at_sign_up(by, app, to, address, BROWSER, now())
+            .await?;
         let keeps = asked.map_or_else(
             |_| Keeps::default(),
             |asks| {
@@ -740,6 +861,7 @@ pub(crate) mod tests {
             },
         );
         let who = WhoSignsUp::Known {
+            browser: BROWSER,
             by,
             address,
             keeps: &keeps,
@@ -1209,7 +1331,7 @@ pub(crate) mod tests {
             assert_eq!(done, SignedUp::NotOpen, "{to:?}");
             let address = "member-b@example.com";
             let asked = store
-                .asked_at_sign_up(&full, app, &to, address, now())
+                .asked_at_sign_up(&full, app, &to, address, BROWSER, now())
                 .await;
             assert_eq!(asked.unwrap().err(), Some(SignedUp::NotOpen), "{to:?}");
             let done = known(store, app, &to, &full, address).await;
@@ -1277,6 +1399,7 @@ pub(crate) mod tests {
             let other = known(store, a.app, to, &theirs, "nobody@example.com").await;
             assert_eq!(other, Ok(SignedUp::NotTheirAddress));
             let who = WhoSignsUp::Known {
+                browser: BROWSER,
                 by: &theirs,
                 address,
                 keeps: &shown_nothing,
@@ -1381,7 +1504,7 @@ pub(crate) mod tests {
             let address = fixture.database.value(address).await;
             for to in [SignsUpTo::Customer(id), another()] {
                 let now_there = all(&fixture).await;
-                let asked = store.asked_at_sign_up(&theirs, a.app, &to, &address, now());
+                let asked = store.asked_at_sign_up(&theirs, a.app, &to, &address, BROWSER, now());
                 let asked = asked.await.unwrap().err();
                 assert_eq!(asked, Some(SignedUp::GoesByOwner), "{what}");
                 // Past the page.
@@ -1440,7 +1563,7 @@ pub(crate) mod tests {
         let other = full(store, b.member.person, b.member.session).await;
         let named = async |address: &str| {
             let asked = store
-                .asked_at_sign_up(&other, a.app, &to, address, now())
+                .asked_at_sign_up(&other, a.app, &to, address, BROWSER, now())
                 .await;
             let done = known(store, a.app, &to, &other, address).await;
             (
@@ -1463,10 +1586,11 @@ pub(crate) mod tests {
         let theirs = full(store, person, session.await.unwrap().unwrap()).await;
         let before = all(&fixture).await;
         let asked = store
-            .asked_at_sign_up(&theirs, a.app, &to, address, now())
+            .asked_at_sign_up(&theirs, a.app, &to, address, BROWSER, now())
             .await;
         assert_eq!(asked.unwrap().err(), Some(SignedUp::HasLeft));
         let who = WhoSignsUp::Known {
+            browser: BROWSER,
             by: &theirs,
             address,
             keeps: &Keeps::default(),
