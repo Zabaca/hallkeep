@@ -157,11 +157,19 @@ test("somebody new starts with an organization of their own, or joins the one th
   await expect(heading(page)).toHaveText("Join one of these, or make your own?");
   await expect(page.getByText("nobody has checked these names")).toBeVisible();
   await looksRight(page, "own-choose");
+  // A name without a space leaves the other ways in sight.
+  await hallkeep.database`UPDATE organizations SET title = ${"W".repeat(200)} WHERE title = 'Hillside Garage'`;
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Join WWW" })).toBeVisible();
+  await looksRight(page, "own-choose-long");
+  await hallkeep.database`UPDATE organizations SET title = 'Hillside Garage' WHERE title LIKE 'WWW%'`;
+  await page.reload();
   await page.getByRole("link", { name: "Make an organization of my own" }).press("Enter");
   await expect(title).toBeVisible();
   await page.goBack();
   await page.getByRole("link", { name: "Join Hillside Garage" }).press("Enter");
-  const invited = "Hillside Garage, a customer of Northwind Dental's app Wiki. Sam Ito invited you, as an admin.";
+  const invited =
+    "Hillside Garage, a customer of Northwind Dental's app Wiki. Nobody has checked this name. Sam Ito invited you, as an admin.";
   await expect(page.getByText(invited)).toBeVisible();
   await looksRight(page, "own-invited");
   await hallkeep.database`UPDATE invitations SET revoked_at = now()`;

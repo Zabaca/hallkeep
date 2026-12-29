@@ -386,6 +386,7 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 - **No owner is asked for,** since whoever signs up is one. Going back with `own` false asks for one, where no organization for all is there yet.
 - [The guide for makers](../apps/README.md#customers-who-sign-up-by-themselves) says what the app has to do for it.
 - **What the pages say:** where the app named an organization, whoever is invited already is sent to the letter. Whoever has made ten is told that one that has ended counts for 30 days more. A page that says that nobody can sign up, or not with that address, no longer offers "Go to my apps", also not to somebody who has some.
+- **Once an invitation is chosen,** the last page says again that nobody has checked the name. A long name without a space no longer pushes the other buttons out of sight.
 
 **Checked with:** the tests at R57, and seven deciding lines broken by hand, each of which turns a test red.
 

@@ -260,7 +260,7 @@ async fn nobody_comes_into_another_organization_than_the_page_said() {
     let page = robin.get(&name).await;
     assert_eq!(page.status, 200);
     let page = robin.get(&choice(&page, "Join Hillside Garage<")).await;
-    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Kim invited you, as an auditor.";
+    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Nobody has checked this name. Kim invited you, as an auditor.";
     assert!(page.body.contains(says), "{}", page.body);
     let (form, hillside) = (page.form_token(), into_of(&page));
 
@@ -356,7 +356,7 @@ async fn no_organization_that_invites_is_put_before_another() {
     assert!(page.body.contains(says), "{}", page.body);
     // One that is chosen says the same once more.
     let page = new.get(&choice(&page, "Join Northwind Dental.<")).await;
-    let says = "You are invited to Northwind Dental., a customer of Northwind Dental's app Notes. You are invited through Notes, as an auditor.";
+    let says = "You are invited to Northwind Dental., a customer of Northwind Dental's app Notes. Nobody has checked this name. You are invited through Notes, as an auditor.";
     assert!(page.body.contains(says), "{}", page.body);
 }
 
@@ -401,7 +401,7 @@ async fn whoever_is_invited_reads_so_and_can_make_their_own() {
         .owner
         .get(&choice(&page, "Join Hillside Garage<"))
         .await;
-    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Kim invited you, as an auditor.";
+    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Nobody has checked this name. Kim invited you, as an auditor.";
     assert!(page.body.contains(says), "{}", page.body);
     let again = place
         .owner
