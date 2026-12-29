@@ -331,6 +331,31 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 **Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
 
+## Result of part 4a
+
+What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages, the API and the command are part 4b.
+
+- **The setting is asked in the change that makes the organization,** and so are the domains. Before, the store made one whenever a page would have asked for it. Whoever changes the setting waits only for those who are signing up at that moment. All who come later wait behind the change, and find what it has set.
+- **Turning it on takes the maker's word that the app keeps its customers apart by `organization`.** Whoever was ended at one customer can make their own, and the app knows them by the same id in both. The word is asked for each time that it is turned on, and the page of a yes shows it. A person always has to say yes to an agent that turns it on. Waiting for a yes cannot be turned on with it: nobody would be there to say it. What was set about that before does not hold meanwhile, and does again when it is turned back. The log and the page of a yes say so each time.
+- **The log of the app's organization says of a new customer whether whoever made it had the app before** at another customer that they left or were ended at: it was given to them there, by themselves or with a group, or they last opened it through there. Of somebody who only belonged there it says nothing. It does not say at which customer.
+- **What such an organization makes is of its kind.** Every customer of an app of its own counts for the app that the first one came by. An organization like this cannot turn on that whoever signs up to its apps makes one of their own. They can go into one for all.
+- **The one organization for all is kept** when it is turned on. Nobody goes into it meanwhile, and it goes on when it is turned back. When it has ended, or is gone, that changes nothing for those who make their own.
+
+**The limits,** each in one place, in `core/src/sign_ups.rs`:
+
+| | |
+|---|---|
+| Customers of one app that one person makes, or that are made with one address. Those that have ended count until they are removed, 30 days later | 10 |
+| Letters a day of all such customers of one app together, and of all that these have made | 1,000 |
+| Letters a day of one of them, to its own people and to the owners of customers that it makes | 125 |
+| Letters that each has when all together have none left. That holds while fewer than about 50 new customers use theirs in a day | 20 |
+
+The limit of the app's own organization on letters for more customers does not hold for these. The letters count in `tries`, which is why it is 500 at once and one more each 173 seconds: in the worst day 1,000, and with those that each has always up to 1,500. An admin whose letter is held back reads that it is, when the next can go, and that the link can be passed on by hand.
+
+**Not there yet:** an open invitation to the same address, which is to be offered first. It needs 42c's `gives_app`. And whoever had the app at a customer that has closed it since is not told of as having had it.
+
+**Checked with:** the tests at R52 and R57, and 46 deciding lines broken by hand, each of which turns a test red.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.

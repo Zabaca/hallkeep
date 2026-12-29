@@ -97,6 +97,7 @@ impl SignIns for Store {
             let event = Event::OrganizationMade {
                 organization,
                 for_app: None,
+                had_app: false,
                 their_id: None,
                 had_by: None,
             };
