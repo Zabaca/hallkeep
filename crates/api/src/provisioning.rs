@@ -961,7 +961,7 @@ impl LineShown {
         let used = match line.used {
             StillUsed::No => None,
             StillUsed::Unsure => Some(can_be_somebody_elses()),
-            StillUsed::PerhapsElsewhere => Some(can_be_used_elsewhere()),
+            StillUsed::Perhaps => Some(may_still_be_used()),
             StillUsed::Yes => Some(is_somebody_elses()),
         };
         Self {
@@ -1056,10 +1056,10 @@ fn can_be_somebody_elses() -> Note {
 }
 
 /// The same where it is their own.
-fn can_be_used_elsewhere() -> Note {
+fn may_still_be_used() -> Note {
     Note::new(
-        "can_be_used_elsewhere",
-        "Hallkeep cannot see whether this account is used by somebody else.",
+        "may_still_be_used",
+        "Hallkeep cannot see whether this account is still used.",
         "Look in the app whether anybody still works with it. Hallkeep turns it off only when a person has said so, which can be undone, and does not delete it. If you cannot tell, have it turned off.",
     )
 }

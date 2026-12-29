@@ -31,10 +31,7 @@ pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
     ToRead, UnderWay,
 };
-pub use settling::{
-    AccountThere, Found, KnownThere, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle,
-    are_one_workspace,
-};
+pub use settling::{AccountThere, Found, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle};
 pub use setup::{AccountTold, AppSetup, Differs, Puzzle, StepTold, StrangeTold, Untried};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
@@ -461,6 +458,10 @@ pub struct OwnConnection {
     /// Another one for each place, and each time that the app is connected. What is kept of an account is of this
     /// one place, since the same id is somebody else's at another. A new token does not change it.
     pub place: Uuid,
+    /// Whether somebody has said that nobody outside the organization uses the workspace at the app that this leads to. Until
+    /// then whoever loses the app is asked about ([`StillUsed::Perhaps`]). It is of this address and this token: with
+    /// another one nobody has said so.
+    pub own_workspace: bool,
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.

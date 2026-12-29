@@ -44,6 +44,18 @@ pub fn turned_off(before: &Waits) -> Option<AccountId> {
     }
 }
 
+/// Whether a person was asked about this account for no other reason than that it could not be told whether somebody still
+/// uses it, and nobody has answered. When that can be told, nothing is left to ask, and it is closed as any other.
+pub fn was_only_whether_used(before: &Waits, step: &Step) -> bool {
+    let Waits::Step(was) = before else {
+        return false;
+    };
+    let is_of = |one: &Step| one.account().map(|account| account.id.clone());
+    let turns_off =
+        matches!(was, Step::Close { account, how: Closing::Deactivate, .. } if account.is_open);
+    turns_off && !was.waits_for_a_person() && is_of(was) == is_of(step)
+}
+
 /// Whether this closes the account that they were said to have, and nothing in it is another's by now. `person` is what
 /// [`after_their_yes`] gave.
 pub fn is_said(step: &Step, person: Option<&Person>) -> bool {

@@ -5371,11 +5371,10 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(used).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "still_used");
-    let elsewhere =
-        "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps_elsewhere\" }'";
+    let elsewhere = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
     api.fixture.database.run(elsewhere).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
-    assert_eq!(why["code"], "can_be_used_elsewhere");
+    assert_eq!(why["code"], "may_still_be_used");
     // That is all that is said: neither that another organization has the app, nor where.
     let said = "Hallkeep cannot see whether this account is used by somebody else.";
     assert_eq!(why["detail"], said);
