@@ -316,6 +316,32 @@ mod tests {
         assert_eq!(store.saml_waits(of_a, now()).await, Ok(None));
     }
 
+    /// Anybody can ask it, as often as they like: it reads what waits at this login, and not what waits elsewhere.
+    #[tokio::test]
+    async fn who_waits_is_found_among_many_that_wait_elsewhere() {
+        let mut fixture = Fixture::create().await;
+        let nobodys = login(&fixture, &fixture.a).await.0;
+        let begun = begins(&fixture, &fixture.b, 1).await;
+        let elsewhere = format!(
+            "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at)
+            SELECT gen_random_uuid(), sha256(n::text::bytea), CASE WHEN l.by_saml THEN 'saml_try' ELSE 'try' END,
+                l.organization_id, l.id, 1, '{}', 'sealed', now() + interval '10 minutes'
+            FROM outside_logins l, generate_series(1, 3000) n
+            WHERE l.organization_id = '{}' AND l.by_saml = (n % 2 = 0)",
+            begun.person.as_uuid(), begun.organization
+        );
+        fixture.database.run(elsewhere).await;
+        for (rows, pages, of_indexes) in [(200_000, 10_000, 2_000), (0, 0, 2), (3_000, 100, 20)] {
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("outside_begun").await;
+            assert_eq!(fixture.store.saml_waits(nobodys, now()).await, Ok(None));
+            let read = fixture.all_read_of("outside_begun").await - before;
+            assert!(read < 50, "{read}, where Postgres counted {rows} rows");
+        }
+        let waits = fixture.store.saml_waits(begun.login, now()).await;
+        assert!(waits.unwrap().is_some());
+    }
+
     /// Their page was sent twice, and the later one waits until the first is kept.
     #[tokio::test]
     async fn many_answers_to_one_request_take_each_others_place() {
