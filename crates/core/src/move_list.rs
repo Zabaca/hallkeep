@@ -736,6 +736,15 @@ impl MoveList {
             .filter(move |app| app.tells_login || unsettled.contains(&app.ids))
     }
 
+    /// Whether an app is told of somebody who is here another sign-in name than theirs there, also after a yes to this
+    /// list. Whoever is there no more counts: nobody can hold theirs against anything.
+    pub fn is_told_another_login(&self, app: &AppComes) -> bool {
+        let mut here = self.people.values();
+        let stays =
+            |one: &PersonComes| one.login_here.as_ref().is_some_and(|it| it.stays.is_some());
+        app.tells_login && (!self.came_before.is_empty() || here.any(stays))
+    }
+
     /// Who opened this app from here already, or has an account in it from here, by a sign-in name that is another
     /// at the old login by now. It goes on knowing them by the one here.
     pub fn knows_by_the_one_here<'a>(

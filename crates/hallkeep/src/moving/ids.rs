@@ -27,6 +27,8 @@ pub struct Ids<'a> {
     pub by: (MoveId, [u8; 32]),
     pub agreed: &'a MoveList,
     pub now: &'a MoveList,
+    /// So many are here with another sign-in name than the one there.
+    pub other_logins: usize,
 }
 
 pub struct AtApp<'a> {
@@ -42,6 +44,8 @@ pub struct AtApp<'a> {
     none: Option<WhyNone>,
     /// Those of whom none is kept.
     not: Vec<Named>,
+    /// Of so many it is told a sign-in name that is not the one there.
+    other_logins: usize,
     /// Those of whom one is kept that is not, or not surely, the one that authentik tells today.
     otherwise: Vec<KeptOtherwise>,
     compare: Vec<(&'a PersonComes, &'a str)>,
@@ -142,6 +146,8 @@ impl<'a> Ids<'a> {
             }
         }
         not.sort_by(Named::in_order);
+        let mut told = self.now.told_logins().map(|one| &one.app);
+        let is_told = app.tells_login || told.any(|one| *one == app.app);
         let mut compare: Vec<_> = Vec::new();
         let others: BTreeSet<&str> = otherwise.iter().map(|one| one.person.as_str()).collect();
         for person in who.iter().filter(|person| !others.contains(*person)) {
@@ -166,6 +172,7 @@ impl<'a> Ids<'a> {
             new,
             none,
             not,
+            other_logins: if is_told { self.other_logins } else { 0 },
             otherwise,
             compare,
         })
@@ -301,6 +308,7 @@ impl AtApp<'_> {
             "kept": self.kept,
             "kept_before": self.kept.saturating_sub(self.new),
             "kept_otherwise": otherwise.collect::<Vec<_>>(),
+            "told_another_sign_in_name": self.other_logins,
             "not_kept": self.not.iter().map(Named::json).collect::<Vec<_>>(),
             "compare": compare.collect::<Vec<_>>(),
         });
@@ -323,11 +331,17 @@ impl AtApp<'_> {
                 "{called}: no more ids are kept than the {} from before, of {}. {why} {fix}\n  Whoever has none it takes for somebody new.",
                 self.kept, self.of
             ),
-            None if self.otherwise.is_empty() => {
+            None if self.otherwise.is_empty() && self.other_logins == 0 => {
                 format!("{called}: it knows {} of {} again.", self.kept, self.of)
             }
             None => format!("{called}: an id is kept of {} of {}.", self.kept, self.of),
         };
+        if self.other_logins > 0 {
+            said += &format!(
+                "\nIt is also told a sign-in name, and {} another one here than there, as said above. Where the one here is not their own, do not switch this app: with another person's they could find that person's things.",
+                many(self.other_logins, "person has", "people have")
+            );
+        }
         if !wrong.is_empty() {
             said += &format!(
                 "\n{} by another id than authentik tells it today. Do not switch this app: they could find somebody else's things in it, or none.",
