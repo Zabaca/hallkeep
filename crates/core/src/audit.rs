@@ -1903,10 +1903,10 @@ mod tests {
                 Event::CustomerChanged {
                     app: app.clone(),
                     customer: organization(),
-                    their_id: Some("acct-7".to_owned()),
+                    their_id: Some("shop-7".to_owned()),
                 },
                 json!({
-                    "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "acct-7",
+                    "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
                 }),
             ),
         ] {

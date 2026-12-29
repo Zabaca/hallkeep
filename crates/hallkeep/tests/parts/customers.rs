@@ -27,12 +27,12 @@ PATCH  /api/v1/organizations/{organization}/apps/{app}/customers/{customer} mana
         WHERE organization_id = '{organization}' AND made_for_app ORDER BY created_at, 1 LIMIT 1",
     )],
     // The walk makes one and then calls the one that is there the same, unless they are told apart.
-    instead: &[("make_customer", "their_id", "account-8")],
+    instead: &[("make_customer", "their_id", "shop-8")],
     headers: &["make_customer Idempotency-Key"],
     held: 3,
     entries: &[(
         "customer_changed",
-        r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "customer": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "their_id": "acct-7" }"#,
+        r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "customer": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "their_id": "shop-7" }"#,
     )],
     ..Part::NONE
 };

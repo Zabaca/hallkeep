@@ -2823,7 +2823,7 @@ export interface components {
             since: string;
             /**
              * @description The app's own id for it. Null when none was given.
-             * @example account-7
+             * @example shop-7
              */
             their_id: string | null;
             /** @example Lakeside Bakery */
@@ -2849,7 +2849,7 @@ export interface components {
         };
         /**
          * @example {
-         *       "their_id": "account-7"
+         *       "their_id": "shop-7"
          *     }
          */
         CustomerToChange: {
@@ -2859,14 +2859,14 @@ export interface components {
         /**
          * @example {
          *       "owner": "robin@example.com",
-         *       "their_id": "account-7",
+         *       "their_id": "shop-7",
          *       "title": "Lakeside Bakery"
          *     }
          */
         CustomerToMake: {
             /** @description The email address of who is to own it. */
             owner: string;
-            /** @description What the app calls it, such as the id of an account there. One for each customer of the app. */
+            /** @description What the app calls it, such as the id it has there. One for each customer of the app. */
             their_id?: string;
             /** @description What the organization is called. */
             title: string;
@@ -8394,7 +8394,7 @@ export interface operations {
             query?: {
                 /**
                  * @description Only the one that the app calls this.
-                 * @example account-7
+                 * @example shop-7
                  */
                 their_id?: string;
                 /**
@@ -8432,7 +8432,7 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "customer-6a1d2b3c4d5e",
                      *           "since": "2027-01-10T09:30:00Z",
-                     *           "their_id": "account-7",
+                     *           "their_id": "shop-7",
                      *           "title": "Lakeside Bakery"
                      *         }
                      *       ],
@@ -8468,7 +8468,7 @@ export interface operations {
                 /**
                  * @example {
                  *       "owner": "robin@example.com",
-                 *       "their_id": "account-7",
+                 *       "their_id": "shop-7",
                  *       "title": "Lakeside Bakery"
                  *     }
                  */
@@ -8500,7 +8500,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "since": "2027-01-10T09:30:00Z",
-                     *       "their_id": "account-7",
+                     *       "their_id": "shop-7",
                      *       "title": "Lakeside Bakery"
                      *     }
                      */
@@ -8526,7 +8526,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "since": "2027-01-10T09:30:00Z",
-                     *       "their_id": "account-7",
+                     *       "their_id": "shop-7",
                      *       "title": "Lakeside Bakery"
                      *     }
                      */
@@ -8623,7 +8623,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "their_id": "account-7"
+                 *       "their_id": "shop-7"
                  *     }
                  */
                 "application/json": components["schemas"]["CustomerToChange"];
@@ -8641,7 +8641,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "customer-6a1d2b3c4d5e",
                      *       "since": "2027-01-10T09:30:00Z",
-                     *       "their_id": "account-7",
+                     *       "their_id": "shop-7",
                      *       "title": "Lakeside Bakery"
                      *     }
                      */

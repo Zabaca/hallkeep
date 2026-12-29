@@ -1655,6 +1655,8 @@ async fn rules_hold_whatever_the_program_does() {
         ("a role in an app held as a role inside Hallkeep", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{id}', '{member}', '{app_role}')"), FOREIGN_KEY),
         ("the same, by saying it is not inside", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id, inside) VALUES ('{id}', '{member}', '{app_role}', false)"), CHECK),
         ("an agent with a role in an app", org, format!("UPDATE agents SET role_id = '{app_role}'"), FOREIGN_KEY),
+        ("an invitation that brings an app that is not open there", org, format!("UPDATE invitations SET gives_app = '{}'", fixture.b.app), FOREIGN_KEY),
+        ("an invitation that brings a role of another app", org, format!("UPDATE invitations SET gives_app = '{app}', gives_role = '{}'", fixture.b.app_role), FOREIGN_KEY),
         ("a role inside Hallkeep that Hallkeep does not know", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'boss', 'Boss')"), CHECK),
         ("one account in an app of two people", org, format!("INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) SELECT organization_id, app_id, '{admin}', account_id FROM app_accounts"), UNIQUE),
         ("a yes to an account that is nobody's here", org, format!("INSERT INTO provisioning_steps (organization_id, preview_id, place, step, agreed_by, agreed_at) SELECT organization_id, preview_id, 1, step, {new}, now() FROM provisioning_steps"), CHECK),

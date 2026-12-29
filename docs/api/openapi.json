@@ -2655,7 +2655,7 @@
           },
           "their_id": {
             "description": "The app's own id for it. Null when none was given.",
-            "example": "account-7",
+            "example": "shop-7",
             "type": [
               "string",
               "null"
@@ -2732,7 +2732,7 @@
       },
       "CustomerToChange": {
         "example": {
-          "their_id": "account-7"
+          "their_id": "shop-7"
         },
         "properties": {
           "their_id": {
@@ -2752,7 +2752,7 @@
       "CustomerToMake": {
         "example": {
           "owner": "robin@example.com",
-          "their_id": "account-7",
+          "their_id": "shop-7",
           "title": "Lakeside Bakery"
         },
         "properties": {
@@ -2762,7 +2762,7 @@
             "type": "string"
           },
           "their_id": {
-            "description": "What the app calls it, such as the id of an account there. One for each customer of the app.",
+            "description": "What the app calls it, such as the id it has there. One for each customer of the app.",
             "maxLength": 200,
             "type": "string"
           },
@@ -10918,7 +10918,7 @@
           },
           {
             "description": "Only the one that the app calls this.",
-            "example": "account-7",
+            "example": "shop-7",
             "in": "query",
             "name": "their_id",
             "required": false,
@@ -10959,7 +10959,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "customer-6a1d2b3c4d5e",
                       "since": "2027-01-10T09:30:00Z",
-                      "their_id": "account-7",
+                      "their_id": "shop-7",
                       "title": "Lakeside Bakery"
                     }
                   ],
@@ -11017,7 +11017,7 @@
             "application/json": {
               "example": {
                 "owner": "robin@example.com",
-                "their_id": "account-7",
+                "their_id": "shop-7",
                 "title": "Lakeside Bakery"
               },
               "schema": {
@@ -11043,7 +11043,7 @@
                     }
                   ],
                   "since": "2027-01-10T09:30:00Z",
-                  "their_id": "account-7",
+                  "their_id": "shop-7",
                   "title": "Lakeside Bakery"
                 },
                 "schema": {
@@ -11081,7 +11081,7 @@
                     }
                   ],
                   "since": "2027-01-10T09:30:00Z",
-                  "their_id": "account-7",
+                  "their_id": "shop-7",
                   "title": "Lakeside Bakery"
                 },
                 "schema": {
@@ -11204,7 +11204,7 @@
           "content": {
             "application/json": {
               "example": {
-                "their_id": "account-7"
+                "their_id": "shop-7"
               },
               "schema": {
                 "$ref": "#/components/schemas/CustomerToChange"
@@ -11221,7 +11221,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "customer-6a1d2b3c4d5e",
                   "since": "2027-01-10T09:30:00Z",
-                  "their_id": "account-7",
+                  "their_id": "shop-7",
                   "title": "Lakeside Bakery"
                 },
                 "schema": {

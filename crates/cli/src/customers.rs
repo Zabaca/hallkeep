@@ -28,7 +28,7 @@ pub enum CustomerCommand {
         /// The email address of who is to own it
         #[arg(long, value_name = "ADDRESS")]
         owner: String,
-        /// What the app calls it, such as the id of an account there
+        /// What the app calls it, such as the id it has there
         #[arg(long, value_name = "TEXT")]
         their_id: Option<String>,
         #[command(flatten)]

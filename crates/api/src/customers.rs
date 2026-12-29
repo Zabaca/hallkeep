@@ -43,7 +43,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .lists(&[Parameter {
             name: "their_id",
             what: "Only the one that the app calls this.",
-            example: "account-7",
+            example: "shop-7",
             takes: Takes::Text,
         }]),
         Route::inside(
@@ -82,7 +82,7 @@ pub struct CustomerShown {
     #[schema(example = "Lakeside Bakery")]
     title: String,
     /// The app's own id for it. Null when none was given.
-    #[schema(required = true, example = "account-7")]
+    #[schema(required = true, example = "shop-7")]
     their_id: Option<String>,
     /// Since when the app is open to it.
     #[serde(with = "time::serde::rfc3339")]
@@ -117,7 +117,7 @@ pub struct CustomerMade {
 }
 
 #[derive(ToSchema)]
-#[schema(example = json!({ "title": "Lakeside Bakery", "owner": "robin@example.com", "their_id": "account-7" }))]
+#[schema(example = json!({ "title": "Lakeside Bakery", "owner": "robin@example.com", "their_id": "shop-7" }))]
 #[allow(dead_code, reason = "it describes what `make` reads")]
 pub struct CustomerToMake {
     /// What the organization is called.
@@ -126,13 +126,13 @@ pub struct CustomerToMake {
     /// The email address of who is to own it.
     #[schema(max_length = 254)]
     owner: String,
-    /// What the app calls it, such as the id of an account there. One for each customer of the app.
+    /// What the app calls it, such as the id it has there. One for each customer of the app.
     #[schema(max_length = 200, nullable = false)]
     their_id: Option<String>,
 }
 
 #[derive(ToSchema)]
-#[schema(example = json!({ "their_id": "account-7" }))]
+#[schema(example = json!({ "their_id": "shop-7" }))]
 #[allow(dead_code, reason = "it describes what `change` reads")]
 pub struct CustomerToChange {
     /// What the app calls it from now on. Null takes it off.
@@ -272,7 +272,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = app(&call)?;
     let id = call.id("customer", OrganizationId::from_uuid, Thing::Customer)?;
     let mut body = std::mem::take(&mut call.body);
-    body.has_to_be_there("their_id", "\"account-7\", or null");
+    body.has_to_be_there("their_id", "\"shop-7\", or null");
     let their_id = body.may_end("their_id", rules::outside_id);
     let their_id = body.done(their_id)?;
     let done = call

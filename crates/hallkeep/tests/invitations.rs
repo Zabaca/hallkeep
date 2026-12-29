@@ -2890,7 +2890,7 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
-    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM, "their_id": "account-7" });
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM, "their_id": "shop-7" });
     let made = owner
         .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
         .await;
@@ -2914,7 +2914,7 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
     assert_eq!(claims["organization"]["id"], made.json()["id"], "{claims}");
 
     let found = owner
-        .get(&format!("{HERE}/apps/wiki/customers?their_id=account-7"))
+        .get(&format!("{HERE}/apps/wiki/customers?their_id=shop-7"))
         .await;
     assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
 }

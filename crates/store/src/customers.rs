@@ -704,7 +704,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
     walk.did("make_customer", done).await;
     let app = Ref::Id(side.app);
-    let done = store.set_their_id(walk.by, &app, new.id, Some("acct-70"));
+    let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"));
     walk.did("set_their_id", done.await).await;
 
     // Somebody of the other organization signs up to its app, which this one was made for.
@@ -1980,15 +1980,15 @@ pub(crate) mod tests {
             their_id: Some(id.to_owned()),
             ..customer(app, link)
         };
-        let first = called(a.app, 1, "acct-7");
+        let first = called(a.app, 1, "shop-7");
         store.make_customer(&by, &first, None, now()).await.unwrap();
         let before = all(&fixture).await;
-        let second = called(a.app, 2, "acct-7");
+        let second = called(a.app, 2, "shop-7");
         let second = store.make_customer(&by, &second, None, now()).await;
         assert_eq!(second, Err(Error::Taken(Taken::TheirId)));
         assert_eq!(all(&fixture).await, before);
         // Another app's id for its own customer says nothing about this one.
-        let other = called(b.app, 3, "acct-7");
+        let other = called(b.app, 3, "shop-7");
         store.make_customer(&theirs, &other, None, now()).await.unwrap();
 
         let app = Ref::Id(a.app);
@@ -2001,7 +2001,7 @@ pub(crate) mod tests {
             let ids = found.items.into_iter().map(|one| one.organization.id);
             ids.collect::<Vec<_>>()
         };
-        assert_eq!(found(Some("acct-7")).await, [first.id]);
+        assert_eq!(found(Some("shop-7")).await, [first.id]);
         assert_eq!(found(Some("acct-8")).await, []);
         assert_eq!(found(None).await, [first.id]);
 
