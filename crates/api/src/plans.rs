@@ -812,15 +812,21 @@ fn with_secrets(
     );
     let (mut faults, mut count) = (Vec::new(), 0);
     for app in &wanted.apps {
-        let Some(wanted) = &app.saml else {
-            continue;
-        };
-        for (spot, why) in unfit(wanted, saml) {
-            count += 1;
-            if faults.len() < MOST_FAULTS {
-                let at = format!("apps.{}.saml.{}", app.name, why.field);
-                let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
-                faults.push(words::at(fault, spot));
+        let written = app.saml.as_deref().map(|saml| (saml, None));
+        // What a template says is made of what was filled into it, so that is where it is told.
+        let of = app.of_template.as_ref().and_then(|of| of.saml.as_deref());
+        let of = of.map(|saml| (saml, Some("blanks")));
+        for (wanted, place) in written.into_iter().chain(of) {
+            for (spot, why) in unfit(wanted, saml) {
+                count += 1;
+                if faults.len() < MOST_FAULTS {
+                    let at = match place {
+                        Some(place) => format!("apps.{}.{place}", app.name),
+                        None => format!("apps.{}.saml.{}", app.name, why.field),
+                    };
+                    let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
+                    faults.push(words::at(fault, spot));
+                }
             }
         }
     }

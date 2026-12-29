@@ -104,6 +104,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
             PageProblem::AnothersName { reference } => Problem::app_knows_someone_else(reference),
             PageProblem::NotToTry => Problem::not_to_try(),
             PageProblem::TooMuchToSay { reference } => Problem::app_told_too_much(reference),
+            PageProblem::ManySignIn => Problem::many_sign_in(),
             PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
             PageProblem::NotSetUp => Problem::NotSetUp,
             PageProblem::Failed {

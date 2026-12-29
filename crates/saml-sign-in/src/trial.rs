@@ -9,6 +9,8 @@
 //! It is for whoever may read the log of the organization that the app belongs to. Everyone else gets one
 //! page, whether there is such an app or not.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, RawQuery, State};
@@ -253,7 +255,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         session: &Session,
         wish: &Wish,
         now: OffsetDateTime,
-    ) -> Result<Option<Trial>, Failed> {
+    ) -> Result<Option<Trial>, PageProblem> {
         let Some(app) = self.to_open(wish.owner, wish.app).await? else {
             return Ok(None);
         };
@@ -319,7 +321,6 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             trial.kept_out = Some(KeptOut::Way(fault.detail));
         }
 
-        // The last that the database is asked, since signing takes the thread.
         let would = self
             .storage
             .saml_would_tell(person, session.id, app.owner, id)
@@ -332,8 +333,13 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         // It has a made-up name and was over long ago, but the groups, the roles and the key are the real ones. An
         // app that does not look at the clock would take it, so it never leaves the function that measures it.
         let long_ago = OffsetDateTime::UNIX_EPOCH;
-        let too_much = decided.is_too_much(&app, &request, &signer, long_ago);
-        let is_too_much = too_much.map_err(Failed::new)?;
+        let decided = Arc::new(decided);
+        let is_too_much = decided.can_be_too_much(connection) && {
+            let (decided, app, request) = (decided.clone(), app.clone(), request.clone());
+            let tried = move || decided.is_too_much(&app, &request, &signer, long_ago);
+            let tried = self.signing.place(person)?.sign(tried).await?;
+            tried.map_err(Failed::new)?
+        };
         let stop = is_too_much.then_some(SamlStop::ToldTooMuch).or(would.stop);
         trial.kept_out = trial.kept_out.or(stop.map(KeptOut::Stop));
         let set_up = crate::app(connection).map_err(Failed::new)?;

@@ -69,7 +69,7 @@
       "from": ["claims", "auth-service"]
     },
     {
-      "text": "Somebody whose Immich account has the same address is taken for that account the first time they sign in.",
+      "text": "Somebody whose Immich account has the same address is taken for that account the first time they sign in. An account that was never joined goes to whoever has the address next.",
       "from": ["auth-service"]
     }
   ],

@@ -13,7 +13,8 @@
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 {% endif %}{% if self.is_for_a_passkey() %}<p class="other">Lost your passkey? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a></p>
-{% endif %}<details class="other">
+{% endif %}{% if takes_new %}{% if let Some(app) = app %}<p class="other">New to {{ app }}? <a href="{{ frame.issuer }}{{ asked.at("/sign-up") }}">Sign up</a></p>
+{% endif %}{% endif %}<details class="other">
 <summary>Another way</summary>
 {% if self.main().is_none() %}<p>A passkey on your phone works here too. Press the button and choose the phone in the window that opens.</p>
 {% endif %}<div class="stack">
