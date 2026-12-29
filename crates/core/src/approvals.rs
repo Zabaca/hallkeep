@@ -604,8 +604,11 @@ impl Event {
                 names.push(person(member));
                 names.extend(had_by.iter().chain(beside).map(person));
             }
-            Self::SamlPersonIdChanged { member, was, .. } => {
+            Self::SamlPersonIdChanged {
+                member, was, there, ..
+            } => {
                 names.push(person(member));
+                names.extend(there.iter().map(|one| app(&one.app)));
                 let was = was.iter().filter(|was| was.id != member.id);
                 names.extend(
                     was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
@@ -807,6 +810,8 @@ pub struct Did {
     pub names_given: Vec<String>,
     /// The accounts in an app that it says whose they are.
     pub accounts: Vec<AccountShown>,
+    /// The role that reaches whoever it is about, where the log says how many they are and not who.
+    pub takes: Option<Role>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -889,8 +894,8 @@ impl Did {
 
     /// The least role of whoever may allow it.
     pub fn needs(&self) -> Role {
-        let needs = self.events.iter().map(Event::needs).max();
-        needs.unwrap_or(Role::Admin)
+        let needs = self.events.iter().map(Event::needs);
+        needs.chain(self.takes).fold(Role::Admin, Role::max)
     }
 }
 
@@ -1863,6 +1868,8 @@ mod tests {
             app: app(),
             member: member(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![change("saml.person_id", from, to)],
         };
         let kept = "audit_kept_days";
@@ -2217,6 +2224,8 @@ mod tests {
             app: app.clone(),
             member: who_is(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![change("saml.person_id", "", "robin")],
         };
         assert_eq!(given(0, false).risk_of(&called), who);
@@ -2369,6 +2378,7 @@ mod tests {
             id: MembershipId::new(),
             name: "Kim Park".to_owned(),
             left_at: None,
+            at: None,
         };
         let (sam, kim) = (had(), had());
         let given = |was: Vec<crate::SamlIdHolder>| Event::SamlPersonIdChanged {
@@ -2379,6 +2389,8 @@ mod tests {
             },
             member: member.clone(),
             was,
+            there: Vec::new(),
+            kept: false,
             changes: Vec::new(),
         };
         let nobodys = given(Vec::new());

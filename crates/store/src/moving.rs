@@ -1,14 +1,15 @@
 //! What a move from another login server brings (tickets 31 and 36). An owner says yes to it in person. All else
-//! is done at the machine itself, and nothing that answers the network calls it.
+//! is done at the machine itself, and nothing that answers the network calls it, but for
+//! [`Tx::known_again`], which only looks.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
-    CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, KeptId,
-    LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown,
-    Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role,
-    Thing, Through, WhyLoginStays, WhyStays, can_be_called, who_waits_in_vain,
+    Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, AskedAgain, Beside,
+    Brought, CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, KeptId,
+    KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused,
+    MoveShown, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId,
+    Ref, Role, Thing, Through, WhyLoginStays, WhyStays, can_be_called, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -1114,6 +1115,81 @@ impl Tx<InOrganization> {
         Ok((tx, opened.into_iter().collect()))
     }
 
+    /// Those of these members of whom the app was told from here.
+    async fn told_here(&mut self, app: AppId, members: &[Uuid]) -> Result<HashSet<Uuid>> {
+        let told: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT membership_id FROM app_sessions
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+            UNION SELECT membership_id FROM last_opened
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+            UNION SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+                    AND (account_id IS NOT NULL OR known_as <> '{}' OR unsure_since IS NOT NULL)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(members)
+        .fetch_all(self.connection())
+        .await?;
+        Ok(told.into_iter().collect())
+    }
+
+    /// As [`Organizations::known_again`](hallkeep_core::Organizations::known_again) says it.
+    pub(crate) async fn known_again(
+        mut self,
+        app: AppId,
+        asked: &[AskedAgain],
+    ) -> Result<(Self, Vec<KnownAgain>)> {
+        /// Whose membership it is, and the id that is kept for the app. Then who they were there, and what they signed
+        /// in as, if the app is told that.
+        type Kept = (Uuid, Option<String>, Option<String>, Option<String>);
+        self.only_by_index().await?;
+        let members: Vec<Uuid> = asked.iter().map(|one| one.person.as_uuid()).collect();
+        let rows: Vec<Kept> = sqlx::query_as(
+            "SELECT m.id, i.called, k.id_there,
+                CASE WHEN i.tells_name THEN k.name_there END
+            FROM memberships m
+            LEFT JOIN app_person_ids i
+                ON i.organization_id = $1 AND i.app_id = $2 AND i.person_id = m.person_id
+            LEFT JOIN known_elsewhere k
+                ON k.organization_id = $1 AND k.person_id = m.person_id AND k.place = 'authentik'
+            WHERE m.organization_id = $1 AND m.id = ANY($3) AND m.ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(&members)
+        .fetch_all(self.connection())
+        .await?;
+        let here = self.told_here(app, &members).await?;
+        let kept: HashMap<Uuid, Kept> = rows.into_iter().map(|one| (one.0, one)).collect();
+        let judge = |one: &AskedAgain| {
+            let of = kept.get(&one.person.as_uuid());
+            let (member, called, came_as, name) = of.ok_or_else(|| missing(Thing::Person))?;
+            let Some(there) = &one.there else {
+                return Ok(match came_as {
+                    Some(_) => KnownAgain::FromThere,
+                    None => KnownAgain::OnlyHere,
+                });
+            };
+            // Whoever has their address there by now can be somebody else, who has their id then as well.
+            if came_as.as_ref().is_some_and(|id| *id != there.person_there) {
+                return Ok(KnownAgain::SomebodyElse);
+            }
+            // A name that the app is not told there is no difference when it is told one here.
+            let is_named = there.sign_in_name.is_none() || there.sign_in_name == *name;
+            Ok(match called {
+                Some(called) if *called == there.id && is_named => KnownAgain::Same,
+                // As far as this organization itself has seen. That it was told of them through another one is not
+                // looked at, by `told_at` neither: it would say who of the members here belongs to that one.
+                _ if here.contains(member) => KnownAgain::ToldAlready,
+                Some(_) => KnownAgain::Another,
+                None => KnownAgain::NoneKept,
+            })
+        };
+        let judged = asked.iter().map(judge).collect::<Result<_>>()?;
+        Ok((self, judged))
+    }
+
     /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
     async fn ids_to_keep<'a>(
         &mut self,
@@ -1148,22 +1224,7 @@ impl Tx<InOrganization> {
             self.hold_members(came.values().map(|one| one.membership))
                 .await?;
         }
-        let opened: HashSet<Uuid> = sqlx::query_scalar(
-            "SELECT membership_id FROM app_sessions
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
-            UNION SELECT membership_id FROM last_opened
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
-            UNION SELECT membership_id FROM app_accounts
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
-                    AND (account_id IS NOT NULL OR known_as <> '{}' OR unsure_since IS NOT NULL)",
-        )
-        .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(&members)
-        .fetch_all(self.connection())
-        .await?
-        .into_iter()
-        .collect();
+        let opened = self.told_here(app, &members).await?;
         // Whom the app would take for whom: by an id that is kept, or by the one that all apps are told.
         // Without regard to capitals, as the table has it.
         let folded: Vec<String> = known
@@ -1423,7 +1484,7 @@ pub(crate) mod tests {
     use hallkeep_core::{
         Acting, FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey,
         NewMeans, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy, StartedBy,
-        UNUSED_PASSWORD_LASTS, decide_key,
+        ToldThere, UNUSED_PASSWORD_LASTS, decide_key,
     };
     use sqlx::Executor;
     use time::Duration;
@@ -1465,6 +1526,18 @@ pub(crate) mod tests {
             unused_until: now() + UNUSED_PASSWORD_LASTS,
             beside,
         })
+    }
+
+    /// What the app is told there of whoever has their address.
+    fn asked(person: MembershipId, there: &str, id: &str, name: Option<&str>) -> AskedAgain {
+        AskedAgain {
+            person,
+            there: Some(ToldThere {
+                person_there: there.to_owned(),
+                id: id.to_owned(),
+                sign_in_name: name.map(ToOwned::to_owned),
+            }),
+        }
     }
 
     pub(crate) fn comes(id_there: &str, address: &str) -> Comes {
@@ -2160,6 +2233,148 @@ pub(crate) mod tests {
             kept,
             Err((Some("2".to_owned()), MoveRefused::OpenedAlready))
         );
+    }
+
+    /// Refusal: an app is never said to know somebody again whom it would take for somebody else, and what can still
+    /// be put right is not mixed up with what cannot. As each comes from here, it is told what was said.
+    #[tokio::test]
+    async fn an_app_is_said_to_know_again_only_whom_it_is_told_the_same_of() {
+        let moving = Moving::begin().await;
+        let (fixture, a, b) = (&moving.fixture, &moving.fixture.a, &moving.fixture.b);
+        let (store, database) = (&fixture.store, &fixture.database);
+        let by = Acting::operator(a.organization);
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        moving.nobody_opened_it().await;
+        let ask = async |who: MembershipId, id: &str, name: Option<&str>| {
+            let there = if who == a.member.membership { "1" } else { "2" };
+            let one = [asked(who, there, id, name)];
+            let known = store.known_again(&by, &Ref::Id(a.app), &one).await;
+            known.map(|known| known[0])
+        };
+        let (one, two) = (a.member.membership, a.shared.membership);
+        assert_eq!(ask(one, "kim", None).await, Ok(KnownAgain::NoneKept));
+        assert_eq!(moving.keep(&[("1", "kim")], true).await, Ok(()));
+        assert_eq!(moving.keep(&[("2", "lee")], false).await, Ok(()));
+        for (who, id, name, known) in [
+            (one, "kim", Some("1 there"), KnownAgain::Same),
+            (one, "kim", None, KnownAgain::Same),
+            (one, "kim", Some("another"), KnownAgain::Another),
+            (one, "Kim", Some("1 there"), KnownAgain::Another),
+            (one, "lee", Some("1 there"), KnownAgain::Another),
+            (two, "lee", None, KnownAgain::Same),
+            // It is told no name from here, and was told one there.
+            (two, "lee", Some("2 there"), KnownAgain::Another),
+        ] {
+            assert_eq!(ask(who, id, name).await, Ok(known), "{id} {name:?}");
+        }
+        // All of them in one answer, each in their place, and one of them twice.
+        let all = [(two, "lee"), (one, "x"), (two, "x")];
+        let there = |who| if who == one { "1" } else { "2" };
+        let all = all.map(|(who, id)| asked(who, there(who), id, None));
+        assert_eq!(
+            store.known_again(&by, &Ref::Id(a.app), &all).await,
+            Ok(vec![
+                KnownAgain::Same,
+                KnownAgain::Another,
+                KnownAgain::Another
+            ])
+        );
+
+        // Somebody else there has the address of the first by now, and with it all that the app knows them by.
+        let by_now = [asked(one, "3", "kim", None)];
+        let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
+        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
+
+        // Once it was told, what is the same stays so, and the rest is there for good.
+        let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
+        assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+        assert_eq!(ask(one, "kim", Some("1 there")).await, Ok(KnownAgain::Same));
+        assert_eq!(ask(one, "x", None).await, Ok(KnownAgain::ToldAlready));
+        let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
+        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
+        assert_eq!(
+            ask(one, "kim", Some("another")).await,
+            Ok(KnownAgain::ToldAlready)
+        );
+        // Without an id that is kept the app was told ours.
+        let forgotten = "SET session_replication_role = replica; DELETE FROM app_person_ids";
+        database.run(forgotten).await;
+        assert_eq!(ask(one, "kim", None).await, Ok(KnownAgain::ToldAlready));
+        assert_eq!(ask(two, "lee", None).await, Ok(KnownAgain::NoneKept));
+
+        // Refusal: nobody asks about people or apps of another organization, or about whoever left.
+        let nobody = Err(missing(Thing::Person));
+        assert_eq!(ask(b.member.membership, "x", None).await, nobody);
+        let left = format!("UPDATE memberships SET ended_at = now() WHERE id = '{one}'");
+        database
+            .run(format!("SET session_replication_role = replica; {left}"))
+            .await;
+        assert_eq!(ask(one, "kim", None).await, nobody);
+        for app in [b.app, AppId::new()] {
+            let known = store.known_again(&by, &Ref::Id(app), &[]).await;
+            assert_eq!(known, Err(missing(Thing::App)));
+        }
+        // It is open to `b`, which has no say about it.
+        let of_b = Acting::operator(b.organization);
+        let known = store.known_again(&of_b, &Ref::Id(a.app), &[]).await;
+        assert_eq!(known, Err(missing(Thing::App)));
+    }
+
+    /// Refusal: an organization does not learn who of its members belongs to another one as well. Whoever opened its app
+    /// through that one gets the same answer as before, whether an id is kept for them or not.
+    #[tokio::test]
+    async fn an_organization_is_not_told_who_opened_its_app_through_another() {
+        for is_kept in [false, true] {
+            let moving = Moving::begin().await;
+            let (fixture, a, b) = (&moving.fixture, &moving.fixture.a, &moving.fixture.b);
+            let (store, app) = (&fixture.store, Ref::Id(a.app));
+            let by = Acting::operator(a.organization);
+            moving.nobody_opened_it().await;
+            moving.came(&a.shared, "2").await;
+            if is_kept {
+                assert_eq!(moving.keep(&[("2", "lee")], true).await, Ok(()));
+            }
+            let who = a.shared.membership;
+            let all = [
+                asked(who, "2", "lee", None),
+                asked(who, "2", "lee", Some("2 there")),
+                asked(who, "2", "x", None),
+                asked(who, "2", "lee", Some("x")),
+                asked(who, "3", "lee", None),
+                AskedAgain {
+                    person: who,
+                    there: None,
+                },
+            ];
+            let before = store.known_again(&by, &app, &all).await;
+            let first = if is_kept {
+                KnownAgain::Same
+            } else {
+                KnownAgain::NoneKept
+            };
+            assert_eq!(before.as_ref().map(|all| all[0]), Ok(first));
+            fixture
+                .open_app(a.app, a.organization, b.organization)
+                .await;
+            let access = format!(
+                "INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+                b.organization, a.app, b.shared.membership
+            );
+            fixture.database.run(access).await;
+            let through = Some(b.organization);
+            let opened = crate::oidc::tests::opened(store, a.app, &b.shared, through).await;
+            assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+            assert_eq!(store.known_again(&by, &app, &all).await, before);
+            // Once they come through this one it is its own to know.
+            let own = Some(a.organization);
+            let opened = crate::oidc::tests::opened(store, a.app, &a.shared, own).await;
+            assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+            let after = store.known_again(&by, &app, &all).await.unwrap();
+            assert_eq!(after[2], KnownAgain::ToldAlready);
+        }
     }
 
     /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.

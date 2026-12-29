@@ -1,6 +1,6 @@
 # @hallkeep/js
 
-Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
+Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. This is the reference. [An app of your own](../../docs/apps/README.md) says what to decide and in which order to go, and [the page for agents](../../docs/apps/agents.md) is for an agent that does it. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`). npm makes a link to that folder: build again and the app has it, but `node_modules` there has to stay, and an app with React finds a second React in it. `npm install --install-links` makes a copy in its place, and so does Bun.
 
 ## 1. Tell Hallkeep of the app
 
@@ -48,7 +48,8 @@ async function app(request: Request): Promise<Response> {
          ${session.hasRole("editor") ? "<p>You may write here.</p>" : ""}
          <form method="post" action="${hallkeep.signOutPath}"><button>Sign out</button></form>`
       : `<a href="${hallkeep.signInPath("/")}">Sign in</a>`;
-    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+    // Or the button Back shows it to whoever sits there after them: see "A page that is seen again".
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof HallkeepError) return hallkeep.problem(error, request); // such as: Hallkeep did not answer
     throw error;
@@ -62,7 +63,7 @@ On **Bun**:
 Bun.serve({ port: 3000, fetch: app });
 ```
 
-On **Node** (read a request's body nowhere before `toRequest`):
+On **Node** (read a request's body nowhere before `handle`):
 
 ```ts
 import { createServer } from "node:http";
@@ -78,6 +79,52 @@ createServer(async (req, res) => {
   }
 }).listen(3000);
 ```
+
+On **Express** 4 and 5 (tried with 4.22 and 5.3), before anything that reads a body:
+
+```ts
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import { HallkeepError } from "@hallkeep/js";
+import { send, toRequest } from "@hallkeep/js/node";
+
+/** Express 4 does not catch what an async function throws, and one such error ends Node, for everyone. */
+const caught =
+  (does: (...of: Parameters<RequestHandler>) => Promise<unknown>): RequestHandler =>
+  (req, res, next) =>
+    void does(req, res, next).catch(next);
+
+const app = express();
+app.use(
+  caught(async (req, res, next) => {
+    const request = toRequest(req, "http://localhost:3000"); // the app's own address
+    res.locals.request = request;
+    const answer = await hallkeep.handle(request);
+    if (answer) return send(answer, res);
+    res.set("cache-control", "no-store"); // for every page behind signing in
+    next();
+  }),
+);
+
+// your body parsers here, then each of your addresses in `caught`
+app.get(
+  "/o/:organization/notes",
+  caught(async (req, res) => {
+    const { organization } = req.params as { organization: string };
+    const session = await hallkeep.session(res.locals.request, { organization });
+    if (!session) return res.redirect(hallkeep.signInPath(req.originalUrl, { organization }));
+    res.type("text").send(`Notes of ${session.organization.title}`);
+  }),
+);
+
+// after all of them
+const refused: ErrorRequestHandler = (error, req, res, next) => {
+  if (!(error instanceof HallkeepError)) return next(error);
+  send(req.path.startsWith("/api/") ? error.response() : hallkeep.problem(error, res.locals.request), res).catch(next);
+};
+app.use(refused);
+```
+
+A framework that has the web's own `Request` gives it to `handle` and `session` as it is.
 
 On **Workers**, keep the sign-ins in Durable Objects, and make `hallkeep` once for each isolate:
 
@@ -120,11 +167,15 @@ Each customer is an organization, and **a sign-in is somebody at one of them.** 
    A browser has one sign-in. Somebody who goes over to Harbor Books in one tab still has a form of Lakeside Bakery open in another, and without this it would write into the wrong one. With it, that throws a `HallkeepError` with the code `organization` (409), and `hallkeep.problem` answers with a page that has the button to go over. The same goes for what the script of a page fetches: give the organization in those addresses too. One that is given and is undefined, as when a route has another name for it, is an error and not a sign-in at any.
 3. **Look at the role each time:** `session.hasRole("editor")`. The app names its roles once, in `roles`, and any other is an error. Roles are those at this organization.
 
-**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours can too:
+**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours do it with this, for whatever is not `GET` or `HEAD`:
 
 ```js
-if (request.method === "POST" && request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 403 });
+const site = request.headers.get("sec-fetch-site");
+const isOurs = site ? site === "same-origin" : request.headers.get("origin") === "http://localhost:3000"; // the app's own address
+if (!isOurs) return new Response(null, { status: 403 });
 ```
+
+An older browser sends no `Sec-Fetch-Site`, and each sends `Origin` with a form. What has neither comes from no page of yours.
 
 To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `organization` or without it to be asked, and with `return_to`. A link cannot do it. `signInPath("/", { organization })` leads somebody who is not signed in yet to that one.
 
@@ -133,6 +184,37 @@ To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `orga
 At Hallkeep this is the parameter `organization` of the request to sign in, for an app that does without this library. It takes the `id` alone, and a request with anything else in it is refused as `invalid_request`.
 
 `signUpPath()` leads to signing up, for an app that takes people who are new (`hallkeep app sign-up notes --owner ops@example.com`).
+
+## A page that is seen again
+
+**`cache-control: no-store` belongs on every page behind signing in, and is not enough.** With it, no browser shows a page again once somebody signed out in this app or went over to another customer there. Chromium keeps such a page all the same, and its button Back shows it as it was, for as long as none of your app's cookies changed (tried with 161). None does when they sign out in Hallkeep itself or in another app, or lose the app. A page that stays open in a tab does not know it either.
+
+So each page asks again. React's provider, below, does it by itself. Without React, put this into every page behind signing in, with `who` written as text:
+
+```html
+<script src="/back.js" data-who="${session.person.sub}"></script>
+```
+
+It is a script of its own. In a module or a bundle `document.currentScript` is null: write `data-who` at `<html>` there, and take it from `document.documentElement.dataset`.
+
+```js
+// back.js
+const { who } = document.currentScript.dataset;
+function again() {
+  document.documentElement.hidden = true;
+  location.replace(location.href.split("#")[0]); // reload() would send a form again, as whoever is there now
+}
+addEventListener("pageshow", (event) => event.persisted && again());
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  const answer = await fetch("/auth/me", { cache: "no-store" }).catch(() => undefined);
+  if (!answer?.ok) return; // that says nothing about who is there
+  const { visitor } = await answer.json();
+  if (visitor?.person.sub !== who) again();
+});
+```
+
+The page is fetched again when somebody comes back to its tab and it is no longer theirs. When it is still the same person, what they typed there stays. A page that Back shows from what the browser kept is always fetched again, and what was typed in it is gone. The server decides either way.
 
 ## What you get
 
@@ -167,11 +249,7 @@ function Page() {
 <HallkeepProvider from={from}><Page /></HallkeepProvider>
 ```
 
-Send every page that has it in it so that no browser keeps it. Otherwise the back button shows the page of whoever was there last, for a moment also when somebody else sits there now:
-
-```ts
-new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-```
+Send every page that has it in it with `cache-control: no-store`. The provider asks again when Back shows a page, and until the answer is there it is the page of whoever was there last.
 
 **What a page knows decides what is shown, and never what is allowed.** Anybody can change what their own browser says, so the server looks at `session` and its roles each time.
 

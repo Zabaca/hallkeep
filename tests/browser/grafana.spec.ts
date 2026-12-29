@@ -77,11 +77,15 @@ test("the example starts a Hallkeep where there is none, and shows its link", ()
 test("a Hallkeep is started, and set up in its console", async () => {
   compose("up", "--detach");
   let said = "";
+  // The steps of a new database alone can take over 20 seconds on a slow machine.
   await expect
-    .poll(() => {
-      said = compose("logs", "--no-log-prefix", "hallkeep");
-      return said;
-    })
+    .poll(
+      () => {
+        said = compose("logs", "--no-log-prefix", "hallkeep");
+        return said;
+      },
+      { timeout: 90_000 },
+    )
     .toContain("/setup/");
   await setUpAt(linkIn(said), page);
   // The image has the console in it.

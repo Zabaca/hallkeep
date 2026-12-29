@@ -54,8 +54,9 @@ pub struct ShownCode {
 /// Whom right digits bring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameTo {
-    /// Nobody whom Hallkeep knows. The digits are kept until they have said what they are called.
-    SignUp,
+    /// Nobody whom Hallkeep knows. The digits are kept until they have said what they are called, and can be typed
+    /// again until then: only the first time says that a letter was answered.
+    SignUp { is_first: bool },
     /// Somebody who signs in here already. The digits are used up, and sign them in as a code does.
     SignIn(PersonId, MeansVersion),
 }
@@ -65,6 +66,8 @@ pub enum CameTo {
 pub enum MaySignUp {
     /// As a plain member, or as an invitation there says that is open for the address.
     Yes {
+        /// The one that they have shown.
+        address: String,
         takes: TakesPeople,
         invited: Option<InvitedThere>,
     },

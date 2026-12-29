@@ -115,8 +115,9 @@ impl Letters {
             return;
         }
         let (new, again) = self.places.at(self.beat);
+        let of_sign_ups = Places::of_sign_ups(new, self.beat);
         let now = OffsetDateTime::now_utc();
-        let taken = self.with.store.take_letters(new, again, now);
+        let taken = self.with.store.take_letters(new, of_sign_ups, again, now);
         let taken = taken.await.unwrap_or_else(|error| {
             tracing::error!(code = error.code(), "{error}");
             Vec::new()
@@ -190,7 +191,7 @@ async fn send(with: &With, job: &Job) -> Sent {
     let sent = async {
         match &job.work {
             Work::SendRecovery { started } => recovery::send(with, job, *started).await,
-            Work::SendCode { code } => codes::send(with, *code).await.into(),
+            Work::SendCode { code, .. } => codes::send(with, *code).await.into(),
             _ => Sent::from(Err(NotDone::silence("It is no letter that is taken here."))),
         }
     };
