@@ -483,7 +483,21 @@ impl Browser {
             });
         // One of another site, or of a program, is not held by our policy.
         let is_ours = request.headers().get("origin") == Some(&HeaderValue::from_static(ISSUER));
-        let response = self.http.execute(request).await.unwrap();
+        // What is too long is refused before the last of it is read, and the connection goes with the answer. Under
+        // load it can go while the rest is still being sent, before the answer is read: then it is asked again.
+        let length = request.body().and_then(|body| body.as_bytes());
+        let mut tries = if length.is_some_and(|sent| sent.len() > 512 * 1024) {
+            10
+        } else {
+            1
+        };
+        let response = loop {
+            tries -= 1;
+            match self.http.execute(request.try_clone().unwrap()).await {
+                Ok(response) => break response,
+                Err(error) => assert!(tries > 0 && error.is_request(), "{path}: {error:?}"),
+            }
+        };
         // One of our pages can be where a form led, and browsers hold its `form-action` against each address
         // that comes after it. So `Onward` in signin makes a page of its own of this.
         let to = response.headers().get("location");
