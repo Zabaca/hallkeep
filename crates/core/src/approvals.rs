@@ -1683,6 +1683,7 @@ mod tests {
         let left = |roles: &[Role]| Event::MembershipEnded {
             member: member(),
             roles: roles.iter().copied().collect(),
+            on_date: None,
         };
         let agent = |role| Event::AgentAdded {
             agent: who(AgentId::new()),
