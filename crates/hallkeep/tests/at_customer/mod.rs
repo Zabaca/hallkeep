@@ -374,9 +374,15 @@ async fn what_the_key_sends_wrong_changes_nothing() {
                 body,
             };
             let said = there.api.ask(&method, &asked, &key).await;
+            // A removal of an id is answered alike for whoever is not there, has left or has nothing.
+            let code = if method == Method::DELETE && id != "sam" {
+                "access_not_found"
+            } else {
+                "person_not_found"
+            };
             assert_eq!(
                 (said.status, said.problem().as_str()),
-                (404, "person_not_found"),
+                (404, code),
                 "{method} {id}"
             );
         }

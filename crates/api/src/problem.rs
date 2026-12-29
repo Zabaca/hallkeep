@@ -766,7 +766,11 @@ impl From<Failure> for Problem {
                 )
                 .as_problem()
             }
-            Failure::CustomerAppOff => Self::from(NotForCustomer::AppOff),
+            Failure::CustomerAppOff => Self::new(
+                Code::CustomerAppOff,
+                "The app is turned off, so nobody could open it. Nothing was changed.",
+                "An admin of the app's organization turns it on, with \"enabled\": true.",
+            ),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
                 "The person is in the group already. Nothing was changed.",

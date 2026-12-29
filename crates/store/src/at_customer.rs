@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson, CustomerSeen, Event,
-    Failure, ForCustomer, Holder, InvitesToApp, Listed, MembershipId, Mention, Named, NotAllowed,
-    Page, PersonId, Ref, RoleId, Thing, Through,
+    Failure, ForCustomer, Holder, InvitationFailure, InvitesToApp, Listed, MembershipId, Mention,
+    Named, NotAllowed, Page, PersonId, Ref, RoleId, Thing, Through,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::invitations::{To, WithApp};
 use crate::manage::{mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
@@ -285,6 +285,19 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Whether this membership of the organization has ended.
+    async fn has_left(&mut self, member: MembershipId) -> Result<bool> {
+        let left = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM memberships
+                WHERE organization_id = $1 AND id = $2 AND ended_at IS NOT NULL)",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(left)
+    }
+
     async fn role_here(
         &mut self,
         app: AppId,
@@ -366,15 +379,23 @@ impl Tx<InOrganization> {
         };
         // Nobody here invites, and the limits of the organization hold all the same.
         let maker = (Actor::System, Through::Machine);
-        tx.make_invitation(
-            hallkeep_core::InvitationId::new(),
-            maker,
-            &to,
-            &new.link,
-            letters_a_day,
-            now,
-        )
-        .await?;
+        let made = tx
+            .make_invitation(
+                hallkeep_core::InvitationId::new(),
+                maker,
+                &to,
+                &new.link,
+                letters_a_day,
+                now,
+            )
+            .await;
+        // The customer's own invitation, to whatever else, is not the key's to know of.
+        match made {
+            Err(Error::Management(Failure::Invitation(InvitationFailure::InvitedAlready(_)))) => {
+                return Err(Failure::TheirAdminDecides.into());
+            }
+            made => made?,
+        }
         Ok((tx, answer))
     }
 
@@ -420,7 +441,13 @@ impl Tx<InOrganization> {
         role: Option<&Ref<RoleId>>,
     ) -> Result<(Self, AppPerson)> {
         let mut tx = self;
-        let member = tx.person_now(to).await?;
+        // Whoever left is answered as whoever lost the app.
+        let member = match tx.person_now(to).await {
+            Err(error) if error == missing(Thing::Person) && tx.has_left(to).await? => {
+                return Err(Failure::TheirAdminDecides.into());
+            }
+            found => found?,
+        };
         tx.was_taken(app.id, to).await?;
         let role = tx.role_here(app.id, role).await?.map(|(id, _)| id);
         let by_app = Some(app.clone());
@@ -481,7 +508,11 @@ impl Tx<InOrganization> {
         from: MembershipId,
     ) -> Result<(Self, ())> {
         let mut tx = self;
-        let member = tx.person_now(from).await?;
+        // Whoever left and whoever has no access are answered alike.
+        let member = match tx.person_now(from).await {
+            Err(error) if error == missing(Thing::Person) => return Err(missing(Thing::Access)),
+            found => found?,
+        };
         let by_group: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM group_members g JOIN access a ON a.organization_id = $1
                     AND a.group_id = g.group_id AND a.app_id = $2
@@ -508,14 +539,13 @@ mod tests {
         Accepted, Acting, Customers, Departures, Failure, InvitationId, Invitations, InvitesToApp,
         Management, NewInvitation, NewLink, Role, decide_for_customer,
     };
-    use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref};
-    use hallkeep_core::{InvitationFailure, JobId, Letter, MailRoute, NewJob, Whose, Work};
+    use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref, Thing};
+    use hallkeep_core::{JobId, Letter, MailRoute, NewJob, Whose, Work};
     use uuid::Uuid;
 
     use super::*;
     use crate::customers::ByAddress;
     use crate::customers::tests::{customer, full, key};
-    use crate::error::Error;
     use crate::invitations::tests::joins;
     use crate::testing::Fixture;
 
@@ -942,5 +972,51 @@ mod tests {
             Ok((tx, matches!(brought, ByAddress::WasThere)))
         });
         assert!(was_there.await.unwrap());
+    }
+
+    /// Refusal R58: what the key is answered is the same of whoever left the customer as of whoever never had
+    /// the app there, or lost it.
+    #[tokio::test]
+    async fn the_key_does_not_learn_who_left() {
+        let there = there().await;
+        let store = &there.fixture.store;
+        let ended = store.end_membership(&there.admin, there.robin, now()).await;
+        ended.unwrap();
+        for member in [there.robin, MembershipId::new()] {
+            let taken = store.take_app(&there.key, member).await;
+            assert_eq!(taken, Err(missing(Thing::Access)));
+        }
+        let given = store.give_app(&there.key, there.robin, None).await;
+        let refused = Error::Management(Failure::TheirAdminDecides);
+        assert_eq!(given.map(drop), Err(refused));
+        let given = store.give_app(&there.key, MembershipId::new(), None).await;
+        assert_eq!(given.map(drop), Err(missing(Thing::Person)));
+    }
+
+    /// Refusal R58: an address that the customer's admin invited to something other than the app.
+    #[tokio::test]
+    async fn the_key_does_not_learn_of_the_customers_own_invitations() {
+        let there = there().await;
+        let store = &there.fixture.store;
+        let own = NewInvitation {
+            address: "kim@example.com".to_owned(),
+            name: None,
+            role: Role::Member,
+            groups: Vec::new(),
+            link: NewLink {
+                hash: [82; 32],
+                letter: None,
+                handed: false,
+            },
+        };
+        let invited = store.invite(&there.admin, &own, None, now()).await;
+        invited.unwrap();
+        let new = InvitesToApp {
+            address: own.address.clone(),
+            ..there.invitation()
+        };
+        let answered = store.invite_to_app(&there.key, &new, now()).await;
+        let refused = Error::Management(Failure::TheirAdminDecides);
+        assert_eq!(answered.map(drop), Err(refused));
     }
 }

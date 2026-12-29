@@ -2904,6 +2904,7 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
         "Join Lakeside Bakery",
         "You can open Wiki once you join.",
         "Northwind Dental sees who here uses Wiki.",
+        "The server of Wiki may invite people here, and give and take access to Wiki.",
     ] {
         assert!(page.body.contains(shown), "{shown}: {}", page.body);
     }
