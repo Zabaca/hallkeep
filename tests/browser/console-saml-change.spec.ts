@@ -1,6 +1,6 @@
 // The page of an app with SAML: how it stands, and changing how it is connected.
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { ask, beside, held, northwind } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 import { byKeyboard } from "./keyboard.ts";
@@ -30,9 +30,11 @@ const add = (page: Page, hallkeep: Hallkeep, name: string, saml: object = {}) =>
   });
 const connection = async (page: Page, hallkeep: Hallkeep, name: string) =>
   (await ask<Shown>(page, hallkeep, "GET", `/apps/${name}`)).saml;
+/** By the keyboard: what comes in above moves the fold, and a click of the mouse in that moment is lost. */
+const unfold = (fold: Locator) => fold.press("Enter");
 const open = async (page: Page, home: string, app: { id: string }) => {
   await page.goto(`${home}/apps?open=app.${app.id}`);
-  await page.locator("details.advanced > summary").click();
+  await unfold(page.locator("details.advanced > summary"));
 };
 const look = (page: Page) => page.getByRole("button", { name: "See what this does" });
 const does = (page: Page) => page.getByRole("region", { name: "What this does" });
@@ -330,14 +332,14 @@ test("who was there before is named, and whoever may only look is offered no cha
   const { home, people } = await northwind(hallkeep, page);
   const notes = await add(page, hallkeep, "notes");
   await page.goto(`${home}/apps?open=app.${notes.id}`);
-  await page.getByText("Was somebody in Notes before?").click();
+  await unfold(page.getByText("Was somebody in Notes before?"));
   await expect(beside(page)).toContainText("Nobody was given one yet");
   await ask(page, hallkeep, "POST", "/apps/notes/saml/people", {
     person: people.get("Ana Duarte"),
     id_there: "ana.d",
   });
   await page.reload();
-  await page.getByText("Was somebody in Notes before?").click();
+  await unfold(page.getByText("Was somebody in Notes before?"));
   await expect(
     page.getByRole("list", { name: "Who has the ID that they had before" }),
   ).toContainText(/Ana Duarte\s+ana\.d/);

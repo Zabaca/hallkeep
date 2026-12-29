@@ -18,6 +18,11 @@ interface Made {
 
 const rows = (page: Page) => page.getByRole("list", { name: "Apps that can be added" }).getByRole("listitem");
 const find = (page: Page) => page.getByLabel("Which app is it?");
+/** The list has come, and what was typed names one of it: before that, Enter rightly does nothing. */
+const oneFound = (page: Page) =>
+  expect(page.getByRole("status").filter({ hasText: "that Hallkeep knows" })).toHaveText(
+    "1 app that Hallkeep knows",
+  );
 const settings = (page: Page, app: string) => page.getByRole("list", { name: `What to put into ${app}` });
 const setting = (page: Page, app: string, field: string) =>
   settings(page, app)
@@ -46,9 +51,7 @@ test("an app is found by typing, added with its address, and what to put where i
 
   await find(page).fill("immi");
   await expect(rows(page)).toHaveCount(3);
-  await expect(page.getByRole("status").filter({ hasText: "that Hallkeep knows" })).toHaveText(
-    "1 app that Hallkeep knows",
-  );
+  await oneFound(page);
   await find(page).press("Enter");
   await expect(title(page)).toHaveText("Add Immich");
   await expect(page.getByText(/^Filled in for you: the name Immich, the way back to /)).toBeVisible();
@@ -157,6 +160,7 @@ test("what goes into an app that trusts a certificate stands first, and what was
   const { home } = await northwind(hallkeep, page);
   await page.goto(`${home}/apps?open=new-app`);
   await find(page).fill("slack");
+  await oneFound(page);
   await find(page).press("Enter");
   await expect(title(page)).toHaveText("Add Slack");
   const add = beside(page);
@@ -403,6 +407,7 @@ test("picking an app fits a phone and a desk, light and dark, and works by keybo
 
   await find(page).focus();
   await page.keyboard.type("gitea");
+  await oneFound(page);
   await page.keyboard.press("Enter");
   await expect(title(page)).toHaveText("Add Gitea");
   await see("form");
