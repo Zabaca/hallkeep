@@ -76,6 +76,8 @@ enum Kept {
     Wanted,
     /// It is known which account is that of each: of the member of A and of so many others.
     Known(usize),
+    /// It was known which account is that of the member of A, and the app is connected no more.
+    OnceKnown,
     /// The member of A and so many others had one before the app came here.
     Brought(usize),
 }
@@ -121,6 +123,11 @@ impl Kept {
                     FROM generate_series(1, {more}) AS n
                 ON CONFLICT (organization_id, app_id, membership_id)
                     DO UPDATE SET account_id = excluded.account_id",
+                member.membership
+            ),
+            Self::OnceKnown => format!(
+                "INSERT INTO accounts_once_known (organization_id, app_id, membership_id, account_id)
+                VALUES ('{here}', {id}, '{}', 'before')",
                 member.membership
             ),
             Self::Brought(more) => format!(
@@ -172,6 +179,13 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
         (&[Kept::Accounts], nothing),
         // There can be an account with an address that it was told.
         (&[Kept::Accounts, Kept::Told], told),
+        // It is connected no more, and whose the accounts there were is known.
+        (&[Kept::OnceKnown], accounts(1)),
+        // It is one person who has both.
+        (
+            &[Kept::Accounts, Kept::Known(0), Kept::OnceKnown],
+            accounts(1),
+        ),
         // Only that something is to be done is known.
         (&[Kept::Accounts, Kept::Wanted], nothing),
         (&[Kept::Accounts, Kept::Known(0)], accounts(1)),
@@ -454,10 +468,11 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 42] = [
+const SIDES: [(&str, Side); 43] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
+    ("accounts_once_known", Side::ForGood),
     ("admissions", Side::Stay),
     ("app_accounts", Side::ForGood),
     ("app_offers", Side::Again),

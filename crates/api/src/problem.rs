@@ -234,6 +234,7 @@ codes! {
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
     AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
+    AccountStays "account_stays" CONFLICT "This App account is still in use",
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",

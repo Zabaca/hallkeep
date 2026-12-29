@@ -19,6 +19,7 @@ mod answers;
 mod app;
 mod deletions;
 mod leaving;
+mod stays;
 mod yes;
 
 /// An app that keeps no id of ours, as some do.
