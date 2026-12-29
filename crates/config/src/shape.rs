@@ -725,6 +725,12 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
+    (
+        "add_outside_login",
+        "Only a person who goes there and back shows whether another login server fits, and its secret is in no file. So it is set up and tried by hand.",
+    ),
+    ("change_outside_login", "As for adding one."),
+    ("remove_outside_login", "As for adding one."),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",
