@@ -207,19 +207,25 @@ code {
   align-items: flex-start;
   gap: var(--space-3);
 }
-.mark {
+/* The picture of a look. Its <picture> is no box of its own, so that it is measured against what it
+   stands in, and no side of it is squeezed. */
+.brand picture {
+  display: contents;
+}
+.look-picture {
   display: block;
+  flex: none;
   width: auto;
   height: auto;
   max-width: min(15rem, 100%);
   max-height: 4.5rem;
 }
 /* One that was made for a dark screen alone. */
-.mark.dark-only {
+.look-picture.dark-only {
   display: none;
 }
 @media (prefers-color-scheme: dark) {
-  .mark.dark-only {
+  .look-picture.dark-only {
     display: block;
   }
 }
@@ -981,7 +987,7 @@ noscript .trouble {
   .brand .place {
     min-width: 0;
   }
-  .mark {
+  .look-picture {
     max-width: min(9rem, 100%);
     max-height: 2.5rem;
   }

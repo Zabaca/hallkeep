@@ -464,8 +464,9 @@ async fn a_picture_is_on_the_question_side_and_is_given_out_drawn_anew() {
     let id = pending(&server, &mut browser, Some(wiki)).await;
     let page = browser.get(&format!("/sign-in?request={id}")).await;
     let (question, answer) = halves(&page);
-    let light =
-        format!("<img class=\"mark\" src=\"{address}\" width=\"240\" height=\"72\" alt=\"\">");
+    let light = format!(
+        "<img class=\"look-picture\" src=\"{address}\" width=\"240\" height=\"72\" alt=\"\">"
+    );
     assert!(question.contains(&light), "{question}");
     let source = format!("<source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark}\"");
     assert!(question.contains(&source), "{question}");
@@ -521,7 +522,7 @@ async fn a_picture_is_on_the_question_side_and_is_given_out_drawn_anew() {
     assert_eq!(fetch(&server, &address).await.0, 404);
     let page = browser.get("/sign-in").await;
     assert!(
-        page.body.contains("class=\"mark dark-only\""),
+        page.body.contains("class=\"look-picture dark-only\""),
         "{}",
         page.body
     );
