@@ -268,7 +268,7 @@ Each of these was moved there and back by this guide, with an authentik 2026.11:
    python3 home-assistant.py /config/.storage/auth https://authentik.example.com/application/o/home-assistant/ https://login.example.com < ids.txt
    ```
 
-It keeps the file from before beside it, and names whoever has an account and no id in the list. If somebody signed in between and has two accounts, it changes nothing and says by their IDs which to keep and which to remove. Do that before you go on. **Go by the ID, not by the name:** the two can have the same one, and the wrong one takes everything of theirs with it. For the way back, the same with the two issuers changed for each other. Keep `ids.txt` for that. Whoever came to Home Assistant from here first has no account at authentik, and is named then.
+It keeps the file from before beside it, and names whoever has an account and no id in the list. If somebody signed in too early and has two accounts, the one that Home Assistant made first is theirs. If that one has to be changed, it changes nothing yet, and says by their IDs which to keep and which to remove. Do that before you go on. **Go by the ID, not by the name:** the two can have the same one, and the wrong one takes everything of theirs with it. For the way back, the same with the two issuers changed for each other. Keep `ids.txt` for that. Whoever came to Home Assistant from here first has no account at authentik, and is named then.
 
 **For an app that is not in the table,** look first whether it keeps the issuer beside the id, and let one person try who has little in it.
 

@@ -47,38 +47,69 @@ def since(user):
     return f"oldest sign-in that is still good: {min(dates)}" if dates else "no sign-in that is still good"
 
 
+def is_as_written():
+    """Whether the file is in the order in which Home Assistant writes it: everybody as they were made, the owner
+    first, and what belongs to them in the same order. Otherwise somebody sorted it, and it does not say who was first.
+    """
+    place = {one["id"]: number for number, one in enumerate(kept["data"]["users"])}
+    for things in (kept["data"]["credentials"], kept["data"].get("refresh_tokens", [])):
+        places = [place.get(one["user_id"], -1) for one in things]
+        if -1 in places or places != sorted(places):
+            return False
+    owns = [one.get("is_owner", False) for one in kept["data"]["users"] if not one.get("system_generated")]
+    return True not in owns[1:]
+
+
 found = [one for one in theirs if one["data"]["sub"] in by_now]
 # Who is known by both already, as one and the same, needs nothing.
 changed = [one for one in found if owner_of.get(by_now[one["data"]["sub"]]) != one["user_id"]]
 twice = [one for one in changed if by_now[one["data"]["sub"]] in owner_of]
-done = [one for one in theirs if one["data"]["sub"] in by_now.values()]
-left = [one for one in theirs if one not in found and one not in done]
-if twice:
-    # Its list has them in the order in which they were made. The issuer does not tell which one was first: on the way
-    # back it is the other way round.
-    place = {one["id"]: number for number, one in enumerate(kept["data"]["users"])}
-    lines = []
-    for one in twice:
-        by = {one["user_id"]: old, owner_of[by_now[one["data"]["sub"]]]: new}
-        first, second = sorted(by, key=lambda user: place.get(user, len(place)))
-        lines += [
-            f"  Keep {named(first)}, by {by[first]}: it was there first, so what was theirs is in it ({since(first)}).",
-            f"  Remove {named(second)}, by {by[second]}: it came later ({since(second)}).",
-        ]
+right, wrong, unknown = [], [], []
+order = [one["id"] for one in kept["data"]["users"]]
+for one in twice:
+    second = owner_of[by_now[one["data"]["sub"]]]
+    both = [f"{named(user)}, by {by} ({since(user)})" for user, by in ((one["user_id"], old), (second, new))]
+    if not is_as_written():
+        unknown.append(f"  {both[0]}, and {both[1]}")
+    elif order.index(second) < order.index(one["user_id"]):
+        # The issuer does not tell which one was first: on the way back it is the other way round.
+        right.append((second, f"  {both[1]}: it was there first, and needs nothing. {both[0]} came later."))
+        changed.remove(one)
+    else:
+        wrong.append(f"  Keep {both[0]}: it was there first, so what was theirs is in it.\n  Remove {both[1]}: it came later.")
+if unknown:
+    sys.exit(
+        "Nothing was changed. These people have two accounts, one by each login server, and this file is not in the "
+        "order in which Home Assistant writes it, so it does not say which one was first:\n"
+        + "\n".join(unknown)
+        + "\nLook into a copy of this file or a backup from before the move: the ID that is in it is theirs. Without one, "
+        "start Home Assistant and have them say which of the two has their things. Remove neither before you know. "
+        f"Then copy {path} to a safe place, and remove the other under Settings, People, Users, by its ID. "
+        "Stop Home Assistant, and run this again."
+    )
+if wrong:
     sys.exit(
         "Nothing was changed. These people have two accounts, one by each login server:\n"
-        + "\n".join(lines)
+        + "\n".join(wrong)
         + f"\nCopy {path} to a safe place first. Then start Home Assistant, look whether they have anything in the later "
         "one that they need, and remove it under Settings, People, Users, by its ID, since both can have the same name. "
         "Stop Home Assistant, and run this again."
     )
-# Whether they are from a run before, or from somebody who signed in too early, nothing here can tell.
-already = "" if not done else (
-    f"By {new} already, before this run: {', '.join(named(one['user_id']) for one in done)}. That is right if a run "
-    "before changed them. If not, that account was made as they signed in too early, and what was theirs is in an older one. If "
-    "that was removed, it is only in a copy of this file from before, or in a backup."
-)
-if not changed and done:
+fine = [user for user, _ in right]
+done = [one for one in theirs if one["data"]["sub"] in by_now.values() and one["user_id"] not in fine]
+left = [one for one in theirs if one not in found and one["data"]["sub"] not in by_now.values()]
+already = "".join(f"{line}\n" for _, line in right)
+if already:
+    already = f"These people have two accounts, and get into the right one:\n{already}"
+if done:
+    # Whether they are from a run before, or from somebody who signed in too early, nothing here can tell.
+    already += (
+        f"By {new} already, before this run: {', '.join(named(one['user_id']) for one in done)}. That is right if a "
+        "run before changed them. If not, that account was made as they signed in too early, and what was theirs is in "
+        "an older one. If that was removed, it is only in a copy of this file from before, or in a backup."
+    )
+already = already.strip()
+if not changed and already:
     sys.exit(f"Nothing was changed. {already}")
 if not changed:
     sys.exit(
