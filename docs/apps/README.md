@@ -13,7 +13,7 @@ All that the links here lead to is at https://github.com/Zabaca/hallkeep.
 | **Who uses the app** | Your own colleagues only: one organization, yours. Or several customers: each is an organization with its own people, and Ana Duarte can be at two of them |
 | **Which roles it has** | A role is the app's own, such as `editor`. Say for each what somebody can do who has it, and what somebody can do who has the app and no role. Fewer are better: one is often enough |
 | **What cannot be undone** | Deleting, paying, sending. There the app asks Hallkeep at that moment whether the person still has the role |
-| **Whose is what is there already** | Data from before belongs to nobody. Say which organization gets it, by the id that the real Hallkeep has for it: a Hallkeep to try on has another one |
+| **Whose is what is there already** | Data from before belongs to nobody. Say which organization gets it, by the id that the real Hallkeep has for it: a Hallkeep to try on has another one. Where the data is of several customers already, say it for each |
 
 Groups are not for this. An organization makes its own, and one of a customer's can be called anything. A customer gives a group of theirs a role in your app, and the app sees the role.
 
@@ -52,7 +52,7 @@ An organization that is there already takes your app by an offer. You run `hallk
 
 ## Before it is for real
 
-- **The data from before, moved once,** to the id that `hallkeep organization show` says at the real Hallkeep. Each Hallkeep has ids of its own, so what was moved to that of one to try on belongs to nobody in the real one, and nobody sees it. Try the move on a copy, throw the copy away, and never go on with a database that was filled in a trial.
+- **The data from before, moved once,** to the id that `hallkeep organization show` says at the real Hallkeep. Where it is of several customers already, each of them is an organization there first, and its data goes to its own id. Each Hallkeep has ids of its own, so what was moved to that of one to try on belongs to nobody in the real one, and nobody sees it. Try the move on a copy, throw the copy away, and never go on with a database that was filled in a trial.
 - **An app of its own in Hallkeep for each place that it runs,** such as `notes` and `notes-dev`. Then no secret of your machine opens the real one, and each is told of its own sign-outs.
 - **`https`,** and the addresses of the real place given when the app is added. Once people have access, an agent that adds another address waits for a person to say yes.
 - **A store that every copy of the app shares.** The one in the memory of a process is for trying: a restart signs everybody out.

@@ -195,12 +195,14 @@ So each page asks again. React's provider, below, does it by itself. Without Rea
 <script src="/back.js" data-who="${session.person.sub}"></script>
 ```
 
+It is a script of its own. In a module or a bundle `document.currentScript` is null: write `data-who` at `<html>` there, and take it from `document.documentElement.dataset`.
+
 ```js
 // back.js
 const { who } = document.currentScript.dataset;
 function again() {
   document.documentElement.hidden = true;
-  location.reload();
+  location.replace(location.href.split("#")[0]); // reload() would send a form again, as whoever is there now
 }
 addEventListener("pageshow", (event) => event.persisted && again());
 document.addEventListener("visibilitychange", async () => {
@@ -212,7 +214,7 @@ document.addEventListener("visibilitychange", async () => {
 });
 ```
 
-The page is read again when Back shows it, and when somebody comes back to its tab and it is no longer theirs. When it is still the same person, what they typed stays. The server decides either way.
+The page is fetched again when somebody comes back to its tab and it is no longer theirs. When it is still the same person, what they typed there stays. A page that Back shows from what the browser kept is always fetched again, and what was typed in it is gone. The server decides either way.
 
 ## What you get
 

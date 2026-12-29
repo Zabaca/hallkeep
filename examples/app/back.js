@@ -3,7 +3,7 @@
 const { who } = document.currentScript.dataset;
 function again() {
   document.documentElement.hidden = true;
-  location.reload();
+  location.replace(location.href.split("#")[0]); // reload() would send a form again, as whoever is there now
 }
 addEventListener("pageshow", (event) => event.persisted && again());
 document.addEventListener("visibilitychange", async () => {

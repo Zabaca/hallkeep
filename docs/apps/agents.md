@@ -79,7 +79,7 @@ In this order. Each step leaves an app that runs.
 2. **`handle` before everything,** also before whatever reads a request's body: Hallkeep tells of a sign-out in one. The README has it for Bun, Node, Express and Workers.
 3. **Give all data an organization.** A column `organization_id` in every table that people see something of, filled for what is there, and never empty. Then **the organization is the first argument of every function that reads or writes,** and stands in every `WHERE`, also where there is an id: `WHERE organization_id = ? AND id = ?`. Do it so that a call without it does not compile. Node and Bun only take the types out and check none, so let the tests run `tsc --noEmit` too, or have each of these functions throw when the organization is empty.
 
-   **Data that is there already is moved once, to the id that the real Hallkeep has.** An organization has another id in every Hallkeep, so what is moved to the id of one to try on belongs to nobody in the real one: it is all there, and no page shows it. So the id is a setting that whoever runs the move gives, and is written nowhere in it. Move a copy to try, and throw it away: never go on with a database that was used at another Hallkeep. The move stops when it finds an organization in the data already.
+   **Data that is there already is moved once, to the id that the real Hallkeep has.** An organization has another id in every Hallkeep, so what is moved to the id of one to try on belongs to nobody in the real one: it is all there, and no page shows it. So the id is a setting that whoever runs the move gives, and is written nowhere in it. When the data already says which customer it is of, one id would mix them up: the setting then has an id for each customer, and the move stops at one that it has no id for. Move a copy to try, and throw it away: never go on with a database that was used at another Hallkeep. The move stops when it finds an organization in the data already.
 4. **Ask for the session at every address,** and refuse without it. Go through the list of step 1 and leave none out: pages, forms, what scripts fetch, files, sockets.
 
    ```ts
@@ -176,7 +176,9 @@ The second opens the app to another organization, Lakeside Bakery, and prints th
 const robin = await person(link); // what scripts/demo link printed
 await robin.goto(waiting); // what the command printed with exit code 9
 await robin.getByRole("button", { name: /^Yes/ }).click();
-``` With `npm install --no-save playwright` and `npx playwright install chromium`:
+```
+
+The script comes in as all three. With `npm install --no-save playwright` and `npx playwright install chromium`:
 
 ```js
 // people.mjs: node people.mjs LINK LINK LINK, in the order in which they were printed. Each works once.
