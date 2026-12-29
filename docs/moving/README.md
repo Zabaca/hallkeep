@@ -124,9 +124,10 @@ Whoever was brought and has not signed in here since is listed in the console: *
 - **Who can still come with their password** is there with the day until which it is good. After it they need a letter.
 - **Who needs a letter** is marked already. Whoever may start a recovery sends it, to 100 people at once. Each link works once, for seven days. To send it is to say that you know these people.
 - **Nobody is written to unasked,** and no agent writes to several. For one person an agent can start a recovery, which a person has to allow.
-- **These letters count toward the 200 that an organization can send in a day,** with its invitations and recoveries. The page says how many can still go today. When more are marked, the first in the list get theirs, and the others are named. `HALLKEEP_MAIL_LETTERS_A_DAY` makes it more.
+- **These letters count toward the 200 that an organization can send in a day,** with its invitations and recoveries. The page says how many can still go today, and what goes to these people is not there for invitations that day. When more are marked, the first in the list get theirs, and the others are named. `HALLKEEP_MAIL_LETTERS_A_DAY` makes it more.
 - **Whoever has a role inside Hallkeep gets none of these.** Make sure that it is them, and start a recovery on their page: its link lasts an hour.
 - Whoever came, left or got a role while you were marking gets no letter, and is named with why.
+- **Whether a letter came is not seen here.** If somebody has none, stop it on their page and send another. If none comes again, ask whoever runs Hallkeep: they see whether the mail server takes it, and whether the person is disabled in the whole installation. Whoever is gets no letter, and the console does not say so.
 - **An owner whose password stays past its days** is named to the other owners, with what ends that.
 
 From 30 days before the first password ends, the console's home says it as well. Where people come by a letter alone, it does so once they have been here for 60 days.

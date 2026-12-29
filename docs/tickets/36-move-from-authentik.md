@@ -705,6 +705,30 @@ With 850 it is more than the 600 that were guessed. The name comes first, since 
 
 **Not done:** the list cannot be searched in the console, only by the API. The page loads 100 of each kind at a time.
 
+**First round of the readers** (hk-r11-1 and hk-r10b-2, on c0baa974)
+
+- *The page claimed that a letter had arrived,* also when the program knew that it could not send it, and what it told an admin to do sent nothing. It says now that one was written, that nobody here sees whether it came, and to stop it and send another. A test does just that. It does not say "could not be sent": the program tries only where an address was shown, so that would tell whether one was (R43).
+- *After the first hundred* the next ones come by "Show the next 100", and the sending says so when nobody is left to mark. Before the press it says that these letters are not there for invitations that day.
+- *Whether there was something before is judged once more as the new way in is kept,* under the lock of the person. Where there is something by then, nothing is kept, the link works on, and the page asks.
+- *A page from before somebody came* says that there is a question by now and has the way to it. Its script stopped without a word before.
+- **Not built as asked: that somebody is disabled is not said.** The reader wanted it in the list, for several and for one. An organization is not told that somebody is disabled in the whole installation: `core/src/access.rs` says so of who can open an app, and a test there holds it. This would have been the one place that tells. So the answers are the same for everybody, and a test compares them. They say that such a person gets no letter, that this is not told here, and that whoever runs Hallkeep knows. If it is to be told, that rule is to be changed first, for every place.
+
+## 36e and 36d-4, before any code
+
+Written 2026-12-29. Read in the code that is there; nothing was run.
+
+**What is left of 36 is the switch.** People, groups, access, passwords, digits and ids come over, and a test has 200 people and 14 apps of a real authentik. But no real app was switched yet.
+
+**36e-1, `check APP` says whether to switch.** For each person who can open the app, the command sends what authentik tells it of them today, the id and the sign-in name. It hears one of four things back: the same is kept, another one is kept, none is kept, or the app was told already. Any difference that would make a second app account ends in "Do not switch this app", with the names, what to do, and an exit code other than 0, since the guide has it right before the step. (Today `check` always ends with 0.) The route takes the right to manage the app, in the organization that the app is of. It gives out no id, and whoever guesses learns only what the app would tell them. About 500 lines, no migration, two readers: who learns what, and whether it ever says yes wrongly.
+
+**36e-2, the ten apps of `scripts/try-app`, there and back.** For each: somebody signs in through authentik and leaves something in the app; the switch goes by the guide alone; they find it again and the app has as many app accounts as before; then back. The guide gets a table of what each app needs. Of Vaultwarden we know that it refuses them until its own table is changed; of the other nine nothing. An app that cannot be switched without touching its database is named as that, and is no failure of 36. One builder, and then somebody who has only the guide. About 400 lines, nearly all tests.
+
+**36d-4, brought and turned off, after both.** Whoever is locked or disabled there comes with their ids and does not get in until an admin says so. It needs a mark on the membership, which every place that asks who gets in has to read: sign-in, apps, recovery, keys, the letters of 36d-3. An organization sees its own mark, unlike `people.disabled_at`. 600 lines, a migration, two readers. **Without it nobody is lost:** they stay behind, are named, and a later run brings them with their ids for as long as authentik is there. So 36 can be done without it, and it is worth building when somebody has to turn authentik off with people still locked in it.
+
+**Apps with SAML stay out of 36.** The reading leaves them behind (`Why::Saml`), and no id of theirs is kept (`WhyNoIds::Saml`). 32 has what they would need by now, so it is a ticket of its own. The guide says it before anybody begins.
+
+**For the lead:** the exit code of `check APP`, whether 36 is done without 36d-4, and SAML as its own ticket. Built so if nothing is said: other than 0, yes, and yes.
+
 ## 36d-3, before any code
 
 Written 2026-12-28 on top of 36d-2c. Read in the code that is there; nothing was run.
