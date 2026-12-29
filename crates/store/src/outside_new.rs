@@ -522,6 +522,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// Refusal R60: digits alone bring nobody in by a login that lets in only who is here or invited.
+    #[tokio::test]
+    async fn digits_alone_count_where_everybody_is_let_in() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let login = open(&fixture, &fixture.a).await;
+        let narrow = "UPDATE outside_logins SET lets_in = 'here_or_invited'";
+        fixture.database.run(narrow).await;
+        let edition = format!(
+            "SELECT edition FROM outside_editions WHERE login_id = '{}'",
+            login.id
+        );
+        let edition = fixture.database.value(edition).await;
+        let login = OutsideLogin::of(login.organization(), login.id, edition.parse().unwrap());
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, "kim@example.com").await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        assert_eq!(done, Ok(Err(StaysOut::NotOpen)));
+    }
+
     /// Refusal R60: a link counts while it works, digits beside it for the address that it was made for, and the address
     /// is marked as shown only when a letter has shown it.
     #[tokio::test]
