@@ -3,7 +3,8 @@
 use axum::http::Method;
 use hallkeep_core::{
     AppId, INVITATION_LASTS, Letter, MOST_SIGN_UP_DOMAINS, MailRoute, NewCustomer, NewLink,
-    OrganizationId, Permission, Ref, SignUpRulesChange, SignUpSet, Thing, Whose, customers_of,
+    OrganizationId, Permission, Ref, SignUpFailure, SignUpRulesChange, SignUpSet, Thing, Whose,
+    customers_of,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter};
 use serde::Serialize;
@@ -142,6 +143,23 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&SignUp::of(set.map_err(failed)?)))
 }
 
+impl From<SignUpFailure> for Problem {
+    fn from(why: SignUpFailure) -> Self {
+        match why {
+            SignUpFailure::HasToKeepApart => Self::new(
+                Code::HasToKeepApart,
+                "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it looks at the person alone, whoever was ended at one customer gets back what they had there once they have made another. Nothing was changed.",
+                "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so.",
+            ),
+            SignUpFailure::NobodySaysYes => Self::new(
+                Code::NobodySaysYes,
+                "Whoever signs up would make an organization of their own and wait there for a yes, and nobody else is there to say it. Nothing was changed.",
+                "Choose one of the two: an organization for each, or one for all in which they wait. With one for each, \"waits\" has to be false.",
+            ),
+        }
+    }
+}
+
 fn needs_owner() -> Problem {
     Fault::new(
         "owner",
@@ -163,6 +181,9 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let change = SignUpRulesChange {
         domains: domains.map(|all| all.into_iter().collect()),
         waits: body.may("waits", flag),
+        // Neither can be said here yet, so nobody turns it on.
+        own: None,
+        keeps_apart: false,
     };
     body.done(Some(()))?;
     if !call.post.has_server() {

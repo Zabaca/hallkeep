@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer,
-    OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpRules, SignUpRulesChange,
-    SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, MaySignUp, Mention,
+    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpRules,
+    SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -165,15 +165,17 @@ impl SignUps for Store {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
             let is = tx.sign_up_of(app).await?;
-            let rules = rules.of(&is.rules);
+            let rules = rules.of(&is).map_err(Failure::SignUp)?;
             let changes = is.rules.changes(&rules);
             if is.on_since.is_some() && changes.is_empty() {
                 let (tx, is) = tx.with_who_waits(is).await?;
                 return Ok((tx, Some(is)));
             }
-            // Turned on again it goes on with the same organization.
+            // Turned on again it goes on with the same organization. That one stays as it is when each makes their
+            // own from then on, and is not theirs any more.
             let into = match (&is.into, new) {
-                (Some(into), _) => into.id,
+                _ if rules.own => None,
+                (Some(into), _) => Some(into.id),
                 (None, None) => return Ok((tx, None)),
                 (None, Some(new)) => {
                     let new = NewCustomer {
@@ -181,7 +183,7 @@ impl SignUps for Store {
                         ..new.clone()
                     };
                     (tx, _) = tx.makes_customer(by, &new, self.letters_a_day, now).await?;
-                    new.id
+                    Some(new.id)
                 }
             };
             sqlx::query(
@@ -191,7 +193,7 @@ impl SignUps for Store {
             )
             .bind(tx.organization())
             .bind(is.app.id.as_uuid())
-            .bind(into.as_uuid())
+            .bind(into.map(|into| into.as_uuid()))
             .bind(is.on_since.unwrap_or(now))
             .bind(rules.domains.iter().collect::<Vec<_>>())
             .bind(rules.waits)
@@ -205,7 +207,7 @@ impl SignUps for Store {
             } else {
                 Event::SignUpTurnedOn {
                     app,
-                    into: is.into.clone().ok_or(crate::Error::Reference)?,
+                    into: is.into.clone(),
                     domains: rules.domains.into_iter().collect(),
                     waits: rules.waits,
                 }
@@ -249,14 +251,15 @@ impl Store {
 }
 
 impl Tx<System> {
-    /// Only in [`System::FindApp`]. Those of these that are on and take people, by their ids.
+    /// Only in [`System::FindApp`]. Those of these that are on and take people into one organization, by their ids.
+    /// No page is there yet for where each makes their own, so it is as if that were off.
     async fn apps_that_take_people(
         &mut self,
         apps: &[Uuid],
     ) -> Result<HashMap<Uuid, (TakesPeople, SignUpRules)>> {
         let rows = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.owner_title::text, o.served_title::text,
-                s.into_organization_id, s.domains, s.waits
+                s.into_organization_id, s.domains, s.waits, false AS own
             FROM sign_ups s
             JOIN apps a ON a.id = s.app_id AND a.disabled_at IS NULL
             JOIN app_organizations o ON o.app_id = s.app_id
@@ -288,12 +291,13 @@ impl Tx<InOrganization> {
     /// Where the organization that they go into has ended it is as if it was never turned on.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
         let row = sqlx::query(
-            "SELECT s.on_since, s.domains, s.waits, o.served_organization_id, o.served_name::text,
-                o.served_title::text
-            FROM sign_ups s JOIN app_organizations o ON o.organization_id = s.organization_id
+            "SELECT s.on_since, s.domains, s.waits, s.into_organization_id IS NULL AS own,
+                o.served_organization_id, o.served_name::text, o.served_title::text
+            FROM sign_ups s LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
                 AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
                 AND o.made_for_app
             WHERE s.organization_id = $1 AND s.app_id = $2
+                AND (s.into_organization_id IS NULL OR o.app_id IS NOT NULL)
                 AND NOT EXISTS (SELECT FROM organization_ends e
                     WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
         )
@@ -303,13 +307,17 @@ impl Tx<InOrganization> {
         .await?;
         let of_into = ["served_organization_id", "served_name", "served_title"];
         Ok(match row {
-            Some(row) => SignUpSet {
-                app,
-                on_since: row.try_get("on_since")?,
-                into: Some(mention(&row, of_into, OrganizationId::from_uuid)?),
-                rules: rules_in(&row)?,
-                waiting: 0,
-            },
+            Some(row) => {
+                let rules = rules_in(&row)?;
+                let into = || mention(&row, of_into, OrganizationId::from_uuid);
+                SignUpSet {
+                    app,
+                    on_since: row.try_get("on_since")?,
+                    into: (!rules.own).then(into).transpose()?,
+                    rules,
+                    waiting: 0,
+                }
+            }
             None => SignUpSet {
                 app,
                 on_since: None,
@@ -355,12 +363,13 @@ impl Tx<InOrganization> {
     }
 }
 
-/// The columns `domains` and `waits`.
+/// The columns `domains`, `waits` and `own`.
 pub(crate) fn rules_in(row: &PgRow) -> Result<SignUpRules> {
     let domains: Vec<String> = row.try_get("domains")?;
     Ok(SignUpRules {
         domains: domains.into_iter().collect(),
         waits: row.try_get("waits")?,
+        own: row.try_get("own")?,
     })
 }
 
@@ -386,6 +395,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    mod own;
     mod who;
 
     use hallkeep_core::{
@@ -407,6 +417,8 @@ mod tests {
     const AS_IT_IS: SignUpRulesChange = SignUpRulesChange {
         domains: None,
         waits: None,
+        own: None,
+        keeps_apart: false,
     };
     const ROBIN: &str = "robin@example.com";
 

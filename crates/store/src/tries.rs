@@ -23,8 +23,9 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing, MayTry, OWN_TRIES,
-    OrganizationId, PersonId, Rate, Ref, Storage, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, FEW_LETTERS_OF_OWN_CUSTOMER, Failure,
+    Growing, LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref,
+    Storage, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -34,7 +35,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
-use crate::scope::{InOrganization, Limits, System, Tx};
+use crate::scope::{Anywhere, InOrganization, Limits, System, Tx};
 use crate::together::Together;
 use crate::turns::{Caller, Turn};
 
@@ -70,6 +71,13 @@ const NOTED_OF_AN_APP: Rate = Rate {
 const NOTED_OF_STRANGERS: Rate = Rate {
     at_once: 1000,
     every: Duration::seconds(5),
+};
+
+/// The letters of all organizations of one app that were made by signing up to it. Half of what they have in a day is
+/// there at once, and the other half comes in the course of it, so no day has more, wherever it begins.
+const LETTERS_OF_OWN: Rate = Rate {
+    at_once: LETTERS_OF_OWN_CUSTOMERS / 2,
+    every: Duration::milliseconds(24 * 60 * 60 * 1000 / (LETTERS_OF_OWN_CUSTOMERS / 2) as i64),
 };
 
 /// What something is counted under: its kind, and the hash of what it is.
@@ -427,6 +435,31 @@ impl Memory {
 /// In whole seconds, and never too few.
 fn after(wait: Duration) -> MayTry {
     MayTry::After(Duration::seconds(wait.whole_seconds() + 1))
+}
+
+impl<S> Tx<S> {
+    /// Counts one more letter of an organization that somebody made by signing up to this app and that has sent
+    /// `sent` within a day. When there is none left it says from when on there is. It is counted with the change that
+    /// sends it: whatever undoes that gives it back.
+    pub(crate) async fn counts_with_all_own(
+        self,
+        app: Uuid,
+        sent: i64,
+        now: OffsetDateTime,
+    ) -> Result<(Tx<Anywhere>, Option<OffsetDateTime>)> {
+        let mut tx = self.enter(System::Tries).await?;
+        // A count alone need not wait for the disk. What it is counted with here does.
+        sqlx::query("SET LOCAL synchronous_commit TO DEFAULT")
+            .execute(tx.connection())
+            .await?;
+        let leaves = match sent < FEW_LETTERS_OF_OWN_CUSTOMER {
+            true => -i32::try_from(LETTERS_OF_OWN.at_once).unwrap_or(i32::MAX),
+            false => 0,
+        };
+        let count = ("letters_of_own", hashed("app", &[app.as_bytes()]));
+        let (given, next) = tx.take(count, LETTERS_OF_OWN, leaves, 1, now).await?;
+        Ok((tx.anywhere(), (given == 0).then_some(next)))
+    }
 }
 
 impl Tx<System> {

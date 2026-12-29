@@ -148,6 +148,7 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 /// How the settings of signing up are called where a change is written down.
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
+pub const SIGN_UP_OWN: &str = "sign_up.own";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.
@@ -161,6 +162,8 @@ fn lets_more_sign_up(changes: &[Change]) -> bool {
             !from.is_empty() && (to.is_empty() || !to.is_subset(&from))
         }
         SIGN_UP_WAITS => change.to != "true",
+        // Whoever signs up is somebody else then: an owner, or one among the others.
+        SIGN_UP_OWN => true,
         // Of what is not known here it is not known either.
         _ => true,
     })

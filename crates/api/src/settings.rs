@@ -1,7 +1,7 @@
 //! What a change of a setting comes to, in sentences for someone who never saw its name. The words for
 //! each are here and nowhere else.
 
-use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_WAITS};
+use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS};
 
 use crate::plans::words::{count, listed, quoted};
 
@@ -35,6 +35,9 @@ pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
         _ => return None,
     })
 }
+
+/// The word that lets everybody who signs up make an organization of their own, said to whoever is asked for a yes.
+pub const APART: &str = " Whoever asks for this says that the app keeps its customers apart by \"organization\". If it does not, whoever was ended at one customer gets back what they had there once they have made another.";
 
 /// Whose addresses can sign up to an app, by the domains with a space between two.
 fn at_domains(domains: &str) -> String {
@@ -85,6 +88,16 @@ fn one(change: &Change) -> (String, Option<String>) {
                 false => "can open it at once",
             };
             let now = format!("Whoever signs up {}.", is(on));
+            return (now, Some(is(from == "true").to_owned()));
+        }
+        // Whoever is asked hears what was said, since all of it rests on that.
+        SIGN_UP_OWN => {
+            let is = |own| match own {
+                true => "makes an organization of their own and owns it",
+                false => "goes into one organization with all others",
+            };
+            let word = if on { APART } else { "" };
+            let now = format!("Whoever signs up {}.{word}", is(on));
             return (now, Some(is(from == "true").to_owned()));
         }
         "colour" if to.is_empty() => {

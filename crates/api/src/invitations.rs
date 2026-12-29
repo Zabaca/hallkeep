@@ -740,6 +740,16 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     Ok(Answer::of(&changed).at_version(version))
 }
 
+/// What is left to an organization that somebody made by signing up and that has no letter left.
+const PASS_IT_ON: &str = "Try again later, pass the link on yourself with \"hand_me_the_link\": true, or name a mail server of your own with a login, which has no such limit.";
+
+fn in_minutes(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        1 => "a minute".to_owned(),
+        more => format!("{more} minutes"),
+    }
+}
+
 impl From<InvitationFailure> for Problem {
     fn from(why: InvitationFailure) -> Self {
         match why {
@@ -779,6 +789,25 @@ impl From<InvitationFailure> for Problem {
                     "Go on tomorrow, pass the link on yourself with \"hand_me_the_link\": true, or name a mail server of your own with a login, which has no such limit. Whoever runs Hallkeep can allow more with HALLKEEP_MAIL_LETTERS_A_DAY.",
                 )
             },
+            InvitationFailure::TooManyLettersOfOwn(most) => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("The organization has had {most} letters sent within a day, which is the most for one that somebody made by signing up. Nobody was invited."),
+                    PASS_IT_ON,
+                )
+            },
+            InvitationFailure::TooManyLettersOfAll(wait) => {
+                let wait = wait.whole_seconds().max(0).unsigned_abs() + 1;
+                Self {
+                    retry_after: Some(wait),
+                    ..Self::new(
+                        Code::TooManyLetters,
+                        format!("Many who signed up to the same app are inviting people just now, and together they have only so many letters a day. Nothing is wrong with this organization. Nobody was invited. There is room for another letter in {}.", in_minutes(wait)),
+                        PASS_IT_ON,
+                    )
+                }
+            }
             InvitationFailure::TooManyLettersToOne => Self {
                 retry_after: Some(60 * 60),
                 ..Self::new(

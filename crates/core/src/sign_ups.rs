@@ -5,7 +5,7 @@
 //! that asked for them. Until then nobody is told anything about the address, whoever has it.
 //!
 //! Whoever turns it on can say of which domains the addresses have to be, and that somebody there says yes before
-//! the app opens ([`SignUpRules`]).
+//! the app opens ([`SignUpRules`]). Or each of them makes an organization of their own and is its owner.
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -16,11 +16,23 @@ use uuid::Uuid;
 use crate::title::TITLE_LENGTH;
 use crate::{
     Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    SIGN_UP_DOMAINS, SIGN_UP_WAITS, Storage, title,
+    SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
 };
 
 /// So many domains an app can name.
 pub const MOST_SIGN_UP_DOMAINS: usize = 100;
+
+/// So many organizations one person makes for one app by signing up to it.
+pub const MOST_OWN_CUSTOMERS: i64 = 10;
+
+/// So many letters all organizations of one app that were made by signing up have sent in a day, through the mail
+/// server of whoever runs Hallkeep. Nobody has looked at any of them, so each has a share of it, and those that have
+/// sent few get theirs also when all together have used it up, until there are half as many more.
+pub const LETTERS_OF_OWN_CUSTOMERS: u32 = 1000;
+/// Of those one organization has so many.
+pub const LETTERS_OF_ONE_OWN_CUSTOMER: i64 = 125;
+/// So many are few.
+pub const FEW_LETTERS_OF_OWN_CUSTOMER: i64 = 20;
 
 /// Whom an app takes that people can sign up to, and how. An invitation that is open there goes before both.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +42,20 @@ pub struct SignUpRules {
     pub domains: BTreeSet<String>,
     /// They belong there, and the app opens to them once somebody who may give access there does.
     pub waits: bool,
+    /// Each makes an organization of their own, which the app is opened to, and is its owner. Nobody is there then
+    /// who could say yes, so it never goes together with `waits`.
+    pub own: bool,
+}
+
+/// Why sign-up is not set as it was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignUpFailure {
+    /// Each would make an organization of their own, and nobody has said that the app keeps its customers apart. The
+    /// app knows a person by the same id in all of them. So one that does not look at the organization gives
+    /// whoever was ended at one customer back what they had, once they have made another.
+    HasToKeepApart,
+    /// Each would make an organization of their own and wait there for a yes, which nobody but they could give.
+    NobodySaysYes,
 }
 
 impl SignUpRules {
@@ -55,6 +81,7 @@ impl SignUpRules {
         let mut changes = vec![
             change(SIGN_UP_DOMAINS, self.named(), to.named()),
             change(SIGN_UP_WAITS, self.waits.to_string(), to.waits.to_string()),
+            change(SIGN_UP_OWN, self.own.to_string(), to.own.to_string()),
         ];
         changes.retain(|one| one.from != one.to);
         changes
@@ -66,15 +93,29 @@ impl SignUpRules {
 pub struct SignUpRulesChange {
     pub domains: Option<BTreeSet<String>>,
     pub waits: Option<bool>,
+    pub own: Option<bool>,
+    /// The word of whoever sets it that the app keeps its customers apart, by the organization that it is told with
+    /// each person. It is needed each time that `own` begins to hold.
+    pub keeps_apart: bool,
 }
 
 impl SignUpRulesChange {
-    pub fn of(&self, rules: &SignUpRules) -> SignUpRules {
-        let domains = self.domains.as_ref().unwrap_or(&rules.domains);
-        SignUpRules {
+    /// What holds from then on, of an app that is set like this.
+    pub fn of(&self, set: &SignUpSet) -> Result<SignUpRules, SignUpFailure> {
+        let domains = self.domains.as_ref().unwrap_or(&set.rules.domains);
+        let rules = SignUpRules {
             domains: domains.clone(),
-            waits: self.waits.unwrap_or(rules.waits),
+            waits: self.waits.unwrap_or(set.rules.waits),
+            own: self.own.unwrap_or(set.rules.own),
+        };
+        let holds_already = set.rules.own && set.on_since.is_some();
+        if rules.own && rules.waits {
+            return Err(SignUpFailure::NobodySaysYes);
         }
+        if rules.own && !holds_already && !self.keeps_apart {
+            return Err(SignUpFailure::HasToKeepApart);
+        }
+        Ok(rules)
     }
 }
 
@@ -100,7 +141,7 @@ pub struct SignUpSet {
     pub app: Mention<AppId>,
     /// Since when it is on. None while it is off.
     pub on_since: Option<OffsetDateTime>,
-    /// The organization that was made for them, which stays when it is turned off.
+    /// The organization that was made for them, which stays when it is turned off. None where each makes their own.
     pub into: Option<Mention<OrganizationId>>,
     /// These stay as well.
     pub rules: SignUpRules,
@@ -242,7 +283,72 @@ mod tests {
         SignUpRules {
             domains: domains.iter().map(|one| (*one).to_owned()).collect(),
             waits,
+            own: false,
         }
+    }
+
+    fn own(rules: SignUpRules) -> SignUpRules {
+        SignUpRules { own: true, ..rules }
+    }
+
+    fn wiki() -> Mention<AppId> {
+        Mention {
+            id: AppId::new(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        }
+    }
+
+    /// Each time that it begins to hold somebody says that the app keeps its customers apart, and not by what was
+    /// said before it was turned off.
+    #[test]
+    fn nobody_makes_a_customer_of_their_own_of_an_app_that_mixes_them_up() {
+        use SignUpFailure::{HasToKeepApart, NobodySaysYes};
+        let one = || rules(&["a.example"], false);
+        let said = |own, keeps_apart| SignUpRulesChange {
+            own,
+            keeps_apart,
+            ..SignUpRulesChange::default()
+        };
+        for (is_on, is, change, comes) in [
+            (false, one(), said(Some(true), false), Err(HasToKeepApart)),
+            (true, one(), said(Some(true), false), Err(HasToKeepApart)),
+            (false, one(), said(Some(true), true), Ok(own(one()))),
+            (true, one(), said(Some(true), true), Ok(own(one()))),
+            (true, own(one()), said(None, false), Ok(own(one()))),
+            (true, own(one()), said(Some(true), false), Ok(own(one()))),
+            (false, own(one()), said(None, false), Err(HasToKeepApart)),
+            (false, own(one()), said(None, true), Ok(own(one()))),
+            (true, own(one()), said(Some(false), false), Ok(one())),
+            (
+                true,
+                rules(&[], true),
+                said(Some(true), true),
+                Err(NobodySaysYes),
+            ),
+            (true, one(), said(None, true), Ok(one())),
+        ] {
+            let set = SignUpSet {
+                app: wiki(),
+                on_since: is_on.then_some(OffsetDateTime::UNIX_EPOCH),
+                into: None,
+                rules: is,
+                waiting: 0,
+            };
+            assert_eq!(change.of(&set), comes, "{set:?} {change:?}");
+        }
+        let waits = SignUpRulesChange {
+            waits: Some(true),
+            ..SignUpRulesChange::default()
+        };
+        let set = SignUpSet {
+            app: wiki(),
+            on_since: Some(OffsetDateTime::UNIX_EPOCH),
+            into: None,
+            rules: own(one()),
+            waiting: 0,
+        };
+        assert_eq!(waits.of(&set), Err(NobodySaysYes));
     }
 
     #[test]
@@ -281,12 +387,12 @@ mod tests {
             (rules(&[A], true), rules(&[A], false), true),
             (rules(&[A], false), rules(&[], true), true),
             (rules(&[], true), rules(&[A], false), true),
+            // An owner may more than a member. The other way round they come into one that others are in.
+            (rules(&[A], false), own(rules(&[A], false)), true),
+            (own(rules(&[A], false)), rules(&[A], false), true),
+            (own(rules(&[], false)), own(rules(&[A], false)), false),
         ] {
-            let app = Mention {
-                id: AppId::new(),
-                name: "wiki".to_owned(),
-                title: "Wiki".to_owned(),
-            };
+            let app = wiki();
             let changes = from.changes(&to);
             assert!(!changes.is_empty());
             let event = crate::Event::SignUpChanged { app, changes };

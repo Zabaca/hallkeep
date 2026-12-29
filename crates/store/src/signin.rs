@@ -97,6 +97,7 @@ impl SignIns for Store {
             let event = Event::OrganizationMade {
                 organization,
                 for_app: None,
+                had_app: false,
             };
             tx.record(Actor::Operator, &event).await?;
 

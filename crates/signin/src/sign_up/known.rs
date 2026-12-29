@@ -26,8 +26,8 @@ use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 use super::{
-    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, WRONG_DOMAIN, frame_for,
-    invited_as, now, only_the_way, way_to,
+    IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, WRONG_DOMAIN,
+    frame_for, invited_as, now, only_the_way, way_to,
 };
 
 const AT: &str = "/sign-up/as-i-am";
@@ -351,6 +351,7 @@ fn refused(why_not: SignedUp) -> Problem {
         SignedUp::Not(_) => &IS_KNOWN,
         SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
         SignedUp::WaitsForMost => &WAITS_FOR_MOST,
+        SignedUp::MadeMost => &MADE_MOST,
         SignedUp::NotOpen | SignedUp::GoesByOwner | SignedUp::NotShown | SignedUp::Joined(_) => {
             &NOT_OPEN
         }

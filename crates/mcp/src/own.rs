@@ -621,6 +621,7 @@ const WORDS: &[&str] = &[
     "sign_out_outlasted",
     "sign_out_outlasted_before",
     "sign_up.domains",
+    "sign_up.own",
     "sign_up.waits",
     "sign_up_changed",
     "sign_up_turned_off",

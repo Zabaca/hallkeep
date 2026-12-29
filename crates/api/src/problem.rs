@@ -203,6 +203,10 @@ codes! {
 
     // 18
 
+    // 41
+    HasToKeepApart "has_to_keep_apart" CONFLICT "The app has to keep its customers apart",
+    NobodySaysYes "nobody_says_yes" CONFLICT "There would be nobody to say yes",
+
     // 25b
     OwnRequest "own_request" FORBIDDEN "Nobody answers what they asked for themselves",
 
@@ -855,6 +859,7 @@ impl From<Failure> for Problem {
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
             Failure::OutsideLogin(why) => why.into(),
+            Failure::SignUp(why) => why.into(),
         }
     }
 }
