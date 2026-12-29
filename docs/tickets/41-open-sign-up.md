@@ -333,7 +333,7 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 ## Result of part 7
 
-What somebody agreed to as they signed up (0086). Where the app, or its organization for it, has an address for terms, the last page says beside the button "By signing up you agree to the terms of Northwind Dental, linked on this page", and pressing it writes down the person, the app, both addresses as they stood on that page, and when. Without one nothing is said and nothing kept, also when there is a privacy notice. What stood at the addresses that day Hallkeep does not know.
+What somebody agreed to as they signed up (0086). Where the app, or its organization for it, has an address for terms, the last page says beside the button "By signing up you agree to the terms of Northwind Dental, linked on this page", and pressing it writes down the person, the app, both addresses as they stood on that page, and when. Without one nothing is said and nothing kept, also when there is a privacy notice. What stood at the addresses that day Hallkeep does not know. It is the same where they make an organization of their own and where they go into one that they are invited to; the page on which they choose between those says nothing of it, as nobody is signed up by it.
 
 - **It holds what the server read, not what the form says.** The page sends back where the links stood on it. Where that is not where they stand now, nothing is done: the page is shown again with a line that says so, and a passkey is not made before they have loaded it.
 - **The app's organization keeps it,** since the terms are theirs, also when whoever signed up belongs to a customer of it. It stays when they leave, and when the app is removed. It goes with that organization, 30 days after it ended.
@@ -341,6 +341,10 @@ What somebody agreed to as they signed up (0086). Where the app, or its organiza
 - **The pages of signing up have the app's look now,** which they had not: the colour and the links on the side of the question.
 
 **Not there:** nothing reads it yet, neither API, command nor page. Whoever accepts an invitation by its letter is not asked, only whoever signs up.
+
+**Somebody who asks what was kept of them** reads nothing in Hallkeep, and the organization that owns the app cannot ask either. Whoever runs Hallkeep reads it in the database, in `agreements`, by the person's id: the app's id, the two addresses and when. It stays as long as the app's organization does: nothing removes it sooner, neither the log's keeping time, their leaving, their name being taken out nor the app's removal.
+
+**The smallest reading that would serve the app's owner,** still to be built: a list on the app, for whoever looks after it, with the person's id, both addresses and when, by one route and its command (about 150 lines). A line in a log would not do in its place: the log is that of the organization that they came into, which where each makes their own is not the app's, and it lasts only as long as that organization keeps its log.
 
 **Checked with:** `agreed` in the program's sign-up tests, and `sign-up.spec.ts` with a passkey in Chromium.
 
