@@ -16,9 +16,10 @@ use std::pin::Pin;
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
     CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
-    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OutsideLogins,
-    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
-    SignIns, SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
+    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OrganizationId,
+    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, PersonId, RequestId, SamlApps,
+    SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns, SignUps, StepId, Tokens, Tries, Try,
+    Visitor, Waiting, Whose, WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -124,10 +125,77 @@ const SIGN_OUT: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.to_sign_out(made_up(), now).await, Ok(None)) })
 };
-const TAKE_OUTSIDE_TRY: Ask = |store, _| {
+/// The login of nobody, which is not there.
+fn made_up_login() -> OutsideLogin {
+    OutsideLogin::of(OrganizationId::new(), OutsideLoginId::new(), Uuid::now_v7())
+}
+
+const OUTSIDE_BUTTONS: Ask = |store, known| {
+    Box::pin(async move {
+        for of in [
+            WhoseLogins::Organization(OrganizationId::new()),
+            WhoseLogins::App(AppId::new()),
+            WhoseLogins::TheOnlyOne,
+        ] {
+            assert_eq!(store.outside_buttons(of).await, Ok(Vec::new()));
+        }
+        let shown = store.outside_buttons(WhoseLogins::App(known.app)).await;
+        assert!(!shown.unwrap().is_empty());
+    })
+};
+const OUTSIDE_WAY: Ask = |store, _| {
+    let login = OutsideLoginId::new();
+    Box::pin(async move { assert_eq!(store.outside_way(login).await, Ok(None)) })
+};
+const BEGIN_OUTSIDE_SIGN_IN: Ask = |store, _| {
+    Box::pin(async move {
+        let begun = hallkeep_core::BegunSignIn {
+            id: Uuid::now_v7(),
+            state: made_up(),
+            login: made_up_login(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        // Of no login. What is read before that is what counts here.
+        let kept = store.begin_outside_sign_in(&begun, None, now).await;
+        assert!(kept.is_err());
+    })
+};
+const TAKE_OUTSIDE_BEGUN: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
-        assert_eq!(store.take_outside_try(made_up(), now).await, Ok(None));
+        assert_eq!(store.take_outside_begun(made_up(), now).await, Ok(None));
+    })
+};
+const PERSON_OF_ACCOUNT: Ask = |store, known| {
+    Box::pin(async move {
+        let login = OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7());
+        let account = hallkeep_core::OutsideAccount {
+            issuer: "https://accounts.google.com".to_owned(),
+            subject: Uuid::now_v7().to_string(),
+        };
+        let now = OffsetDateTime::now_utc();
+        let found = store.person_of_account(login, &account, now).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const KEEP_UNKNOWN_ACCOUNT: Ask = |store, _| {
+    Box::pin(async move {
+        let unknown = hallkeep_core::UnknownAccount {
+            id: Uuid::now_v7(),
+            browser: made_up(),
+            login: made_up_login(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = store.keep_unknown_account(&unknown, None, now).await;
+        assert!(kept.is_err());
+    })
+};
+const UNKNOWN_ACCOUNT: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.unknown_account(Uuid::now_v7(), now).await, Ok(None));
     })
 };
 const REQUEST: Ask = |store, _| {
@@ -438,6 +506,8 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::job_failed", Not("the program itself")),
     ("jobs::note_given_up", Not("the program itself")),
     ("jobs::hold_job", Not("the program itself")),
+    ("leave_dates::due_to_leave", Not("the program itself")),
+    ("leave_dates::end_who_is_due", Not("the program itself")),
     (
         "oidc::app_request_refused",
         Not(
@@ -517,8 +587,33 @@ const HELD: &[(&str, Held)] = &[
         Not("an owner or an admin who is signed in"),
     ),
     (
-        "outside_settings::take_outside_try",
-        After(&[Try::SignInBegun], &[TAKE_OUTSIDE_TRY]),
+        "outside_people::begin_outside_sign_in",
+        After(&[Try::SignInBegun], &[BEGIN_OUTSIDE_SIGN_IN]),
+    ),
+    ("outside_people::buttons", Together(&[OUTSIDE_BUTTONS])),
+    (
+        "outside_people::connect_account",
+        Not("someone who showed just now who they are"),
+    ),
+    (
+        "outside_people::keep_unknown_account",
+        After(&[Try::SignInBegun], &[KEEP_UNKNOWN_ACCOUNT]),
+    ),
+    (
+        "outside_people::outside_way",
+        After(&[Try::SignInBegun], &[OUTSIDE_WAY]),
+    ),
+    (
+        "outside_people::person_of_account",
+        After(&[Try::SignInBegun], &[PERSON_OF_ACCOUNT]),
+    ),
+    (
+        "outside_people::take_outside_begun",
+        After(&[Try::SignInBegun], &[TAKE_OUTSIDE_BEGUN]),
+    ),
+    (
+        "outside_people::unknown_account",
+        After(&[Try::SignInBegun], &[UNKNOWN_ACCOUNT]),
     ),
     ("waiting::requests", Together(&[REQUEST])),
     (
@@ -616,6 +711,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "asking::with_verified",
         Not("someone who may read who asks for access, or the program itself"),
+    ),
+    (
+        "settling::still_used_by_others",
+        Not("someone who manages the app, or the program itself"),
     ),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),

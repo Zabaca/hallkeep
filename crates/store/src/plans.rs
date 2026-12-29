@@ -266,7 +266,9 @@ impl Store {
                     tx.hold_ways(part).await?;
                 }
                 for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
-                    tx = work.run(tx, run).await?;
+                    // On the heap, since it is as large as the largest of all steps, and stands on the stack under
+                    // each of them.
+                    tx = Box::pin(work.run(tx, run)).await?;
                 }
             }
             work.tell_shared(&mut tx).await?;
@@ -726,6 +728,11 @@ impl<'a> Work<'a> {
         match step {
             Step::ChangeSettings(change) => {
                 tx.change_settings(self.judged, by, None, &change).await?;
+            }
+            Step::ChangeLook(app, change) => {
+                // Apart, or what it holds would be on the stack of every step.
+                let app = app.map(Ref::Id);
+                Box::pin(tx.change_look(by, app.as_ref(), None, &change)).await?;
             }
             // Each of these is changed or removed further on, and the log says it there.
             Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,

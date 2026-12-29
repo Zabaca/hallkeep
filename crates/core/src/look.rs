@@ -9,6 +9,8 @@ use crate::{Acting, AppId, Change, Mention, OrganizationId, Ref, Storage};
 pub struct Look {
     /// The one colour, written `#rrggbb`.
     pub colour: Option<String>,
+    /// One line of its own words, said under the name of whose it is.
+    pub line: Option<String>,
     pub help_address: Option<String>,
     /// Where the terms stand. What somebody agreed to is kept by whoever asked them.
     pub terms_address: Option<String>,
@@ -82,6 +84,7 @@ impl Look {
             picture,
             picture_dark,
             colour: self.colour.or(under.colour),
+            line: self.line.or(under.line),
             help_address: self.help_address.or(under.help_address),
             terms_address: self.terms_address.or(under.terms_address),
             privacy_address: self.privacy_address.or(under.privacy_address),
@@ -120,6 +123,7 @@ impl Look {
             picture: picture_light,
             picture_dark,
             colour: part("colour", &self.colour, &change.colour),
+            line: part("line", &self.line, &change.line),
             help_address: part("help_address", &self.help_address, &change.help_address),
             terms_address: part("terms_address", &self.terms_address, &change.terms_address),
             privacy_address: part(
@@ -136,6 +140,7 @@ impl Look {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LookChange {
     pub colour: Option<Option<String>>,
+    pub line: Option<Option<String>>,
     pub help_address: Option<Option<String>>,
     pub terms_address: Option<Option<String>>,
     pub privacy_address: Option<Option<String>>,

@@ -300,6 +300,42 @@ test("the last owner cannot leave, and is told what to do; nobody recovers thems
   await shown(page, "last-owner");
 });
 
+test("somebody is to leave on a date, which their page, the list and Home say until it is taken back", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte") as string;
+  await ask(page, hallkeep, "POST", `/people/${ana}/roles`, { role: "admin" });
+  await page.goto(`${home}/people?open=leaving.${ana}`);
+  await page.getByRole("radio", { name: "On a date" }).check();
+  await expect(beside(page)).toContainText("Ana Duarte is an admin here and can see this date.");
+  await expect(beside(page).getByLabel("Time")).toHaveValue("18:00");
+  const set = page.getByRole("button", { name: "Set the date" });
+  const day = beside(page).getByLabel("Date", { exact: true });
+  // Without a day the field says what is wrong.
+  await set.click();
+  await expect(day).toHaveAttribute("aria-invalid", "true");
+  const inFiveDays = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  await day.fill(inFiveDays);
+  await shown(page, "leaving-on-a-date");
+  await set.click();
+  await expect(beside(page)).toContainText(/Leaves on .+ at 18:00\./);
+  await expect(beside(page)).toContainText("Set by you.");
+  await shown(page, "leaves-on");
+  await page.goto(`${home}/people`);
+  await expect(page.getByRole("list", { name: "People" })).toContainText(/Leaves \d/);
+  await page.goto(home);
+  const leaving = page.getByRole("region", { name: "Leaving" });
+  await expect(leaving).toContainText(/Ana Duarte leaves on .+ at 18:00\./);
+  await shown(page, "home-leaving");
+  await leaving.getByRole("button", { name: /Ana Duarte/ }).click();
+  await page.getByRole("button", { name: "Take the date back" }).click();
+  await expect(beside(page).getByRole("button", { name: "Take the date back" })).toHaveCount(0);
+  await expect(beside(page)).not.toContainText("Leaves on");
+});
+
 test("a helper starts a recovery and changes nothing else; it is told while it is under way", async ({
   hallkeep,
   device: _,

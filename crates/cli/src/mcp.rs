@@ -22,6 +22,7 @@ impl Asks for WithKey {
         let sent = match ask.method {
             Method::Get => Ask::get(&path),
             Method::Post => Ask::post(&path, ask.body.unwrap_or_default()),
+            Method::Put => Ask::put(&path, ask.body.unwrap_or_default()),
             Method::Delete => Ask::delete(&path),
         };
         let query = ask.query.into_iter();
