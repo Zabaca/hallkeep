@@ -1,6 +1,7 @@
 //! Taking out the name of somebody who left, against the running program (ticket 34).
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 

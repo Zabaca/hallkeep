@@ -176,6 +176,7 @@ mod tests {
                 groups: Vec::new(),
                 created_at: now,
                 ended_at: None,
+                name_removed_at: None,
                 changed: None,
             },
             organization: Mention {
