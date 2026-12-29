@@ -75,6 +75,16 @@ impl Here {
         })
     }
 
+    /// The same, as the browser that something of its own was kept for. None when it is another one.
+    pub fn as_browser(&self, kept_for: [u8; 32]) -> Option<Self> {
+        let mut browsers = [&self.browser].into_iter().chain(&self.visitor.browsers);
+        let browser = browsers.find(|browser| *browser.hash().as_bytes() == kept_for)?;
+        Some(Self {
+            browser: browser.clone(),
+            ..self.clone()
+        })
+    }
+
     /// An address on this server. `path` begins with a slash.
     pub fn link(&self, path: &str) -> String {
         format!("{}{path}", self.site.issuer)
@@ -288,9 +298,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
             (address.to_string(), address.domain().to_owned(), title)
         }
         Some(made) if !for_setup => {
-            let title = made
-                .organization
-                .unwrap_or_else(|| made.passkey_domain.clone());
+            let title = made.place().to_owned();
             (made.issuer, made.passkey_domain, title)
         }
         None => return Err(Problem::NotSetUp),

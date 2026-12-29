@@ -119,6 +119,57 @@ pub fn can_be_called(called: &str) -> bool {
         && called.trim() == called
 }
 
+/// A member of whom it is asked whether an app would know them again.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AskedAgain {
+    pub person: MembershipId,
+    /// None for somebody who was not found there. Then it is only said whether they came from there.
+    pub there: Option<ToldThere>,
+}
+
+/// What another login server tells an app of somebody today.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToldThere {
+    /// Who has their address there now, as that server numbers its people. It can be somebody else than it was.
+    pub person_there: String,
+    pub id: String,
+    /// The sign-in name that the app is told of them there, if it is told one.
+    pub sign_in_name: Option<String>,
+}
+
+/// Whether an app would know somebody again who comes from here, by what another login server tells it of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownAgain {
+    /// It is told the same from here, and of the same person.
+    Same,
+    /// They came from there as somebody else than has their address there now. So nothing else can be said of them.
+    SomebodyElse,
+    /// Another one is kept. By this organization's own sign-ins the app was not told it yet.
+    Another,
+    /// None is kept, and by this organization's own sign-ins the app was told nothing of them yet.
+    NoneKept,
+    /// The app was told of them through this organization already, and by another one. That stays.
+    ToldAlready,
+    /// Nothing was sent of them, and they came from there. So the app may know them by something.
+    FromThere,
+    /// Nothing was sent of them, and they never came from there.
+    OnlyHere,
+}
+
+impl KnownAgain {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::SomebodyElse => "somebody_else",
+            Self::Another => "another",
+            Self::NoneKept => "none_kept",
+            Self::ToldAlready => "told_already",
+            Self::FromThere => "from_there",
+            Self::OnlyHere => "only_here",
+        }
+    }
+}
+
 /// As whom an app knows somebody who came.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdAtApp {
@@ -177,7 +228,7 @@ pub enum MoveRefused {
     )]
     NameTaken,
     #[error(
-        "An app was told the sign-in name with which they came, and keeps their things under it. Give them that name again there, or do not switch an app that is told one."
+        "An app was told the sign-in name with which they came, or can have been, and keeps their things under it. Give them that name again there, or do not switch an app that is told one."
     )]
     NameTold,
     #[error(
@@ -198,7 +249,9 @@ pub enum MoveRefused {
         "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there."
     )]
     OpenedAlready,
-    #[error("The app was told another id of them already, and keeps their things under it.")]
+    #[error(
+        "The app was told another id of them already, or can have been, and keeps their things under it."
+    )]
     HasAnother,
     #[error(
         "The app is open to another organization too, and who opened it from there cannot be seen here. If people there have used it, do not go on: a day after they are signed out of it nobody can tell any more who they were. Otherwise close it to the others first."
@@ -209,7 +262,7 @@ pub enum MoveRefused {
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
     IdInvalid,
     #[error(
-        "They came with another sign-in name than they have there by now, and the app would be told that one. Have an owner read the list again: their yes puts it right, unless an app was told it."
+        "They came with another sign-in name than they have there by now, and the app would be told that one. Have an owner read the list again: their yes puts it right, unless an app was told it, or can have been."
     )]
     OtherLogin,
 }

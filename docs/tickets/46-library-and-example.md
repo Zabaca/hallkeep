@@ -134,3 +134,96 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - The page for somebody at another organization says where its button leads. The README says that a thing is looked for by its id and the organization's together, that a page's script needs the organization in its addresses too, and how an app keeps a sister host out of its own forms.
 
 **Left open, decided by the lead:** a question that reaches Hallkeep late, after another process has gone on twice, ends the sign-in, since the store has no lock. The README says to call `refresh` before what cannot be undone and not for every request.
+
+## Result of 46b-2 (2026-12-29)
+
+**`examples/app/try` starts Notes,** on the Hallkeep of `scripts/demo`, with Lakeside Bakery and Harbor Books in it, and prints a link for each person. It shows what is listed above under "What the example shows", and its README has five things to try and a table of what to take from it. One test in a browser goes through all of it with the real program (`tests/browser/library/notes.spec.ts`, in `scripts/test-js`). It fills Hallkeep with the script that `try` uses, so that this cannot break unseen.
+
+**Decided while building**
+
+- **One role, `editor`,** and not two as in the paper: whoever has the app without it reads. A second role would have asked for a page for somebody with neither.
+- **The role goes by a group, Editors.** Then a customer's owner gives and takes it in the console, by putting somebody into the group.
+- **Removing a note asks Hallkeep first** (`refresh`), since it cannot be undone. Writing one goes by the session, which can be five minutes old.
+- **Notes is at `127.0.0.1` and Hallkeep at `localhost`,** because a browser keeps cookies by the name and not by the port.
+- `scripts/demo` lets Hallkeep reach `127.0.0.0/8`, or it could not tell Notes that somebody signed out. Its browser is in a file of its own now, for both scripts that fill one.
+
+**Missing, named and not built**
+
+1. **A customer's owner does not see an app that was opened to them in their console:** "No apps yet". `GET .../apps` lists only those that belong to the organization. So who may open it is said with `hallkeep access` or the API alone, and the owner has to be told of the app's id.
+2. **The console lets somebody in to an app without asking for a role,** also where the app has roles.
+
+**Added after it, with a Hallkeep that struggles:** the test takes a role away while Hallkeep gives new tokens and does not say who somebody is. Nothing is removed, no page has the old role, and once Hallkeep is well the page has no form. This found that Notes told whoever had lost it altogether that they read; they are asked to sign in now.
+
+**Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
+
+**The reading of 46b-2:** Ctrl-C ended Hallkeep with Notes when `try` had started both, and all that was made was lost: `scripts/demo` starts it in a process group of its own now. Notes no longer shows whoever asks the words of an error, and answers 400 to a form that it cannot read. The README's fourth step begins at the bakery and says what June chooses.
+
+## Result of 46b-3 (2026-12-29)
+
+**`@hallkeep/js/react`:** `HallkeepProvider`, `useSession`, `SignIn`, `SwitchOrganization` and `SignOut`, and on the server `hallkeep.forBrowser(session)` with the route `/auth/me`, which answers the same. One page of Notes uses them: it searches the notes in the browser.
+
+- **`forBrowser` takes each part by its name,** so a token does not go along, not even one that somebody put into the session by hand.
+- **Coming back to a tab asks who is there** (focus, the tab being seen again, the browser's way back). Somebody else, or the same person at another organization, covers the page. Of the same person it is only hidden, so what they typed is there again; of anybody else nothing is left in the page.
+- **When the app does not answer, the page stays.** That says nothing about who is there, and the server refuses what is wrong.
+- **A role that the app does not name is an error** in the page too.
+- React is an optional peer, so an app without it installs nothing more. A test holds that nothing of the server gets into a page.
+
+**After its first reading:** the way back in the browser asks too when the page is read again from what the browser kept, which Chromium and Firefox do and call nothing "kept whole"; the README sends such pages with `no-store`. The newest question counts while an older one hangs, an answer that is not the app's covers nothing, and the cover has a heading that takes the focus. The README says that the cover hides and stops nothing.
+
+**Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
+
+**Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.
+
+## Result of 46b-4, before the trial (2026-12-29)
+
+**Two pages:** [`docs/apps/README.md`](../apps/README.md) for whoever builds an app (what to decide, what the app does, what it cannot count on, another customer, before it is for real, when it does not work, without the library), and [`docs/apps/agents.md`](../apps/agents.md) for an agent (what to find out, the commands, the order of the changes, what never to do, what to test, what to report). The reference stays in the library's README, which has Express now.
+
+**The page for agents was followed once by its writer,** on a small Express app with SQLite, without sign-in and with data in it, against `scripts/demo` with an agent's key: tests as the page asks, the types, the three `curl` lines, and a sign-in, a change and a sign-out in a browser. That is no trial, since the writer knows the library.
+
+**Found by it, and mended:** on Express the library took the body away from the app. `toRequest` began to read as soon as it was called, so the app's own parser got an empty form, or waited for ever for a longer one. It reads now when somebody asks.
+
+**From `later.md`:** the page names the parameter `organization` (PR 186) and says that a changed role is up to five minutes late.
+
+**Not in the pages:** Next.js, Fastify and others by name, since none was tried. The README says what holds for each: one that has the web's `Request` gives it as it is.
+
+### The trial (2026-12-29)
+
+**A fresh agent added sign-in in 28 minutes, with the agents' page alone,** to the same small Express app, for several customers. 7 of the minutes it waited for a yes. Two organizations were kept apart by id and by address, whoever had no role changed nothing, and somebody whose access was taken was out after 1.5 seconds. It did not show one person at two organizations, nor going over from one to the other; the next trial does.
+
+**What it met, and what the reading found, is mended:**
+
+- **On Express 4 an address of another organization ended the app for everybody,** since nothing there catches what an async function throws. The README's part has `caught`, is strict TypeScript, and is run by a test on Express 4.22 and 5.3.
+- **`cache-control: no-store` was asked for under React alone.** It is a step and a test now, and stands in the README's first example.
+- **No test noticed a delete that takes `session` in place of `refresh`.** The stand-in says both what the roles were and what they are now, and the list has the test.
+- **The stand-in** answers without an organization too, and `hallkeep` is made by a function, so tests need no settings.
+- **One rule for a form of another host** in the README, the page and the example: `Sec-Fetch-Site`, and `Origin` where it is missing.
+- **Another customer** is `hallkeep app customers add` (42c). An agent waits for a person there and at both ends of an offer, and goes on meanwhile.
+- **`scripts/demo customer APP`** opens an app to a second organization and prints links for its owner and for Ana Duarte, who is at both. The page has a script with a virtual passkey that comes in by them.
+- Smaller: types that nothing checks, `node --env-file`, a `.env` that does not end its last line.
+
+### The second trial (2026-12-29)
+
+**A second fresh agent needed 27 minutes** with the mended page, kept two companies apart in Chromium with one person at both, and left no gap open in its app. Mended after it and after the second reading:
+
+- **`no-store` does not do what the pages said.** Measured with Chromium 161: when somebody signs out in Hallkeep, no cookie of the app changes, and Back shows their page as it was. Firefox 162 and WebKit 27.2 ask again. `examples/app/back.js` asks again in all three, the README has the same lines (a test holds them together), and React's provider did it already. On coming back to a tab a page stays when it is still the same person, so nothing that they typed there is lost. The page is fetched and not reloaded: a reload sent a form again, and what Ana wrote stood in June's list.
+- **An organization has another id in each Hallkeep.** Data moved to that of one to try on would be there in the real one, and no page would show it. Both pages say to move it once, to the real id, and never to go on with a trial's database.
+- **`scripts/demo customer` used up the owner's link** and left no way in. It says so, and `scripts/demo link` works after it.
+- The agents' page says how the library is installed by its path, what an agent meets when it adds a customer (9, or 6 without a mail server), through which groups the demo's people have the app, how to say yes as the demo's owner, and that a role alone counts at the next refresh.
+
+**Tried from start to end as the page has it:** `scripts/demo`, the commands of step 2, an Express app on Node, `scripts/demo customer`, the script with the three people, a yes as the owner, and Ana taken out of the group.
+
+**Weak:** the browser that CI installs keeps no page, so the tests send the event that a kept page gets, and the measurement in the real Chromium was made by hand.
+
+## Result of 46b-5a (2026-12-29)
+
+**Apps has a second list, "From other organizations",** and each of them a page: whose it is and since when, who here has it, letting in, taking away, and giving it up. An organization that has only such apps is no longer told "No apps yet". Nothing changed in the API.
+
+- **The choice of a role stands by itself** (`console/src/apps/Role.tsx`), for the pages of a customer (42f). It is there for one's own apps too, and only where the app has roles: up to five side by side, more in a list that opens. Somebody who has the app can be let in once more as something else, since access is given for each role.
+- **When its owner renames it or turns it off,** the name is the new one at once, and the list and the page say that it is turned off and by whom. Who was let in stays. What the owner itself is called stays as it was in the offer, since the API says it so.
+- **Whoever may not give it up** (an auditor, a helper) reads the same page without its buttons. An owner and an admin may do both, so nobody can let in and not give up.
+- **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that every sign-in from here ends, that an app which does not listen for sign-outs, or uses SAML, is told nothing and keeps whoever is in it until it ends that itself, and that only the other organization can open it again. The API and the command said that everybody is signed out, for giving up, for closing and for somebody who leaves; they say the same as the page now.
+- A link to such an app from a person, a group or an agent leads to this page.
+
+**Left out:** saying yes to an offer in the console; the command and the page for a yes do that.
+
+**Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.

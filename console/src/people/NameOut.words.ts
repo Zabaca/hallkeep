@@ -14,7 +14,8 @@ export const words = {
   kept: "Where they changed something for others themselves, as an admin or a helper, the audit log keeps their name until it lets it go. Where an agent of theirs did it, only their ID stays.",
   typed:
     "Invitations from before they left that they never accepted are not looked for, nor is what somebody typed, such as a reason.",
-  waits: "A plan, an approval or a move that names them stays up to about 30 days more.",
+  waits:
+    "A plan, an approval or a move that names them is itself kept up to about 30 days more; what the audit log says of it stays as long as the log does.",
   knows: (app: string, names: string) => `${app} knows them as ${names}.`,
   print: (app: string) =>
     `${app} was told a name of theirs. Hallkeep keeps only a print of it, which cannot be read back.`,

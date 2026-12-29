@@ -11,7 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use hallkeep_core::{AppId, Asks, PersonId};
+use hallkeep_core::{Acting, AppId, Asks, OrganizationId, Organizations, PersonId};
 use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
@@ -2881,4 +2881,490 @@ async fn the_command_that_takes_an_address_back_has_a_plain_word_in_it() {
         let command = format!("\"hallkeep invitation send-again {word}\"");
         assert!(said.contains(&command), "{said}");
     }
+}
+
+/// Ticket 42: whoever is to own an app's new customer reads who sees that they use the app, before they join, and
+/// has it by joining.
+#[tokio::test]
+async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM, "their_id": "shop-7" });
+    let made = owner
+        .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap().to_owned();
+
+    let mut browser = server.browser();
+    let page = browser.get(&link).await;
+    for shown in [
+        "Join Lakeside Bakery",
+        "You can open Wiki once you join.",
+        "Northwind Dental sees who here uses Wiki.",
+    ] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    let mut passkey = Passkey::new();
+    let done = browser.make(&link, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let claims = app.opened_by(&mut browser).await;
+    assert_eq!(claims["organization"]["id"], made.json()["id"], "{claims}");
+
+    let found = owner
+        .get(&format!("{HERE}/apps/wiki/customers?their_id=shop-7"))
+        .await;
+    assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
+}
+
+/// Ticket 43: the pages of an invitation that brings an app look as the app does, also those that few see: the
+/// one for a password, and the one that is shown again when something is new.
+#[tokio::test]
+async fn the_password_page_and_something_is_new_look_as_the_app_too() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let look = json!({ "colour": "#990000", "line": "Ask the wiki desk." });
+    let said = owner.patch(&format!("{HERE}/apps/wiki/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let as_the_app = |page: &Page| {
+        for part in [
+            "/look/990000.css",
+            "Ask the wiki desk.",
+            "<bdi>Northwind Dental</bdi> says",
+        ] {
+            assert!(page.body.contains(part), "{part}: {}", page.body);
+        }
+    };
+    let customers = format!("{HERE}/apps/wiki/customers");
+
+    let sam = json!({ "address": SAM, "name": "Sam Ito" });
+    let invitations = format!("{HERE}/invitations");
+    assert_eq!(owner.post(&invitations, &sam).await.status, 201);
+    let first = link_in_letter(&mail, 1).await;
+    let mut sam = server.browser();
+    let mut passkey = Passkey::new();
+    let done = sam.make(&first, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": "kim@example.com" });
+    let made = owner.post(&customers, &lakeside).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = link_in_letter(&mail, 2).await;
+    // A new customer takes no password until it says so.
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    server
+        .database
+        .run(format!(
+            "UPDATE organizations SET rules = '{{\"methods\": [\"password\"], \"second_step\": false}}'
+            WHERE id = '{id}'"
+        ))
+        .await;
+    let mut kim = server.browser();
+    let by_password = format!("{link}/password");
+    let page = kim.get(&by_password).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    as_the_app(&page);
+    // The same page again, with what is wrong on it.
+    let short = [("name", "Kim Aziz"), ("password", "short")];
+    let wrong = kim.send_in(&by_password, &page.form_token(), &short).await;
+    assert!(wrong.body.contains("class=\"wrong\""), "{}", wrong.body);
+    as_the_app(&wrong);
+
+    let harbour = json!({ "title": "Harbour Books", "owner": SAM });
+    assert_eq!(owner.post(&customers, &harbour).await.status, 201);
+    let link = link_in_letter(&mail, 3).await;
+    let before = sam.get(&link).await;
+    as_the_app(&before);
+    // A passkey that is made for them while the page is open is something new.
+    let person = person_with(&mut owner, SAM).await;
+    let started = owner.post(&format!("{person}/recovery"), &json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    let back = link_in_letter(&mail, 4).await;
+    let mut other = Passkey::new();
+    let done = server
+        .browser()
+        .make(&back, json!({ "old": "keep" }), &mut other)
+        .await;
+    assert_eq!(done.onward(), "/");
+    let again = press_join(&mut sam, &link, &before).await;
+    assert_eq!(again.status, 409, "{}", again.body);
+    assert!(
+        again.body.contains("Something here is new"),
+        "{}",
+        again.body
+    );
+    as_the_app(&again);
+    // What stops working when they keep nothing of it.
+    let stops = press(&mut sam, &link, &again, &sent_along(&again)).await;
+    assert!(stops.body.contains("This stops working"), "{}", stops.body);
+    as_the_app(&stops);
+}
+
+/// Ticket 43: the letter of an invitation has the title and the colour that its page has, its organization's or
+/// its app's, and its subject says where the sign-in is beside the title.
+#[tokio::test]
+async fn the_letter_of_an_invitation_looks_as_its_page_does() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let letter = async |letters| {
+        link_in_letter(&mail, letters).await;
+        mail.letters().pop().unwrap().text
+    };
+
+    // With no look there is the title, and no colour.
+    let invitations = format!("{HERE}/invitations");
+    let kim = json!({ "address": "kim@example.com" });
+    assert_eq!(owner.post(&invitations, &kim).await.status, 201);
+    let plain = letter(1).await;
+    for part in [
+        "Subject: Join Northwind Dental at login.example.com\r\n",
+        "<bdi>Northwind Dental</bdi></p>",
+        "This is the sign-in at login.example.com.",
+    ] {
+        assert!(plain.contains(part), "{part}: {plain}");
+    }
+
+    let look = json!({ "colour": "#1a7f64" });
+    let said = owner.patch(&format!("{HERE}/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let sam = json!({ "address": SAM });
+    assert_eq!(owner.post(&invitations, &sam).await.status, 201);
+    let ours = letter(2).await;
+    assert!(ours.contains("background:#1a7f64;color:#"), "{ours}");
+
+    // The one that brings an app is in the app's colour, under its owner's title.
+    let look = json!({ "colour": "#990000" });
+    let said = owner.patch(&format!("{HERE}/apps/wiki/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": "lee@example.com" });
+    let customers = format!("{HERE}/apps/wiki/customers");
+    assert_eq!(owner.post(&customers, &lakeside).await.status, 201);
+    let theirs = letter(3).await;
+    assert!(theirs.contains("background:#990000;color:#"), "{theirs}");
+    assert!(
+        theirs.contains("<bdi>Northwind Dental</bdi></p>"),
+        "{theirs}"
+    );
+    assert!(!theirs.contains("#1a7f64"), "{theirs}");
+}
+
+/// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that
+/// was shown, by its id.
+#[tokio::test]
+async fn an_agents_customer_is_the_one_that_a_persons_yes_makes() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
+    let key = owner.post(&format!("{HERE}/keys"), &key).await;
+    let key = key.json()["secret"].as_str().unwrap().to_owned();
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM, "their_id": "shop-7" });
+    let url = format!("{}{HERE}/apps/wiki/customers", server.base);
+    let asked = server.http.post(url).bearer_auth(key).json(&lakeside);
+    let asked = asked.send().await.unwrap();
+    assert_eq!(asked.status().as_u16(), 202);
+    let asked: Value = asked.json().await.unwrap();
+    let there = "SELECT count(*) FROM organizations";
+    assert_eq!(server.database.value(there).await, "1");
+
+    let path = asked["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(ISSUER).unwrap().to_owned();
+    let page = owner.get(&path).await;
+    for shown in [
+        "Lakeside Bakery",
+        "It is not made yet.",
+        "nothing here",
+        "shop-7",
+    ] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    // By it the app finds its customer, so whoever says yes reads it wherever they are asked.
+    let id = asked["approval"]["id"].as_str().unwrap();
+    for elsewhere in ["/approvals", &format!("{HERE}/approvals/{id}")] {
+        let shown = owner.get(elsewhere).await.body;
+        assert!(shown.contains("shop-7"), "{elsewhere}: {shown}");
+    }
+    let seen = field(&page.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", page.form_token());
+    let done = owner.submit(&path, yes).await;
+    assert!(done.status < 400, "{}", done.body);
+
+    // What waited has the id of the organization in it, and the yes made that one.
+    let made = "SELECT id FROM organizations WHERE title = 'Lakeside Bakery'";
+    let made = server.database.value(made).await;
+    let kept = format!("SELECT count(*) FROM approvals WHERE change::text LIKE '%{made}%'");
+    assert_eq!(server.database.value(&kept).await, "1", "{made}");
+    // It is written down with that id in the log of the app's organization, and not in the customer's.
+    let logged = "SELECT string_agg(o.name, ' ') FROM audit_log l JOIN organizations o
+        ON o.id = l.organization_id WHERE l.kind = 'organization_made' AND l.details::text LIKE '%shop-7%'";
+    assert_eq!(server.database.value(logged).await, "northwind-dental");
+}
+
+/// R63. The first id is written as an app's server does after each sign-up. One that is there is another customer's
+/// data at the app, and so is moved or taken off only with a person's yes, and by whoever says which one it is.
+#[tokio::test]
+async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
+    let key = owner.post(&format!("{HERE}/keys"), &key).await;
+    let key = key.json()["secret"].as_str().unwrap().to_owned();
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
+    let customers = format!("{HERE}/apps/wiki/customers");
+    let made = owner.post(&customers, &lakeside).await;
+    let made = made.json()["id"].as_str().unwrap().to_owned();
+    let url = format!("{}{HERE}/apps/wiki/customers/{made}", server.base);
+    let change = async |body: Value| {
+        let sent = server.http.patch(&url).bearer_auth(&key).json(&body);
+        let answer = sent.send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+    let called =
+        "SELECT coalesce(max(their_id), 'nothing') FROM app_organizations WHERE made_for_app";
+
+    let (status, _) = change(json!({ "their_id": "shop-7" })).await;
+    assert_eq!(status, 200);
+    for wrong in [
+        json!({ "their_id": "shop-8" }),
+        json!({ "their_id": "shop-8", "in_place_of": "shop-6" }),
+        json!({ "their_id": null }),
+    ] {
+        let (status, body) = change(wrong.clone()).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (409, Some("their_id_is_another")),
+            "{wrong}: {body}"
+        );
+    }
+    for (moved, shown) in [
+        (
+            json!({ "their_id": "shop-8", "in_place_of": "shop-7" }),
+            &["shop-7", "shop-8"][..],
+        ),
+        (
+            json!({ "their_id": null, "in_place_of": "shop-7" }),
+            &["shop-7"],
+        ),
+    ] {
+        let (status, asked) = change(moved.clone()).await;
+        assert_eq!(status, 202, "{moved}: {asked}");
+        assert_eq!(server.database.value(called).await, "shop-7", "{moved}");
+        let path = asked["approval"]["page"].as_str().unwrap();
+        let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+        for shown in shown {
+            assert!(page.body.contains(shown), "{shown}: {}", page.body);
+        }
+    }
+    let path = change(json!({ "their_id": "shop-8", "in_place_of": "shop-7" }))
+        .await
+        .1;
+    let path = path["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(ISSUER).unwrap();
+    let page = owner.get(path).await;
+    let seen = field(&page.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", page.form_token());
+    let done = owner.submit(path, yes).await;
+    assert!(done.status < 400, "{}", done.body);
+    assert_eq!(server.database.value(called).await, "shop-8");
+    let logged = "SELECT details::text FROM audit_log WHERE kind = 'customer_changed' ORDER BY id DESC LIMIT 1";
+    let logged = server.database.value(logged).await;
+    assert!(
+        logged.contains("shop-7") && logged.contains("shop-8"),
+        "{logged}"
+    );
+
+    // An id that another customer had is no first one, also when that one has closed the app: whatever the app
+    // keeps under it would be taken for the new one's. A person reads whose it was.
+    let harbour = json!({ "title": "Harbour Florist", "owner": "kim@example.com" });
+    let harbour = owner.post(&customers, &harbour).await;
+    let harbour = harbour.json()["id"].as_str().unwrap().to_owned();
+    let other = format!("{}{HERE}/apps/wiki/customers/{harbour}", server.base);
+    let call = async |url: &str, body: Value| {
+        let sent = if url.ends_with("/customers") {
+            server.http.post(url)
+        } else {
+            server.http.patch(url)
+        };
+        let answer = sent.bearer_auth(&key).json(&body).send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+    let of_harbour = "SELECT coalesce(max(their_id), 'nothing') FROM app_organizations WHERE served_title = 'Harbour Florist'";
+    let opening = format!("{HERE}/apps/wiki/organizations/{made}");
+    // Lakeside takes another name, which is its own matter. And an agent waits for this also where agents
+    // otherwise wait for nothing.
+    let renamed = format!(
+        "UPDATE organizations SET title = 'Name of today' WHERE id = '{made}';
+        UPDATE organizations SET agents_need_approval = false"
+    );
+    server.database.run(renamed).await;
+    for is_closed in [false, true] {
+        if is_closed {
+            assert!(owner.delete(&opening).await.status < 300);
+        }
+        let had = if is_closed { "shop-8" } else { "shop-7" };
+        let (status, asked) = call(&other, json!({ "their_id": had })).await;
+        assert_eq!(status, 202, "{had}: {asked}");
+        assert_eq!(server.database.value(of_harbour).await, "nothing", "{had}");
+        let path = asked["approval"]["page"].as_str().unwrap();
+        let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+        assert!(
+            page.body.contains("Lakeside Bakery") && page.body.contains("before"),
+            "{had}: {}",
+            page.body
+        );
+        let third = json!({ "title": "Corner Deli", "owner": "lee@example.com", "their_id": had });
+        let all = format!("{}{customers}", server.base);
+        let (status, asked) = call(&all, third).await;
+        assert_eq!(status, 202, "{had}: {asked}");
+        let path = asked["approval"]["page"].as_str().unwrap();
+        let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+        assert!(
+            page.body.contains("Lakeside Bakery") && page.body.contains("before"),
+            "{had}: {}",
+            page.body
+        );
+        // What the yes is pressed on says what is done. Nothing is taken from anybody here.
+        assert!(
+            page.body.contains("to a new customer") && !page.body.contains("take access"),
+            "{had}: {}",
+            page.body
+        );
+        assert!(!page.body.contains("Name of today"), "{had}: {}", page.body);
+    }
+    // The list of what waits says the ids too.
+    let list = owner.get(&format!("{HERE}/approvals")).await.body;
+    for said in ["shop-7", "shop-8", "Lakeside Bakery"] {
+        assert!(list.contains(said), "{said}: {list}");
+    }
+    assert!(!list.to_lowercase().contains("take access"), "{list}");
+    assert!(!list.contains("Name of today"), "{list}");
+    // One that nobody had is written freely, and so is one's own again after it was taken off.
+    assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
+    let off = format!("{HERE}/apps/wiki/customers/{harbour}");
+    let taken = json!({ "their_id": null, "in_place_of": "shop-9" });
+    assert_eq!(owner.patch(&off, &taken).await.status, 200);
+    assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
+    assert_eq!(server.database.value(of_harbour).await, "shop-9");
+
+    // A person is refused once with whose it was, and then says it knowingly.
+    let to = json!({ "their_id": "shop-8", "in_place_of": "shop-9" });
+    for wrong in [
+        to.clone(),
+        json!({ "their_id": "shop-8", "in_place_of": "shop-9", "had_by": harbour }),
+    ] {
+        let refused = owner.patch(&off, &wrong).await;
+        assert_eq!(
+            (refused.status, refused.json()["code"].as_str()),
+            (409, Some("their_id_was_anothers")),
+            "{}",
+            refused.body
+        );
+        for said in ["Lakeside Bakery", made.as_str()] {
+            assert!(refused.body.contains(said), "{said}: {}", refused.body);
+        }
+    }
+    assert_eq!(server.database.value(of_harbour).await, "shop-9");
+    let knowingly = json!({ "their_id": "shop-8", "in_place_of": "shop-9", "had_by": made });
+    assert_eq!(owner.patch(&off, &knowingly).await.status, 200);
+    let entries = format!("{HERE}/audit-log?kind=customer_changed");
+    let log = owner.get(&entries).await.body;
+    assert!(
+        log.contains("as it called the customer Lakeside Bakery before"),
+        "{log}"
+    );
+    let third = json!({ "title": "Corner Deli", "owner": "lee@example.com", "their_id": "shop-7" });
+    let refused = owner.post(&customers, &third).await;
+    assert_eq!(
+        refused.json()["code"],
+        "their_id_was_anothers",
+        "{}",
+        refused.body
+    );
+
+    // Whose it was last, when more than one had it.
+    let taken = json!({ "their_id": null, "in_place_of": "shop-8" });
+    assert_eq!(owner.patch(&off, &taken).await.status, 200);
+    let fourth = json!({ "title": "Fourth", "owner": "lee@example.com", "their_id": "shop-8" });
+    let refused = owner.post(&customers, &fourth).await;
+    assert!(
+        refused.body.contains("Harbour Florist") && !refused.body.contains("Lakeside"),
+        "{}",
+        refused.body
+    );
+
+    // Once it is removed for good, only that it is gone is said.
+    let old = OrganizationId::from_uuid(made.parse().unwrap());
+    let name = format!("SELECT name FROM organizations WHERE id = '{made}'");
+    let name = server.database.value(&name).await;
+    let ended = server
+        .store
+        .end_organization(&Acting::operator(old), &name)
+        .await;
+    ended.unwrap();
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days'";
+    server.database.run(long_ago).await;
+    server.store.remove_ended().await.unwrap();
+    let there = format!("SELECT count(*) FROM organizations WHERE id = '{made}'");
+    assert_eq!(server.database.value(&there).await, "0");
+    let refused = owner.post(&customers, &third).await;
+    for page in [refused.body, owner.get(&entries).await.body] {
+        assert!(page.contains("a customer that is gone for good"), "{page}");
+        assert!(!page.contains("called the customer Lakeside"), "{page}");
+    }
+    let mut third = third;
+    third["had_by"] = json!(made);
+    let done = owner.post(&customers, &third).await;
+    assert!(done.status < 300, "{}", done.body);
+}
+
+/// A customer can call itself like any other organization, so whoever is invited to one reads whose customer it is,
+/// in the letter and on the page, and also once the app is closed to it.
+#[tokio::test]
+async fn an_invitation_to_a_customer_says_whose_customer_it_is() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
+    let customers = format!("{HERE}/apps/wiki/customers");
+    let made = owner.post(&customers, &lakeside).await;
+    let made = made.json()["id"].as_str().unwrap().to_owned();
+    let link = link_in_letter(&mail, 1).await;
+    let letter = mail.letters().last().unwrap().text.clone();
+    let says = "Lakeside Bakery is a customer of Northwind Dental's app Wiki.";
+    assert!(letter.contains(says), "{letter}");
+    let page = server.browser().get(&link).await.body;
+    assert!(page.contains(says), "{page}");
+    // So does every letter that the customer sends later.
+    let mut sam = server.browser();
+    let joined = sam
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert!(joined.status < 400, "{}", joined.body);
+    let later = json!({ "address": "later@example.com" });
+    let invited = format!("/api/v1/organizations/{made}/invitations");
+    assert_eq!(sam.post(&invited, &later).await.status, 201);
+    let link = link_in_letter(&mail, 2).await;
+    let letter = mail.letters().last().unwrap().text.clone();
+    assert!(letter.contains(says), "{letter}");
+    let opening = format!("{HERE}/apps/wiki/organizations/{made}");
+    assert!(owner.delete(&opening).await.status < 300);
+    let page = server.browser().get(&link).await.body;
+    assert!(page.contains(says), "{page}");
+    // The organization that was there before is nobody's customer.
+    let other = invite(&mut owner, json!({ "address": "new@example.com" })).await;
+    let page = server.browser().get(&other).await.body;
+    assert!(!page.contains("is a customer of"), "{page}");
 }

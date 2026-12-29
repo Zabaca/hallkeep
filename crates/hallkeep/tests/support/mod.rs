@@ -81,6 +81,8 @@ pub struct Server {
     pub threads: Option<u8>,
     /// How many letters may be on their way at once, in place of the usual number.
     pub letters_at_once: Option<u16>,
+    /// Any others, by their variables.
+    pub settings: Vec<(&'static str, &'static str)>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
     /// Of every browser, so that they share their connections, and the program closes those when it ends.
@@ -128,6 +130,22 @@ impl Drop for Server {
 }
 
 impl Server {
+    /// Whoever is signed in anywhere comes by an outside login besides, just now, and the rules take that too.
+    pub async fn comes_by_an_outside_login(&self) {
+        let organization = "SELECT id FROM organizations";
+        let organization = self.database.value(organization).await;
+        self.database
+            .outside_login(organization.parse().unwrap())
+            .await;
+        let came = r#"UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.revoked_at IS NULL"#;
+        self.database.run(came).await;
+    }
+
     pub async fn start() -> Self {
         Self::start_with(None).await
     }
@@ -176,6 +194,7 @@ impl Server {
             proxies: None,
             threads: None,
             letters_at_once: None,
+            settings: Vec::new(),
             process: None,
             log: Arc::default(),
             http: http.build().unwrap(),
@@ -189,7 +208,8 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
-            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs);
+            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs)
+            .envs(self.settings.iter().copied());
         if let Some(port) = self.mail {
             command
                 .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
@@ -289,6 +309,20 @@ impl Server {
             drop(log);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Turns the database into one that answers and takes no changes, as a copy of it that others write to does.
+    pub async fn only_reads(&self, only: bool) {
+        self.database
+            .run(format!(
+                "SET TRANSACTION READ WRITE;
+                DO $$ BEGIN
+                    EXECUTE format('ALTER DATABASE %I SET default_transaction_read_only = {only}', current_database());
+                END $$;
+                SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                    WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            ))
+            .await;
     }
 
     /// What was logged since this was last asked. A request is logged before it is answered, so all

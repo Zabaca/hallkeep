@@ -3,10 +3,11 @@
 use hallkeep_core::provisioning::{
     Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
     ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
-    disconnected, forgotten,
+    disconnected, forgotten, is_one_place,
 };
 use hallkeep_core::{
-    Acting, AppId, Event, Failure, InvitationId, MembershipId, OrganizationId, Permission, Ref,
+    Acting, AppId, Event, Failure, InvitationId, MayTry, MembershipId, OrganizationId, Permission,
+    Ref,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -68,6 +69,23 @@ impl Provisioning for Store {
         .await
     }
 
+    async fn may_try_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<MayTry> {
+        self.in_organization(by.organization(), |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            tx.may_about(by, Permission::ManageApps, app).await?;
+            tx.is_alone_at(app, address).await?;
+            Ok((tx, ()))
+        })
+        .await?;
+        self.may_try_an_app(by.organization(), now).await
+    }
+
     async fn change_provisioning(
         &self,
         by: &Acting,
@@ -80,6 +98,8 @@ impl Provisioning for Store {
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
+            // Two are never connected at once: every change holds the organization first, in all copies of the program.
+            tx.is_alone_at(id, &becomes.address).await?;
             let mut known = 0;
             // Whether nights put right is nothing that anybody was shown.
             let shown = |of: &Connection| Connection {
@@ -252,12 +272,14 @@ impl Provisioning for Store {
             let id = is.id.as_deref();
             tx.hold_accounts(app, is.member, id).await?;
             let had = tx.take_account(app, is.member, id).await?;
+            tx.forget_who_had(app, id).await?;
             sqlx::query(
                 "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, account_id,
                     known_as, other_id, wanted, seen, seen_at)
                 VALUES ($1, $2, $3, $4, last_names($5), $6, 1, '{}', clock_timestamp())
                 ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                     account_id = excluded.account_id, other_id = excluded.other_id,
+                    made_id = NULL, made_at = NULL,
                     known_as = last_names(k.known_as || excluded.known_as),
                     wanted = k.wanted + 1, seen = excluded.seen, seen_at = excluded.seen_at",
             )
@@ -281,12 +303,15 @@ impl EverybodyStorage for Store {
     async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
         self.in_organization(owner, |mut tx| async move {
             // One statement, so that nobody who joins by an invitation meanwhile is in neither half of it. Whoever
-            // has left counts for as long as an account is known as theirs, and a yes takes that from them. An
-            // invitation to the address of a member is nobody beside them.
+            // has left counts for as long as an account is known as theirs, and a yes takes that from them. In an app
+            // that is said to keep no ids they always do, since nothing else tells that one of ours is in an account.
+            // Whose an account was when the app was connected before counts too.
+            // An invitation to the address of a member is nobody beside them.
             let rows = sqlx::query(
                 "SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
                     k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                    coalesce(h.ids, '{}') AS had,
                     -- As `handed_over` of the program reads it.
                     CASE WHEN (k.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now()) THEN coalesce(
                         k.waits #>> '{agreed,step,unclear,somebody_elses,who,member}',
@@ -294,9 +319,15 @@ impl EverybodyStorage for Store {
                 FROM memberships m
                 LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
                     AND k.app_id = $2 AND k.membership_id = m.id
-                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
+                LEFT JOIN (SELECT membership_id, array_agg(account_id) AS ids FROM accounts_once_known
+                    WHERE organization_id = $1 AND app_id = $2 GROUP BY membership_id) h
+                    ON h.membership_id = m.id
+                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL
+                    OR h.ids IS NOT NULL
+                    OR EXISTS (SELECT FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2
+                        AND c.ways ->> 'external_ids' = 'not_kept'))
                 UNION ALL
-                SELECT i.id, true, i.address::text, NULL, '{}', NULL, NULL FROM invitations i
+                SELECT i.id, true, i.address::text, NULL, '{}', NULL, '{}', NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
                     AND i.expires_at > now()
                     AND NOT EXISTS (SELECT FROM memberships m
@@ -319,6 +350,7 @@ impl EverybodyStorage for Store {
                     account: row.try_get("account_id")?,
                     known_as: row.try_get("known_as")?,
                     other_id: row.try_get("other_id")?,
+                    had: row.try_get("had")?,
                     gets_from: row
                         .try_get::<Option<Uuid>, _>("gets_from")?
                         .map(MembershipId::from_uuid),
@@ -359,6 +391,26 @@ impl Tx<InOrganization> {
             })
         };
         row.as_ref().map(read).transpose()
+    }
+
+    /// [`ProvisioningFailure::SamePlace`] when another app of the organization is connected there.
+    async fn is_alone_at(&mut self, app: AppId, address: &str) -> Result<()> {
+        let others = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text, c.address FROM provisioning c
+            JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+            WHERE c.organization_id = $1 AND c.app_id <> $2 ORDER BY c.created_at, a.id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        for other in others {
+            if is_one_place(address, other.try_get("address")?) {
+                let first = mention(&other, ["id", "name", "title"], AppId::from_uuid)?;
+                return Err(ProvisioningFailure::SamePlace(first).into());
+            }
+        }
+        Ok(())
     }
 
     async fn app_version(&mut self, app: AppId) -> Result<i64> {
@@ -422,12 +474,25 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Takes the connection away, with all that was known and shown of the accounts there, and gives it as it was.
+    /// Takes the connection away, with all that was known and shown of the accounts there, and gives it as it was. Only whose
+    /// each of them was is kept.
     async fn forget_connection(&mut self, app: AppId) -> Result<ProvisionedApp> {
         // Whatever is being kept of an account is counted, or finds nothing to be kept with.
         self.hold_connection(app).await?;
         let was = self.provisioned(app).await?;
         let was = was.ok_or(ProvisioningFailure::NotConnected)?;
+        sqlx::query(
+            "INSERT INTO accounts_once_known AS o (organization_id, app_id, account_id, membership_id)
+            SELECT organization_id, app_id, account_id, membership_id FROM app_accounts
+            WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL
+            ORDER BY account_id
+            ON CONFLICT (organization_id, app_id, account_id)
+                DO UPDATE SET membership_id = excluded.membership_id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         sqlx::query("DELETE FROM provisioning WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())
@@ -495,14 +560,17 @@ pub(crate) use tests::every_change;
 mod tests {
     use std::sync::Arc;
 
-    use hallkeep_core::provisioning::{Everybody, ExternalIds, Ways};
-    use hallkeep_core::{ApprovalFailure, KnownKind, NotAllowed, Risk, Role, Thing};
+    use hallkeep_core::provisioning::{Everybody, ExternalIds, Found, Ways};
+    use hallkeep_core::{
+        ApprovalFailure, KnownKind, Management as _, NotAllowed, Risk, Role, Thing,
+    };
+    use sqlx::Executor as _;
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Side, open};
+    use crate::testing::{Fixture, Side, open, patient};
 
     const HERE: &str = "https://app.example.com/scim/v2";
     const ELSEWHERE: &str = "https://other.example.com/scim/v2";
@@ -813,6 +881,75 @@ mod tests {
             ),
             "{waits:?}"
         );
+    }
+
+    /// Refusal R40. Whose an account was outlives each connection, and goes with the app. It is ids and nothing else, and
+    /// what is known later comes in its place.
+    #[tokio::test]
+    async fn whose_accounts_were_is_kept_until_the_app_goes() {
+        let fixture = unconnected().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        fixture
+            .database
+            .run("DELETE FROM accounts_once_known")
+            .await;
+        let by = admin(&fixture, a).await;
+        let app = Ref::Id(a.app);
+        let [robin, kim] = [&a.member, &a.ended].map(|one| one.membership);
+        let had = async || {
+            let all = store.everybody_rows(a.organization, a.app).await.unwrap();
+            let all = all.into_iter().filter(|one| !one.had.is_empty());
+            let mut all: Vec<_> = all.map(|one| (one.who, one.had)).collect();
+            all.sort();
+            all
+        };
+        let knows = async |who, id: &str| {
+            let at = found(store, a).await;
+            let is = account(who, Some(id), &["office@example.com"]);
+            let kept = store.keep_account(a.organization, a.app, &at, &is).await;
+            kept.unwrap();
+        };
+        let connects = async |change: ConnectionChange| {
+            let done = store.change_provisioning(&by, &app, None, &change).await;
+            done.unwrap();
+        };
+        connects(first()).await;
+        knows(robin, "7").await;
+        knows(kim, "8").await;
+        assert_eq!(had().await, []);
+        let one = |who: MembershipId, id: &str| (Who::Member(who), vec![id.to_owned()]);
+        let both = |mut all: Vec<_>| {
+            all.sort();
+            all
+        };
+        connects(moved(ELSEWHERE)).await;
+        assert_eq!(had().await, both(vec![one(robin, "7"), one(kim, "8")]));
+        // A connection of which nothing is known takes nothing away.
+        store.remove_provisioning(&by, &app, None).await.unwrap();
+        connects(first()).await;
+        assert_eq!(had().await, both(vec![one(robin, "7"), one(kim, "8")]));
+        // Somebody has said since that it is Robin's.
+        knows(robin, "8").await;
+        assert_eq!(had().await, [one(robin, "7")]);
+        // Found again it is as it was, and when it is gone nobody had it.
+        for (found, still) in [
+            (Found::There("7"), vec![one(robin, "7")]),
+            (Found::Gone, Vec::new()),
+        ] {
+            let was = store.to_settle(a.organization, a.app, robin).await;
+            let was = was.unwrap().unwrap();
+            let kept = store.keep_found(a.organization, a.app, &was, found).await;
+            assert!(kept.unwrap());
+            assert_eq!(had().await, still);
+        }
+        knows(robin, "8").await;
+        store.remove_provisioning(&by, &app, None).await.unwrap();
+        let there = "SELECT string_agg(to_jsonb(o)::text, ' ') FROM accounts_once_known o";
+        let there = fixture.database.value(there).await;
+        assert!(!there.contains("office"), "{there}");
+        store.remove_app(&by, &app, None).await.unwrap();
+        let left = "SELECT count(*) FROM accounts_once_known";
+        assert_eq!(fixture.database.value(left).await, "0");
     }
 
     #[tokio::test]
@@ -1240,5 +1377,88 @@ mod tests {
         assert_eq!(known.known_as.len(), 200);
         assert_eq!(known.known_as[0], "old@example.com");
         assert_eq!(known.known_as[1..], many);
+    }
+
+    /// Refusal R40. A second app at the place of another one is not connected, and is told which that is. Of two at once
+    /// one is. That another organization is there is said to nobody.
+    #[tokio::test]
+    async fn one_place_has_one_app_of_an_organization() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let second = AppId::new();
+        // The other organization is there.
+        let place = "https://wiki.example.com/scim";
+        let sql = format!(
+            "SET session_replication_role = replica; DELETE FROM provisioning WHERE organization_id = '{0}';
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{second}', '{0}', issuer_id, 'second', 'Second' FROM apps WHERE id = '{1}';
+            UPDATE provisioning SET address = '{place}'",
+            a.organization, a.app
+        );
+        fixture.database.run(sql).await;
+        let by = inside(store, a, &a.admin).await;
+        let to = |address: &str| ConnectionChange {
+            address: Some(address.to_owned()),
+            token: Some(SealedToken(vec![1])),
+            ..ConnectionChange::default()
+        };
+        let connect_by = async |store: &Store, app: AppId, address: &str| {
+            let (app, change) = (Ref::Id(app), to(address));
+            let done = store.change_provisioning(&by, &app, None, &change).await;
+            done.map(|is| is.app.name)
+        };
+        let connect = async |app, address| connect_by(store, app, address).await;
+        // Two copies of the program, each of which gets as far as it can before either has saved anything.
+        let copies = [
+            patient(store),
+            patient(&open(&fixture.database.url()).await),
+        ];
+        let mut holds = fixture.database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE jobs IN EXCLUSIVE MODE";
+        holds.execute(hold).await.unwrap();
+        let (one, other, ()) = tokio::join!(
+            connect_by(&copies[0], a.app, place),
+            connect_by(&copies[1], second, place),
+            async {
+                fixture.database.until_waiting(2, || false).await;
+                holds.execute("ROLLBACK").await.unwrap();
+            }
+        );
+        assert_eq!([&one, &other].iter().filter(|one| one.is_ok()).count(), 1);
+        let (first, late) = if one.is_ok() {
+            (a.app, second)
+        } else {
+            (second, a.app)
+        };
+        let first_name = one.clone().or(other.clone()).unwrap();
+        for refused in [
+            one.and(other),
+            connect(late, "https://WIKI.example.com:443/scim/").await,
+        ] {
+            let Err(Error::Management(Failure::Provisioning(ProvisioningFailure::SamePlace(at)))) =
+                refused
+            else {
+                panic!("{refused:?}")
+            };
+            assert_eq!((at.id, at.name.as_str()), (first, first_name.as_str()));
+        }
+        let now = OffsetDateTime::now_utc();
+        let tried = store.may_try_app(&by, &Ref::Id(late), place, now).await;
+        assert!(matches!(
+            tried,
+            Err(Error::Management(Failure::Provisioning(
+                ProvisioningFailure::SamePlace(_)
+            )))
+        ));
+        // It can be changed where it is, and the second one goes anywhere else, and not back.
+        connect(first, place).await.unwrap();
+        connect(late, "https://wiki.example.com/other")
+            .await
+            .unwrap();
+        connect(late, place).await.unwrap_err();
+        assert_eq!(
+            store.may_try_app(&by, &Ref::Id(first), place, now).await,
+            Ok(MayTry::Now)
+        );
     }
 }

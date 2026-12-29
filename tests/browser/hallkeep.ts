@@ -287,7 +287,15 @@ export function listen(page: Page, complaints: string[]) {
     // To take a picture in WebKit, Playwright adds a style sheet, which the page's policy refuses. A
     // run without pictures still hears of a sheet of the page's own.
     const picture = process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
-    const fault = !refusal && !tabPicture && !left && !picture;
+    // A run that keeps a trace, as CI's does, has Playwright put a script of its own into every frame,
+    // and Chromium says that the view of a sign-in page does not run it. A script of the view's own would
+    // be let through with it, so that it has none is held by `look.rs` of the page and by the journey of
+    // the look of both views.
+    const traced =
+      process.env.CI !== undefined &&
+      said ===
+        "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.";
+    const fault = !refusal && !tabPicture && !left && !picture && !traced;
     if (message.type() === "error" && fault) complaints.push(said);
   });
 }

@@ -64,22 +64,25 @@ pub fn is_said(step: &Step, person: Option<&Person>) -> bool {
     person.account.as_ref() == Some(&account.id) && strange.is_empty() && says_whose
 }
 
-/// The same person once for each account that somebody was asked about for them, as if it had been theirs. It is by
-/// nothing but the question, so whatever comes of it waits for a person.
+/// The same person once for each account that somebody was asked about for them, or that was known as theirs when the app
+/// was connected before (`had`), as if it had been theirs. It is by nothing but that, so whatever comes of it waits for a
+/// person: at another place the same id can be another account.
 pub fn asked(
     person: &Person,
     before: Option<&Waits>,
+    had: &[String],
     is_free: impl Fn(&AccountId) -> bool,
 ) -> Vec<Person> {
-    let Some(before) = before.filter(|_| person.should == Should::HaveNone) else {
+    if person.should != Should::HaveNone {
         return Vec::new();
-    };
+    }
     let with = |id: &AccountId| Person {
         account: Some(id.clone()),
         other_id: None,
         ..person.clone()
     };
-    let all = match (before.step(), before.account()) {
+    let step = before.and_then(Waits::step);
+    let mut all: Vec<_> = match (step, before.and_then(Waits::account)) {
         (Some(Step::Unclear(Unclear::SeveralAccounts(ids))), _) => ids.iter().map(with).collect(),
         (Some(step), Some(account)) if step.account().is_some() => {
             // What was not strange in it then was known as theirs, or was their address here.
@@ -93,6 +96,14 @@ pub fn asked(
         (_, Some(account)) => vec![with(&account.id)],
         _ => Vec::new(),
     };
+    for id in had {
+        let id = AccountId::try_from(id.clone()).ok();
+        let id = id.filter(|id| {
+            all.iter()
+                .all(|one: &Person| one.account.as_ref() != Some(id))
+        });
+        all.extend(id.as_ref().map(with));
+    }
     let is_new =
         |one: &Person| one.account != person.account && one.account.as_ref().is_some_and(&is_free);
     all.into_iter().filter(is_new).collect()

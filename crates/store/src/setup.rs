@@ -293,6 +293,7 @@ impl Store {
             memory: Arc::default(),
             pages: Arc::default(),
             letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,
+            sign_up_letters: hallkeep_core::SIGN_UP_LETTERS,
             #[cfg(any(test, feature = "testing"))]
             begun: Arc::default(),
         }
@@ -1520,6 +1521,32 @@ mod tests {
         assert_eq!(found[0], found[1]);
     }
 
+    /// The customers that were made before 0057 know from it whose they are.
+    #[tokio::test]
+    async fn a_customer_from_before_knows_whose_it_is_from_the_start() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(57, &url).await;
+        let rows = "SET search_path = hallkeep;
+            SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title)
+                VALUES (md5('maker')::uuid, 'maker', 'Maker'), (md5('one')::uuid, 'one', 'One'),
+                    (md5('other')::uuid, 'other', 'Other');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES (md5('app')::uuid, md5('maker')::uuid, md5('issuer')::uuid, 'app', 'App');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id,
+                    owner_title, served_name, served_title, made_for_app)
+                VALUES (md5('maker')::uuid, md5('app')::uuid, md5('one')::uuid, 'Maker', 'one', 'One', true),
+                    (md5('maker')::uuid, md5('app')::uuid, md5('other')::uuid, 'Maker', 'other', 'Other', false)";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let known = "SELECT string_agg(concat_ws(' ', name,
+                customer_of_organization = md5('maker')::uuid, customer_of_app = md5('app')::uuid),
+                ', ' ORDER BY name) FROM hallkeep.organizations";
+        assert_eq!(database.value(known).await, "maker, one t t, other");
+    }
+
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.
     #[tokio::test]
     async fn an_address_that_was_changed_before_is_asked_about_once() {
@@ -1809,6 +1836,36 @@ mod tests {
         let expected = "old opened through-another";
         assert_eq!(database.value(format!("{told} NOT NULL")).await, expected);
         assert_eq!(database.value(format!("{told} NULL")).await, "young");
+    }
+
+    /// Refusal: an id from before 0082 stays for everybody alike where the app is open to others, or was by the log.
+    #[tokio::test]
+    async fn the_ids_from_before_of_an_app_that_was_open_to_others_count_as_told() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(82, &url).await;
+        let rows = "SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT md5('org')::uuid, md5(app)::uuid, md5(served)::uuid
+                FROM (VALUES ('own', 'org'), ('open', 'org'), ('open', 'other'), ('closed', 'org')) AS of (app, served);
+            INSERT INTO audit_log (id, organization_id, kind, actor, details)
+                SELECT gen_random_uuid(), md5('org')::uuid, kind, 'system',
+                    jsonb_build_object('app', jsonb_build_object('id', md5(app)::uuid))
+                FROM (VALUES ('closed', 'app_closed_to'), ('own', 'app_changed')) AS of (app, kind);
+            INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+                SELECT md5('org')::uuid, md5(app)::uuid, md5(name)::uuid, app || '-' || name
+                FROM unnest(ARRAY['own', 'open', 'closed']) AS app, unnest(ARRAY['kim', 'max']) AS name";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let told =
+            "SELECT string_agg(called, ' ' ORDER BY called) FROM app_person_ids WHERE told_at IS ";
+        let expected = "closed-kim closed-max open-kim open-max";
+        assert_eq!(database.value(format!("{told} NOT NULL")).await, expected);
+        let expected = "own-kim own-max";
+        assert_eq!(database.value(format!("{told} NULL")).await, expected);
+        let walled = walled(&database).await;
+        assert_eq!(forced(&database).await.len(), walled);
     }
 
     /// The log from before is read after the start, in parts, and until then it is said since when all is known.

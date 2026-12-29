@@ -444,3 +444,74 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known:** somebody with a turned-off account beside other open ones is asked about the others, and the one that was turned off is then never deleted. A preview's `delete_at_once` does not say that some of them may wait because of the limit; 33g has to. Where an app's list says less than the account, a yes to the preview deletes nothing and it is asked about again; a yes by name deletes it.
 
 **Tried:** 42 guards were taken out one at a time, and each made a test fail.
+
+## Result of 33d-stays
+
+**There is:** an App account that its person still uses stays, and whose an account was is kept for as long as there is the app. Migration 0074.
+
+**Decided here** (1 to 4 with the lead)
+
+- **Somebody still uses an account** when they have the app without the organization that has it: through another one, a customer of the app included, by themselves or by a group. An app that is only open to an organization where they belong is none that they have. An organization that has ended counts until it is removed for good, since it can be brought back and a deleted account cannot; nothing that is said tells that it has ended. It is asked in the person's own scope, and nothing is written of it but the yes or no (ADR 0002).
+- **It is asked right before each request,** with whatever else has to be as it was: closing, deleting, giving the account away. While it is so, nothing is sent about them, and what they had as a member is no longer told to the app. No yes deletes the account or gives it away (`account_stays`, 409), and none that was said before is carried out. What can be done all the same is done in the app itself.
+- **One sentence for all:** "leaves the account of X in the app Y as it is, because they still have this app". It is in the log once, and names no organization and no way. A preview shows such an account as `stays`. Nobody is asked about it: what they waited with is kept and not shown, and a yes in it is a question again.
+- **Whose address is in an account uses it as well,** when they have the app without this organization: another member who is named beside it, or somebody of whom the app was told this address already (which that is, "Result of told-addresses" says). They need not belong here. Of every other address the answer is the same whether or not anybody has it (ADR 0002). Such an account is closed, or made somebody's, by no yes, and is not closed without one either: somebody is asked, and the question says that it is still used (`Waiting::is_still_used`), also where no yes answers it and the account can only be closed in the app. A name is said only of who is a member here. A yes to several at once that is refused has the ids of those members whose accounts stay.
+- **Asked again once a day,** by the hourly look at who can open the app, and only for the accounts that stay. The daily look at the app is not used for that, since it hangs on the app's list. Once they have lost the app everywhere, the account goes on as it would have, with the limit on deletions and its yes. The log then says that it was closed, and no reason.
+- **Whose an account was, outlives the connection.** When the app is connected to another place or no longer connected, the ids go into `accounts_once_known`, without a name or an address. They count as a sign of whose an account is, so a yes that gives it to another names whoever had it, and takes a role that reaches them. Whoever had one is looked after by the next connection too, in its preview as well: the account stays or is closed as before where our id in it says that it is theirs and nothing in it is strange, and somebody is asked otherwise. It is forgotten when a person has said whose it is now, when the account is gone, and with the app, which is one more thing that goes for good with it.
+- **An id of ours in an account counts in every app,** also in one that is said to keep none.
+- **Only a list says that an account is somebody's** and the account itself does not: its number is kept, so that it is looked at by itself, and a person is asked.
+
+**Known:** an account with an address that the app never had from us can be deleted by a yes, also when it is the address of somebody who has the app elsewhere. The yes shows the address. An app at another place can give the same id to another account, and then somebody is asked once too often. After the app was connected anew, nothing says any more which addresses it was told for somebody who has left. So a deletion then takes a yes, and where the app keeps no id of ours the account has to be closed in the app. Whoever removes the app here and adds it anew begins with nothing known.
+
+**For 33f:** the report on whoever leaves says the one sentence of an account that stays, the same for a customer and for another organization.
+
+**Tried:** 67 guards were taken out one at a time. 63 made a test fail. That a known id is asked for by itself before a preview matters only where the app's list leaves it out, and it is asked for again when it is their turn. That a membership has ended, and whose access it is, the walls of the person's scope hold as well. In which round somebody is asked is no more than a choice.
+
+## Result of 33e-1a
+
+**There is:** three routes at `/apps/{app}/provisioning`. GET shows how an app is connected, PATCH connects it or changes that, DELETE removes the connection. Nothing is done in an app by them: that takes a yes, and its routes are 33e-1b, with the look, the preview and who waits. The command is 33e-2, files and plans are 33e-3. Until then an app that is connected stays at `setting_up`, and a note says so. No migration was needed.
+
+`AppSetup` in `core` is what the API is handed to connect an app with, and `Setup` in `scim` is it, so the API still knows no protocol.
+
+**Decided here** (the first with the lead)
+
+- **Two apps of one organization are not connected at one place.** A second one is refused and names the first (`address_connected`, 409), before the app is asked anything; of two at once one is saved. A place is the origin and the path, however they are written. So several workspaces of one app that share an address, and are told apart by their tokens, cannot be connected side by side in one organization.
+- **Across organizations nothing is said of it.** But whether somebody still uses an account (33d-stays) is asked of the place and not of the one app: whoever has any other app that is connected there, whoever's it is, keeps the account. Where both know the account by an id and the ids differ, it is another account and does not count, since many organizations have one address at a big app. Of whoever is known by nothing but an address in the account, only other apps of the same owner count, by the rule of 33d-stays (ADR 0002).
+- **An app is tried before it is saved,** whenever a token is given: it is asked for one account. When it does not let Hallkeep in, nothing is saved and the log has nothing. So an agent's request is tried as well before a person is asked, and once more after the yes.
+- **An address is looked at each time,** also without a token. One with a key after a question mark, a name or a password in it, or without https is refused in words that do not repeat it.
+- **What was tried is what is saved.** The change is tied to the version that was read before, so the token goes to no address that somebody else gave the app in between. That one is told `version_old`, also without an `If-Match`.
+- **What a try sends is held as whatever else Hallkeep asks of apps** (`outgoing`): only public addresses, or those of a network that the operator named; a name is looked up once, and what it leads to is what is asked; no redirect is followed. Whoever sent it is told one of a few things in our words, and nothing of what was answered.
+- **Whoever may not connect this app has nobody asked,** a key that is good for other apps alone too (`Provisioning::may_try_app`).
+- **15 tries at once for an organization, and one more every 4 minutes,** which is no more than 30 in an hour, over all copies of the program and for people and agents together. Each has 10 seconds: a request may take 15, and then Hallkeep would be blamed for a slow app.
+- **Removing says how many accounts stay** as they are, and that nothing here can close them any more. So does a change to another host.
+- **No file has these settings yet,** and it names them as left out.
+
+**Tried:** 13 guards were taken out one at a time, and 12 made a test fail. That only this organization's apps are looked at when one is connected is held by the walls as well.
+
+**Known:** an app that people only sign in to, and that is not connected, cannot be known to be at the same place.
+
+## Result of told-addresses
+
+**There is:** whether an account can be somebody's who has the app without this organization goes by the addresses that the app was told of them, and no longer by the one that is shown today. Each is written down as it is told: `told_addresses`, migration 0076.
+
+**Decided here** (with the lead)
+
+- **An address counts from when the app is told it, and goes on counting:** also when another one is shown since, when the person took it out, when the app was turned off and on, and when the log is gone. A later one counts when the app is told that. Of a customer that was made for the app, the address that is shown there and said to be theirs counts as well, as in 33d-stays, since the app's owner knows it.
+- **It is written where it is told,** in every place that tells one: with a code and a refresh, for what the ID token says; at userinfo; in an answer by SAML; with a request behind a proxy. What an app does not ask for it is not told. An id or a name by which the app knows somebody counts when it is itself an address, also where the app gets no `email`.
+- **It counts for the person and the app,** whichever organization they came through, since an app knows a person by one id.
+- **What is kept is a hash with the app in it,** as with the names by SAML (0044), so the table does not show that two apps know one address. It is no secret, and of no use against whoever has a copy of the database: they try addresses until one fits. Nobody reads it but the person's own sign-in and the one question; no organization does, its admins neither. "The same place" (33e-1a) asks once for each app there.
+- **An address goes from one person to the next,** and the app was told it of both. What it was told of the earlier one says nothing of an account that Hallkeep had made for the later one (`made_id`, 0076), as long as the address has been theirs without a break since before that (`made_at`): it is closed as any other. Else nobody can tell whose it still is: it was there before, the address was the other one's again in between, or the later one has shown it only since. Our id in it proves nothing, since a yes writes that into any account. The question says that it can be somebody else's (`can_be_anothers`). A person is asked, by whose yes it is turned off. It is not closed unasked and never deleted, also not by a yes to a whole preview, for as long as the earlier one has the app (`StillUsed::Unsure`). That goes for an address that the later one has shown to be theirs, and for no other in the account.
+- **An account counts as made for somebody only when the app says that it made one,** with 201, and it has what was sent and no other address. An app can answer with one that it had. It counts no more once the account was another person's here, or another account was this one's.
+- **Which addresses somebody has shown to be theirs is looked at only where a customer was made for the app,** and as much is asked where nobody has the address as where somebody does.
+- **It is not kept with the log.** It goes when the organization that they came through is removed for good, with the person, and 30 days after the app is removed.
+- **A database that takes no changes keeps nobody out who gets in today.** Userinfo and a request behind a proxy only read. When an address is new to the app, they write it down first, and where that fails they answer all the same and say so in the program's log (`address_told_not_noted`). It is tried again the next time. A code, a refresh and an answer by SAML write already, so there it is part of the same change.
+- **What was told before 0076** is not known. Whoever had opened an app counts as having told it the address that they show, and an id from before that is an address.
+
+**What it costs,** on the database of `scripts/large` (100,000 people, one app that 37,000 of them were told to, in ms on a busy Mac): a code reads 345 rows and not 340, a refresh 161 and not 156, a request behind a proxy 1,147 and not 1,145. That is one statement more for each, of 0.3 to 0.4 ms for the first two and 0.2 for the third, and the whole calls (35 to 100 ms there) cannot be told apart from those before. The first request that tells an app a new address has one small change more. 0076 took 15 seconds to fill in 477,000 rows.
+
+**Tried:** 31 guards were taken out one at a time, and 28 made a test fail. That a row is the person's own is held by the walls as well, and that it is the app's by the hash. That only apps at the same place are looked through first saves work, since each is asked for its place again.
+
+**Tried after that** (what counts as made for somebody): 12 guards, and each made a test fail.
+
+**In its last round** (the address that goes from one to the next, and the time of the answer): over 979 pairs, an address that is known only to another organization took longer than one that nobody has in 472 and 513 of them, and in 491 and 492 with a customer made for the app. 13 guards were taken out one at a time, and each made a test fail. That as much is asked where nobody has the address is held by no test, only by that trial.
+
+**Known:** an address that somebody showed before 0076 and has changed since is not in it. An address that only the jobs of 33 wrote into an account is not either: that account is known by its number. When the organization that they came through is removed for good, what the app was told there is forgotten, until it is told again through another.

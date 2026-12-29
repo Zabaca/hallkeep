@@ -97,6 +97,8 @@ impl SignIns for Store {
             let event = Event::OrganizationMade {
                 organization,
                 for_app: None,
+                their_id: None,
+                had_by: None,
             };
             tx.record(Actor::Operator, &event).await?;
 
@@ -369,7 +371,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 31] = [
+const EXPIRED: [&str; 32] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -408,6 +410,8 @@ const EXPIRED: [&str; 31] = [
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
     // What waited for the app was told or given up long ago.
     "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
+        SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
+    "DELETE FROM told_addresses WHERE app_id = ANY (ARRAY(
         SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
     // 42a
@@ -937,7 +941,7 @@ mod tests {
             browser: BROWSER,
             person,
             means: NewMeans::Passkey(passkey.clone()),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let done = store.recover(&recovery, at).await;
@@ -1524,7 +1528,9 @@ mod tests {
             R5 person app_refused f t, R5 person app_refused t f"
         );
         assert_eq!(store.is_set_up().await, Ok(true));
-        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        // Also the log, which nothing empties while its rules hold.
+        let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+        fixture.database.run(empties).await;
         assert_eq!(store.is_set_up().await, Ok(false));
     }
 

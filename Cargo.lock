@@ -1373,11 +1373,13 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-front-check",
  "hallkeep-keys",
+ "hallkeep-look",
  "hallkeep-mcp",
  "hallkeep-oidc",
  "hallkeep-outside",
  "hallkeep-saml-sign-in",
  "hallkeep-scim",
+ "hallkeep-sign-up",
  "hallkeep-signin",
  "hallkeep-store",
  "hallkeep-visits",
@@ -1419,6 +1421,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-look",
  "hallkeep-outside",
+ "hallkeep-sign-up",
  "serde",
  "serde_json",
  "time",
@@ -1706,6 +1709,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-look",
  "hallkeep-outside",
+ "hallkeep-sign-up",
  "qrcodegen",
  "rustix",
  "serde",
@@ -1717,6 +1721,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "zeroize",
 ]
 
 [[package]]

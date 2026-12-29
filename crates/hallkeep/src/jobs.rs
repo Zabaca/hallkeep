@@ -197,6 +197,14 @@ impl Places {
         let again = until(beat + 1) - until(beat);
         (all - again, again)
     }
+
+    /// How many of the new ones are for people who sign up, while others wait: a quarter. Whoever is known here and
+    /// has asked for a code to sign in with has the other places, however many strangers sign up.
+    fn of_sign_ups(new: usize, beat: u64) -> usize {
+        let beat = usize::try_from(beat % 4).unwrap_or_default();
+        let until = |beat: usize| new.saturating_mul(beat) / 4;
+        until(beat + 1) - until(beat)
+    }
 }
 
 /// What this copy has begun and not finished.
@@ -697,6 +705,15 @@ mod tests {
         let places = Places::of(2);
         let again = (0..20).filter(|beat| places.at(*beat) == (0, 1)).count();
         assert_eq!(again, 2);
+    }
+
+    #[test]
+    fn a_quarter_of_the_places_is_for_people_who_sign_up() {
+        for new in 0..=500 {
+            let four: Vec<_> = (8..12).map(|beat| Places::of_sign_ups(new, beat)).collect();
+            assert_eq!(four.iter().sum::<usize>(), new, "{new}");
+            assert!(four.iter().all(|one| one * 4 <= new + 3), "{new}: {four:?}");
+        }
     }
 
     #[test]

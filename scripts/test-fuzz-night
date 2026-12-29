@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Does scripts/fuzz-night try every target there is, and is it red for a find, for as long as that is one, and for a
+# target that tried nothing? In a place of its own, with something instead of cargo. Part of `scripts/check source`.
+set -euo pipefail
+script="$(cd "$(dirname "$0")" && pwd)/fuzz-night"
+
+there="$(mktemp -d)"
+trap 'rm -rf "$there"' EXIT
+cd "$there"
+
+bad=""
+wrong() {
+  echo "scripts/test-fuzz-night: $*" >&2
+  bad=yes
+}
+
+mkdir -p bin scripts fuzz/fuzz_targets seeds
+cp "$script" scripts/fuzz-night
+touch fuzz/fuzz_targets/{one,two,three}.rs
+printf '#!/usr/bin/env bash\necho "host: here"\n' >bin/rustc
+# What a target does is in a file of its name: `finds` something, is `asleep`, or nothing of the kind.
+cat >bin/cargo <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>asked
+case "$*" in
+  metadata*) cat package.json; exit ;;
+  *" fuzz build "*) exit ;;
+esac
+shift 5
+target="$1"
+does="$(cat "does.$target" 2>/dev/null)"
+case "$*" in
+  *-merge=1*) cp "$3"/new "$2"/; exit 0 ;; # Whatever reaches nothing new goes, as with the real one.
+  *-max_total_time=*) ;;
+  *) [ "$does" != finds ]; exit ;;
+esac
+echo new >"$2/new"
+[ -z "$does" ] || echo "panicked at a secret place"
+for one in "$@"; do
+  case "$one" in -artifact_prefix=*) prefix="${one#*=}" ;; esac
+done
+echo slow >"${prefix}slow-unit-1"
+[ "$does" = asleep ] && runs=138 || runs=5000
+echo "stat::number_of_executed_units: $runs"
+if [ "$does" = finds ]; then echo bad >"${prefix}crash-1"; exit 77; fi
+FAKE
+chmod +x bin/cargo bin/rustc
+export PATH="$there/bin:$PATH" MINUTES=180
+export GITHUB_SHA=abc123
+unset GITHUB_RUN_ID NIGHTLY FUZZ_FINDS_KEY
+
+package() {
+  local bins
+  bins="$(printf '{"kind":["bin"],"name":"%s"},' "$@")"
+  echo "{\"packages\":[{\"targets\":[${bins%,}],\"metadata\":{\"night\":{\"two\":{\"options\":[\"-a=1\"],\"begins_with\":[\"seeds\"]}}}}]}" >package.json
+}
+# as_a_night: over two machines.
+as_a_night() {
+  scripts/fuzz-night plan 2 >planned
+  for machine in 0 1; do
+    scripts/fuzz-night share "$machine" 2 >>public 2>&1
+    mkdir -p "machine.$machine"
+    cp -R target/fuzz-night/found target/fuzz-night/log "machine.$machine/"
+  done
+  # As the last job puts them together.
+  for machine in 0 1; do
+    cp -R "machine.$machine/." target/fuzz-night/
+    rm -rf "machine.$machine"
+  done
+  scripts/fuzz-night end >>public 2>&1
+}
+told=target/fuzz-night/told
+
+package one two
+if scripts/fuzz-night plan 2 >/dev/null 2>said; then wrong "it passes over a target that Cargo does not know"; fi
+grep -q "three" said || wrong "it does not name the target that Cargo does not know"
+
+package one two three
+as_a_night || wrong "a night that found nothing is green"
+[ "$(cat planned)" = "machines=[0,1]" ] || wrong "it planned $(cat planned)"
+[ "$(grep -c '| nothing | 5000 | 3600 | 1 |' "$told")" = 3 ] || wrong "three targets share three hours: $(cat "$told")"
+grep -q -- " two .*/inputs .*/mended .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=0" asked ||
+  wrong "it leaves out what fuzz/Cargo.toml says of a target"
+[ "$(scripts/fuzz-night plan 9)" = "machines=[0,1,2]" ] || wrong "no machine is without a target"
+
+echo finds >does.two
+if as_a_night; then wrong "a night with a find is not green"; fi
+grep -q 'two | \*\*it failed' "$told" || wrong "it does not name the target that failed"
+grep -q '^ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run two target/fuzz-night/finds/two/\* -- -a=1$' "$told" ||
+  wrong "it does not say how to run it again: $(cat "$told")"
+[ "$(cat target/fuzz-night/finds/two/crash-1)" = bad ] || wrong "the find is not kept where it says"
+grep -q "a secret place" target/fuzz-night/finds/two.txt || wrong "why it failed is not kept beside the find"
+grep -q "^### two fails since .* at abc123$" "$told" || wrong "it does not say since when"
+[ ! -e target/fuzz-night/finds/two/slow-unit-1 ] || wrong "slow is no find"
+[ -e target/fuzz-night/state/one/inputs/new ] || wrong "the others lose their inputs"
+
+# The next night finds nothing new, and what was found is still so. Then somebody mends it.
+sed -i.bak 's/echo bad >.*crash-1"; exit 77/exit 0/' bin/cargo
+GITHUB_SHA=def456
+if as_a_night; then wrong "a find is forgotten after one night"; fi
+grep -q "^### two fails since .* at abc123$" "$told" || wrong "it forgets since when a target fails"
+rm does.two
+as_a_night || wrong "what was found is mended, and it is still red"
+as_a_night || wrong "a night after a mend is green"
+[ -e target/fuzz-night/state/two/mended/crash-1 ] || wrong "what was mended is not tried again"
+
+echo asleep >does.three
+if as_a_night; then wrong "a target that tried next to nothing is not green"; fi
+[ -e target/fuzz-night/finds/three.txt ] || wrong "why a target tried nothing is not kept"
+rm does.three
+
+# A machine that ended before its time.
+scripts/fuzz-night plan 2 >/dev/null
+rm -f target/fuzz-night/results.*
+scripts/fuzz-night share 0 2 >/dev/null
+if scripts/fuzz-night end >/dev/null; then wrong "a target that did not run is not green"; fi
+grep -q 'three | \*\*it did not run\*\*' "$told" || wrong "it does not name what did not run"
+[ -e target/fuzz-night/state/three/inputs/new ] || wrong "what did not run loses its inputs"
+
+# Everybody reads what it prints.
+if grep -n "secret place\|crash-\|138" public; then wrong "it tells strangers of a find"; fi
+
+# Without the key, or with another.
+cat >bin/age-keygen <<'FAKE'
+#!/usr/bin/env bash
+read -r key && echo "public of $key"
+FAKE
+chmod +x bin/age-keygen
+if scripts/fuzz-night key 2>said; then wrong "it runs without the key"; fi
+grep -q "no secret FUZZ_FINDS_KEY" said || wrong "it does not say that the key is missing"
+if FUZZ_FINDS_KEY=another scripts/fuzz-night key 2>said; then wrong "it runs with another key"; fi
+if grep -q another said; then wrong "it prints the key"; fi
+sed -i.bak 's/^public=.*/public="public of ours"/' scripts/fuzz-night
+FUZZ_FINDS_KEY=ours scripts/fuzz-night key || wrong "it refuses the key"
+
+[ -z "$bad" ] || exit 1
+echo "The night tries each target, and tells of a find until it is mended."

@@ -508,6 +508,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/sign-up/as-i-am/show\"",
+        Ok(&[|they| {
+            let sent = format!("request={}&with={}", Uuid::now_v7(), Uuid::now_v7());
+            they.fills_in("/sign-up/as-i-am/show", &sent)
+        }]),
+    ),
+    (
         "signin \"/sign-up/as-i-am/start\"",
         Ok(&[|they| {
             let sent = json!({ "request": Uuid::now_v7(), "with": Uuid::now_v7() });
@@ -612,6 +619,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "signin \"/ways-in/passkeys/{id}/remove\"",
         Ok(&[|they| {
             let path = format!("/ways-in/passkeys/{}/remove", Uuid::now_v7());
+            they.fills_in(&path, "")
+        }]),
+    ),
+    (
+        "signin \"/ways-in/accounts/{id}/remove\"",
+        Ok(&[|they| {
+            let path = format!("/ways-in/accounts/{}/remove", Uuid::now_v7());
             they.fills_in(&path, "")
         }]),
     ),
@@ -722,6 +736,25 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
                 they.fills_in(&path, "")
             },
         ]),
+    ),
+    (
+        "signin \"/outside/go/{login}\"",
+        Ok(&[|they| they.opens(&format!("/outside/go/{}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/outside/account/{id}\"",
+        Ok(&[|they| they.opens(&format!("/outside/account/{}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/outside/account/{id}/sign-in\"",
+        Ok(&[|they| they.fills_in(&format!("/outside/account/{}/sign-in", Uuid::now_v7()), "")]),
+    ),
+    (
+        "signin \"/outside/account/{id}/connect\"",
+        Ok(&[|they| {
+            let path = format!("/outside/account/{}/connect", Uuid::now_v7());
+            they.fills_in(&path, &format!("session={}", Uuid::now_v7()))
+        }]),
     ),
     (
         "signin \"/outside/back/{login}\"",
@@ -1313,6 +1346,7 @@ impl Everything {
         let outside = crate::server::Outside {
             outgoing: crate::outgoing::outgoing(""),
             post: std::sync::Arc::new(Post),
+            domains: hallkeep_sign_up::Domains::default(),
         };
         let routes = router(
             opened.store(),

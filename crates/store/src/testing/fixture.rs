@@ -755,6 +755,7 @@ async fn side(
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
         "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
+        "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, address, connected_at) SELECT gen_random_uuid(), $1, m.person_id, l.id, 'https://accounts.google.com', m.id::text, 'somebody@example.com', now() FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
         // With the key that signs, which is as if it did not stay.
@@ -765,8 +766,10 @@ async fn side(
         "INSERT INTO saml_app_ids (organization_id, entity_id, app_id, addresses, attributes) VALUES ($1, 'https://wiki.example.com', $2, ARRAY['https://wiki.example.com/saml'], '{}')",
         "INSERT INTO saml_other_accounts (organization_id, entity_id, app_id, other_app_id) VALUES ($1, 'https://before.example.com', $2, $2)",
         "INSERT INTO saml_requests (organization_id, app_id, hash, expires_at) VALUES ($1, $2, $8, now() + interval '1 hour')",
-        "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right) VALUES ($1, $2, 'https://wiki.example.com/scim', 'sealed', '{}', 'deactivate', false)",
+        // Each at a place of its own: whoever has two apps at one place still uses the account there.
+        "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right) VALUES ($1, $2, 'https://wiki.example.com/' || $1::uuid, 'sealed', '{}', 'deactivate', false)",
         "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin')",
+        "INSERT INTO accounts_once_known (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin before')",
         "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts) VALUES ($1, $2, $6, $8, '{}')",
         "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step) VALUES ($1, $6, 0, $7, '{}')",
         "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made) SELECT $1, id, person_id, 'authentik', id::text, name || ' there', false FROM memberships WHERE organization_id = $1",
@@ -779,9 +782,11 @@ async fn side(
         "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_agent, set_as) VALUES ($1, $7, now() + interval '30 days', $3, 'admin')",
         "INSERT INTO told_to_read (organization_id) VALUES ($1)",
         "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
+        "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address) SELECT $1, id, person_id, $2, told_address($2, address_key) FROM memberships WHERE organization_id = $1",
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
+        "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id) VALUES ($1, $2, 'acct-1', gen_random_uuid())",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

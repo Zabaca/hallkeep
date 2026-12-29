@@ -1,6 +1,6 @@
 //! A letter while it waits to be sent: sealed, in a job.
 
-use hallkeep_core::{Job, JobId, Mail, NewJob, OrganizationId, Whose, Work};
+use hallkeep_core::{AppId, Job, JobId, Mail, NewJob, OrganizationId, Whose, Work};
 
 use crate::{KeyRing, LibraryFailed, OpenError, Place, Purpose, Sealed};
 
@@ -49,6 +49,15 @@ pub fn mail_password_place(organization: OrganizationId) -> Place {
         purpose: Purpose::MailPassword,
         owner: id,
         row: id,
+    }
+}
+
+/// Where the token for the accounts in an app belongs.
+pub fn app_token_place(organization: OrganizationId, app: AppId) -> Place {
+    Place {
+        purpose: Purpose::AppToken,
+        owner: organization.as_uuid(),
+        row: app.as_uuid(),
     }
 }
 
@@ -111,6 +120,7 @@ mod tests {
             code: None,
             link: Some(("Join".to_owned(), "https://login.example.com/".to_owned())),
             good_until: None,
+            look: None,
         };
         let person = PersonId::new();
         for whose in [

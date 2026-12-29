@@ -19,6 +19,7 @@ mod answers;
 mod app;
 mod deletions;
 mod leaving;
+mod stays;
 mod yes;
 
 /// An app that keeps no id of ours, as some do.
@@ -40,7 +41,7 @@ impl World {
         // What the program could not do since the database stood still it does later, and nobody here waits for that.
         fixture.store = patient(&fixture.store);
         let sql = "SET session_replication_role = replica;
-            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs; DELETE FROM told_addresses;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
                 WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
         fixture.database.run(sql).await;
@@ -63,11 +64,7 @@ impl World {
 
     /// The right one, sealed anew.
     fn token(&self) -> ConnectionChange {
-        let place = Place {
-            purpose: Purpose::AppToken,
-            owner: self.fixture.a.organization.as_uuid(),
-            row: self.fixture.a.app.as_uuid(),
-        };
+        let place = app_token_place(self.fixture.a.organization, self.fixture.a.app);
         let sealed = self.ring.seal(&place, TOKEN.as_bytes()).unwrap();
         ConnectionChange {
             token: Some(SealedToken(sealed.as_bytes().to_vec())),

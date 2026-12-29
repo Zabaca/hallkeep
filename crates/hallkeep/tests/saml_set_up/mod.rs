@@ -637,6 +637,7 @@ async fn a_check_says_what_the_change_itself_does() {
             "another_account_over",
             "saml_id_shared",
             "saml_names_changed",
+            "saml_names_meet",
         ];
         let notes = notes.map(|note| note["code"].as_str().unwrap().to_owned());
         notes
@@ -962,4 +963,132 @@ async fn somebody_is_given_the_id_that_the_app_knows() {
     let mut knowing = give(sam, "robin-7");
     knowing["was"] = json!([robin.to_string()]);
     api.post(&at, knowing, &admin).await.good();
+
+    // At another account of the service it is said what becomes of it there, and the answer says both ways.
+    let mut other = notes();
+    other["name"] = json!("notes-2");
+    other["title"] = json!("Notes 2");
+    other["saml"]["addresses"][0]["address"] = json!("https://notes.example.com/second");
+    other["saml"]["another_account"] = json!(true);
+    api.post(APPS, other, &admin).await.good();
+    let there = format!("{APPS}/notes-2/saml/people");
+    let mut knowing = give(robin, "robin-7");
+    knowing["was"] = json!([robin.to_string(), sam.to_string()]);
+    let open = api.post(&there, knowing.clone(), &admin).await;
+    assert_eq!(
+        (open.status, open.problem().as_str()),
+        (409, "saml_person_id_was_taken")
+    );
+    for said in [
+        "is also called \\\"robin-7\\\" at \\\"Notes\\\", which has the same id. If both are one account, both would be the same person there.",
+        "\\\"at_other_accounts\\\": \\\"kept\\\"",
+        "\\\"at_other_accounts\\\": \\\"given_up\\\"",
+    ] {
+        assert!(open.text.contains(said), "{}", open.text);
+    }
+    // They never had it at this one.
+    assert!(!open.text.contains("this id belonged"), "{}", open.text);
+    knowing["at_other_accounts"] = json!("both");
+    let unfit = api.post(&there, knowing.clone(), &admin).await;
+    assert_eq!(unfit.status, 422, "{}", unfit.text);
+    knowing["at_other_accounts"] = json!("kept");
+    api.post(&there, knowing, &admin).await.good();
+}
+
+/// Two people have one name, each at an app of their own, and one app gets to the place of the other. Whoever looks at
+/// it before reads who waits then, as does whoever makes a plan of it, and the answer says it too.
+#[tokio::test]
+async fn who_waits_where_two_apps_meet_is_told_before_and_after() {
+    for (is_said, says) in [(false, false), (true, false), (true, true)] {
+        let how = format!("{is_said} {says}");
+        let (api, admin) = start().await;
+        api.post(APPS, notes(), &admin).await.good();
+        let mut other = notes();
+        other["name"] = json!("notes-2");
+        other["title"] = json!("Notes 2");
+        other["saml"]["addresses"][0]["address"] = json!("https://notes.example.com/second");
+        let id = if is_said {
+            other["saml"]["another_account"] = json!(true);
+            "https://notes.example.com"
+        } else {
+            "https://notes-2.example.com"
+        };
+        other["saml"]["id"] = json!(id);
+        api.post(APPS, other, &admin).await.good();
+        let (robin, sam) = (
+            api.fixture.a.admin.membership.to_string(),
+            api.fixture.a.member.membership.to_string(),
+        );
+        let first = json!({ "person": sam, "id_there": "boss" });
+        api.post(&format!("{APPS}/notes/saml/people"), first, &admin)
+            .await
+            .good();
+        let mut second = json!({ "person": robin, "id_there": "boss", "was": [sam] });
+        if is_said {
+            second["at_other_accounts"] = json!("kept");
+        }
+        api.post(&format!("{APPS}/notes-2/saml/people"), second, &admin)
+            .await
+            .good();
+
+        let to = "https://notes.example.com/saml/";
+        let mut change = json!({ "saml": { "addresses": [{ "address": to }] } });
+        if says {
+            change["saml"]["another_account"] = json!(true);
+        }
+        let is_over = is_said && !says;
+        let code = if is_over {
+            "another_account_over"
+        } else {
+            "saml_names_meet"
+        };
+        let told = |of: &Value, begins: &str| {
+            let notes = of["notes"].as_array().unwrap().iter();
+            let [note] = &notes.filter(|one| one["code"] == code).collect::<Vec<_>>()[..] else {
+                panic!("{how}: {of}")
+            };
+            let (detail, fix) = (note["detail"].as_str().unwrap(), note["fix"].as_str());
+            assert!(detail.starts_with(begins), "{how}: {detail}");
+            let waits = "This app and \"Notes\" know different people by one name: ";
+            assert!(detail.contains(waits), "{how}: {detail}");
+            for who in ["member", "admin"] {
+                assert!(detail.contains(who), "{how}: {detail}");
+            }
+            let fix = fix.unwrap().to_owned();
+            assert!(
+                fix.contains("/apps/notes-2/saml/people\" gives it"),
+                "{how}: {fix}"
+            );
+            assert!(
+                fix.contains("at one address a name is one person's"),
+                "{how}: {fix}"
+            );
+            assert!(!fix.contains("{organization}"), "{how}: {fix}");
+        };
+        let begins = if is_over {
+            "With this address the word ends"
+        } else {
+            "With this it is in one place with \"Notes\"."
+        };
+        let at = format!("{APPS}/notes-2");
+        let checked = api
+            .post(&format!("{at}/saml/check"), change.clone(), &admin)
+            .await
+            .good();
+        let counts = (&checked["accounts_over"], &checked["people_who_would_wait"]);
+        assert_eq!(counts, (&json!(u32::from(is_over)), &json!(2)), "{how}");
+        told(&checked, begins);
+        let file = format!(
+            "[apps.notes-2]\ntitle = \"Notes 2\"\n[apps.notes-2.saml]\nid = \"{id}\"\naddresses = [{{ address = \"{to}\" }}]\nanother_account = {says}\n"
+        );
+        let plan = json!({ "file": "main", "text": file });
+        let plans = "/api/v1/organizations/org-a/plans";
+        let plan = api.post(plans, plan, &admin).await.good();
+        told(
+            &plan,
+            &format!("About the app \"Notes 2\" (notes-2): {begins}"),
+        );
+        let done = api.patch(&at, change, &admin).await.good();
+        told(&done, begins.trim_end_matches("ends"));
+    }
 }

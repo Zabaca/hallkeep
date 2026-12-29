@@ -1,4 +1,5 @@
 export { createHallkeep, type Hallkeep, type Options, type Session, type SignInOptions } from "./app.ts";
+export type { ForBrowser, Visitor } from "./browser.ts";
 export {
   type At,
   tokenCheck,

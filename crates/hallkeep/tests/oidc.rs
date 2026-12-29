@@ -455,6 +455,110 @@ async fn an_address_is_told_only_when_the_person_showed_it_to_be_theirs() {
     assert_eq!(server.database.value(logged).await, "2");
 }
 
+/// The addresses of these that it is written down of that the wiki was told them.
+async fn kept_as_told(server: &Server) -> String {
+    let kept = "SELECT coalesce(string_agg(one, ' ' ORDER BY one), '')
+        FROM unnest('{robin@example.com,later@example.com,old@example.com}'::text[]) one
+        WHERE EXISTS (SELECT FROM told_addresses t JOIN apps a ON a.id = t.app_id
+            WHERE a.name = 'wiki' AND t.address = told_address(a.id, one))";
+    server.database.value(kept).await
+}
+
+/// Refusal R40. Whether an account in an app can be somebody's is told by the addresses that the app was told of them, so
+/// each is written down where it is told, and none that was not.
+#[tokio::test]
+async fn an_address_is_kept_as_told_where_an_app_is_told_it() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now(); UPDATE oidc_connections SET offline_access = true")
+        .await;
+    let forgets = "DELETE FROM told_addresses";
+    let opens = async |browser: &mut Browser, scope: &str| {
+        let page = browser.get(&app.asking(&[("scope", scope)])).await;
+        app.tokens(&server, &app.code(&page)).await
+    };
+
+    // An app that does not ask is not told, neither here nor there.
+    let tokens = opens(&mut browser, "openid profile").await;
+    userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(kept_as_told(&server).await, "");
+    // By default only userinfo has it, so the code alone tells nothing.
+    let tokens = opens(&mut browser, "openid email offline_access").await;
+    assert_eq!(kept_as_told(&server).await, "");
+    for _ in 0..2 {
+        let told = userinfo(&server, &tokens["access_token"]).await.json();
+        assert_eq!(told["email"], "robin@example.com");
+        assert_eq!(kept_as_told(&server).await, "robin@example.com");
+        assert_eq!(count(&server, "told_addresses").await, "1");
+    }
+
+    server.database.run(forgets).await;
+    let in_id_token = "UPDATE oidc_connections SET profile_in_id_token = true";
+    server.database.run(in_id_token).await;
+    let tokens = opens(&mut browser, "openid email offline_access").await;
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+
+    // They show another one since. The app hears of it with the next refresh, and goes on knowing the first.
+    let later = "UPDATE person_emails SET address = 'Later@example.com';
+        UPDATE memberships SET address = 'Later@example.com', address_said = true";
+    let later = format!("SET session_replication_role = replica; {later}");
+    server.database.run(&later).await;
+    let id = app.id.to_string();
+    let fields = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+        ("client_id", &id),
+        ("client_secret", app.secret.as_ref().unwrap()),
+    ];
+    // The second time the same token is answered again, as to an app that did not get the first answer.
+    for _ in 0..2 {
+        let new = server.browser().send_form("/oauth/token", &fields).await;
+        assert_eq!(new.status, 200, "{}", new.body);
+        let said = claims(&server, &app, &new.json()["id_token"], "JWT").await;
+        assert_eq!(said["email"], "Later@example.com");
+        let kept = kept_as_told(&server).await;
+        assert!(kept.contains("later@example.com"), "{kept}");
+        server.database.run("DELETE FROM told_addresses WHERE address = told_address(app_id, 'later@example.com')").await;
+    }
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+
+    // An app that knew them by an address before is told that one as their id, whatever it asks for.
+    server.database.run(forgets).await;
+    let kept = "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT organization_id, id, (SELECT id FROM people), 'Old@example.com' FROM apps WHERE name = 'wiki'";
+    server.database.run(kept).await;
+    opens(&mut browser, "openid").await;
+    assert_eq!(kept_as_told(&server).await, "old@example.com");
+}
+
+/// Nobody is kept out of an app because it cannot be written down which address it is told.
+#[tokio::test]
+async fn an_app_is_told_an_address_also_where_it_cannot_be_written_down() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    let page = browser.get(&app.asking(&[("scope", ALL_SCOPES)])).await;
+    let tokens = app.tokens(&server, &app.code(&page)).await;
+    server.only_reads(true).await;
+    let page = userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(page.json()["email"], "robin@example.com");
+    let logged = server.logged().await;
+    assert!(logged.contains("address_told_not_noted"), "{logged}");
+    server.only_reads(false).await;
+    assert_eq!(kept_as_told(&server).await, "");
+    // It is written down as soon as it can be.
+    userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+}
+
 /// Changes the owner's address, as an admin would.
 async fn write(browser: &mut Browser, server: &Server, address: &str) {
     let member = "SELECT m.id FROM memberships m JOIN organizations o ON o.id = m.organization_id
@@ -485,6 +589,36 @@ async fn asked_first(browser: &mut Browser, app: &App) -> (String, Page) {
     let page = browser.get(&to).await;
     assert_eq!(page.status, 200, "{}", page.body);
     (to, page)
+}
+
+/// A request can name another organization than the app's. The button for that one's login says whose it is.
+#[tokio::test]
+async fn a_button_for_an_outside_login_says_whose_it_is() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let other = hallkeep_core::OrganizationId::new();
+    let made = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'other', 'The Other Company')"
+    );
+    server.database.run(made).await;
+    server.database.outside_login(other).await;
+    let button = "<small>The login of The Other Company</small>";
+    for (names, is_there) in [
+        (vec![("organization", other.to_string())], true),
+        (vec![], false),
+    ] {
+        let names: Vec<_> = names
+            .iter()
+            .map(|(name, is)| (*name, is.as_str()))
+            .collect();
+        let mut stranger = server.browser();
+        let to = stranger.get(&app.asking(&names)).await.onward();
+        let page = stranger.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(page.body.contains(button), is_there, "{}", page.body);
+        assert_eq!(page.body.contains("/outside/go/"), is_there);
+    }
 }
 
 /// They press "Not now", or "Go on without it", and the app is told nothing.
@@ -1709,6 +1843,27 @@ async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
     assert_eq!(app.error(&page), "login_required");
 }
 
+/// Refusal R60: coming back from another server shows that a browser was open there. An app that asks for a sign-in
+/// from just now does not get that for one, and any other app opens.
+#[tokio::test]
+async fn an_outside_login_is_no_sign_in_from_just_now() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let old = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
+    server.database.run(old).await;
+    server.comes_by_an_outside_login().await;
+    app.code(&browser.get(&app.asking(&[])).await);
+    let quiet = app.asking(&[("prompt", "none"), ("max_age", "60")]);
+    let page = browser.get(&quiet).await;
+    assert_eq!(app.error(&page), "login_required");
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    server.comes_by_an_outside_login().await;
+    let back = sign_in.replace("/sign-in", "/oauth/continue");
+    assert_eq!(browser.get(&back).await.onward(), sign_in);
+}
+
 /// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of
 /// another kind that it would have to look for.
 #[tokio::test]
@@ -2186,6 +2341,7 @@ async fn an_app_can_send_its_request_as_a_form() {
 }
 
 /// A second organization that the app is opened to, which everyone has joined with their address. Its id.
+/// Somebody's organizations are listed by the id of who they are there, so this one comes after the first.
 async fn second_organization(server: &Server, app: &App) -> String {
     server
         .database
@@ -2193,7 +2349,8 @@ async fn second_organization(server: &Server, app: &App) -> String {
             "INSERT INTO organizations (id, name, title)
             VALUES (gen_random_uuid(), 'southwind', 'Southwind <Dental>');
             INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            SELECT ('f0000000-0000-7000-8000-' || right(p.id::text, 12))::uuid, o.id, p.id, p.name,
+                'robin@example.com', true
             FROM organizations o, people p
             WHERE o.name = 'southwind';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)

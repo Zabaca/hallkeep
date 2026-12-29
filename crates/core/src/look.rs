@@ -161,6 +161,26 @@ pub struct LookNow {
     pub version: i64,
 }
 
+/// What the first page of a sign-in is drawn from, for whoever changes how it looks.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    /// This server's address as it was stored.
+    pub issuer: String,
+    /// What the pages call the place.
+    pub place: String,
+    /// The title of the app, when the page is one app's.
+    pub app: Option<String>,
+    /// The title of the organization whose look it is.
+    pub owner: String,
+    pub look: Look,
+}
+
+/// The sign-in pages are another part's. The API is handed this to draw one.
+pub trait DrawsPreview: Send + Sync {
+    /// A whole HTML page, with nobody's form and no script. What went wrong is for the log.
+    fn sign_in(&self, of: &Preview) -> Result<String, String>;
+}
+
 /// What a page of the way in shows of an app: whose it is, and how it looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OfApp {

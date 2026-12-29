@@ -1,7 +1,8 @@
 //! Making a recovery link and sending it to the person's own address (ticket 12).
 
 use hallkeep_core::{
-    Job, LINK_LASTS, Mail, PersonId, RecoveryNeeds, SignIns, StartedBy, ToRecover, greeting,
+    FIRST_LINK_LASTS, Job, LINK_LASTS, Mail, PersonId, RecoveryNeeds, SignIns, StartedBy,
+    ToRecover, greeting,
 };
 use hallkeep_keys::{RandomToken, TokenKind, address_asked};
 use time::OffsetDateTime;
@@ -88,6 +89,7 @@ fn no_link(to: &ToRecover) -> Mail {
         code: None,
         link: None,
         good_until: None,
+        look: None,
     }
 }
 
@@ -107,6 +109,21 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         }
     };
     let hello = greeting(&to.name);
+    // Whoever was never here has nothing to get back to.
+    if to.lasts == FIRST_LINK_LASTS && to.needs.is_none() {
+        let days = to.lasts.whole_days();
+        return Mail {
+            to: to.address.clone(),
+            subject: "Choose how you sign in".to_owned(),
+            text: format!(
+                "{hello}\n\nYour organization has a new page to sign in to its apps, and you have not been there yet. An admin has sent you this link, with which you choose how you sign in there from now on. It works once, within {days} days.\n\nIf you do not know what this is about, ask at your organization before you open it. Never pass it on: whoever has the link can sign in as you."
+            ),
+            code: None,
+            link: Some(("Choose how you sign in".to_owned(), link)),
+            good_until: Some(now + to.lasts),
+            look: None,
+        };
+    }
     let within = match to.lasts.whole_days() {
         0 => "for one hour".to_owned(),
         days => format!("within {days} days"),
@@ -121,6 +138,7 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         code: None,
         link: Some(("Get back in".to_owned(), link)),
         good_until: Some(now + to.lasts),
+        look: None,
     }
 }
 
@@ -164,6 +182,9 @@ mod tests {
             let mail = letter(&first, true, String::new(), now);
             assert_eq!(mail.good_until, Some(now + Duration::days(7)));
             assert!(mail.text.contains("once, within 7 days."), "{}", mail.text);
+            // Nobody gets back in who was never there.
+            let gets_back = mail.subject == "Get back in";
+            assert_eq!(gets_back, needs.is_some(), "{}", mail.subject);
         }
     }
 

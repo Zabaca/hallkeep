@@ -86,6 +86,10 @@ touched console/src/apps/Picker.tsx 'console-picker.spec' 'console-apps.spec' 'n
 touched console/src/kit/Button.tsx 'console-people.spec' 'console-apps.spec' 'no: sign-in.spec'
 touched console/src/styles/tokens.css 'console-people.spec' ' sign-in.spec' 'package(=hallkeep-signin)'
 touched tests/browser/ways-in.spec.ts 'browser 1/1 ways-in.spec'
+touched docs/apps/agents.md 'check library' 'no:check browser'
+touched examples/app/app.ts 'check library' 'no:containers ' 'no:check browser'
+touched scripts/demo-browser.ts 'check library' 'no:tests store'
+touched scripts/demo-customer.ts 'check source' 'no:check library' 'no:tests'
 touched tests/browser/hallkeep.ts 'console.spec' 'ways-in.spec' 'journeys '
 
 # Documents. The list is never empty.

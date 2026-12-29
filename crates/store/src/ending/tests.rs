@@ -11,6 +11,7 @@ use time::Duration;
 use super::*;
 use crate::Vouched;
 use crate::changes::{functions_with, in_all_files};
+use crate::customers::tests::customer;
 use crate::error::Error;
 use crate::manage::tests::{agent, inside};
 use crate::scope::Settings;
@@ -249,7 +250,8 @@ async fn one_that_has_ended_is_as_one_that_never_was_for_whoever_names_it() {
         let full = decide_fully_signed_in(store, a.admin.person, a.admin.session, now());
         let full = full.await.unwrap().unwrap();
         let to = SignsUpTo::Customer(to);
-        let asked = store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com", now());
+        let asked =
+            store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com", [7; 32], now());
         assert!(matches!(
             asked.await,
             Ok(Err(hallkeep_core::SignedUp::NotOpen))
@@ -595,6 +597,11 @@ async fn it_is_brought_back_as_it_was_and_not_after_30_days() {
 async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
     let fixture = Fixture::create().await;
     let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+    // A customer of its app stays, and from then on is nobody's customer.
+    let operator = Acting::operator(a.organization);
+    let new = customer(a.app, 1);
+    let made = store.make_customer(&operator, &new, None, now()).await;
+    made.unwrap();
     let there = rows_of(&fixture, a).await;
     let empty: Vec<_> = there.iter().filter(|(_, count)| *count == 0).collect();
     let none = "each table has a row here, or this would not see that it is left";
@@ -637,6 +644,12 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
         .zip(&of_b)
         .filter(|(is, was)| is != was)
         .collect();
+    let of_it = format!(
+        "SELECT num_nonnulls(customer_of_organization, customer_of_app)::text FROM organizations
+        WHERE id = '{}'",
+        new.id
+    );
+    assert_eq!(database.value(of_it).await, "0");
     let app = "app_organizations.served_organization_id".to_owned();
     let served = of_b.iter().find(|(table, _)| *table == app).unwrap().1;
     assert_eq!(lost, [(&(app.clone(), served - 1), &(app, served))]);
@@ -676,6 +689,8 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         (System::FindInvitation, "invitations"),
         (System::FindInvitation, "approvals"),
         (System::Operator, "memberships"),
+        (System::SignIn, "outside_editions"),
+        (System::FindPerson, "outside_people"),
     ];
     let ground = async |app: AppId| {
         let ground = format!("SELECT hallkeep.ground('{app}', '{}')", a.organization);
@@ -1005,15 +1020,19 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         .collect();
     let missing = async || {
         let mut there = rows_of(&fixture, a).await;
-        // These go by what Postgres itself does with them, by the function for the log, and a day after they came.
+        // These go by what Postgres itself does with them, by the function for the log, and a day after they came. A
+        // row for signing up stays, without the one that people went into.
         there.retain(|(one, _)| {
             ![
                 "audit_log.organization_id",
                 "audit_log_about.organization_id",
+                // The customer stays, and this empties.
+                "organizations.customer_of_organization",
                 "offers_taken_back.organization_id",
                 "offers_taken_back.served_organization_id",
                 "organization_ends.organization_id",
                 "recovery_links.started_in",
+                "sign_ups.into_organization_id",
             ]
             .contains(&one.as_str())
                 && !listed.contains(one)
@@ -1061,7 +1080,9 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
 fn few_go_into_an_organization_that_may_have_ended() {
     let but = ["scope.rs", "tests.rs", "changes.rs"];
     let there = in_all_files(&but, |file, text| {
-        let found = functions_with(text, |code| code.contains("in_one_that_may_have_ended("));
+        let found = functions_with(text, |code| {
+            code.contains("in_one_that_may_have_ended(") || code.contains("for_who_still_has(")
+        });
         found.iter().map(|name| format!("{file}::{name}")).collect()
     });
     assert_eq!(
@@ -1079,6 +1100,8 @@ fn few_go_into_an_organization_that_may_have_ended() {
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
+            // Whether somebody still uses an account in an app, so that it stays: a yes or no, and never through whom.
+            "settling::still_uses",
             "signin::turned_away",
             "tries::note_one",
         ]
