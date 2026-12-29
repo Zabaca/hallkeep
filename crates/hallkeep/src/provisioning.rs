@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
-    Everybody, Found, MayDelete, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped,
-    ToSettle, Who,
+    Everybody, Found, MayDelete, OwnConnection, Provisioning, Settled, ShouldBe, Side, State,
+    Stopped, ToSettle, Who,
 };
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
@@ -25,6 +25,7 @@ use hallkeep_store::Store;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::jobs::NotDone;
 
@@ -148,8 +149,10 @@ struct How {
     by_a_yes: bool,
     /// The app's list as it was a while ago.
     by_a_list: bool,
-    /// Turning off what was to be deleted, since many others were before, or since it is never the same twice.
+    /// Turning off what was to be deleted, since many others were before.
     turns_off: bool,
+    /// That it was otherwise each time so far. It is turned off then as well, and does not stay open for that.
+    is_never_the_same: bool,
 }
 
 /// Why one round came to no end.
@@ -283,7 +286,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
         ..
     } = match is {
         ShouldBe::Have(profile) => profile.clone(),
-        ShouldBe::HaveNone => return Some(Should::HaveNone),
+        ShouldBe::HaveNone | ShouldBe::Stays => return Some(Should::HaveNone),
     };
     Some(Should::Have(Profile {
         address: address?,
@@ -379,6 +382,7 @@ impl<S: Sends> Accounts<'_, S> {
             by_a_yes: true,
             by_a_list: job.attempts <= 1,
             turns_off: false,
+            is_never_the_same: false,
         };
         for round in 1..=ROUNDS {
             let to = self.store.to_settle(self.owner, self.app, member).await;
@@ -396,8 +400,7 @@ impl<S: Sends> Accounts<'_, S> {
             let is_over = match done {
                 Ok(settled) => self.end(job, &to, settled.as_ref()).await?,
                 Err(Stop::Again) => {
-                    // An app can say one account otherwise each time. It does not stay open for that.
-                    how.turns_off |= round + 1 == ROUNDS;
+                    how.is_never_the_same = round + 2 >= ROUNDS;
                     false
                 }
                 Err(Stop::NotAsAgreed) => {
@@ -455,7 +458,7 @@ impl<S: Sends> Accounts<'_, S> {
         if let Some(later) = later(fault) {
             // Whoever left or came back since the job was taken has a day from then.
             let closes = matches!(job.work, Work::CloseAccount { .. });
-            let is_as_taken = closes == matches!(to.should, ShouldBe::HaveNone);
+            let is_as_taken = closes != matches!(to.should, ShouldBe::Have(_));
             if !is_as_taken || now() < job.created_at + GIVEN_UP_AFTER {
                 return Err(later);
             }
@@ -592,7 +595,7 @@ impl<S: Sends> Accounts<'_, S> {
         if let Some(theirs) = &said {
             person.clone_from(theirs);
         }
-        let asked = leaving::asked(&person, before, is_free);
+        let asked = leaving::asked(&person, before, &to.had, is_free);
         let mut found = app.look_up(self.sends, &person, &among, now()).await?;
         if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
             found = Step::Nothing;
@@ -623,6 +626,23 @@ impl<S: Sends> Accounts<'_, S> {
                 .into_iter()
                 .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
             person = only.unwrap_or(person);
+        }
+        if to.should == ShouldBe::Stays {
+            // Where nothing is open and nothing can come, there is nothing that stays.
+            let is_there = found != Step::Nothing || to.unsure_since.is_some();
+            return Ok(Some(Settled {
+                side: if is_there {
+                    Side::Stays
+                } else {
+                    Side::HaveNone
+                },
+                account: found
+                    .account()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(NotDone::silence)?,
+                waits: None,
+            }));
         }
         if found == Step::Nothing {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
@@ -658,7 +678,7 @@ impl<S: Sends> Accounts<'_, S> {
         // It is turned off for now, and once more when somebody has turned it on again.
         let turns_off = |step: &Step| {
             let is_open = step.account().is_some_and(|account| account.is_open);
-            let is_held = how.turns_off || person.turned_off.is_some();
+            let is_held = how.turns_off || how.is_never_the_same || person.turned_off.is_some();
             deletes(step) && is_held && is_open && !step.waits_for_a_person()
         };
         let step = if agreed.is_none() && is_waiting(&found) && !turns_off(&found) {
@@ -693,10 +713,26 @@ impl<S: Sends> Accounts<'_, S> {
             }
             _ => None,
         };
+        // Of whoever can open the app, the account is theirs, unless it takes a yes to say so.
+        let touches = step
+            .account()
+            .filter(|_| is_agreed || person.should == Should::HaveNone)
+            .map(|account| Touched::new(person.id, account, beside(&step)));
+        if let Some(touched) = &touches
+            && self.is_still_used(touched).await?
+        {
+            if is_agreed {
+                return Err(Stop::NotAsAgreed);
+            }
+            let is_known = to.known.id.as_deref() == person.account.as_ref().map(AccountId::as_str);
+            let waits = leaving::question(step.clone(), before, is_known);
+            return settled(step.account(), Some(waits));
+        }
         let sends = AsRead {
             accounts: self,
             to,
             tells,
+            touches,
             deletes: step.account().map(|account| (&account.id, is_agreed)),
             stopped: OnceLock::new(),
         };
@@ -715,6 +751,15 @@ impl<S: Sends> Accounts<'_, S> {
         };
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
+        }
+        if let (Err(Stop::Again), Step::Close { account, .. }) = (&taken, &step)
+            && how.is_never_the_same
+            && person.account.is_none()
+        {
+            // Only a list says that it is theirs. When its number is known it is looked at by itself, and asked about.
+            let found = Found::There(account.id.as_str());
+            let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+            kept.map_err(NotDone::silence)?;
         }
         let taken = taken?;
         let seen = step
@@ -788,6 +833,21 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
+    /// Whether somebody has the app without this organization whose account it is, or whose address is in it.
+    async fn is_still_used(&self, touched: &Touched) -> Result<bool, Stop> {
+        let Touched {
+            own,
+            others,
+            addresses,
+        } = touched;
+        let of = (self.owner, self.app);
+        let is_used = self
+            .store
+            .is_still_used(of.0, of.1, *own, others, addresses)
+            .await;
+        Ok(is_used.map_err(NotDone::silence)?)
+    }
+
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
     /// somebody has said yes to it.
     async fn take_over(
@@ -803,10 +863,20 @@ impl<S: Sends> Accounts<'_, S> {
             Should::Have(profile) => Some(profile.address.as_str()),
             Should::HaveNone => None,
         };
+        // Whose it is until now, and whose id of ours is in it.
+        let id = seen.external_id.as_deref();
+        let id = id.and_then(|id| Uuid::try_parse(id).ok());
+        let takes_from = from.into_iter().chain(id.map(MembershipId::from_uuid));
+        let takes_from = takes_from.filter(|one| *one != person.id).collect();
+        let touched = Touched::new(person.id, seen, takes_from);
+        if self.is_still_used(&touched).await? {
+            return Err(Stop::NotAsAgreed);
+        }
         let sends = AsRead {
             accounts: self,
             to,
             tells,
+            touches: Some(touched),
             deletes: None,
             stopped: OnceLock::new(),
         };
@@ -907,6 +977,37 @@ impl<S: Sends> Accounts<'_, S> {
     }
 }
 
+/// An account that is closed, or is somebody's from now on, and who else has to do with it.
+struct Touched {
+    /// Whose it is to be, or was.
+    own: MembershipId,
+    /// Whose it is until now, and others here whose address is in it.
+    others: Vec<MembershipId>,
+    /// All that is in it, by which it can be somebody's who is not here.
+    addresses: Vec<String>,
+}
+
+impl Touched {
+    fn new(own: MembershipId, account: &AppAccount, others: Vec<MembershipId>) -> Self {
+        let addresses = account.addresses.iter().chain([&account.user_name]);
+        Self {
+            own,
+            others,
+            addresses: addresses.cloned().collect(),
+        }
+    }
+}
+
+/// Members whom the organization shows with an address in the account that this is about.
+fn beside(step: &Step) -> Vec<MembershipId> {
+    let all = step.strange().iter().flat_map(|one| &one.of);
+    all.filter_map(|who| match who {
+        Who::Member(id) => Some(*id),
+        _ => None,
+    })
+    .collect()
+}
+
 /// The way to an app for one step. Many questions can lie between what was read here and the moment when something is
 /// written there, each of half a minute, and what is deleted does not come back. So it is read once more right before
 /// each request that is more than a question. Only then it is noted what the app is told, and that it is to make an
@@ -916,6 +1017,8 @@ struct AsRead<'a, S> {
     to: &'a ToSettle,
     /// The address that it is told.
     tells: Option<&'a str>,
+    /// The account that nobody else may still use.
+    touches: Option<Touched>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
     deletes: Option<(&'a AccountId, bool)>,
     /// Why nothing was sent.
@@ -932,6 +1035,11 @@ impl<S: Sends> AsRead<'_, S> {
         let now = now.map_err(NotDone::silence)?;
         if !now.is_some_and(|now| self.to.is_still(&now)) {
             return Err(Stop::Again);
+        }
+        if let Some(touched) = &self.touches
+            && self.accounts.is_still_used(touched).await?
+        {
+            return Err(Stop::NotAsAgreed);
         }
         if let Some(address) = self.tells {
             let makes = method == Method::Post;

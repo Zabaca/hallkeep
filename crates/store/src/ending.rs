@@ -43,6 +43,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("admissions", ITS_OWN),
     ("agent_sign_ins", ITS_OWN),
     ("app_accounts", ITS_OWN),
+    ("accounts_once_known", ITS_OWN),
     ("app_offers", &["organization_id", "served_organization_id"]),
     ("app_person_ids", ITS_OWN),
     ("approvals", ITS_OWN),

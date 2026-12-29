@@ -751,6 +751,12 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// Somebody should have no account in an app any more, and theirs is left as it is, since they still have the app
+    /// without this organization. It says no more than that.
+    AccountStays {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+    },
 
     // 44
     /// It is turned off, and brings in nobody.
@@ -1075,6 +1081,7 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
+            | Self::AccountStays { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1193,6 +1200,7 @@ impl Event {
         "accounts_agreed",
         "account_answered",
         "account_deletion_sent",
+        "account_stays",
         // 40
         "signed_up",
         // 43
@@ -2180,6 +2188,13 @@ mod tests {
                     "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7902699b",
                     "agreed": false,
                 }),
+            ),
+            (
+                Event::AccountStays {
+                    app: app.clone(),
+                    member: member.clone(),
+                },
+                json!({ "kind": "account_stays", "app": wiki, "member": robin }),
             ),
             // 40
             (

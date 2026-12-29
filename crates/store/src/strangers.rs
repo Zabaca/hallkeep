@@ -709,6 +709,10 @@ const HELD: &[(&str, Held)] = &[
         "asking::with_verified",
         Not("someone who may read who asks for access, or the program itself"),
     ),
+    (
+        "settling::still_used_by_others",
+        Not("someone who manages the app, or the program itself"),
+    ),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),
     ("signing::signing_keys", Not("the program itself")),
