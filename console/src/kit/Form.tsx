@@ -140,6 +140,7 @@ export const Field = ({
   mono = false,
   autoComplete = "off",
   multiline = false,
+  onLeave,
 }: {
   name: string;
   label: string;
@@ -151,6 +152,8 @@ export const Field = ({
   autoComplete?: string;
   /** Several lines, such as a list that is pasted. */
   multiline?: boolean;
+  /** When they are done with it, for what is looked up by it. */
+  onLeave?: (() => void) | undefined;
 }) => {
   const id = useId();
   const problem = useFieldProblem(name);
@@ -165,6 +168,7 @@ export const Field = ({
     autoComplete,
     "aria-invalid": problem !== undefined || undefined,
     "aria-describedby": described === "" ? undefined : described,
+    onBlur: onLeave,
   };
   return (
     <div className="field">

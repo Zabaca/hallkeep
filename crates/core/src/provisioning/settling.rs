@@ -3,6 +3,7 @@
 use time::{Duration, OffsetDateTime};
 
 use super::{KnownAccount, OwnConnection};
+use crate::MembershipId;
 use crate::Profile;
 
 /// How it should be for somebody in an app, read when it is needed and never before.
@@ -38,12 +39,14 @@ pub const MADE_LATE: Duration = Duration::minutes(10);
 
 impl ToSettle {
     /// Whether what is about to be done is still the thing to do, when this is read once more right before it. A yes counts
-    /// only while it is kept. Addresses that the app was told meanwhile were told by whoever asks.
+    /// only while it is kept, and what somebody has said of the same account for another person is something that has
+    /// happened. Addresses that the app was told meanwhile were told by whoever asks.
     pub fn is_still(&self, now: &Self) -> bool {
         let known = |of: &Self| (of.known.id.clone(), of.known.other_id.clone());
         self.with == now.with
             && self.should == now.should
             && self.waits == now.waits
+            && self.wanted == now.wanted
             && known(self) == known(now)
     }
 
@@ -99,6 +102,10 @@ pub enum Found<'a> {
     There(&'a str),
     /// The same, and a person has said that it is theirs, with these addresses and names in it as they saw it.
     Agreed(&'a str, &'a [String]),
+    /// The same for one with this id from somewhere else in it, which the app never takes out.
+    AgreedWith(&'a str, &'a [String], &'a str),
+    /// The same for one that is this other person's until now, with the id from somewhere else that stays in it.
+    HandedOver(&'a str, &'a [String], Option<&'a str>, MembershipId),
     /// It is there no more.
     Gone,
 }

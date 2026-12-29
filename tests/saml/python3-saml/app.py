@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from onelogin.saml2.auth import OneLogin_Saml2_Auth
 from onelogin.saml2.idp_metadata_parser import OneLogin_Saml2_IdPMetadataParser
+from onelogin.saml2.settings import OneLogin_Saml2_Settings
 
 HOST = os.environ["APP_HOST"]
 HERE = f"http://{HOST}"
@@ -62,6 +63,9 @@ class App(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/certificate":
             return self.say(200, CERTIFICATE.read_text())
+        if self.path == "/metadata":
+            own = OneLogin_Saml2_Settings(settings, sp_validation_only=True)
+            return self.say(200, own.get_sp_metadata().decode())
         auth = self.auth()
         to = auth.login(return_to=f"{HERE}/first?page=1&more=<2>")
         asked.add(auth.get_last_request_id())
@@ -79,7 +83,7 @@ class App(BaseHTTPRequestHandler):
             auth.process_response(request_id=one)
             if not auth.get_errors():
                 asked.remove(one)
-                name = auth.get_attribute("displayName")[0]
+                name = (auth.get_attribute("displayName") or auth.get_attribute("name"))[0]
                 return self.say(200, f"{name} is {auth.get_nameid()}, on {form['RelayState']}")
         self.say(403, f"{auth.get_errors()}: {auth.get_last_error_reason()}")
 
