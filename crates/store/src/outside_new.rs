@@ -281,7 +281,8 @@ impl Tx<InOrganization> {
         match &brought.invited {
             Some(used) => {
                 tx.use_up(used, member, now).await?;
-                tx.record(actor, &Event::OutsideLoginConnected { login })
+                let address = new.their_address.map(str::to_owned);
+                tx.record(actor, &Event::OutsideLoginConnected { login, address })
                     .await?;
             }
             None => {

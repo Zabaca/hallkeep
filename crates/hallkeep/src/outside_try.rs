@@ -3,7 +3,9 @@
 //! test wants it to, and signs with `aws-lc-rs` itself, so that nothing of what checks a token has made it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
@@ -26,6 +28,7 @@ use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
@@ -61,6 +64,11 @@ pub struct Theirs {
     /// What each browser was sent with, by its code.
     began: Mutex<HashMap<String, HashMap<String, String>>>,
     pub asked: Mutex<Vec<String>>,
+    /// How long each answer takes, in milliseconds.
+    pub takes: AtomicU64,
+    /// How many are asked for at this moment, and how many were at most.
+    now: AtomicUsize,
+    pub most: AtomicUsize,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -77,6 +85,9 @@ impl Theirs {
             who: Mutex::new(("Robin-0042".into(), "robin@northwind.example".into())),
             began: Mutex::default(),
             asked: Mutex::default(),
+            takes: AtomicU64::default(),
+            now: AtomicUsize::default(),
+            most: AtomicUsize::default(),
         }
     }
 
@@ -187,6 +198,19 @@ struct Asks(Arc<Theirs>);
 
 impl Sends for Asks {
     async fn send(&self, question: Question) -> Result<Answer, NotSent> {
+        let host = question.address.host_str().unwrap_or_default();
+        if host.starts_with("silent-") {
+            // As long as `outgoing` waits.
+            sleep(Duration::from_secs(10)).await;
+            return Err(NotSent::NoAnswer);
+        }
+        let takes = self.0.takes.load(Ordering::Relaxed);
+        if takes > 0 {
+            let now = self.0.now.fetch_add(1, Ordering::Relaxed) + 1;
+            self.0.most.fetch_max(now, Ordering::Relaxed);
+            sleep(Duration::from_millis(takes)).await;
+            self.0.now.fetch_sub(1, Ordering::Relaxed);
+        }
         let (status, said) = self.0.answer(&question)?;
         Ok(Answer {
             status,
@@ -356,9 +380,19 @@ impl All {
     }
 
     pub async fn asks(&self, browser: &Browser, path: &str, form: Option<String>) -> Page {
+        self.asks_from([192, 0, 2, 1], browser, path, form).await
+    }
+
+    pub async fn asks_from(
+        &self,
+        from: [u8; 4],
+        browser: &Browser,
+        path: &str,
+        form: Option<String>,
+    ) -> Page {
         let path = path.strip_prefix(ISSUER).unwrap_or(path);
         let session = browser.session.as_deref().unwrap_or("a=b");
-        let from = CameFrom([192, 0, 2, 1].into());
+        let from = CameFrom(from.into());
         let asked = Request::builder()
             .method(if form.is_some() { "POST" } else { "GET" })
             .uri(path)

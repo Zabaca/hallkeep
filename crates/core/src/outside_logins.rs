@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::looks_like::reads_as;
 use crate::manage::Setter;
 use crate::saml_keys::shown_fingerprint;
 use crate::{
@@ -101,6 +102,25 @@ impl OutsideKind {
             Self::Saml(_) => "SAML",
             Self::OpenId { issuer } => host_in(issuer),
         }
+    }
+
+    /// Where it is, unless it is one of those that everybody knows by their name.
+    pub fn host(&self) -> Option<&str> {
+        match self {
+            Self::Google | Self::GitHub => None,
+            Self::OpenId { issuer } => Some(host_in(issuer)),
+            Self::Saml(server) => server.sign_in.as_deref().map(host_in),
+        }
+    }
+
+    /// Whether a login of this kind may be called so. **The names Google and GitHub are theirs alone:** somebody who
+    /// reads one on a button believes it.
+    fn may_be_called(&self, title: &str) -> bool {
+        let known = [Self::Google, Self::GitHub];
+        title == self.usual_title()
+            || !known
+                .iter()
+                .any(|known| known != self && reads_as(title, known.usual_title()))
     }
 }
 
@@ -381,6 +401,9 @@ impl OutsideLoginSettings {
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.text("title", &mut self.title, &change.title);
+        if change.title.is_some() && !self.kind.may_be_called(&self.title) {
+            return Err(OutsideLoginFailure::NameOfAnother);
+        }
         // Some servers call the same person otherwise for each client. So whoever was ended would come as somebody that
         // nobody knows, and everybody who comes is let in only once somebody has said so again.
         let is_another = change.client_id.is_some()
@@ -455,6 +478,8 @@ pub enum OutsideLoginFailure {
     AnotherServer,
     /// Another login of the organization leads to this server by SAML already.
     SameServer,
+    /// It would be called as Google or GitHub is, and leads somewhere else.
+    NameOfAnother,
     /// People come in by it, so it is turned off before anything but its title changes.
     IsOn,
     /// Somebody is connected by it, or an agent that it let in goes on.
@@ -682,6 +707,62 @@ mod tests {
             let changed = login.apply(&change).map(|changes| changes.len());
             assert_eq!(changed, expected, "{change:?}");
         }
+    }
+
+    /// Nobody is led elsewhere by a name that they know, however it is written.
+    #[test]
+    fn no_other_login_is_called_google_or_github() {
+        let called = |kind: OutsideKind, title: &str| {
+            let change = OutsideLoginChange {
+                title: Some(title.to_owned()),
+                ..OutsideLoginChange::default()
+            };
+            login(kind).apply(&change).map(drop)
+        };
+        let refused = Err(OutsideLoginFailure::NameOfAnother);
+        for title in [
+            "Google",
+            "google",
+            "GOOGLE",
+            "Google Workspace",
+            "Sign in with Google",
+            "G o o g l e",
+            "G\u{f6}ogle",
+            "G\u{43e}\u{43e}gle",
+            "\u{50c}\u{43e}\u{3bf}\u{261}\u{4cf}\u{435}",
+            "\u{ff27}\u{ff4f}\u{ff4f}\u{ff47}\u{ff4c}\u{ff45}",
+            "GoogIe",
+            "Goog|e",
+            "G00gle",
+            "Go\u{1d0f}gle",
+            "GitHub",
+            "Git Hub",
+            "G\u{456}tHub",
+            "GitH\u{fc}b",
+        ] {
+            assert_eq!(called(other(), title), refused, "{title}");
+        }
+        for title in [
+            "Northwind",
+            "Work account",
+            "Good people",
+            "Git server",
+            "Digit Hub",
+            "\u{412}\u{445}\u{43e}\u{434} \u{434}\u{43b}\u{44f} \u{441}\u{43e}\u{442}\u{440}\u{443}\u{434}\u{43d}\u{438}\u{43a}\u{43e}\u{432}",
+            "\u{793e}\u{54e1}\u{30ed}\u{30b0}\u{30a4}\u{30f3}",
+        ] {
+            assert_eq!(called(other(), title), Ok(()), "{title}");
+        }
+        // Each has its own name, and not the other's.
+        assert_eq!(called(OutsideKind::Google, "Google at work"), Ok(()));
+        assert_eq!(called(OutsideKind::Google, "GitHub"), refused);
+        // A server of one's own is called by its host, which says where it is.
+        let own = OutsideKind::OpenId {
+            issuer: "https://github.northwind.example/of/people".to_owned(),
+        };
+        assert_eq!(own.host(), Some("github.northwind.example"));
+        assert_eq!(called(own.clone(), "github.northwind.example"), Ok(()));
+        assert_eq!(called(own, "GitHub"), refused);
     }
 
     /// Refusal R60: an account at Google or GitHub is something that everybody has.

@@ -1148,8 +1148,15 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
                 "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. It stays on.",
-                "An owner adds a passkey on their own page at /ways-in, or a second step beside their password, and then turns it off themselves, signed in. When none can sign in, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner turns it off.",
+                "An owner sets up a passkey, or a second step beside their password, whichever the sign-in rules want, on their own page at /ways-in, and then turns it off themselves, signed in. When none can do that, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner turns it off.",
             ),
+            OutsideLoginFailure::NameOfAnother => Fault::new(
+                "title",
+                Code::ValueWrong,
+                "It reads as Google or GitHub, and leads somewhere else. Nobody else's login is called so.",
+                "Give the name that your people know this server by. For Google or GitHub itself, add a login of that kind.",
+            )
+            .into(),
             OutsideLoginFailure::OpenToTheWorld => Fault::new(
                 "lets_in",
                 Code::ValueWrong,

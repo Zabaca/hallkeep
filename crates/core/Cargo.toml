@@ -12,6 +12,7 @@ icu_properties.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 time.workspace = true
+unicode-normalization.workspace = true
 url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
