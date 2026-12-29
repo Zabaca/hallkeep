@@ -80,13 +80,13 @@ take_down() {
   echo "  docker volume rm $(docker volume ls --quiet --filter "$mine" | sort | xargs) &&"
   echo "  docker network rm $(docker network ls --filter "$mine" --format '{{.Name}}' | sort | xargs) &&"
   echo "  rm -rf $TRIES"
-  [ ${#new[@]} = 0 ] || printf '%s\n' "docker image rm ${new[*]}" "(An image that another trial still uses stays. That one takes it down.)"
+  [ ${#new[@]} = 0 ] || echo "docker image rm ${new[*]}"
 }
 
 finish() {
   local ended=$?
   if [ -n "$stops" ] && [ "$ended" = 0 ]; then
-    { printf '\nTo take all of it down:\n'; take_down | sed 's/^/  /'; } >>"$TRIES/at-hand.txt"
+    { printf '\nTo take all of it down. An image that another trial still uses stays, and goes with that one:\n'; take_down | sed 's/^/  /'; } >>"$TRIES/at-hand.txt"
     printf '\n'
     cat "$TRIES/at-hand.txt"
     printf '\nThis stands in %s too.\n' "$TRIES/at-hand.txt"
