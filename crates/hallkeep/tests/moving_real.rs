@@ -304,11 +304,12 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
                 let new: BTreeSet<_> = new.into_iter().flatten().collect();
                 assert!(new.is_subset(&without), "{said:#}");
                 // Whether to switch it is said by today's ids, and never without looking at somebody.
-                let looked_at = said["known_again"].as_u64().unwrap() > 0 || !new.is_empty();
-                let switch = match (looked_at, new.is_empty()) {
-                    (false, _) => "not_known",
-                    (true, true) => "yes",
-                    (true, false) => "no",
+                let looked_at = said["known_again"].as_u64().unwrap() > 0;
+                let opens_in_both = said["both"].as_u64().unwrap() > 0;
+                let switch = match new.is_empty() {
+                    false => "no",
+                    true if looked_at && opens_in_both => "yes",
+                    true => "not_known",
                 };
                 assert_eq!(said["switch"], switch, "{said:#}");
                 let (is_yes, one) = both.checks(key, &[of.name]);
