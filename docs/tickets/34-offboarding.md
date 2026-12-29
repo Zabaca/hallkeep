@@ -40,6 +40,17 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - *Later:* a newer text of a file that was refused is not kept, so the report does not say that it names somebody.
 - *Left for this ticket:* `account` says `by_hand` for every app, and gets more words with 33. Lines that somebody can tick, leaving on a date, and several people at once. Agents have no person of their own yet, so only keys are listed.
 
+### 34e, the names (migration 0073)
+
+`GET` and `DELETE /people/{person}/name`, `hallkeep remove-name` for whoever runs Hallkeep, and in the console a section on the page of somebody who left. No tool and no key: an owner who is there.
+
+- **Who and when:** 30 days after they left, not while an account of theirs waits or is still to be closed, not while an invitation to their address is open. It cannot be taken back.
+- **What then says "somebody who left",** with `removed@invalid` for an address: their membership, the invitations to their address, the audit log and the reports on those who left. Their ids stay. What they changed for others keeps their name.
+- **What apps call them stays** (`saml_person_ids`, `app_person_ids`, `known_elsewhere`, `app_accounts`), else somebody new with the same name would come into their account there. Which apps is said before the yes. Nowhere is it promised that no name is left.
+- **The log and the reports are changed by one function of the database** (`forget_in_the_log`), which the trigger of both tables admits for `actor_name` and `details`, and for `report`, and for nothing else. The program has no right to change either table.
+- **Not reached:** text that somebody typed, such as a reason; the person's sign-in to Hallkeep itself, which belongs to no organization; apps that keep a name by themselves. Plans, approvals, moves, previews and done jobs go by themselves within 30 days.
+- **Invitations to them** are written in the log with an address and no id, so they are found by address, up to the day they left.
+
 ## From the reading of PR 141 (2026-12-27)
 
 **The end of a membership asks the database about 100 times, one after the other; the report is less than half of it.** With a database 40 ms away an end takes 4.6 s, at 80 ms 7.8 s and the report still lacks invitations and files, and above 100 ms the first try can run into the API's 15 s, after which nothing is ended and the answer says to look. This ticket asks in fewer goes, for the whole end and not for the report alone, and the report stops early enough that the end fits into the limit. hk-r12-1's measurement: `hallkeep-wt/lists/r141-slow.rs`, `r141-run.sh`.
