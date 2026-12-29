@@ -144,13 +144,14 @@ fn told_there(moving: &Moving, told: &Told, there: &There, here: &Here) -> Vec<V
     let members = here.by_address();
     let each = told.ids.iter().filter_map(|(person, id)| {
         let member = members.get(&**there.people.get(person)?)?;
-        let login = &moving.people.get(person)?.known_as.login;
-        let mut one = json!({ "person": member, "id": id });
+        // Whoever has the address there now can be another than when they came, and the server looks.
+        let known_as = &moving.people.get(person)?.known_as;
+        let mut one = json!({ "person": member, "person_there": known_as.uuid, "id": id });
         // Where authentik does not say whether the app is told it, it may be.
         if told.login != Some(false)
             && let Some(one) = one.as_object_mut()
         {
-            one.insert("sign_in_name".to_owned(), login.as_str().into());
+            one.insert("sign_in_name".to_owned(), known_as.login.as_str().into());
         }
         Some(one)
     });
@@ -312,7 +313,7 @@ fn compared(
             apps.push(json!({
                 "app": id.0, "name": name, "is_here": false, "both": 0, "only_here": [],
                 "only_there": [], "not_members_yet": [], "not_compared": not_compared,
-                "not_counted": not_counted, "switch": "no", "known_again": 0, "another": [],
+                "not_counted": not_counted, "switch": "no", "known_again": 0, "somebody_else": [], "another": [],
                 "none_kept": [], "told_already": [], "not_looked_at": [], "not_known_why": null,
                 "other_organizations": 0,
             }));
@@ -341,12 +342,13 @@ fn compared(
             who.filter_map(|(id, _)| address(id)).collect::<Vec<_>>()
         };
         let (again, another) = (who(KnownAgain::Same), who(KnownAgain::Another));
+        let somebody_else = who(KnownAgain::SomebodyElse);
         let (none, told) = (who(KnownAgain::NoneKept), who(KnownAgain::ToldAlready));
         // Whatever else the server says of somebody is no yes.
         let is_known = !known.is_empty() && again.len() == known.len();
         let switch = match why {
-            None if is_known => "yes",
-            None if !known.is_empty() => "no",
+            None if is_known && !both.is_empty() => "yes",
+            None if !is_known && !known.is_empty() => "no",
             _ => "not_known",
         };
         let not_looked_at = not_looked_at(&there, here, open_here, &open_there, &known);
@@ -355,7 +357,7 @@ fn compared(
         same &= switch == "yes" && not_looked_at.is_empty() || why == Some(None);
         let why = match why {
             Some(why) => Some(why_not_known(why)),
-            None if known.is_empty() => Some(("nobody_was_looked_at", NOBODY.0, NOBODY.1)),
+            None if switch == "not_known" => Some(("nobody_was_looked_at", NOBODY.0, NOBODY.1)),
             None => None,
         };
         let why =
@@ -367,6 +369,7 @@ fn compared(
             "both": both.len(),
             "switch": switch,
             "known_again": again.len(),
+            "somebody_else": somebody_else,
             "another": another,
             "none_kept": none,
             "told_already": told,
@@ -452,7 +455,7 @@ fn not_looked_at(
 }
 
 const NOBODY: (&str, &str) = (
-    "Nobody who can open it was looked at.",
+    "Nobody was looked at who can open it in both.",
     "Give it to somebody who can open it there as well, and check again.",
 );
 
@@ -696,7 +699,7 @@ fn whether_to_switch(app: &Value) -> String {
     let again = text(app, "/known_again");
     if may_be_switched(app) {
         return format!(
-            "It can be switched: of {} looked at, it is told the same from here as from authentik, so it knows them again.",
+            "As to whom it takes people for, it can be switched: of {} looked at, it is told the same from here as from authentik.",
             match &*again {
                 "1" => "the 1 person".to_owned(),
                 all => format!("all {all} people"),
@@ -713,18 +716,23 @@ fn whether_to_switch(app: &Value) -> String {
     let mut said = "Do not switch this app. It would take people for somebody else:".to_owned();
     for (at, told, fix) in [
         (
+            "/somebody_else",
+            "They came from authentik as somebody else than has their address there today, so they cannot be compared",
+            "Give each the address here that they have there by now, on their page in the console, and check again.",
+        ),
+        (
             "/none_kept",
             "None is kept. The app was told nothing of them from here yet, so this can be put right",
             "\"hallkeep import authentik people\" keeps the id of each. Let nobody open the app from here before.",
         ),
         (
             "/another",
-            "Another id or sign-in name is kept than authentik tells it today. The app was not told it yet",
+            "Another id or sign-in name is kept than authentik tells it today. The app was told nothing of them from here yet, so this can be put right",
             "\"hallkeep import authentik people\" makes a new page, which says of whom it is put right. Let nobody open the app from here before.",
         ),
         (
             "/told_already",
-            "The app was told another one from here already, which cannot be put right here",
+            "The app was told of them from here already, and not what authentik tells it today, which cannot be put right here",
             "Join the two that they have in the app by hand, if it can do that. Otherwise leave the app with authentik.",
         ),
     ] {

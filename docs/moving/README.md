@@ -168,9 +168,22 @@ Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the
 hallkeep import authentik check https://authentik.example.com wiki
 ```
 
-It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, and **whom the app would take for somebody new,** each with what to do next. It sees that an id is kept, and not which one: whether it still is the one of today the page of `people` says, so make a new one before the first app. Without the name of an app it goes through all of them, and through the groups.
+**It says whether to switch the app.** For each person who can open it there, Hallkeep is asked whether it would tell the app the same id and sign-in name as authentik does today. The key has to be one that may manage apps, and no id is shown.
 
-People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Nor does it where ids are kept, since it did not compare those. Look at the people by hand, or mend their addresses and check again.
+| It says | What to do |
+|---|---|
+| **It can be switched** | Go on. It says how many were looked at, and **how many were not, with their names: the yes is not about those** |
+| **Do not switch this app**: none is kept | The app was told nothing of them from here yet. Run `hallkeep import authentik people` as in step 4, and check again. Let nobody open the app from here before |
+| ... another one is kept than authentik tells it today | The same: the new page says of whom it is put right |
+| ... the app was told of them from here already | **That cannot be put right here.** Join the two that they have in the app by hand, or leave the app with authentik |
+| ... they came as somebody else than has their address there today | Two people have changed addresses. Give each the one here that they have there, and check again |
+| **Whether it can be switched is not known** | It is behind a proxy, uses SAML or is a mere link, or authentik fails when it is asked. See in the app itself by what it knows people |
+
+It ends with 0 only when each app that it was asked about can be switched, and otherwise with 11, with the whole answer on standard output. So name one app where a script asks. If the app is open to other organizations too, it says so: nobody there was looked at.
+
+Then it names whoever can open the app here and not there, with the reason. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, each with what to do next. Without the name of an app it goes through all of them, and through the groups.
+
+People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at the people by hand, or mend their addresses and check again.
 
 Then try the app without touching it, with `hallkeep try wiki`.
 

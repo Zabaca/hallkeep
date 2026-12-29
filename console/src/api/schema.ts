@@ -3645,7 +3645,7 @@ export interface components {
             /**
              * @description `same`: the app is told the same from here. `another`: another one is kept for them, which can still be put
              *     right. `none_kept`: none is kept yet. `told_already`: the app was told another from here already, and that
-             *     stays. With all but the first the app would take them for somebody else.
+             *     stays. `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else.
              * @example same
              */
             known: string;
@@ -5981,6 +5981,7 @@ export interface components {
          *         {
          *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
          *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
          *           "sign_in_name": "robin"
          *         }
          *       ]
@@ -6002,6 +6003,12 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             person: string;
+            /**
+             * @description The id that the other login server itself has for whoever has their address there. Of an authentik it is the
+             *     `uuid`.
+             * @example c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32
+             */
+            person_there: string;
             /**
              * @description What they sign in as there. Only for an app that is told it (`preferred_username`).
              * @example robin
@@ -10931,6 +10938,7 @@ export interface operations {
                  *         {
                  *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
                  *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                 *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
                  *           "sign_in_name": "robin"
                  *         }
                  *       ]

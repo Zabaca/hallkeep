@@ -153,7 +153,7 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         (&answer["same"], &answer["notes"]),
         (&json!(true), &json!([]))
     );
-    assert!(said.contains("It can be switched: of all 2 people looked at"));
+    assert!(said.contains("it can be switched: of all 2 people looked at"));
     assert!(!said.contains("Not looked at"), "{said}");
 
     for (is, at, told, fix) in [
@@ -166,8 +166,14 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         (
             "another",
             "/another",
-            "The app was not told it yet",
+            "Another id or sign-in name is kept",
             "makes a new page",
+        ),
+        (
+            "somebody_else",
+            "/somebody_else",
+            "as somebody else than has their address there",
+            "on their page in the console",
         ),
         (
             "told_already",
@@ -193,6 +199,14 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         // Only of whom an id can still be kept it is said how.
         assert_eq!(lacks_ids(&answer), is == "none_kept");
     }
+    // With nobody who can open it here, such as while it is turned off, there is no yes.
+    let nobody = here(&[1, 2, 3, 4], &[]);
+    let (answer, said) = asked(&there, &nobody, &known(&[(1, "same"), (2, "same")]));
+    assert_eq!(answer["apps"][0]["switch"], "not_known");
+    assert!(
+        said.contains("Nobody was looked at who can open it in both."),
+        "{said}"
+    );
     // What this command does not know is no yes either.
     let (answer, _) = asked(&there, &ours, &known(&[(1, "same"), (2, "perhaps")]));
     assert_eq!(answer["apps"][0]["switch"], "no");
@@ -250,7 +264,7 @@ fn a_yes_says_of_how_many_it_is_not() {
     let (answer, said) = asked(&there, &ours, &known(&[]));
     assert_eq!(answer["apps"][0]["switch"], "not_known");
     assert!(
-        said.contains("Nobody who can open it was looked at."),
+        said.contains("Nobody was looked at who can open it in both."),
         "{said}"
     );
 }
@@ -302,7 +316,8 @@ fn what_is_asked_of_somebody_is_what_the_app_is_told_there() {
             ids: ids.collect(),
             ..Told::default()
         };
-        let mut one = json!({ "person": "id of person1@example.com", "id": "hash-1" });
+        let mut one = json!({ "person": "id of person1@example.com", "id": "hash-1",
+            "person_there": "00000000-0000-0000-0000-000000000000" });
         if sent {
             one["sign_in_name"] = json!("person1");
         }

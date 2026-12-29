@@ -168,7 +168,7 @@ SAML apps come after 32e, by the ids that 32c keeps.
 |---|---|
 | `look ADDRESS` | The report, in words or as JSON: what has to be settled there first, each app with how many can open it there and here, the flows, how people will sign in at best, and the rest with what to do. It needs no Hallkeep |
 | `look --into FOLDER --organization NAME` | The files too: `groups.toml` and an `app-NAME.toml` each, into a new folder that only its owner can open. `--let-past FLOW` says yes to a flow |
-| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON is true only when nothing differs and everybody could be compared. The exit code is 0 either way, as with a plan |
+| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON is true only when nothing differs and everybody could be compared. Since 36e-1 it says whether to switch each app, and ends with 11 where that is no yes |
 
 **Decided here**
 
@@ -582,6 +582,31 @@ After it: the whole suite, the page in the browser, and "Done when" against 2026
 **The demand on 36e is wider by this:** `check APP` stops where the **id** that is kept is not the one of today, and not only where the sign-in name is. The API gives nobody the ids for that. `check` sends what authentik tells the app of each person today, and is told of whom another one is kept, of whom none, and of whom an app was told already. It takes the right to manage the app, in the organization that the app is of. So no id leaves Hallkeep, an agent that may read learns none, and whoever guesses learns only what the app itself would tell them.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
+
+## 36e-1, `check` says whether to switch an app: built
+
+2026-12-29 (branch `36e-check`, no migration). `POST /apps/{app}/people/known-again` (`crates/api/src/known_again.rs`) takes for each person what authentik tells the app today, and says one thing of each. It changes nothing and takes the right to manage the app, in the organization that the app is of. `hallkeep import authentik check` asks it for everybody who can open the app there and is a member here.
+
+| Of a person | Means | What the command says to do |
+|---|---|---|
+| `same` | The app is told the same id from here, and the same sign-in name if it is told one | |
+| `none_kept` | None is kept, and the app was told nothing of them from here | A new page. Until then nobody opens the app from here |
+| `another` | Another one is kept, and the app was not told it | The same |
+| `told_already` | The app was told of them from here, and not that | Join the two in the app, or leave it with authentik |
+| `somebody_else` | They came as somebody else than has their address there now | Give each the address here that they have there |
+
+With one that is not `same` it says "Do not switch this app". With nobody who was looked at and can open it in both, or where nobody can be asked (a proxy, SAML, a link, authentik fails), it says that it is not known. A yes says how many it is about, and names whoever can open the app here or there and was not looked at.
+
+**Decided here**
+
+- *`somebody_else` is a fifth answer, which the paper did not have.* People are found by their address. Lee has Kim's old address by now, and with it the id by which an app that goes by addresses knew Kim. Held against Kim here, it was the same, and the first version said yes. So the command also sends who has the address there, by authentik's own id of them, and the server compares it with who came. A new page does not mend this, and the right address does.
+- *It ends with 11, which is new,* and not with 6: 6 is an error on standard error. This is an answer, on standard output, as with 9. 0 means a yes of every app that was asked about, so also where it is not known it ends with 11. Other differences, such as who can open the app, do not change the code: they are named as before.
+- *A yes with people who were not looked at still ends with 0.* Whoever joined here meanwhile is nobody there, and with another rule no app of such a company would ever be ready. The number and the names are in the answer (`not_looked_at`).
+- *Where authentik does not say whether an app is told sign-in names,* they are compared as if it were.
+- *Of an app that is open to other organizations too* it says how many, and that nobody there was looked at.
+- *`ids_kept` and `new_to_it` are gone from the JSON,* since they said that an id is kept and not which. `check` needs a key that may manage apps now, where one that may read was enough.
+
+**What it does not see:** whoever opened the app through another organization, more than a day after they were signed out of it (36d-2b), counts as `none_kept`. Once the page has kept an id for them it says `same`, although the app was told another before. The guide says to let nobody open an app from here before its ids are kept. And only the app knows what it has: the guide says to compare three ids in it.
 
 ## 36d-2c, the name: built
 

@@ -1290,9 +1290,15 @@ async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
             assert!(!checked.contains(untrue), "{untrue}: {checked}");
         }
         assert_eq!((exit, &app["switch"]), (11, &json!("no")), "{checked}");
+        let by_address = mode == "user_email";
         let at = if is_told { "told_already" } else { "another" };
-        let both = json!(["person1@example.com", "person2@example.com"]);
-        assert_eq!(app[at], both, "{app:#}");
+        // Refusal: Lee has Kim's address there by now, and with it all by which the app knows Kim. Here it is Kim's.
+        if by_address {
+            assert_eq!(app["somebody_else"], json!([desk]), "{app:#}");
+        } else {
+            let both = json!(["person1@example.com", "person2@example.com"]);
+            assert_eq!(app[at], both, "{app:#}");
+        }
 
         let (id, path) = there.asks();
         let page = there.owner.0.get(&path).await.body;
@@ -1320,7 +1326,21 @@ async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
         assert_eq!(wiki["kept"], 2, "{wiki:#}");
         assert!(!said.contains("start from nothing"), "{said}");
         // Once it is put right the same command says so, and otherwise it does not.
+        if by_address {
+            let (exit, _, app) = there.checks(&key_here, "wiki");
+            assert_eq!((exit, &app["somebody_else"]), (11, &json!([desk])));
+            let mended = format!(
+                "SET session_replication_role = replica; UPDATE memberships m SET address =
+                    CASE k.id_there WHEN '{}' THEN '{new}' ELSE '{desk}' END
+                FROM known_elsewhere k WHERE k.membership_id = m.id",
+                Uuid::from_u128(1)
+            );
+            there.server.database.run(mended).await;
+        }
         let (exit, checked, app) = there.checks(&key_here, "wiki");
+        if is_told {
+            assert_eq!(app[at].as_array().unwrap().len(), 2, "{app:#}");
+        }
         let (ends, switch) = if is_told { (11, "no") } else { (0, "yes") };
         assert_eq!((exit, &app["switch"]), (ends, &json!(switch)), "{checked}");
         assert_eq!(app["not_looked_at"], json!([]));

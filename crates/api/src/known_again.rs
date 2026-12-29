@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 
 /// What the other login server tells the app today.
 #[derive(ToSchema)]
-#[schema(as = ToldThere, example = json!({ "people": [{ "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69", "sign_in_name": "robin" }] }))]
+#[schema(as = ToldThere, example = json!({ "people": [{ "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32", "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69", "sign_in_name": "robin" }] }))]
 #[allow(dead_code, reason = "it describes what `known_again` reads")]
 pub struct ToldThereOfAll {
     /// Up to 100 people. Ask again for more.
@@ -54,6 +54,10 @@ pub struct ToldThereOf {
     /// Their id, from "people".
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     person: Uuid,
+    /// The id that the other login server itself has for whoever has their address there. Of an authentik it is the
+    /// `uuid`.
+    #[schema(max_length = 1000, example = "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32")]
+    person_there: String,
     /// The id by which the app knows them there (`sub`).
     #[schema(max_length = 1000, example = "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69")]
     id: String,
@@ -74,7 +78,7 @@ pub struct IsKnownAgain {
     person: Uuid,
     /// `same`: the app is told the same from here. `another`: another one is kept for them, which can still be put
     /// right. `none_kept`: none is kept yet. `told_already`: the app was told another from here already, and that
-    /// stays. With all but the first the app would take them for somebody else.
+    /// stays. `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else.
     #[schema(example = "same")]
     known: &'static str,
 }
@@ -93,7 +97,7 @@ fn told(value: &Value) -> Read<String> {
 async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.reference("app", AppId::from_uuid, Thing::App)?;
     let mut body = std::mem::take(&mut call.body);
-    let such_as = "[{\"person\": \"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\", \"id\": \"5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69\"}]";
+    let such_as = "[{\"person\": \"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\", \"person_there\": \"c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32\", \"id\": \"5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69\"}]";
     let people = body.need("people", such_as, |value| {
         each(
             value,
@@ -105,10 +109,13 @@ async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
                         one.need("person", "\"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"", |id| {
                             an_id(id, MembershipId::from_uuid, PEOPLE)
                         });
+                    let such_as = "\"c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32\"";
+                    let person_there = one.need("person_there", such_as, told);
                     let id = one.need("id", "\"5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69\"", told);
                     let sign_in_name = one.may("sign_in_name", told);
                     Some(ToldThere {
                         person: person?,
+                        person_there: person_there?,
                         id: id?,
                         sign_in_name,
                     })

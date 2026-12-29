@@ -123,6 +123,8 @@ pub fn can_be_called(called: &str) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ToldThere {
     pub person: MembershipId,
+    /// Who has their address there now, as that server numbers its people. It can be somebody else than it was.
+    pub person_there: String,
     pub id: String,
     /// What they sign in as there, when the app is told that too.
     pub sign_in_name: Option<String>,
@@ -131,8 +133,10 @@ pub struct ToldThere {
 /// Whether an app would know somebody again who comes from here, by what another login server tells it of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnownAgain {
-    /// It is told the same from here.
+    /// It is told the same from here, and of the same person.
     Same,
+    /// They came from there as somebody else than has their address there now. So nothing else can be said of them.
+    SomebodyElse,
     /// Another one is kept. The app was not told it yet, so it can still be put right.
     Another,
     /// None is kept, and the app was told nothing of them from here yet. One can still be kept.
@@ -145,6 +149,7 @@ impl KnownAgain {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Same => "same",
+            Self::SomebodyElse => "somebody_else",
             Self::Another => "another",
             Self::NoneKept => "none_kept",
             Self::ToldAlready => "told_already",

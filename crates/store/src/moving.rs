@@ -1139,18 +1139,26 @@ impl Tx<InOrganization> {
         app: AppId,
         told: &[ToldThere],
     ) -> Result<(Self, Vec<KnownAgain>)> {
-        /// Whose membership it is, and what the app is told of them once they come: the id, the sign-in name and
-        /// whether it was told by now.
-        type Kept = (Uuid, Uuid, Option<String>, Option<String>, bool);
+        /// Whose membership it is, the id that the app is told of them once they come and whether it was told by
+        /// now. Then who they were there, and what they signed in as, if the app is told that.
+        type Kept = (
+            Uuid,
+            Uuid,
+            Option<String>,
+            bool,
+            Option<String>,
+            Option<String>,
+        );
         self.only_by_index().await?;
         let members: Vec<Uuid> = told.iter().map(|one| one.person.as_uuid()).collect();
         let rows: Vec<Kept> = sqlx::query_as(
-            "SELECT m.id, m.person_id, i.called, k.name_there, i.told_at IS NOT NULL
+            "SELECT m.id, m.person_id, i.called, i.told_at IS NOT NULL, k.id_there,
+                CASE WHEN i.tells_name THEN k.name_there END
             FROM memberships m
             LEFT JOIN app_person_ids i
                 ON i.organization_id = $1 AND i.app_id = $2 AND i.person_id = m.person_id
             LEFT JOIN known_elsewhere k
-                ON i.tells_name AND k.organization_id = $1 AND k.person_id = m.person_id
+                ON k.organization_id = $1 AND k.person_id = m.person_id AND k.place = 'authentik'
             WHERE m.organization_id = $1 AND m.id = ANY($3) AND m.ended_at IS NULL",
         )
         .bind(self.organization())
@@ -1164,8 +1172,15 @@ impl Tx<InOrganization> {
         let kept: HashMap<Uuid, Kept> = rows.into_iter().map(|one| (one.0, one)).collect();
         let judge = |one: &ToldThere| {
             let of = kept.get(&one.person.as_uuid());
-            let (member, person, called, name, was_told) =
+            let (member, person, called, was_told, there, name) =
                 of.ok_or_else(|| missing(Thing::Person))?;
+            // Whoever has their address there by now can be somebody else, who has their id then as well.
+            if there
+                .as_ref()
+                .is_some_and(|there| *there != one.person_there)
+            {
+                return Ok(KnownAgain::SomebodyElse);
+            }
             // A name that the app is not told there is no difference when it is told one here.
             let is_named = one.sign_in_name.is_none() || one.sign_in_name == *name;
             Ok(match called {
@@ -2228,6 +2243,7 @@ mod tests {
         let ask = async |who: MembershipId, id: &str, name: Option<&str>| {
             let told = ToldThere {
                 person: who,
+                person_there: if who == a.member.membership { "1" } else { "2" }.to_owned(),
                 id: id.to_owned(),
                 sign_in_name: name.map(ToOwned::to_owned),
             };
@@ -2254,6 +2270,7 @@ mod tests {
         let all = [(two, "lee"), (one, "x"), (two, "x")];
         let all = all.map(|(person, id)| ToldThere {
             person,
+            person_there: if person == one { "1" } else { "2" }.to_owned(),
             id: id.to_owned(),
             sign_in_name: None,
         });
@@ -2266,11 +2283,24 @@ mod tests {
             ])
         );
 
+        // Somebody else there has the address of the first by now, and with it all that the app knows them by.
+        let by_now = ToldThere {
+            person: one,
+            person_there: "3".to_owned(),
+            id: "kim".to_owned(),
+            sign_in_name: None,
+        };
+        let by_now = [by_now];
+        let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
+        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
+
         // Once it was told, what is the same stays so, and the rest is there for good.
         let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
         assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
         assert_eq!(ask(one, "kim", Some("1 there")).await, Ok(KnownAgain::Same));
         assert_eq!(ask(one, "x", None).await, Ok(KnownAgain::ToldAlready));
+        let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
+        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
         assert_eq!(
             ask(one, "kim", Some("another")).await,
             Ok(KnownAgain::ToldAlready)
