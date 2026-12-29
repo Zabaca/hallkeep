@@ -830,6 +830,8 @@ impl Event {
             | Self::CustomerMakingTurnedOn { app }
             | Self::CustomerMakingTurnedOff { app }
             | Self::SignUpChanged { app, .. }
+            | Self::OutsideLoginOpened { app, .. }
+            | Self::OutsideLoginClosed { app, .. }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
@@ -848,7 +850,12 @@ impl Event {
 
     /// Whether a key that is good for these apps alone may write this.
     pub fn is_within(&self, apps: &BTreeSet<AppId>) -> bool {
-        self.only_says() || self.app().is_some_and(|app| apps.contains(&app))
+        // The login is of the whole organization, whichever app it is opened to.
+        let of_login = matches!(
+            self,
+            Self::OutsideLoginOpened { .. } | Self::OutsideLoginClosed { .. }
+        );
+        self.only_says() || !of_login && self.app().is_some_and(|app| apps.contains(&app))
     }
 
     /// What was made with this, whose id is another one each time that the same is asked for.

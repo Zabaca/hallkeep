@@ -65,6 +65,27 @@ async fn place() -> Fixture {
     fixture
 }
 
+/// This part's share of the changes that [`crate::changes`] makes.
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (login, app) = (walk.side.outside.id, Ref::Id(walk.side.app));
+    // Nobody opens one that is off.
+    let is_on = "SELECT count(*) FROM outside_logins WHERE disabled_at IS NULL";
+    let is_on = walk.fixture.database.value(is_on).await != "0";
+    for (name, open) in [
+        ("open_to_customers off", false),
+        ("open_to_customers", true),
+    ] {
+        if open && !is_on {
+            continue;
+        }
+        let done = walk
+            .store
+            .open_to_customers(walk.by, login, &app, open)
+            .await;
+        walk.did(name, done).await;
+    }
+}
+
 async fn came(store: &Store, login: OutsideLogin) -> UnknownAccount {
     let unknown = UnknownAccount {
         id: Uuid::now_v7(),
@@ -293,6 +314,7 @@ async fn it_says_nothing_at_another_organization() {
 #[tokio::test]
 async fn only_google_and_github_are_opened_and_only_when_on() {
     let fixture = Fixture::create().await;
+    fixture.database.run("DELETE FROM customer_logins").await;
     let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
     let by = Acting::operator(a.organization);
     let failed = |why: OutsideLoginFailure| Err::<(), _>(why.into());
@@ -305,7 +327,9 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
     database
         .run(format!(
             "INSERT INTO outside_logins (id, organization_id, kind, title, issuer)
-            VALUES ('{typed}', '{}', 'open_id', 'Work', 'https://login.example.com')",
+            VALUES ('{typed}', '{0}', 'open_id', 'Work', 'https://login.example.com');
+            INSERT INTO outside_logins (id, organization_id, kind, title, disabled_at)
+            VALUES (uuidv7(), '{0}', 'github', 'Off', now())",
             a.organization
         ))
         .await;
@@ -323,7 +347,7 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
         failed(OutsideLoginFailure::NotForCustomers)
     );
     let off = format!(
-        "SELECT id FROM outside_logins WHERE kind = 'github' AND organization_id = '{}'",
+        "SELECT id FROM outside_logins WHERE title = 'Off' AND organization_id = '{}'",
         a.organization
     );
     let off = database.value(off).await.parse().unwrap();

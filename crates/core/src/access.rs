@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, OrganizationId,
-    OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow,
-    SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
+    Acting, AppId, AppSessionId, AppSessionRow, Has, KnownServer, MembershipId, Mention, Method,
+    OrganizationId, OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role,
+    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -366,11 +366,13 @@ pub fn judge_opening(
 ) -> Result<BTreeSet<String>, Reason> {
     let organization = member.organization;
     let any = OutsideLogin::of(organization, OutsideLoginId::new(), Uuid::nil());
+    let of_app = any.taken(KnownServer::Google, organization);
     let proofs = [
         Proven::SignIn(SignedInBy::Passkey),
         Proven::SignIn(SignedInBy::Password),
         Proven::SignIn(SignedInBy::EmailCode),
         Proven::SignIn(SignedInBy::OutsideLogin(any)),
+        Proven::SignIn(SignedInBy::OutsideLogin(of_app)),
         Proven::SecondStep(SecondStep::Totp),
     ];
     let session = SessionRow {
@@ -941,7 +943,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::{KnownServer, SeenRow, SignInStep};
+    use crate::{SeenRow, SignInStep};
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -1365,6 +1367,7 @@ mod tests {
                     Proven::SignIn(SignedInBy::Password),
                     Proven::SignIn(SignedInBy::EmailCode),
                     outside(of, 1),
+                    taken(of, 1),
                     Proven::SecondStep(SecondStep::Totp),
                 ] {
                     proofs.push(ProofRow::new(proven, NOW));
@@ -1602,7 +1605,9 @@ mod tests {
                 let mut asked = 0;
                 for row in rows.memberships.iter().filter(|row| row.ended_at.is_none()) {
                     let Some(OrganizationRow { rules, .. }) = &row.shown else { continue };
-                    if rules.methods != BTreeSet::from([Method::OutsideLogin]) {
+                    let outside = [Method::OutsideLogin, Method::OutsideLoginOfApp];
+                    let is_own = |one: &Method| !outside.contains(one);
+                    if rules.methods.is_empty() || rules.methods.iter().any(is_own) {
                         asked += 1;
                         check(&session, row.organization, rules)?;
                     }

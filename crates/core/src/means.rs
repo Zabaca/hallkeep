@@ -1631,6 +1631,7 @@ mod tests {
             Just(Method::Password),
             Just(Method::EmailCode),
             Just(Method::OutsideLogin),
+            Just(Method::OutsideLoginOfApp),
         ]
     }
 

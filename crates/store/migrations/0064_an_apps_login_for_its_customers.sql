@@ -23,13 +23,13 @@ CREATE POLICY organization_creates ON customer_logins FOR INSERT WITH CHECK (org
 CREATE POLICY organization_removes ON customer_logins FOR DELETE USING (organization_id = scope_organization());
 -- A customer and its people see that there is one, and that it stands, and nothing else of the login. Not whoever has
 -- the app only opened to them: an app is opened to whom its maker likes, and nobody there agreed to more.
-CREATE POLICY customer_reads ON customer_logins FOR SELECT USING (EXISTS (
-    SELECT FROM app_organizations o WHERE o.app_id = customer_logins.app_id AND o.made_for_app
+-- Both look up once what may be read, however many rows there are.
+CREATE POLICY customer_reads ON customer_logins FOR SELECT USING (app_id = ANY (ARRAY(
+    SELECT o.app_id FROM app_organizations o WHERE o.made_for_app
         AND (o.served_organization_id = scope_organization()
-            OR o.served_organization_id IN (SELECT person_organizations()))));
-CREATE POLICY customer_reads ON outside_editions FOR SELECT USING (EXISTS (
-    SELECT FROM customer_logins c
-    WHERE c.login_id = outside_editions.login_id AND c.organization_id = outside_editions.organization_id));
+            OR o.served_organization_id IN (SELECT person_organizations())))));
+CREATE POLICY customer_reads ON outside_editions FOR SELECT
+    USING (login_id = ANY (ARRAY(SELECT c.login_id FROM customer_logins c)));
 CREATE POLICY removal_reads ON customer_logins FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
 CREATE POLICY removal_removes ON customer_logins FOR DELETE

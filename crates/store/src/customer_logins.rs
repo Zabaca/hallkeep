@@ -442,4 +442,4 @@ pub(crate) fn called(login: OutsideLogin, server: KnownServer) -> Named<OutsideL
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

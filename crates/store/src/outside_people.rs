@@ -62,19 +62,28 @@ impl Store {
             };
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
-                // Its own, and those of its app that it takes. What these are called is not read here.
+                // To whom one is open is asked only for an app, and which it takes only of whoever is named.
+                let of_app = asked.iter().any(|of| matches!(of, WhoseLogins::App(_)) && whose(of) == Some(id));
+                let open_to = if of_app {
+                    "ARRAY(SELECT c.app_id FROM customer_logins c WHERE c.login_id = l.id)"
+                } else {
+                    "'{}'::uuid[]"
+                };
+                let named = asked.contains(&WhoseLogins::Organization(OrganizationId::from_uuid(id)));
+                // Of another's logins it reads those alone that are open to it. What they are called is not read here.
+                let takes = format!(
+                    "UNION SELECT o.id, c.login_id, '', c.kind, NULL, o.title::text, '{{}}'::uuid[], true
+                    FROM organizations o JOIN customer_logins c ON c.organization_id <> o.id
+                    JOIN outside_editions e ON e.login_id = c.login_id
+                    WHERE o.id = '{id}' AND o.rules->'methods' ? 'outside_login_of_app'"
+                );
+                let takes = if named { takes.as_str() } else { "" };
                 format!(
                     "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, o.title::text AS place,
-                        ARRAY(SELECT c.app_id FROM customer_logins c WHERE c.login_id = l.id) AS open_to, false AS taken
+                        {open_to} AS open_to, false AS taken
                     FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
                     WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL AND NOT l.by_saml
-                    UNION SELECT o.id, c.login_id, '', c.kind, NULL, o.title::text, '{{}}', true
-                    FROM organizations o
-                    JOIN app_organizations a ON a.served_organization_id = o.id AND a.made_for_app
-                    JOIN customer_logins c ON c.app_id = a.app_id
-                    JOIN outside_editions e ON e.login_id = c.login_id
-                    WHERE o.id = '{id}' AND o.rules->'methods' ? 'outside_login_of_app'
-                    ORDER BY 2"
+                    {takes} ORDER BY 2"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<(OutsideButton, bool, Vec<Uuid>)>> = HashMap::new();

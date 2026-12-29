@@ -775,11 +775,10 @@ async fn side(
         "INSERT INTO outside_certificates (organization_id, login_id, key_hash, certificate, ends_at) SELECT $1, id, sha256('key'::bytea), 'certificate', now() + interval '5 years' FROM outside_logins WHERE organization_id = $1 AND by_saml",
         "INSERT INTO saml_seen (organization_id, login_id, assertion_hash, expires_at) SELECT $1, id, sha256('assertion'::bytea), now() + interval '6 minutes' FROM outside_logins WHERE organization_id = $1 AND by_saml",
         "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, address, connected_at) SELECT gen_random_uuid(), $1, m.person_id, l.id, 'https://accounts.google.com', m.id::text, 'somebody@example.com', now() FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
-        "INSERT INTO taken_accounts (id, organization_id, person_id, login_id, kind, subject, connected_at) SELECT gen_random_uuid(), $1, m.person_id, l.id, l.kind, 'taken ' || m.id, now() FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
         "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
-        // Off, so that no customer is made with rules that take it.
-        "INSERT INTO outside_logins (id, organization_id, kind, title, disabled_at) VALUES (uuidv7(), $1, 'github', 'GitHub', now())",
-        "INSERT INTO customer_logins (organization_id, app_id, login_id, kind) SELECT $1, $2, id, kind FROM outside_logins WHERE organization_id = $1 AND kind = 'github'",
+        "INSERT INTO customer_logins (organization_id, app_id, login_id, kind) SELECT $1, $2, id, kind FROM outside_logins WHERE organization_id = $1 AND NOT by_saml",
+        // Taken off, so that it is on no page.
+        "INSERT INTO taken_accounts (id, organization_id, person_id, login_id, kind, subject, connected_at, is_off) SELECT gen_random_uuid(), $1, m.person_id, l.id, l.kind, 'taken ' || m.id, now(), true FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
         // With the key that signs, which is as if it did not stay.
         "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",

@@ -1867,6 +1867,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_customer_is_made_with_an_invitation_for_its_owner() {
         let fixture = Fixture::create().await;
+        // While one is open, it takes that as well: see `customer_logins`.
+        fixture.database.run("DELETE FROM customer_logins").await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
         let new = customer(a.app, 1);
