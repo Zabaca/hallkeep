@@ -533,12 +533,15 @@ impl Tx<InOrganization> {
             let Ok(mut details) = serde_json::from_str::<serde_json::Value>(&entry.details) else {
                 continue;
             };
-            let Ok(mut had) = serde_json::from_value::<HadBy>(details["had_by"].clone()) else {
+            let Some(written) = details.get_mut("had_by") else {
+                continue;
+            };
+            let Ok(mut had) = serde_json::from_value::<HadBy>(written.clone()) else {
                 continue;
             };
             self = self.names_had_by(vec![&mut had]).await?;
             if let Ok(had) = serde_json::to_value(had) {
-                details["had_by"] = had;
+                *written = had;
                 entry.details = details.to_string();
             }
         }
