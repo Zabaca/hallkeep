@@ -213,8 +213,8 @@ test("whoever came in by an outside login alone is led to a way of their own", a
   const app = await App.add(hallkeep, "wiki");
   await letPeopleSignUp(hallkeep, page);
   await everybodyFromElsewhere(hallkeep);
-  await hallkeep.database.unsafe(`INSERT INTO outside_logins (id, organization_id)
-      VALUES (md5('bakery')::uuid, md5('bakery')::uuid);
+  await hallkeep.database.unsafe(`INSERT INTO outside_logins (id, organization_id, kind, title)
+      VALUES (md5('bakery')::uuid, md5('bakery')::uuid, 'google', 'Google');
     SET session_replication_role = replica;
     DELETE FROM session_proofs;
     INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
