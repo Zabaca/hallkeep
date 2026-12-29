@@ -5,19 +5,31 @@
 #
 #   scripts/try-app gitea
 #
-# By hand, not in CI. Needs bun, Docker, jq and openssl. Everything it starts is named hk35-<app>, and
-# it removes what it made: the containers, the volumes, the network and the images that were not there
+# With --move the app is connected to an authentik first, and somebody leaves something of theirs in it. Then it is
+# moved to Hallkeep and back by what docs/moving/README.md says, and each time they have to find that again:
+# tests/browser/apps/move. It takes 3 GB of memory more.
+#
+#   scripts/try-app --move grafana
+#
+# By hand, not in CI. Needs bun, Docker, jq and openssl. Everything it starts is named hk35-<app>, or
+# hk36-<app> with --move, and it removes what it made: the containers, the volumes, the network and the images that were not there
 # before. HK35_KEEP_HALLKEEP=1 keeps the image of Hallkeep, which takes long to build. HK35_STAY=1
 # leaves all of it running, to look at; run the same again without it to remove it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+moves=
+if [ "${1:-}" = --move ]; then
+  moves=1
+  shift
+fi
 app="${1:?Say which app: scripts/try-app gitea}"
 shift
-spec="apps/$app.spec.ts"
-[ -f "tests/browser/$spec" ] || { echo "try-app: there is no tests/browser/$spec" >&2; exit 1; }
+spec="apps/$app.spec.ts" needs="$app.spec.ts" project="hk35-$app"
+[ -z "$moves" ] || spec=apps/move/move.spec.ts needs="move/$app.ts" project="hk36-$app"
+[ -f "tests/browser/apps/$needs" ] || { echo "try-app: there is no tests/browser/apps/$needs" >&2; exit 1; }
 
-export CONTAINERS=1 COMPOSE_PROJECT_NAME="hk35-$app" COMPOSE_PROGRESS=quiet APP="$app"
+export CONTAINERS=1 COMPOSE_PROJECT_NAME="$project" COMPOSE_PROGRESS=quiet APP="$app"
 made="$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
 if [ -n "$made" ]; then
   echo "try-app: there are containers of $COMPOSE_PROJECT_NAME already. Remove them first:" >&2
@@ -27,15 +39,19 @@ fi
 
 APP_HOST="$(jq -r '[.blanks[] | select(.name == "app_url")][0].example' "templates/apps/$app.json" |
   sed -e 's#^https://##' -e 's#[:/].*##')"
-read -r HALLKEEP_PORT PROXY_PORT <<<"$(scripts/free-ports 2)"
+read -r HALLKEEP_PORT PROXY_PORT AUTHENTIK_PORT <<<"$(scripts/free-ports 3)"
 TRIES="$(mktemp -d)"
-export APP_HOST HALLKEEP_PORT PROXY_PORT TRIES
+export APP_HOST HALLKEEP_PORT PROXY_PORT AUTHENTIK_PORT TRIES
 export ROOT="$PWD"
 
 # Certificates of a few days, by an authority of this run alone, which the apps are told to trust.
-scripts/try-certificates "$TRIES/certs" login.example.com "$APP_HOST"
+scripts/try-certificates "$TRIES/certs" login.example.com auth.example.com database.example.com "$APP_HOST"
 
-files=(-f compose.yaml -f tests/browser/apps/compose.yaml -f "tests/browser/apps/$app.yaml")
+FILES="compose.yaml tests/browser/apps/compose.yaml tests/browser/apps/$app.yaml"
+[ -z "$moves" ] || FILES="$FILES tests/browser/apps/move/compose.yaml"
+export FILES
+files=()
+for file in $FILES; do files+=(-f "$file"); done
 
 # Only what was not here before this run is removed after it.
 new=()
