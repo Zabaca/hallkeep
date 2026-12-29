@@ -188,5 +188,6 @@ test("and back with the three old values, it does so too", async () => {
     expect(await moved.isIn(who.page)).toBe("");
   }
   expect(await moved.finds(people[0]!.page)).toBe(true);
+  expect(await moved.finds(people[1]!.page)).toBe(false);
   expect(await moved.everybody()).toEqual(everybody);
 });
