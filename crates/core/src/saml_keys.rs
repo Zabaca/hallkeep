@@ -13,12 +13,26 @@
 use std::fmt;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::{Acting, AppId, Mention, OrganizationId, Ref, SamlKeyId, Storage};
 
 /// So long before a certificate ends, somebody is told. Each app has to be told of the next one by hand.
 pub const SAML_KEY_TOLD_AHEAD: Duration = Duration::days(60);
+
+/// So many apps are named to whoever goes over to another key. The rest is a number.
+pub const SAML_APPS_NAMED: usize = 10;
+
+/// The apps that use SAML and that somebody has, or ever had. Each needs the certificate of the key that signs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlGiven {
+    /// By title, up to [`SAML_APPS_NAMED`].
+    pub apps: Vec<Mention<AppId>>,
+    /// How many there are beside them.
+    #[serde(default)]
+    pub more: usize,
+}
 
 /// What a key is for at this moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +250,15 @@ pub trait SamlLogins: Storage {
         new: &NewSamlKey,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
+
+    /// Which apps need this certificate once the key signs for these: those that somebody was given and that are
+    /// answered with the other key now.
+    fn saml_given(
+        &self,
+        by: &Acting,
+        key: SamlKeyId,
+        signs_for: &SamlSignsFor,
+    ) -> impl Future<Output = Result<SamlGiven, Self::Error>> + Send;
 
     /// From now on this key signs for these apps. For every one or the new ones, the one that did stays beside
     /// it. Nothing happens when it is so already.

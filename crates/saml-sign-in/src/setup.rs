@@ -1,10 +1,11 @@
 //! What the API is handed to set apps up with (ticket 32e-2).
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use hallkeep_core::{
-    LONGEST_SAML_URI, NewSamlKey, OrganizationId, SamlAddress, SamlCertificate,
+    LONGEST_SAML_URI, NewSamlKey, OrganizationId, SamlAddress, SamlApp, SamlCertificate,
     SamlCertificateText, SamlConnection, SamlKey, SamlKeyId, SamlKeys, SamlMetadata, SamlSetup,
     SamlUnfit,
 };
@@ -12,8 +13,8 @@ use hallkeep_keys::KeyRing;
 use hallkeep_saml::{AppMetadata, Certificate, Refusal};
 use time::OffsetDateTime;
 
-use crate::answer::kind_of;
-use crate::{Unfit, certificate, certificates, fits, is_person_id, new_key};
+use crate::answer::{Decided, kind_of};
+use crate::{KeptRequest, Unfit, certificate, certificates, fits, is_person_id, new_key, open};
 
 /// What reaches the address where an app has its metadata. It says why there is none in words for an admin, and
 /// nothing of what came back.
@@ -69,6 +70,26 @@ impl<R: ReadsMetadata> SamlSetup for Setup<R> {
 
     fn is_person_id(&self, id: &str) -> bool {
         is_person_id(id)
+    }
+
+    fn is_too_much(
+        &self,
+        keys: &SamlKeys,
+        app: &SamlApp,
+        groups: &BTreeSet<String>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, String> {
+        let anybody = Decided::of_anybody(app, groups, roles);
+        // Nearly always this is all, and no key is opened for it.
+        if !anybody.can_be_too_much(&app.connection) {
+            return Ok(false);
+        }
+        let signer = open(&self.ring, keys, app.app.id).map_err(|why| why.to_string())?;
+        // What is signed to be measured is of nobody, and was over long ago.
+        let long_ago = OffsetDateTime::UNIX_EPOCH;
+        let request = KeptRequest::begun_here(app, long_ago);
+        let measured = anybody.is_too_much(app, &request, &signer, long_ago);
+        measured.map_err(|why| why.to_string())
     }
 
     fn read(&self, metadata: &str) -> Result<SamlMetadata, String> {

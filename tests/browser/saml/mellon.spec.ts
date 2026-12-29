@@ -43,8 +43,8 @@ test("as it comes it asks for a new name at each sign-in, which there is not", a
   expect(owner.page.url()).toContain(appUrl);
   // Whoever looks after it reads what to change.
   const why = hk("explain", "--app", "one", "--person", owner.email);
-  expect(why).toContain("The app asks for names that are new at each sign-in (transient).");
-  expect(why).toContain("Have the app ask for emailAddress or persistent (NameIDFormat).");
+  expect(why).toContain("names that are new at each sign-in (transient), and was set up here to get emailAddress.");
+  expect(why).toContain("In The first, have it ask for emailAddress or persistent (NameIDFormat).");
   inside("app", "/names");
   inside("app", "apache2ctl", "graceful");
 });

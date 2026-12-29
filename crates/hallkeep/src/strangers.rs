@@ -479,6 +479,38 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             },
         ]),
     ),
+    // Without a request of theirs they are told so before an app is looked for.
+    (
+        "signin \"/sign-up\"",
+        Ok(&[
+            |they| they.opens("/sign-up"),
+            |they| they.opens(&format!("/sign-up?request={}", Uuid::now_v7())),
+            |they| {
+                let sent = format!("{}&request={}", they.an_address(), Uuid::now_v7());
+                they.fills_in("/sign-up", &sent)
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-up/{code}\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-up/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-up/{}", Uuid::now_v7());
+                they.fills_in(&path, "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-up/{code}/name\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-up/{}/name", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-up/{}/name", Uuid::now_v7());
+                they.fills_in(&path, "name=Robin")
+            },
+        ]),
+    ),
     (
         "signin \"/sign-in/second-step\"",
         Ok(&[
@@ -1209,6 +1241,7 @@ impl Everything {
             app: None,
             asked_at: None,
             told_app: None,
+            saml: None,
             why: RequestFault::Unreadable,
             sign_in: None,
             sent: None,
@@ -1232,13 +1265,28 @@ impl Everything {
         let mut all = JoinSet::new();
         for _ in 0..AT_ONCE {
             let answer = self.routes.call(ask(&self.they));
-            all.spawn(async move { answer.await.unwrap().status().as_u16() });
+            all.spawn(async move {
+                let answer = answer.await.unwrap();
+                let status = answer.status().as_u16();
+                if status >= 500 {
+                    // Which of the things that can give up it was, for whoever reads why this is red.
+                    let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                    println!("{status}: {}", title_of(&String::from_utf8_lossy(&said)));
+                }
+                status
+            });
         }
         let mut told = all.join_all().await;
         told.sort_unstable();
         told.dedup();
         (begun(store) - before, told)
     }
+}
+
+/// What a page says that it is about, or all of what is no page.
+fn title_of(said: &str) -> &str {
+    let title = said.split_once("<title>").map_or(said, |(_, after)| after);
+    title.split("</title>").next().unwrap()
 }
 
 #[tokio::test]

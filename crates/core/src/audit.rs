@@ -10,7 +10,8 @@ use crate::provisioning::{Kind, Part};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
-    SamlAppBefore, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
+    SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -165,6 +166,10 @@ pub enum Event {
         asked_at: Option<AskedAt>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         told_app: Option<ToldApp>,
+        /// Which refusal it was, of a request by SAML. None in what was written down before this was, and in
+        /// the log of an organization that the app does not belong to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saml: Option<SamlFault>,
     },
 
     OrganizationMade {
@@ -176,6 +181,14 @@ pub enum Event {
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
+        app: Mention<AppId>,
+    },
+    /// Anybody can sign up to the app from then on, and belongs to this organization by it.
+    SignUpTurnedOn {
+        app: Mention<AppId>,
+        into: Mention<OrganizationId>,
+    },
+    SignUpTurnedOff {
         app: Mention<AppId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
@@ -548,6 +561,9 @@ pub enum Event {
         /// that are added later.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         apps_stay: bool,
+        /// The apps that let nobody in without its certificate. None in an entry from before it was looked up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<SamlGiven>,
     },
     /// From then on this one app was answered with this key, and no other app was.
     SamlAppKeyChanged {
@@ -842,7 +858,9 @@ impl Event {
             | Self::SamlAppKeyChanged { .. }
             | Self::SamlKeyEnded { .. }
             // 12
-            | Self::RecoveryStopped { .. } => true,
+            | Self::RecoveryStopped { .. }
+            // 41
+            | Self::SignUpTurnedOff { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -852,6 +870,7 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
             | Self::SignedUp { .. }
+            | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1016,6 +1035,9 @@ impl Event {
         "accounts_agreed",
         // 40
         "signed_up",
+        // 41
+        "sign_up_turned_on",
+        "sign_up_turned_off",
     ];
 }
 
@@ -1224,9 +1246,11 @@ mod tests {
                         error: "invalid_request".to_owned(),
                         detail: "Not one.".to_owned(),
                     }),
+                    saml: Some(SamlFault::Address),
                 },
                 json!({
                     "kind": "app_request_refused",
+                    "saml": "address",
                     "app": wiki,
                     "why": "redirect_address",
                     "sign_in": id,
@@ -1245,6 +1269,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 json!({
                     "kind": "app_request_refused",
@@ -1729,11 +1754,15 @@ mod tests {
                     back: true,
                     since: datetime!(2027-01-10 12:00 UTC),
                     apps_stay: false,
+                    given: Some(SamlGiven {
+                        apps: vec![app.clone()],
+                        more: 2,
+                    }),
                 },
                 json!({
                     "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
                     "expires_at": "2032-01-09T12:00:00Z", "back": true,
-                    "since": "2027-01-10T12:00:00Z",
+                    "since": "2027-01-10T12:00:00Z", "given": { "apps": [wiki], "more": 2 },
                 }),
             ),
             (
@@ -1744,11 +1773,13 @@ mod tests {
                     back: false,
                     since: datetime!(2027-01-10 12:00 UTC),
                     apps_stay: true,
+                    given: Some(SamlGiven::default()),
                 },
                 json!({
                     "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
                     "expires_at": "2032-01-09T12:00:00Z", "back": false,
                     "since": "2027-01-10T12:00:00Z", "apps_stay": true,
+                    "given": { "apps": [], "more": 0 },
                 }),
             ),
             (
@@ -1893,6 +1924,17 @@ mod tests {
                     app: app.clone(),
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
+            (
+                Event::SignUpTurnedOn {
+                    app: app.clone(),
+                    into: organization(),
+                },
+                json!({ "kind": "sign_up_turned_on", "app": wiki, "into": northwind }),
+            ),
+            (
+                Event::SignUpTurnedOff { app: app.clone() },
+                json!({ "kind": "sign_up_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

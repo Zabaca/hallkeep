@@ -435,6 +435,8 @@ pub enum CodeFor {
     SignIn,
     /// To show that an address is theirs.
     Verify,
+    /// To sign up to an app, or to sign in for whoever is here already.
+    SignUp,
 }
 
 impl CodeFor {
@@ -442,6 +444,7 @@ impl CodeFor {
         match self {
             Self::SignIn => "sign_in",
             Self::Verify => "verify",
+            Self::SignUp => "sign_up",
         }
     }
 }
@@ -455,6 +458,8 @@ pub struct MailedCode {
     pub purpose: CodeFor,
     /// Who asked to show that the address is theirs.
     pub person: Option<PersonId>,
+    /// The app that somebody signs up to.
+    pub app: Option<AppId>,
     /// The digits, sealed for this id.
     pub sealed: Vec<u8>,
 }
@@ -464,6 +469,7 @@ pub struct MailedCode {
 pub struct TriedCode {
     pub address: String,
     pub person: Option<PersonId>,
+    pub app: Option<AppId>,
     pub sealed: Vec<u8>,
 }
 
@@ -485,6 +491,17 @@ pub struct CodeToSend {
     pub is_taken: bool,
     /// Where nobody has the address, the letter is written all the same and thrown away.
     pub has_somebody: bool,
+    /// For somebody who signs up. They get a letter whether they are known or not.
+    pub signs_up: Option<LetterToSignUp>,
+}
+
+/// What only the letter may say, since whoever reads it has the address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetterToSignUp {
+    /// The app's title.
+    pub to: String,
+    /// They sign in here with the address already.
+    pub is_known: bool,
 }
 
 /// Someone who is to be sent a recovery link.

@@ -439,6 +439,8 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     let (api, admin) = start().await;
     let keys = format!("{SAML}/keys");
     api.post(APPS, notes(), &admin).await.good();
+    let given = "UPDATE apps SET given_at = now() WHERE name = 'notes'";
+    api.fixture.database.run(given).await;
     let both = api.post(&keys, json!({}), &admin).await.good();
     let [one, two] = [0, 1].map(|at| {
         let key = &both["keys"][at];
@@ -474,6 +476,7 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     let begun = api.post(&sign(&two.0), stay, &admin).await.good();
     assert_eq!(begun["keys"][0]["id"], two.0.as_str());
     assert_eq!(begun["apps_staying"][0]["name"], "notes");
+    // Nothing changes for it, so it needs nothing yet.
     assert_eq!(codes(&begun), ["saml_apps_staying"]);
     assert_eq!(
         to_take().await,
@@ -494,7 +497,15 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     assert_eq!(unknown.json()["field"], "app");
     let done = api.post(&sign(&two.0), app("notes"), &admin).await.good();
     assert_eq!(done["apps_staying"], json!([]));
-    assert_eq!(codes(&done), Vec::<String>::new());
+    assert_eq!(codes(&done), ["saml_apps_need_certificate"]);
+    let detail = done["notes"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(" its certificate: Notes (notes). "),
+        "{detail}"
+    );
+    // It is said of what changed, and not again.
+    let again = api.post(&sign(&two.0), app("notes"), &admin).await.good();
+    assert_eq!(codes(&again), Vec::<String>::new());
     assert_eq!(to_take().await, (two.1.clone(), Vec::new()));
 
     // Back, and then the key is lost: only the app that stays with it is out, and it is told so.

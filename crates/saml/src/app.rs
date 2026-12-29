@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use hallkeep_core::SAML_ADDRESS_NUMBER;
+
 use crate::{Certificate, Refusal, library, text};
 
 /// Where an app takes answers.
@@ -34,7 +36,7 @@ impl fmt::Display for AnswerAt {
         match self {
             Self::First => f.write_str("its first address"),
             Self::Address(address) => f.write_str(&text::shown_address(address)),
-            Self::Number(number) => write!(f, "its address number {number}"),
+            Self::Number(number) => write!(f, "{SAML_ADDRESS_NUMBER}{number}"),
         }
     }
 }

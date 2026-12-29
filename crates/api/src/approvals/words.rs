@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::saml::STAY_IN;
+use crate::saml_keys::these;
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -85,6 +86,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
+        }
+        Event::SignUpTurnedOn { app, .. } => {
+            format!("Let anybody sign up to {}", short(&app.title))
         }
         Event::OrganizationMade {
             organization,
@@ -287,7 +291,13 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
         _ => None,
     };
-    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    let order = |event: &&Event| {
+        (
+            asked.risk_of(event),
+            !Asked::is_told_first(event),
+            !gets(event).is_some_and(stands_out),
+        )
+    };
     risky.sort_by_key(order);
     let get_a_role = asked.get_a_role();
     let (mut told, plain): (Vec<_>, Vec<_>) = asked
@@ -715,6 +725,21 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
+    // Whoever signs up can open the app, and no owner has to say so first.
+    if let Event::OrganizationMade {
+        organization,
+        for_app: Some(app),
+    } = event
+        && asked.events.iter().any(
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+        )
+    {
+        return format!(
+            "Make the organization {} for those who sign up, and open the app {} to it.",
+            quoted(&organization.title),
+            of(app)
+        );
+    }
     let will = will(event, &asked.known);
     if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
         return will;
@@ -988,6 +1013,12 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             other_one(to)
         ),
+        Event::SignUpTurnedOn { app, into } => format!(
+            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once. That includes people whose membership here you ended. They come as somebody new.",
+            of(app),
+            quoted(&into.title)
+        ),
+        Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -1036,6 +1067,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             back,
             since,
             apps_stay: false,
+            given,
             ..
         } => {
             let (since, ends) = (minute(*since), day(*expires_at));
@@ -1048,8 +1080,12 @@ fn will(event: &Event, known: &[Known]) -> String {
                     "Sign in to every app that uses SAML with the next certificate, which was made on {since}."
                 )
             };
+            let apps = given.as_ref().filter(|given| !given.apps.is_empty());
+            let apps = apps.map_or_else(String::new, |given| {
+                format!(" The apps that need it: {}.", these(given, of))
+            });
             format!(
-                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
+                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is.{apps}"
             )
         }
         // It waits for nobody by itself, and stands beside what does.
@@ -1278,7 +1314,7 @@ pub fn ends(agent: &Agent) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::provisioning::Kind;
-    use hallkeep_core::{KeyId, without_marks};
+    use hallkeep_core::{KeyId, SamlGiven, without_marks};
     use time::macros::datetime;
 
     use super::*;
@@ -1555,7 +1591,7 @@ mod tests {
 
     #[test]
     fn another_key_for_saml_is_told_by_what_stops() {
-        let of = |back| {
+        let of = |back, given| {
             asked(vec![Event::SamlKeyActivated {
                 key: hallkeep_core::SamlKeyId::new(),
                 fingerprint: "AB:CD".to_owned(),
@@ -1563,25 +1599,43 @@ mod tests {
                 back,
                 since: datetime!(2027-01-10 01:05 +2),
                 apps_stay: false,
+                given,
             }])
         };
-        assert_eq!(title(&of(false)), "Change the certificate for SAML");
+        assert_eq!(title(&of(false, None)), "Change the certificate for SAML");
         assert_eq!(
-            says(&of(false), &ops()),
+            says(&of(false, None), &ops()),
             [
                 "Sign in to every app that uses SAML with the next certificate, which was made on 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
             ]
         );
         assert_eq!(
-            title(&of(true)),
+            title(&of(true, None)),
             "Go back to the certificate for SAML from before"
         );
         assert_eq!(
-            says(&of(true), &ops()),
+            says(&of(true, None), &ops()),
             [
                 "Go back to the certificate that signed people in to every app that uses SAML until 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
             ]
         );
+        let app = |title: &str| Mention {
+            id: AppId::new(),
+            name: title.to_lowercase(),
+            title: title.to_owned(),
+        };
+        for (apps, more, says_it) in [
+            (vec![], 0, "lets nobody in until it is."),
+            (
+                vec![app("Notes"), app("Wiki")],
+                0,
+                " The apps that need it: \"Notes\" (notes), \"Wiki\" (wiki).",
+            ),
+            (vec![app("Wiki")], 3, ": \"Wiki\" (wiki) and 3 more."),
+        ] {
+            let said = says(&of(false, Some(SamlGiven { apps, more })), &ops());
+            assert!(said[0].ends_with(says_it), "{said:?}");
+        }
     }
 
     #[test]
@@ -1911,6 +1965,52 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// The organization is made first and only follows from it, so whoever read that alone would say yes to a
+    /// customer, and to nothing about strangers.
+    #[test]
+    fn a_yes_to_strangers_says_so_before_anything_else() {
+        let into = Mention {
+            id: OrganizationId::new(),
+            name: "customer-1a2b".to_owned(),
+            title: "Customers of Wiki".to_owned(),
+        };
+        let made = Event::OrganizationMade {
+            organization: into.clone(),
+            for_app: Some(app("Wiki")),
+        };
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into,
+        };
+        let strangers = "Let anybody who has an email address sign up to the app \"Wiki\" (wiki), whom nobody here has invited. They become members of the organization \"Customers of Wiki\" and can open the app at once. That includes people whose membership here you ended. They come as somebody new.";
+        let mut first = asked(vec![made.clone(), on.clone()]);
+        first.risks = [Risk::OpensToOthers].into();
+        assert_eq!(
+            title(&first),
+            "Let anybody sign up to \"Wiki\", and 1 more thing"
+        );
+        assert_eq!(
+            says(&first, &ops()),
+            [
+                strangers,
+                "Make the organization \"Customers of Wiki\" for those who sign up, and open the app \"Wiki\" (wiki) to it."
+            ]
+        );
+        // Turned on once more, there is an organization by now.
+        let again = Asked {
+            events: vec![on.clone()],
+            ..first.clone()
+        };
+        assert_eq!(title(&again), "Let anybody sign up to \"Wiki\"");
+        assert_eq!(says(&again, &ops()), [strangers]);
+        // What is graver is told before it.
+        let graver = Event::SignInRulesChanged {
+            changes: Vec::new(),
+        };
+        let graver = asked(vec![made, on, graver]);
+        assert!(title(&graver).starts_with("Change how everyone signs in"));
     }
 
     #[test]

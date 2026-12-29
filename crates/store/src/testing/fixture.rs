@@ -556,6 +556,14 @@ async fn side(
     )
     .await;
     serve(db, app, organization, organization).await;
+    // Off, and into an organization that was not made for it, so it takes nobody.
+    insert(
+        db,
+        sqlx::query("INSERT INTO sign_ups (organization_id, app_id, into_organization_id) VALUES ($1, $2, $1)")
+            .bind(organization.as_uuid())
+            .bind(app.as_uuid()),
+    )
+    .await;
     insert(
         db,
         sqlx::query("INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash, redirect_addresses) VALUES ($1, $2, $3, $4, '{https://wiki.example.com/callback}')")
@@ -613,6 +621,7 @@ async fn side(
         for sql in [
             "INSERT INTO asked_access (person_id, app_id, id, app_title, created_at, expires_at) SELECT person_id, $2, gen_random_uuid(), 'Wiki', now(), now() + interval '37 days' FROM memberships WHERE id = $1",
             "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at) SELECT gen_random_uuid(), organization_id, $2, id, person_id, now(), now() + interval '30 days' FROM memberships WHERE id = $1",
+            "INSERT INTO last_chosen (person_id, app_id, chosen) SELECT person_id, $2, organization_id FROM memberships WHERE id = $1",
         ] {
             let sql = sqlx::query(sql).bind(one.membership.as_uuid());
             insert(db, sql.bind(app.as_uuid())).await;

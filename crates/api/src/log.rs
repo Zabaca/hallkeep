@@ -198,6 +198,9 @@ pub struct Details {
     group: Option<Short>,
     #[schema(nullable = false)]
     organization: Option<Short>,
+    /// The organization that whoever signs up to the app becomes a member of.
+    #[schema(nullable = false)]
+    into: Option<Short>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,
@@ -378,6 +381,25 @@ pub struct Details {
     /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
     #[schema(nullable = false)]
     for_good: Option<GoneForGood>,
+    // 32f
+    /// Of a request by SAML, which refusal it was, more closely than `why`. The explanation of the sign-in says
+    /// what mends it.
+    #[schema(nullable = false, example = "not_signed")]
+    saml: Option<String>,
+    /// The apps that let nobody in from then on without the certificate of the key that signs.
+    #[schema(nullable = false)]
+    given: Option<AppsGiven>,
+}
+
+/// Apps that somebody has, or ever had.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AppsGiven {
+    /// By title, and no more than ten.
+    apps: Vec<Short>,
+    /// How many there are beside them.
+    #[schema(example = 0)]
+    more: usize,
 }
 
 /// What goes for good with an app that is removed.
@@ -1258,6 +1280,14 @@ pub fn did(event: &Event) -> String {
         Event::AppOffered { app: one, to } => {
             format!("offered {} to the organization {}", app(one), to.title)
         }
+        Event::SignUpTurnedOn { app: one, into } => format!(
+            "let people sign up to {}, who then belong to the organization {}",
+            app(one),
+            into.title
+        ),
+        Event::SignUpTurnedOff { app: one } => {
+            format!("let nobody new sign up to {}", app(one))
+        }
         Event::AppOfferAnswered {
             app: one,
             by,
@@ -1811,6 +1841,7 @@ mod tests {
             allowed: Vec::new(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let sent = |allowed: &[&str]| Event::AppRequestRefused {
             app: Some(app.clone()),
@@ -1820,6 +1851,7 @@ mod tests {
             allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
             asked_at: None,
             told_app: None,
+            saml: None,
         };
         let opened = |email| Event::AppOpened {
             app: app.clone(),
@@ -1871,6 +1903,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it asked for someone else.",
             ),
@@ -1883,6 +1916,7 @@ mod tests {
                     allowed: vec!["phr".to_owned()],
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
             ),
@@ -1895,6 +1929,7 @@ mod tests {
                     allowed: Vec::new(),
                     asked_at: None,
                     told_app: None,
+                    saml: None,
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),

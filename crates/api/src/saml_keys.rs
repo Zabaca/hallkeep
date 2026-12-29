@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, NewSamlKey, Permission, SamlKeyFailure, SamlKeyId, SamlKeyState, SamlKeys, SamlSignsFor,
-    saml_login_id, saml_signs_in_at,
+    AppId, Mention, NewSamlKey, Permission, SAML_APPS_NAMED, SamlGiven, SamlKeyFailure, SamlKeyId,
+    SamlKeyState, SamlKeys, SamlSignsFor, saml_login_id, saml_signs_in_at,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -14,15 +14,12 @@ use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
-use crate::plans::words::quoted;
+use crate::plans::words::{named, quoted};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route, a_reference};
 use crate::rules;
 use crate::saml::CertificateShown;
 use crate::shown::{Note, Short};
-
-/// So many apps are named, and the others are a number.
-const NAMED: usize = 10;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[(
@@ -169,7 +166,7 @@ pub async fn to_an_app<S: Storage>(call: &Call<S>) -> Result<ToAnApp, Problem> {
         }
         None => notes.push(Note::new(
             "no_saml_key",
-            "There is no key for SAML yet, and so no certificate to enter in the app.",
+            "There is no key for SAML yet: no certificate to enter in the app, and nothing at the address of the metadata.",
             format!("Make it with \"POST /api/v1/organizations/{organization}/saml/keys\", and read this again. It is also made with the first app that uses SAML."),
         )),
     }
@@ -210,7 +207,21 @@ pub async fn new_key<S: Storage>(call: &Call<S>) -> Result<NewSamlKey, Problem> 
     made.map_err(Problem::failed)?.map_err(Problem::failed)
 }
 
+/// Some by name and the rest as a number.
+pub fn these(given: &SamlGiven, name: impl FnMut(&Mention<AppId>) -> String) -> String {
+    let named: Vec<_> = given.apps.iter().map(name).collect();
+    let named = named.join(", ");
+    match given.more {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
 fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
+    Answer::of(&login(call, keys))
+}
+
+fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
     let organization = call.organization();
     let id = saml_login_id(&call.issuer, call.by.organization());
     let mut notes = Vec::new();
@@ -223,7 +234,7 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
             if certificate.is_none() {
                 notes.push(
                     if key.state == SamlKeyState::Former && !keys.staying().is_empty() {
-                        closed_for(&these(keys))
+                        closed_for(&staying(keys))
                     } else {
                         closed(key.state)
                     },
@@ -246,7 +257,7 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
                 format!(
                     "Still answered with the key from before, whose certificate ends on {}: {}.",
                     before.ends_at.date(),
-                    these(keys)
+                    staying(keys)
                 ),
                 format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id),
             ));
@@ -266,7 +277,7 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
             format!("If an app wants the certificate before that, make the key now: \"POST /api/v1/organizations/{organization}/saml/keys\"."),
         ));
     }
-    Answer::of(&SamlLogin {
+    SamlLogin {
         sign_in_address: saml_signs_in_at(&id),
         metadata_address: id.clone(),
         id,
@@ -278,19 +289,19 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
             .map(|app| Short::of(app.clone(), AppId::as_uuid))
             .collect(),
         notes,
-    })
+    }
 }
 
 /// The apps that stay with the key from before, some by title and the rest as a number.
-fn these(keys: &SamlKeys) -> String {
+fn staying(keys: &SamlKeys) -> String {
     some_of(keys.staying().iter().map(|app| app.title.as_str()))
 }
 
 fn some_of<'a>(titles: impl ExactSizeIterator<Item = &'a str>) -> String {
     let all = titles.len();
-    let named: Vec<_> = titles.take(NAMED).map(quoted).collect();
+    let named: Vec<_> = titles.take(SAML_APPS_NAMED).map(quoted).collect();
     let named = named.join(", ");
-    match all.saturating_sub(NAMED) {
+    match all.saturating_sub(SAML_APPS_NAMED) {
         0 => named,
         more => format!("{named} and {more} more"),
     }
@@ -394,14 +405,29 @@ async fn sign<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             ));
         }
     }
+    // Whoever reads it opens these, so it is those that change by this and no others.
+    let of_the_app = |problem: Problem| match problem.code {
+        Code::AppNotFound => problem.at("app"),
+        _ => problem,
+    };
+    let given = call.storage.saml_given(&call.by, wanted, &signs_for).await;
+    let given = given.map_err(|error| of_the_app(failed(error)))?;
     let keys = call
         .storage
         .sign_with_saml_key(&call.by, wanted, &signs_for, call.now);
-    let keys = keys.await.map_err(|error| match failed(error) {
-        problem if problem.code == Code::AppNotFound => problem.at("app"),
-        problem => problem,
-    })?;
-    Ok(answer(&call, Some(&keys)))
+    let keys = keys.await.map_err(|error| of_the_app(failed(error)))?;
+    let mut login = login(&call, Some(&keys));
+    if !given.apps.is_empty() {
+        let apps = these(&given, |app| {
+            format!("{} ({})", named(&app.title), app.name)
+        });
+        login.notes.push(Note::new(
+            "saml_apps_need_certificate",
+            format!("These apps are answered with this key now and need its certificate: {apps}. One that was not given it lets nobody in until it is."),
+            "Open each of them once. The way back is the same request with the other key.",
+        ));
+    }
+    Ok(Answer::of(&login))
 }
 
 async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
