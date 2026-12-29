@@ -1262,6 +1262,19 @@ impl Tx<InOrganization> {
         Ok((tx, SignedUp::Joined(here)))
     }
 
+    /// Nobody here has heard of them, so until somebody has let them into an app, whatever would open one to them waits
+    /// for a person's yes.
+    pub(crate) async fn came_by_themselves(&mut self, member: MembershipId) -> Result<()> {
+        sqlx::query(
+            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Writes down that whoever signed up has made this one for the app, unless they have made as many as anybody
     /// can. They are held since they joined, so of two at once the second sees the first. Whoever comes as somebody new
     /// has the address alone, which no two have at once.
@@ -1322,13 +1335,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let here = OrganizationId::from_uuid(self.organization());
-        sqlx::query(
-            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
-        )
-        .bind(self.organization())
-        .bind(member.as_uuid())
-        .execute(self.connection())
-        .await?;
+        self.came_by_themselves(member).await?;
         let mut own = self.as_person(person).await?;
         own.note_asking(app.id, &app.title, None, Some(here), now)
             .await?;

@@ -379,6 +379,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.presses("sign-in")]),
     ),
     (
+        "signin \"/invitation/{link}/by/{login}\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.opens(&format!("/invitation/{link}/by/{}", Uuid::now_v7()))
+        }]),
+    ),
+    (
         "signin \"/invitation/{link}/join\"",
         Ok(&[|they| they.presses("join")]),
     ),
@@ -755,6 +762,52 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             let path = format!("/outside/account/{}/connect", Uuid::now_v7());
             they.fills_in(&path, &format!("session={}", Uuid::now_v7()))
         }]),
+    ),
+    (
+        "signin \"/outside/account/{id}/new\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/account/{}/new", Uuid::now_v7())),
+            |they| {
+                let path = format!("/outside/account/{}/new", Uuid::now_v7());
+                they.fills_in(&path, &they.an_address())
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/new/{code}\"",
+        Ok(&[
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.opens(&format!("/outside/account/{id}/new/{code}"))
+            },
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&format!("/outside/account/{id}/new/{code}"), "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/join\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/account/{}/join", Uuid::now_v7())),
+            |they| {
+                let path = format!("/outside/account/{}/join", Uuid::now_v7());
+                they.fills_in(&path, "name=Robin")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/join/{code}\"",
+        Ok(&[
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.opens(&format!("/outside/account/{id}/join/{code}"))
+            },
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&format!("/outside/account/{id}/join/{code}"), "name=Robin")
+            },
+        ]),
     ),
     (
         "signin \"/outside/back/{login}\"",

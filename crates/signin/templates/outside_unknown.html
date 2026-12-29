@@ -7,7 +7,8 @@
 {% block answer %}
 <p class="big">If you sign in here another way, do that once. Then you can connect the two.</p>
 <form class="stack" method="post" action="{{ at }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">I sign in here already</button></form>
-<details class="other">
+{% if takes_new %}<p class="other"><a href="{{ at }}/new">I am new here</a></p>
+{% endif %}<details class="other">
 <summary>I have an invitation</summary>
 <p>Open the link that you were sent and join with it first. After that this account can be connected.</p>
 </details>

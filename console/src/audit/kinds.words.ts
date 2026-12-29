@@ -255,6 +255,10 @@ export const kinds: Record<string, Kind> = {
     "Someone connected an account elsewhere",
     "google github openid sign in",
   ),
+  joined_by_outside_login: told(
+    "Someone new came by an outside login",
+    "google github openid joined",
+  ),
   outside_login_disconnected: told(
     "Someone took an account elsewhere off",
     "google github openid sign in",
