@@ -208,11 +208,9 @@ pub fn link_address(sent: &str) -> Read<String> {
     };
     // Whoever agrees to a link reads it as it is written, so a browser has to read it the same: not
     // "%2e" for a dot, and no capital i that looks like an l.
-    let written = match authority.split_once(']') {
-        Some((in_brackets, _)) => &authority[..=in_brackets.len()],
-        None => authority
-            .split_once(':')
-            .map_or(authority, |(host, _)| host),
+    let written = match authority.split_inclusive(']').next() {
+        Some(bracketed) if bracketed.ends_with(']') => bracketed,
+        _ => authority.split(':').next().unwrap_or_default(),
     };
     let read = url.host_str().unwrap_or_default();
     if written != read {
