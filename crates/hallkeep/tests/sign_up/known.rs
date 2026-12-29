@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION};
 use crate::{KIM, NOT_OPEN, OPS, Place, THERE, request_of};
 
-const ROBIN: &str = "robin@example.com";
+pub const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
 const ELSE: &str = "You cannot sign up with this address";
 /// Before the names of all that they belong to.

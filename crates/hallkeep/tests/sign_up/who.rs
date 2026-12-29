@@ -5,9 +5,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use super::known::{press, send, sent_by};
+use super::known::{ROBIN, press, send, sent_by};
 use crate::support::{Browser, Page};
-use crate::{HERE, OPS, Place, THERE};
+use crate::{HERE, Place, THERE, request_of};
 
 const SHOW: &str = "/sign-up/as-i-am/show";
 const SOME: &str = "Only addresses at certain domains can sign up";
@@ -23,9 +23,11 @@ impl Place {
     async fn customers(&mut self) -> String {
         self.run(
             "SET session_replication_role = replica;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT md5('boss')::uuid, o.id, m.person_id, m.name, m.address FROM memberships m, organizations o
-                WHERE o.title = 'Customers of Notes' AND m.address = 'ops@example.com';
+            UPDATE person_emails SET verified_at = now();
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT md5('boss')::uuid, o.id, m.person_id, m.name, m.address, true FROM memberships m, organizations o
+                WHERE o.title = 'Customers of Notes' AND m.organization_id <> o.id
+                ORDER BY m.id LIMIT 1;
             INSERT INTO membership_roles (organization_id, membership_id, role_id)
                 SELECT m.organization_id, m.id, r.id FROM memberships m
                 JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'owner' AND r.app_id IS NULL
@@ -73,7 +75,7 @@ async fn whoever_signs_up_waits_until_somebody_there_says_yes() {
         page.body
     );
 
-    let letter = place.letter(OPS, 1).await;
+    let letter = place.letter(ROBIN, 0).await;
     let says = "Somebody who signed up by themselves asks for access to Notes";
     assert!(letter.contains(says), "{letter}");
     assert!(!letter.contains("new.example"), "{letter}");
@@ -86,11 +88,8 @@ async fn whoever_signs_up_waits_until_somebody_there_says_yes() {
     let yes = format!("{there}/access-requests/{id}/accept");
     let yes = place.owner.post(&yes, &json!({})).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
-    let to = place.opens_notes(&mut robin).await;
-    assert!(
-        to.starts_with("https://notes.example.com/callback?code="),
-        "{to}"
-    );
+    let app = place.value("SELECT md5('notes')::uuid").await;
+    assert!(Place::is_opened(&mut robin, &request_of(&app)).await);
 }
 
 /// The first page says that there are such, and not which. Whether theirs is one stands after the digits.
@@ -230,7 +229,7 @@ async fn who_can_sign_up_is_said_and_read_by_the_api() {
         let at = format!("{there}/access-requests?domain={domain}");
         let found = place.owner.get(&at).await;
         if domain == "example" {
-            assert_eq!(found.status, 400, "{}", found.body);
+            assert_eq!(found.status, 422, "{}", found.body);
             continue;
         }
         let found = found.json();
