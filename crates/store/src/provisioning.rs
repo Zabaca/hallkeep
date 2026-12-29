@@ -98,19 +98,8 @@ impl Provisioning for Store {
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
-            let moves = was
-                .as_ref()
-                .is_none_or(|was| !is_one_place(&was.connection.address, &becomes.address));
-            if moves {
-                // Of two that are connected at once, the second one finds the first.
-                sqlx::query(
-                    "SELECT pg_advisory_xact_lock(hashtextextended('connects in ' || $1::uuid::text, 0))",
-                )
-                .bind(tx.organization())
-                .execute(tx.connection())
-                .await?;
-                tx.is_alone_at(id, &becomes.address).await?;
-            }
+            // Two are never connected at once: every change holds the organization first, in all copies of the program.
+            tx.is_alone_at(id, &becomes.address).await?;
             let mut known = 0;
             // Whether nights put right is nothing that anybody was shown.
             let shown = |of: &Connection| Connection {
@@ -574,12 +563,13 @@ mod tests {
     use hallkeep_core::{
         ApprovalFailure, KnownKind, Management as _, NotAllowed, Risk, Role, Thing,
     };
+    use sqlx::Executor as _;
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Side, open};
+    use crate::testing::{Fixture, Side, open, patient};
 
     const HERE: &str = "https://app.example.com/scim/v2";
     const ELSEWHERE: &str = "https://other.example.com/scim/v2";
@@ -1410,12 +1400,28 @@ mod tests {
             token: Some(SealedToken(vec![1])),
             ..ConnectionChange::default()
         };
-        let connect = async |app: AppId, address: &str| {
+        let connect_by = async |store: &Store, app: AppId, address: &str| {
             let (app, change) = (Ref::Id(app), to(address));
             let done = store.change_provisioning(&by, &app, None, &change).await;
             done.map(|is| is.app.name)
         };
-        let (one, other) = tokio::join!(connect(a.app, place), connect(second, place));
+        let connect = async |app, address| connect_by(store, app, address).await;
+        // Two copies of the program, each of which gets as far as it can before either has saved anything.
+        let copies = [
+            patient(store),
+            patient(&open(&fixture.database.url()).await),
+        ];
+        let mut holds = fixture.database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE jobs IN EXCLUSIVE MODE";
+        holds.execute(hold).await.unwrap();
+        let (one, other, ()) = tokio::join!(
+            connect_by(&copies[0], a.app, place),
+            connect_by(&copies[1], second, place),
+            async {
+                fixture.database.until_waiting(2, || false).await;
+                holds.execute("ROLLBACK").await.unwrap();
+            }
+        );
         assert_eq!([&one, &other].iter().filter(|one| one.is_ok()).count(), 1);
         let (first, late) = if one.is_ok() {
             (a.app, second)

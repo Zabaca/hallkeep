@@ -485,4 +485,6 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **Removing says how many accounts stay** as they are, and that nothing here can close them any more. So does a change to another host.
 - **No file has these settings yet,** and it names them as left out.
 
+**Tried:** 13 guards were taken out one at a time, and 12 made a test fail. That only this organization's apps are looked at when one is connected is held by the walls as well.
+
 **Known:** an app that people only sign in to, and that is not connected, cannot be known to be at the same place.
