@@ -5709,6 +5709,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     // Each reason, and whether it offers a yes.
     let account = json!({ "id": "robin", "user_name": "robin", "addresses": [], "is_open": true });
     let close = json!({ "close": { "account": account, "by": "account", "strange": [], "how": "deactivate" } });
+    let deletes = json!({ "step": { "close": { "account": account, "by": "account", "strange": [], "how": "delete" } } });
     let another = json!({ "unclear": { "another_id": account } });
     for (waits, side, answer, why, trouble) in [
         (
@@ -5743,6 +5744,14 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
             json!({ "step": close }),
             "have_none",
             json!("turn_off"),
+            json!("may_still_be_used"),
+            Value::Null,
+        ),
+        // Nothing is deleted before somebody has said whose the workspace is.
+        (
+            deletes.clone(),
+            "have_none",
+            Value::Null,
             json!("may_still_be_used"),
             Value::Null,
         ),
@@ -5786,7 +5795,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
         let fix = one["step"]["why"]["fix"].as_str().unwrap();
         assert_eq!(fix.contains(first_look), !is_said, "{fix}");
     }
-    // Once it is said whose the workspace is, nothing else is to be looked at. And nothing is deleted before that.
+    // Once it is said whose the workspace is, nothing else is to be looked at.
     run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
     run(format!(
         "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
@@ -5799,7 +5808,6 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
         (&json!("turn_off"), &Value::Null)
     );
     // Somebody works with the account that is to be deleted, and is asked whether it is theirs.
-    let deletes = json!({ "step": { "close": { "account": account, "by": "account", "strange": [], "how": "delete" } } });
     run(format!(
         "UPDATE app_accounts SET waits = '{deletes}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'"
     ))

@@ -1591,6 +1591,15 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     }
     let only_that = closes("deactivate", "external_id", true, json!([]));
     waits(kim.membership, json!({ "step": only_that })).await;
+    // Whoever should have one is not closed by it.
+    for (should, closed) in [("have", 0), ("have_none", 1)] {
+        let is = format!(
+            "UPDATE app_accounts SET seen = '{{\"should\": \"{should}\"}}' WHERE membership_id = '{}'",
+            kim.membership
+        );
+        setup.fixture.database.run(is).await;
+        assert_eq!(read().await.closed_when_said, closed, "{should}");
+    }
     let by_address = closes("deactivate", "address", true, json!([]));
     waits(robin.membership, json!({ "step": by_address })).await;
     let agreed = json!({ "agreed": { "step": only_that, "until": 4_000_000_000_u64 } });
@@ -1617,6 +1626,15 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
 
     let wanted = "SELECT string_agg(wanted::text, ' ' ORDER BY m.name) FROM app_accounts k
         JOIN memberships m ON m.id = k.membership_id";
+    // One preview without a yes, and one with.
+    setup.fixture.database.run(format!(
+        "DELETE FROM provisioning_previews;
+        INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts, agreed_by, agreed_at)
+        SELECT '{}', '{}', gen_random_uuid(), sha256('a'::bytea), '{{}}', one.by, CASE WHEN one.by IS NOT NULL THEN now() END
+        FROM (VALUES (NULL), ('{}'::uuid)) one (by)",
+        a.organization, a.app, kim.membership
+    ))
+    .await;
     let version = Some(is.version);
     let said = store.say_whose_workspace(&setup.by, &app, version, Some(1));
     let said = said.await.unwrap();
@@ -1624,6 +1642,8 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     assert!(said.version > is.version);
     // The admin, Robin and Kim.
     assert_eq!(setup.value(wanted).await, "1 1 2");
+    let left = "SELECT string_agg((agreed_at IS NOT NULL)::text, ' ') FROM provisioning_previews";
+    assert_eq!(setup.value(left).await, "true");
     // Once more is nothing new.
     let again = store
         .say_whose_workspace(&setup.by, &app, None, Some(9))
