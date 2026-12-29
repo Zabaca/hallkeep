@@ -147,7 +147,7 @@ fn who_is_still_in(organization: &str, went: &Result<Vec<AddressWent>, String>) 
         Ok(went) => went,
         Err(why) => {
             return format!(
-                "Whether the address of somebody here has become somebody else's since it ended could not be looked up: {why} Whoever it happened to is signed out, and cannot sign in here by that address. If somebody tells you so, these two give it back to them. What was begun elsewhere with the address in the meantime is then without it:{}",
+                "Whether the address of somebody here has become somebody else's since it ended could not be looked up: {why}. Whoever it happened to is signed out, and cannot sign in here by that address. If somebody tells you so, these two give it back to them. What was begun elsewhere with the address in the meantime is then without it:{}",
                 vouches("ADDRESS")
             );
         }
