@@ -31,8 +31,9 @@ spec="apps/$app.spec.ts" needs="$app.spec.ts" project="hk35-$app"
 
 export CONTAINERS=1 COMPOSE_PROJECT_NAME="$project" COMPOSE_PROGRESS=quiet APP="$app"
 made="$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+made="$made$(docker volume ls --quiet --filter "name=^${COMPOSE_PROJECT_NAME}_")"
 if [ -n "$made" ]; then
-  echo "try-app: there are containers of $COMPOSE_PROJECT_NAME already. Remove them first:" >&2
+  echo "try-app: there are containers or volumes of $COMPOSE_PROJECT_NAME already. Remove them first:" >&2
   echo "  docker compose --project-name $COMPOSE_PROJECT_NAME down --volumes" >&2
   exit 1
 fi
