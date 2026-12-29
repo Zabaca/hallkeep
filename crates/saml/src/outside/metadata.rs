@@ -80,7 +80,9 @@ pub enum NotRead {
         "This describes several login servers. Give the file of yours alone, or type its id, its address and its certificate."
     )]
     SeveralServers,
-    #[error("What it calls itself is empty, too long, or has letters that an id cannot have.")]
+    #[error(
+        "What it calls itself is empty, too long, or has letters that an id cannot have. With {{ and }} in it, this describes the server for everybody: take the file of your own company."
+    )]
     UnfitIssuer,
     #[error("It does not say where people sign in.")]
     NoSignIn,

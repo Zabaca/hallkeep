@@ -27,7 +27,7 @@ pub(crate) async fn set(server: &Server, app: &str, to: &To<'_>, off: bool) -> D
     says("domains", to.domains.map(|domains| json!(domains)));
     says("waits", to.waits.map(|waits| json!(waits)));
     says("own", to.own.map(|own| json!(own)));
-    says("keeps_apart", to.keeps_apart.then(|| json!(true)));
+    says("keeps_apart", to.keeps_apart.then_some(json!(true)));
     let ask = if off {
         Ask::delete(&path)
     } else if body.is_empty() {

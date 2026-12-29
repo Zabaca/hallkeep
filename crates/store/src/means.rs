@@ -287,8 +287,8 @@ impl Means for Store {
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed,
-                    created_at, expires_at, app_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                    created_at, expires_at, app_id, account_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(code.id)
             .bind(code.browser.as_slice())
@@ -299,6 +299,7 @@ impl Means for Store {
             .bind(now)
             .bind(now + CODE_LASTS)
             .bind(code.app.map(AppId::as_uuid))
+            .bind(code.account)
             .execute(tx.connection())
             .await?;
             tx.queue_from(job, asked_from).await?;
@@ -703,7 +704,7 @@ impl Store {
     pub async fn code_to_send(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<CodeToSend>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT address::text, purpose, sealed, expires_at, app_id FROM email_codes
+                "SELECT address::text, purpose, sealed, expires_at, app_id, account_id FROM email_codes
                 WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
             )
             .bind(id)
@@ -724,8 +725,21 @@ impl Store {
                 is_taken: true,
                 has_somebody: true,
                 signs_up: None,
+                joins: None,
                 to,
             };
+            if let Some(account) = row.try_get::<Option<Uuid>, _>("account_id")? {
+                let of = "SELECT organization_id FROM outside_begun WHERE id = $1";
+                let of = sqlx::query_scalar(of).bind(account);
+                let of = OrganizationId::from_uuid(of.fetch_one(tx.connection()).await?);
+                let mut tx = tx.in_organization(of).await?;
+                let title = sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1");
+                let title = title.bind(tx.organization());
+                let Called(title) = title.fetch_one(tx.connection()).await?;
+                code.purpose = CodeFor::Join;
+                code.joins = Some(title);
+                return Ok((tx.enter(System::SignIn).await?, Some(code)));
+            }
             if verifies {
                 // The page looked whether it is one that they may show, and whatever takes the address
                 // away ends the code.

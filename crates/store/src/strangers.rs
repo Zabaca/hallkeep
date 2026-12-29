@@ -15,11 +15,12 @@ use std::pin::Pin;
 
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
-    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
-    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OrganizationId,
-    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, PersonId, RequestId, SamlApps,
-    SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns, SignUps, StepId, Tokens, Tries, Try,
-    Visitor, Waiting, Whose, WhoseLogins, Work,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, JoinsBy, KeyStorage, MailedCode,
+    MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
+    OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, OutsideSaml,
+    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
+    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, WantsInto, Whose,
+    WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -167,6 +168,32 @@ const TAKE_OUTSIDE_BEGUN: Ask = |store, _| {
         assert_eq!(store.take_outside_begun(made_up(), now).await, Ok(None));
     })
 };
+const SAML_WAITS: Ask = |store, _| {
+    let login = OutsideLoginId::new();
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.saml_waits(login, now).await, Ok(None));
+    })
+};
+const KEEP_SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let answer = hallkeep_core::SamlAnswer {
+            id: Uuid::now_v7(),
+            value: made_up(),
+            login: OutsideLoginId::new(),
+            request: made_up(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.keep_saml_answer(&answer, now).await, Ok(false));
+    })
+};
+const SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.saml_answer(made_up(), now).await, Ok(None));
+    })
+};
 const PERSON_OF_ACCOUNT: Ask = |store, known| {
     Box::pin(async move {
         let login = OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7());
@@ -196,6 +223,30 @@ const UNKNOWN_ACCOUNT: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
         assert_eq!(store.unknown_account(Uuid::now_v7(), now).await, Ok(None));
+    })
+};
+const JOIN_BY_ACCOUNT: Ask = |store, known| {
+    Box::pin(async move {
+        let unknown = hallkeep_core::UnknownAccount {
+            id: Uuid::now_v7(),
+            browser: made_up(),
+            login: OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7()),
+            sealed: vec![1],
+        };
+        let account = hallkeep_core::OutsideAccount {
+            issuer: "https://accounts.google.com".to_owned(),
+            subject: Uuid::now_v7().to_string(),
+        };
+        let code = hallkeep_core::ShownCode {
+            id: Uuid::now_v7(),
+            browser: unknown.browser,
+        };
+        let now = OffsetDateTime::now_utc();
+        let shown = store.digits_to_join_were_right(&unknown, code, now).await;
+        assert_eq!(shown, Ok(None));
+        let by = JoinsBy::Digits(code);
+        let may = store.may_join_by_account(&unknown, &account, by, now).await;
+        assert_eq!(may, Ok(MayJoin::No(StaysOut::Over)));
     })
 };
 const REQUEST: Ask = |store, _| {
@@ -354,6 +405,7 @@ const KEEP_CODE: Ask = |store, _| {
             purpose: CodeFor::SignIn,
             person: None,
             app: None,
+            account: None,
             sealed: vec![1],
         };
         let job = job(Work::SendCode {
@@ -386,7 +438,7 @@ const SHOWN: Ask = |store, _| {
         let code = ShownCode { id, browser };
         assert_eq!(store.code_to_sign_up_was_right(code, now).await, Ok(None));
         assert_eq!(
-            store.may_sign_up(code, false, now).await,
+            store.may_sign_up(code, WantsInto::Unsaid, now).await,
             Ok(MaySignUp::Over)
         );
     })
@@ -563,7 +615,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
-        "customers::invited_to_a_customer",
+        "customers::invited_to_customers",
         Not("someone who has shown that an address is theirs"),
     ),
     (
@@ -577,7 +629,7 @@ const HELD: &[(&str, Held)] = &[
         After(&[Try::EmailCode], &[SHOWN]),
     ),
     (
-        "sign_ups::brought_elsewhere",
+        "sign_ups::may_make_own",
         Not("someone who has shown that an address is theirs"),
     ),
     ("sign_ups::may_sign_up", After(&[Try::EmailCode], &[SHOWN])),
@@ -609,7 +661,23 @@ const HELD: &[(&str, Held)] = &[
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
-        "outside_settings::begin_outside_try",
+        "outside_answers::saml_waits",
+        After(&[Try::SignInBegun], &[SAML_WAITS]),
+    ),
+    (
+        "outside_answers::keep_saml_answer",
+        After(&[Try::SignInBegun], &[KEEP_SAML_ANSWER]),
+    ),
+    (
+        "outside_answers::saml_answer",
+        After(&[Try::SignInBegun], &[SAML_ANSWER]),
+    ),
+    (
+        "outside_answers::take_saml_answer",
+        Not("the owner or the admin whose try it is"),
+    ),
+    (
+        "outside_settings::begin_try",
         Not("an owner or an admin who is signed in"),
     ),
     (
@@ -640,6 +708,22 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_people::unknown_account",
         After(&[Try::SignInBegun], &[UNKNOWN_ACCOUNT]),
+    ),
+    (
+        "outside_new::digits_to_join_were_right",
+        After(&[Try::EmailCode], &[JOIN_BY_ACCOUNT]),
+    ),
+    (
+        "outside_new::brought_by_account",
+        After(&[Try::EmailCode], &[JOIN_BY_ACCOUNT]),
+    ),
+    (
+        "outside_new::joins_by_account",
+        Not("someone who came with an account, and was looked at first"),
+    ),
+    (
+        "outside_new::whose_account",
+        Not("someone who came with an account that waits here"),
     ),
     ("waiting::requests", Together(&[REQUEST])),
     (

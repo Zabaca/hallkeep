@@ -235,12 +235,22 @@ pub struct NewCustomer {
     pub app: AppId,
     pub title: String,
     pub owner: String,
+    /// The owner's address as the letters of this app to it are counted: a mark that only this server can make.
+    /// None for the organization that people sign up into, which no key makes and which is not counted.
+    pub owner_mark: Option<[u8; 32]>,
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
     /// Whoever knows that another customer had that id says which, or nothing is made. An agent need not: it waits
     /// for a person.
     pub had_by: Option<OrganizationId>,
+}
+
+/// Whether an app's own key makes customers of it without asking anybody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomerMaking {
+    pub app: Mention<AppId>,
+    pub on: bool,
 }
 
 /// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
@@ -421,6 +431,8 @@ pub struct AppPeople {
 #[derive(Clone)]
 pub struct InvitesToApp {
     pub address: String,
+    /// The address as the letters of this app to it are counted, as in [`NewCustomer::owner_mark`].
+    pub address_mark: [u8; 32],
     /// The app's role, by its name or id.
     pub role: Option<Ref<RoleId>>,
     /// Used only for somebody who does not belong there yet.
@@ -472,6 +484,23 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         &self,
         by: &Acting,
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
+
+    /// Whether the app's own key makes customers of it without asking anybody. For whoever may read in the
+    /// organization that the app belongs to.
+    fn customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
+
+    /// Lets it, which a person does who signed in just now, or an agent once such a person says yes. Stopping it
+    /// is for whoever manages the app, agents too, and changes nothing at the customers that are there.
+    fn set_customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        on: bool,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
 
     /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
     /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which

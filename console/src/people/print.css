@@ -1,0 +1,39 @@
+/*
+ * A report on somebody who left, on paper: the report and nothing around it, in black on white
+ * also where the screen is dark.
+ */
+@media print {
+  :root:has(.report),
+  :root:has(.report)[data-theme="dark"] {
+    color-scheme: light;
+    --ground: white;
+    --sheet: white;
+  }
+  .frame:has(.report) .bar,
+  .frame:has(.report) .skip,
+  .leaves:has(.report) > .leaf:not(:has(.report)),
+  .leaf:has(.report) :is(.way-back, .buttons, .link-button) {
+    display: none;
+  }
+  .leaves:has(.report) {
+    display: block;
+  }
+  .leaf:has(.report) {
+    position: static;
+    height: auto;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    animation: none;
+  }
+  .leaf:has(.report) .leaf-inner {
+    max-width: none;
+  }
+  /* A background is not printed. A box that is ticked has to be seen to be. */
+  .report input {
+    print-color-adjust: exact;
+  }
+  .report li {
+    break-inside: avoid;
+  }
+}

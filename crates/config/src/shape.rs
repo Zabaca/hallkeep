@@ -768,6 +768,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
     ),
     (
+        "let_app_make_customers",
+        "A file does not say yet whether an app's own key makes its customers (ticket 42).",
+    ),
+    ("stop_app_making_customers", "As for letting it."),
+    (
         "change_customer",
         "As for making one: it is the app that keeps what it calls them.",
     ),
@@ -818,6 +823,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "take_back_leave_date",
         "Nobody stays because a line is missing in a file.",
     ),
+    (
+        "tick_departure_line.line",
+        "A tick says that somebody has done one thing about somebody who left. A file says how things are to be.",
+    ),
+    ("untick_departure_line", "As for ticking a line."),
     (
         "change_mail",
         "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",

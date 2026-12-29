@@ -1,6 +1,8 @@
 //! Whoever signs up is invited to a customer of the app already.
 
-use hallkeep_core::{GoesInto, InvitesToApp, decide_for_customer};
+use hallkeep_core::{
+    GoesInto, InvitedInto, InvitesToApp, Offered, WhoInvited, decide_for_customer,
+};
 
 use super::*;
 use crate::customers::tests::key;
@@ -43,13 +45,20 @@ impl Hillside {
         SignsUpTo::Invited(self.id)
     }
 
-    async fn may(&self, address: &str, wants_own: bool) -> MaySignUp {
+    async fn may(&self, address: &str, wants: WantsInto) -> MaySignUp {
         let store = &self.own.fixture.store;
         let code = shown(store, self.own.fixture.a.app, address).await;
-        store.may_sign_up(code, wants_own, now()).await.unwrap()
+        store.may_sign_up(code, wants, now()).await.unwrap()
     }
 
+    /// The one among them that they are told of: this, or none.
     async fn offered(&self, by: &FullySignedIn, address: &str) -> Option<GoesInto> {
+        let offered = self.all_offered(by, address).await;
+        assert!(offered.all.len() < 2 && !offered.are_more, "{offered:?}");
+        offered.all.first().map(InvitedInto::into)
+    }
+
+    async fn all_offered(&self, by: &FullySignedIn, address: &str) -> Offered {
         let (store, app) = (&self.own.fixture.store, self.own.fixture.a.app);
         let offered = store.invited_elsewhere(by, app, address, now());
         offered.await.unwrap()
@@ -94,10 +103,10 @@ fn makes_own(may: &MaySignUp) -> bool {
     matches!(may, MaySignUp::Yes { takes, invited: None, waits: false, .. } if into(takes))
 }
 
-/// Whoever is invited to a customer of the app reads so before they make one of their own, and goes there with what the
-/// invitation gives. They can make one all the same.
+/// Whoever is invited to a customer of the app says first whether they go there or make one of their own, and goes there
+/// with what the invitation gives.
 #[tokio::test]
-async fn whoever_is_invited_to_a_customer_is_offered_that_one_first() {
+async fn whoever_is_invited_to_a_customer_chooses_between_that_and_their_own() {
     let there = Hillside::create().await;
     let (own, app) = (&there.own, there.own.fixture.a.app);
     let store = &own.fixture.store;
@@ -107,12 +116,26 @@ async fn whoever_is_invited_to_a_customer_is_offered_that_one_first() {
         id: there.id,
         title,
     };
-    assert!(makes_own(&there.may(ROBIN, false).await));
+    assert!(makes_own(&there.may(ROBIN, WantsInto::Unsaid).await));
     assert_eq!(there.offered(&by, B).await, None);
     there.invites(ROBIN, Role::Admin).await;
     there.invites(B, Role::Member).await;
 
-    let may = there.may("Robin@Example.com", false).await;
+    for wants in [
+        WantsInto::Unsaid,
+        WantsInto::Invited(own.fixture.b.organization),
+    ] {
+        let may = there.may("Robin@Example.com", wants).await;
+        let MaySignUp::Choose { takes, offered } = may else {
+            panic!("{may:?}")
+        };
+        assert_eq!(takes.into, GoesInto::TheirOwn);
+        let all: Vec<_> = offered.all.iter().map(InvitedInto::into).collect();
+        assert_eq!((all, offered.are_more), (vec![into.clone()], false));
+    }
+    let may = there
+        .may("Robin@Example.com", WantsInto::Invited(there.id))
+        .await;
     let MaySignUp::Yes {
         takes,
         invited,
@@ -124,7 +147,7 @@ async fn whoever_is_invited_to_a_customer_is_offered_that_one_first() {
     };
     assert_eq!((&takes.into, waits), (&into, false));
     assert_eq!(invited.map(|one| one.role), Some(Role::Admin));
-    assert!(makes_own(&there.may(ROBIN, true).await));
+    assert!(makes_own(&there.may(ROBIN, WantsInto::TheirOwn).await));
     assert_eq!(there.offered(&by, B).await, Some(into));
 
     let organizations = own.how_many().await;
@@ -145,6 +168,61 @@ async fn whoever_is_invited_to_a_customer_is_offered_that_one_first() {
     );
 }
 
+/// Refusal: anybody can make a customer and invite whom they like, so none hides another. The oldest stands first, each
+/// says who invited, and it is said that there are more than are told of.
+#[tokio::test]
+async fn no_invitation_hides_another() {
+    let there = Hillside::create().await;
+    let own = &there.own;
+    let by = own.known().await;
+    there.invites(ROBIN, Role::Member).await;
+    there.invites(B, Role::Member).await;
+    let told = async || {
+        let known = there.all_offered(&by, B).await;
+        let may = there.may(ROBIN, WantsInto::Unsaid).await;
+        let MaySignUp::Choose { offered, .. } = may else {
+            panic!("{may:?}")
+        };
+        assert_eq!(known, offered);
+        offered
+    };
+    // The same by others. Letters are sent for the installation, and this one says nothing of who asked for it.
+    let invites = async |many: std::ops::Range<u32>| {
+        for one in many {
+            let by = own.makes(&format!("other{one}@example.com")).await;
+            for address in [ROBIN, B] {
+                let new = letter_to(address, &by);
+                let store = &own.fixture.store;
+                store.invite(&by, &new, None, now()).await.unwrap();
+            }
+        }
+        there
+            .run(
+                "UPDATE invitations SET gives_app = '{app}' WHERE organization_id IN
+                    (SELECT served_organization_id FROM app_organizations WHERE app_id = '{app}')",
+            )
+            .await;
+    };
+    invites(1..10).await;
+    let ten = told().await;
+    assert_eq!((ten.all.len(), ten.are_more), (10, false));
+    assert_eq!(ten.all[0].id, there.id);
+    let by = |offered: &Offered| -> Vec<_> {
+        let all = offered.all.iter();
+        all.map(|one| one.there.by.clone()).take(2).collect()
+    };
+    let named = |name: &str| WhoInvited::Person(name.to_owned());
+    assert_eq!(by(&ten), [named("Robin Vega"), named("Robin Vega")]);
+    invites(10..11).await;
+    let more = told().await;
+    assert_eq!((&more.all, more.are_more), (&ten.all, true));
+
+    there
+        .run("UPDATE invitations SET by_app_key = true WHERE organization_id = '{there}'")
+        .await;
+    assert_eq!(by(&told().await), [WhoInvited::App, named("Robin Vega")]);
+}
+
 /// Refusal: nobody gets into a customer that others made without an invitation there that is open, is for the address
 /// that they have shown and brings the app, whatever they send. Nor are they told of any other.
 #[tokio::test]
@@ -156,7 +234,10 @@ async fn nobody_goes_into_a_customer_that_did_not_invite_them() {
     let keeps = own.keeps(&by, B).await;
     let refused = async |what: &str| {
         let who = there.who_is_in().await;
-        assert!(makes_own(&there.may(ROBIN, false).await), "{what}");
+        assert!(
+            makes_own(&there.may(ROBIN, WantsInto::Unsaid).await),
+            "{what}"
+        );
         assert_eq!(there.offered(&by, B).await, None, "{what}");
         let came = stranger(store, app, &there.to(), ROBIN).await;
         assert_eq!(came, SignedUp::NotOpen, "{what}");
@@ -305,7 +386,7 @@ async fn whoever_was_ended_at_a_customer_does_not_come_back_by_signing_up() {
     }
     let who = there.who_is_in().await;
     // Belonging nowhere any more, whoever comes with this one is somebody new.
-    assert!(makes_own(&there.may(ROBIN, false).await));
+    assert!(makes_own(&there.may(ROBIN, WantsInto::Unsaid).await));
     let came = stranger(store, app, &there.to(), ROBIN).await;
     assert_eq!(came, SignedUp::HasLeft);
     assert_eq!(there.who_is_in().await, who);
@@ -327,6 +408,7 @@ async fn an_invitation_of_the_apps_key_leads_nobody_back_who_was_ended() {
     let invites = async |address: &str| {
         let new = InvitesToApp {
             address: address.to_owned(),
+            address_mark: [address.as_bytes()[0]; 32],
             role: None,
             link: NewLink {
                 hash: *uuid::Uuid::now_v7()
@@ -365,7 +447,7 @@ async fn an_invitation_of_the_apps_key_leads_nobody_back_who_was_ended() {
     assert_eq!(there.offered(&by, B).await, None);
     let keeps = own.keeps(&by, B).await;
     assert_eq!(there.presses(&by, &keeps).await, SignedUp::HasLeft);
-    assert!(makes_own(&there.may(ROBIN, false).await));
+    assert!(makes_own(&there.may(ROBIN, WantsInto::Unsaid).await));
     let came = stranger(store, app, &there.to(), ROBIN).await;
     assert_eq!(came, SignedUp::HasLeft);
     assert_eq!(there.who_is_in().await, who);

@@ -15,7 +15,7 @@ use crate::site::Part;
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, SaysNew, SentPlace};
+use super::{CHANGED, IS_KNOWN, SaysNew, SentPlace};
 
 #[derive(Deserialize)]
 pub struct Fields {
@@ -38,7 +38,12 @@ pub async fn start<S: Storage>(
 ) -> Result<Response, Problem> {
     // Before their device makes one that would be for nothing.
     let place = fields.place;
-    let page = app.may_go_on(&here, id, place.wants_own()).await?;
+    let asked = Asked {
+        request: fields.request,
+        ..Asked::default()
+    };
+    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = page.map_err(|_| Problem::from(&CHANGED))?;
     let to = place.to_go_to(&page.takes.into)?;
     let name = typed_title(&fields.name);
     let (typed, parts) = Typed::read(&fields.given_name, &fields.family_name);
@@ -57,7 +62,7 @@ pub async fn start<S: Storage>(
     let (options, state) = passkeys.ask_new(person, name, Vec::new())?;
     let step = Step::SignUp {
         state,
-        request: fields.request,
+        request: asked.request,
         code: Some(id),
         person: person.as_uuid(),
         name: name.clone(),
@@ -91,7 +96,12 @@ pub async fn finish<S: Storage>(
     if code != Some(id) {
         return Err(Problem::StepOver);
     }
-    let page = app.may_go_on(&here, id, place.wants_own()).await?;
+    let asked = Asked {
+        request,
+        ..Asked::default()
+    };
+    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = page.map_err(|_| Problem::from(&CHANGED))?;
     let to = place.to_go_to(&page.takes.into)?;
     let to = to.map_err(|_| Problem::StepOver)?;
     let passkeys = &here.site.passkeys;
@@ -114,9 +124,5 @@ pub async fn finish<S: Storage>(
     app.signs_up_as_new(&here, id, &page, new).await?;
     let session = here.start_session(&app, person, by).await?;
     let session = session.map_err(|_| Problem::from(&IS_KNOWN))?;
-    let asked = Asked {
-        request,
-        ..Asked::default()
-    };
     Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
 }

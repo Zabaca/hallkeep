@@ -7,6 +7,9 @@ pub const PART: Part = Part {
 GET    /api/v1/organizations/{organization}/apps/{app}/customers           read
 POST   /api/v1/organizations/{organization}/apps/{app}/customers           manage_apps
 PATCH  /api/v1/organizations/{organization}/apps/{app}/customers/{customer} manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/customer-making      read
+POST   /api/v1/organizations/{organization}/apps/{app}/customer-making      manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}/customer-making      manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/customers/{customer} app_key:read
 GET    /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/people app_key:read
 POST   /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/invitations app_key:manage_people+manage_access
@@ -32,7 +35,7 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/peop
     // The walk makes one and then calls the one that is there the same, unless they are told apart.
     instead: &[("make_customer", "their_id", "shop-8")],
     headers: &["make_customer Idempotency-Key"],
-    held: 3,
+    held: 6,
     entries: &[(
         "customer_changed",
         r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "customer": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "their_id": "shop-7" }"#,

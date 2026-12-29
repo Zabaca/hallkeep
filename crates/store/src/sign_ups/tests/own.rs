@@ -219,6 +219,12 @@ fn letter_to(address: &str, of: &Acting) -> NewInvitation {
 fn customer_by_letter(app: AppId, address: &str, of: &Acting) -> NewCustomer {
     let mut new = customer(app, 1);
     address.clone_into(&mut new.owner);
+    // A mark of its own for each address, as the key ring makes one.
+    let mut mark = [0; 32];
+    mark.iter_mut()
+        .zip(address.bytes())
+        .for_each(|(to, from)| *to = from);
+    new.owner_mark = Some(mark);
     new.link = letter_to(address, of).link;
     if let Some(letter) = &mut new.link.letter {
         letter.job.whose = Whose::Organization(new.id);
@@ -292,7 +298,10 @@ async fn the_pages_say_where_each_makes_their_own() {
     let (store, a) = (&own.fixture.store, &own.fixture.a);
     let may = async |address: &str| {
         let code = shown(store, a.app, address).await;
-        store.may_sign_up(code, true, now()).await.unwrap()
+        store
+            .may_sign_up(code, WantsInto::TheirOwn, now())
+            .await
+            .unwrap()
     };
     let takes = store.takes_people(a.app).await.unwrap().unwrap();
     assert_eq!(takes.into, GoesInto::TheirOwn);

@@ -20,7 +20,7 @@ use axum::{Extension, Router};
 use hallkeep_core::{
     AppId, Attempt, CameTo, CodeFor, GoesInto, InvitedThere, JustShown, MaySignUp, MeansVersion,
     NameParts, NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy,
-    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WantsInto, WhoSignsUp,
 };
 use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
@@ -39,7 +39,7 @@ use crate::steps::Posted;
 use crate::{App, Storage};
 
 pub use place::SentPlace;
-use place::{CHANGED, Place, called};
+use place::{CHANGED, ChoosePage, Place, called, in_address, said_of_invited};
 
 const NOT_OPEN: Told = Told {
     status: StatusCode::NOT_FOUND,
@@ -180,10 +180,16 @@ impl NamePage {
     fn as_what(&self) -> Option<&'static str> {
         invited_as(self.invited.as_ref()?.role)
     }
+
+    /// Of an invitation to a customer that others have made.
+    fn says_who(&self) -> Option<String> {
+        let there = self.invited.as_ref().filter(|_| self.comes_into.is_invited);
+        there.map(|there| said_of_invited(there, &self.takes.app.title))
+    }
 }
 
 /// What somebody is there with this role, where that is more than belonging to it.
-fn invited_as(role: Role) -> Option<&'static str> {
+pub fn invited_as(role: Role) -> Option<&'static str> {
     match role {
         Role::Member => None,
         Role::Auditor => Some("an auditor"),
@@ -238,16 +244,32 @@ impl<S: Storage> App<S> {
         ]
     }
 
+    /// Refuses an address that is thrown away.
+    pub fn is_kept(&self, address: String) -> Result<String, Cow<'static, str>> {
+        match self.domains.throwaway.has(&address) {
+            true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
+            false => Ok(address),
+        }
+    }
+
+    /// The letter came to somebody who wanted it, which is told once.
+    pub async fn letter_was_wanted(&self, here: &Here, address: &str, app: Uuid) {
+        let mailbox = mailbox(address);
+        for attempt in Self::letter_of(here, &mailbox, &app) {
+            self.storage.it_worked(attempt).await;
+        }
+    }
+
     /// Counted before the address is looked at, and for every address alike. As all of them or none: whoever is told
     /// that no letter goes out has used up none of theirs. Not by session: whoever signs up has
     /// none, and one that is there makes no difference.
-    async fn may_be_written_to(
+    pub async fn may_be_written_to(
         &self,
         here: &Here,
         address: &str,
-        takes: &TakesPeople,
+        app: Uuid,
     ) -> Result<(), Problem> {
-        let (mailbox, app) = (mailbox(address), takes.app.id.as_uuid());
+        let mailbox = mailbox(address);
         let mut attempts = vec![here.attempt_of_nobody(Try::SignUpFrom, None)];
         if let Some(domain) = self.domains.shared.counted(address) {
             attempts.push(here.attempt_of_nobody(Try::SignUpDomain, Some(domain.as_bytes())));
@@ -281,10 +303,26 @@ impl<S: Storage> App<S> {
         address: &str,
         is_invited: bool,
     ) -> Result<SignedUp, Problem> {
+        let is_new = matches!(signs_up.who, WhoSignsUp::New { .. });
+        let done = self.storage.sign_up(signs_up, now());
+        let is_in = |done: &SignedUp| matches!(done, SignedUp::Joined(_));
+        self.takes_a_place(here, address, is_new, is_invited, done, is_in)
+            .await
+    }
+
+    /// The same for whatever makes them belong there, which `done` does and `is_in` says of.
+    pub async fn takes_a_place<T>(
+        &self,
+        here: &Here,
+        address: &str,
+        is_new: bool,
+        is_invited: bool,
+        done: impl Future<Output = Result<T, S::Error>>,
+        is_in: impl Fn(&T) -> bool,
+    ) -> Result<T, Problem> {
         self.may_try(here.attempt_of_nobody(Try::SignUp, None))
             .await?;
         let (domain, mailbox) = (self.domains.shared.counted(address), mailbox(address));
-        let is_new = matches!(signs_up.who, WhoSignsUp::New { .. });
         let mailbox = is_new.then_some(mailbox.as_str());
         let of_them = [
             (Try::SignUpOfDomain, domain),
@@ -295,8 +333,8 @@ impl<S: Storage> App<S> {
             .filter_map(|(what, of)| Some(here.attempt_of_nobody(what, Some(of?.as_bytes()))))
             .collect();
         self.may_all(&of_them).await?;
-        let done = self.storage.sign_up(signs_up, now()).await;
-        if !matches!(done, Ok(SignedUp::Joined(_))) {
+        let done = done.await;
+        if !done.as_ref().is_ok_and(is_in) {
             for one in of_them {
                 self.storage.it_worked(one).await;
             }
@@ -304,12 +342,20 @@ impl<S: Storage> App<S> {
         done.map_err(Problem::stored::<S>)
     }
 
-    /// What the digits that they have typed are good for by now.
-    async fn may_go_on(&self, here: &Here, id: Uuid, wants_own: bool) -> Result<NamePage, Problem> {
+    /// What the digits that they have typed are good for by now: the last page, or the one on which they choose first.
+    async fn may_go_on(
+        &self,
+        here: &Here,
+        id: Uuid,
+        asked: &Asked,
+        wants: WantsInto,
+    ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
-        let may = self.storage.may_sign_up(shown(here, id), wants_own, now());
+        let may = self.storage.may_sign_up(shown(here, id), wants, now());
         let may = may.await;
+        let send_to = format!("/sign-up/{id}/name");
+        let to = |wants| here.link(&format!("{}{}", asked.at(&send_to), in_address(wants)));
         let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
             MaySignUp::Yes {
                 address,
@@ -317,6 +363,11 @@ impl<S: Storage> App<S> {
                 invited,
                 waits,
             } => (address, *takes, invited, waits),
+            MaySignUp::Choose { takes, offered } => {
+                self.storage.it_worked(attempt).await;
+                let page = ChoosePage::of(frame_for(here, &takes), *takes, offered, to);
+                return Ok(Err(Box::new(page.after(wants))));
+            }
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
@@ -324,19 +375,21 @@ impl<S: Storage> App<S> {
         };
         self.storage.it_worked(attempt).await;
         let name = invited.as_ref().and_then(|one| one.name.clone());
-        Ok(NamePage {
+        let mut comes_into = Place::of(&takes.into);
+        comes_into.chooses = comes_into.is_invited.then(|| to(WantsInto::Unsaid));
+        Ok(Ok(NamePage {
             frame: frame_for(here, &takes),
             asked: Asked::default(),
-            send_to: format!("/sign-up/{id}/name"),
+            send_to,
             address,
-            comes_into: Place::of(&takes.into),
+            comes_into,
             takes,
             name: name.unwrap_or_default(),
             invited,
             waits,
             wrong_name: None,
             typed: Typed::default(),
-        })
+        }))
     }
 }
 
@@ -427,10 +480,7 @@ async fn asked<S: Storage>(
     let asked = only_the_way(&asked);
     let takes = app.signs_up_to(&here, &asked).await?;
     let address = typed_address(&typed.address);
-    let address = address.and_then(|address| match app.domains.throwaway.has(&address) {
-        true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
-        false => Ok(address),
-    });
+    let address = address.and_then(|address| app.is_kept(address));
     let address = match address {
         Ok(address) => address,
         Err(message) => {
@@ -444,7 +494,8 @@ async fn asked<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    app.may_be_written_to(&here, &address, &takes).await?;
+    app.may_be_written_to(&here, &address, takes.app.id.as_uuid())
+        .await?;
     let to = CodeFor::SignUp;
     let id = app.send_code(&here, &address, to, None, Some(takes.app.id), &[]);
     let id = id.await?;
@@ -530,14 +581,11 @@ async fn typed<S: Storage>(
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
-    // The letter came to somebody who wanted it, which is told once. What the network has used stays used.
-    if came != (CameTo::SignUp { is_first: false }) {
-        let (mailbox, app_id) = (mailbox(&tried.address), tried.app.map(AppId::as_uuid));
-        if let Some(app_id) = app_id {
-            for attempt in App::<S>::letter_of(&here, &mailbox, &app_id) {
-                app.storage.it_worked(attempt).await;
-            }
-        }
+    // What the network has used stays used.
+    if came != (CameTo::SignUp { is_first: false })
+        && let Some(app_id) = tried.app.map(AppId::as_uuid)
+    {
+        app.letter_was_wanted(&here, &tried.address, app_id).await;
     }
     match came {
         CameTo::SignIn(person, version) => {
@@ -559,14 +607,11 @@ async fn name_page<S: Storage>(
     who: Result<Query<known::As>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
-    let mut page = app
-        .may_go_on(&here, id, known::As::of(who).wants_own())
-        .await?;
-    if matches!(page.takes.into, GoesInto::Invited { .. }) {
-        let own = format!("{}&own", asked.at(&page.send_to));
-        page.comes_into.own_instead = Some(here.link(&own));
+    let wants = known::As::of(who).wants();
+    match app.may_go_on(&here, id, &asked, wants).await? {
+        Ok(page) => show(&NamePage { asked, ..page }),
+        Err(choose) => choose.answer(),
     }
-    show(&NamePage { asked, ..page })
 }
 
 #[derive(Deserialize)]
@@ -590,7 +635,11 @@ async fn join<S: Storage>(
     Posted(here, asked, typed): Posted<Named>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let page = app.may_go_on(&here, id, typed.place.wants_own()).await?;
+    let wants = typed.place.wants();
+    let page = match app.may_go_on(&here, id, &asked, wants).await? {
+        Ok(page) => page,
+        Err(choose) => return choose.answer(),
+    };
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     if !typed.place.saw(&page.takes.into) {

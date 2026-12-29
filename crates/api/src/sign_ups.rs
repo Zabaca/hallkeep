@@ -253,6 +253,8 @@ async fn for_them<S: Storage>(
         app: set.app.id,
         title,
         owner,
+        // Nobody's key makes this one, and the letters of an app's keys are not counted with it.
+        owner_mark: None,
         link,
         their_id: None,
         had_by: None,

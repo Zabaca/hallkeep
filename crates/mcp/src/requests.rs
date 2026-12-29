@@ -156,7 +156,15 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
         ("GET", ["apps", ..]) => shows("apps"),
         ("GET", ["access-requests", ..]) => "hallkeep access-request list".to_owned(),
-        ("GET", ["people", person, "departure"]) => format!("hallkeep person departure {person}"),
+        ("GET", ["people", person, "departure"]) => {
+            format!("departure_report with person={person}")
+        }
+        ("PUT", ["people", person, "departure", "ticks"]) => {
+            format!("departure_report with person={person} and tick")
+        }
+        ("DELETE", ["people", person, "departure", "ticks"]) => {
+            format!("departure_report with person={person} and untick")
+        }
         // Who is in it is told with each person.
         ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
         ("GET", ["groups", ..]) => shows("groups"),
