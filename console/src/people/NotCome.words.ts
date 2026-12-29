@@ -31,29 +31,34 @@ export const words = {
     left: (n: number) =>
       n === 0
         ? "No more letters can go today. Try again tomorrow, or ask whoever runs Hallkeep for more."
-        : `${letters(n)} can still go today, invitations and recoveries counted.`,
+        : `${letters(n)} can still go today, invitations and recoveries counted. What goes out here is not there for invitations today.`,
     over: (left: number, marked: number) =>
-      `${number(marked)} are marked, so the first ${number(left)} of them get theirs. Send the others tomorrow, or ask whoever runs Hallkeep for more a day.`,
+      `${number(marked)} are marked, so the first ${number(left)} of them get theirs, and nobody can be invited by a letter today. Send the others tomorrow, or ask whoever runs Hallkeep for more a day.`,
     send: (n: number) => (n === 0 ? "Send letters" : `Send ${letters(n)}`),
     sending: "Sending…",
+    allWritten:
+      "Everybody shown so far was written to, or has a role here. Show the next to write to them.",
     noMail: "No letter can be sent: whoever runs Hallkeep has named no mail server.",
   },
   written: {
     sent: (n: number) =>
-      n === 0 ? "No letter was sent" : `${letters(n)} ${n === 1 ? "is" : "are"} on the way`,
+      n === 0 ? "No letter was sent" : `${letters(n)} ${n === 1 ? "goes" : "go"} out now`,
     not: (n: number) => `${people(n)} got none`,
     unknown: "Somebody who is not here",
     more: "Write to others",
   },
   under: {
-    title: "A letter is on its way",
-    until: (when: string) => `Its link works until ${when}. To stop it, open them.`,
+    title: "Were written to",
+    detail:
+      "Nobody here sees whether a letter came. If one did not, open them, stop it there, and send another.",
+    until: (when: string) => `If it came, its link works until ${when}.`,
   },
   roles: {
     title: "Have a role in Hallkeep",
     detail:
       "A link that lasts for days is not for them. Make sure that it is them, open them here and start a recovery: its link lasts an hour.",
   },
+  next: (n: number) => (n === 1 ? "Show the last one" : `Show the next ${number(n)}`),
   all: "Who has not come",
   until: (day: string) => `with their password until ${day}`,
   byLetter: "by a letter alone",

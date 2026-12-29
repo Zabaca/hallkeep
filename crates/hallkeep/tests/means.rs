@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use hallkeep_core::{AppId, Mention, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
+use hallkeep_store::testing::until;
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
 use test_server::{Answers, HANGS_UP, Security, TestServer};
@@ -3628,4 +3629,47 @@ async fn letters_to_several_bring_in_who_never_came_and_ask_nothing_of_what_was_
     why.sort_unstable();
     assert_eq!(why, ["has_come", "letter_on_its_way"], "{again}");
     assert_eq!(again["sent"], json!([]));
+}
+
+/// What the page says to do when a letter did not come brings another one, also while the first is still tried.
+#[tokio::test]
+async fn whoever_got_no_letter_gets_one_by_what_the_list_says_to_do() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place
+        .run(
+            "UPDATE memberships SET address_said = true;
+            INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+                    name_there, was_made)
+                SELECT organization_id, id, person_id, 'authentik', 'kim', 'kim', true
+                FROM memberships WHERE id = md5('kim here')::uuid",
+        )
+        .await;
+    place.mail.answer(Answers {
+        letter: "450 4.7.1 quota for today",
+        ..Answers::default()
+    });
+    let here = "/api/v1/organizations/northwind-dental";
+    let kim = place.value("SELECT md5('kim here')::uuid").await;
+    let (letters, whom) = (
+        format!("{here}/not-come/letters"),
+        json!({ "people": [kim] }),
+    );
+    let sent = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(sent["sent"].as_array().unwrap().len(), 1, "{sent}");
+    let tried = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery' AND last_error IS NOT NULL";
+    until("it was refused", async || place.value(tried).await == "1").await;
+    place.mail.answer(Answers::default());
+
+    let again = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(
+        again["not_sent"][0]["why"],
+        "A letter was written to them already. Nobody here sees whether it came. If it did not, stop it on their page, and send another."
+    );
+    let own = format!("{here}/people/{kim}/recovery");
+    assert_eq!(place.browser.delete(&own).await.status, 200);
+    let again = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(again["sent"].as_array().unwrap().len(), 1, "{again}");
+    let letter = place.letter(KIM, 0).await;
+    assert!(letter.contains("Choose how you sign in"), "{letter}");
 }

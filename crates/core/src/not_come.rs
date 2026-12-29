@@ -74,7 +74,8 @@ pub enum NoLetter {
     NotBrought,
     /// They have a role inside Hallkeep, and no letter alone brings such a person in for days.
     HasRole,
-    /// One is on its way already.
+    /// One was written already. Whether it came is not said, also when the program knows that it could not send it: it
+    /// tries only where an address was shown, and whether that is so is not for the organization to know (R43).
     OnItsWay,
     /// They were sent [`crate::LETTERS_TO_ONE_IN_A_DAY`] within a day.
     TooManyToThem,
@@ -110,7 +111,7 @@ impl NoLetter {
                 "They have a role inside Hallkeep, and a letter that lasts for days is not for them. Make sure that it is them, and start a recovery on their page: its link lasts an hour."
             }
             Self::OnItsWay => {
-                "A letter was sent to them already, and its link still works. If it did not come, start a recovery on their page."
+                "A letter was written to them already. Nobody here sees whether it came. If it did not, stop it on their page, and send another."
             }
             Self::TooManyToThem => {
                 "They were sent as many letters today as there can be. Try again tomorrow."

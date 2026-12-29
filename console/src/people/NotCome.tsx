@@ -80,12 +80,17 @@ const Who = ({ counts }: { counts: Counts }) => {
   );
 };
 
+/** The next of a list, which goes by name. */
+const Next = ({ of }: { of: ReadList<Waits> }) => (
+  <More of={of} label={words.next(Math.min(PAGE, (of.total ?? 0) - items(of.load).length))} />
+);
+
 /** For whoever may only read. */
 const All = ({ need, others }: { need: ReadList<Waits>; others: ReadList<Waits> }) => (
   <Section title={words.all}>
     <Those label={words.all} who={[...items(need.load), ...items(others.load)]} />
-    <More of={need} />
-    <More of={others} />
+    <Next of={need} />
+    <Next of={others} />
   </Section>
 );
 
@@ -161,6 +166,7 @@ const Write = ({
       ) : needy.length + able.length > 0 || need.more !== undefined || others.more !== undefined ? (
         <Section title={words.write.title}>
           <p>{words.write.detail}</p>
+          {needy.length === 0 && need.more !== undefined && <p>{words.write.allWritten}</p>}
           {needy.length > 0 && (
             <Checks
               name="need"
@@ -173,7 +179,7 @@ const Write = ({
               }
             />
           )}
-          <More of={need} />
+          <Next of={need} />
           {(able.length > 0 || others.more !== undefined) && (
             <details className="more">
               <summary>{words.write.password(others.total ?? able.length)}</summary>
@@ -188,7 +194,7 @@ const Write = ({
                   mark(able)(now.filter((id) => able.some((one) => one.id === id)))
                 }
               />
-              <More of={others} />
+              <Next of={others} />
             </details>
           )}
           <p role="status">
@@ -214,6 +220,7 @@ const Write = ({
       ) : null}
       {under.length > 0 && (
         <Section title={words.under.title}>
+          <p>{words.under.detail}</p>
           <Those label={words.under.title} who={under} />
         </Section>
       )}
