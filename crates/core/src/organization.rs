@@ -572,6 +572,14 @@ pub enum OrganizationFailure {
     EndedByOwner,
     /// The name that was given to end the organization is not its own.
     EndsAnother,
+    /// Only an owner who is there takes out somebody's name, or whoever runs Hallkeep.
+    NameRemovedByOwner,
+    /// They belong here still, or left less than 30 days ago.
+    NotLeftLongEnough,
+    /// An account of theirs in an app waits for a person, or is still to be closed.
+    AccountStillOpen,
+    /// An invitation to their address can still be accepted.
+    InvitedAgain,
     /// It has ended, a moment ago for whoever is told so.
     Ended,
 }

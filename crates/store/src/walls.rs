@@ -1494,7 +1494,8 @@ async fn keys_do_not_reach_across_organizations() {
     assert_eq!(foreign, expected);
 
     // The numbers of a sequence would count what other organizations do. A function with raised
-    // rights is a door in the wall, and there are two: each removes entries of the log.
+    // rights is a door in the wall, and there are three: two remove entries of the log, and one takes a
+    // name out of them.
     let doors = text(
         &mut superuser,
         "SELECT relname::text FROM pg_class
@@ -1504,7 +1505,12 @@ async fn keys_do_not_reach_across_organizations() {
             .to_owned(),
     )
     .await;
-    assert_eq!(doors, ["purge_audit_log", "remove_audit_log_of_ended"]);
+    let three = [
+        "forget_in_the_log",
+        "purge_audit_log",
+        "remove_audit_log_of_ended",
+    ];
+    assert_eq!(doors, three);
 }
 
 #[tokio::test]
