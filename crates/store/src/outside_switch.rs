@@ -147,14 +147,14 @@ impl Tx<InOrganization> {
         then: &Rules,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let takes = |rules: &Rules| rules.methods.contains(&Method::OutsideLogin);
-        if !takes(was) {
+        if !was.methods.contains(&Method::OutsideLogin) {
             return Ok(());
         }
         let mut loses = false;
         for owner in self.owners(None).await? {
             let logins = self.comes_by(owner).await?;
-            if takes(then) && logins.iter().any(|one| *one != login.as_uuid()) {
+            // The rules take it still where another one is on.
+            if logins.iter().any(|one| *one != login.as_uuid()) {
                 return Ok(());
             }
             loses |= logins.contains(&login.as_uuid());
