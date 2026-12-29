@@ -502,3 +502,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page for certificates, after a theft that failed before anything was done: an app that went over by its own steps meanwhile is named among those that need the new certificate. A step too many, and no harm | Forget the apps of a press that did nothing | 32g-5 |
 | The page for certificates: "go back: the old certificate and the button for it stand at Wiki below" is also said when the old key does not open, and then neither is there | Say it only where they are | 32g-5 |
 | When an outside login is turned off, no app is told to sign its people out | The same way as at the end of a member, for whoever came in by it and has nothing else | 44, 2b |
+| A customer that calls itself like the maker of the app reads "Northwind Dental is a customer of Northwind Dental's app Wiki", which is true and hard to understand | Words | PR 214 |
