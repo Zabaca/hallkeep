@@ -137,12 +137,50 @@ At Hallkeep this is the parameter `organization` of the request to sign in, for 
 ## What you get
 
 - `session.person` has `sub`, `name`, `email` and `emailVerified`. `sub` never changes. `email` is there only when Hallkeep knows that the address is theirs, and another organization can show another one.
-- Every five minutes `session` asks Hallkeep again whether the person may still be there, and which roles they have. **A role that was taken away can work for those five minutes,** since Hallkeep tells an app at once only of whoever lost it altogether. `refresh(request)` asks now: call it before what cannot be undone, and not for every request. Several calls at one moment for one person, from several copies of the app, can sign that person out. When Hallkeep does not answer, or does not say which roles they have by now, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
+- Every five minutes `session` asks Hallkeep again whether the person may still be there, and which roles they have. **A role that was taken away can work for those five minutes,** since Hallkeep tells an app at once only of whoever lost it altogether. `refresh(request)` asks now: call it before what cannot be undone, and not for every request. Several calls at one moment for one person, from several copies of the app, can sign that person out. On Workers, each request counts as a copy. When Hallkeep does not answer, or does not say which roles they have by now, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
 - `signInPath("/reports")` comes back to that path. Only paths of your app count, and one of more than 2,000 letters leads to the front page.
 - Signing out is a `POST` to `signOutPath`. It ends the sign-in at Hallkeep too: for that the browser is sent there with the ID token in the address, so the browser's history and the logs in front of Hallkeep can hold it.
 - PKCE, `state` and `nonce` are always on. The browser has one cookie with a sealed id; the tokens are kept in your store, sealed.
 - `session.accessToken` is left out when a session is copied or made into JSON, so that it does not end up in a page.
 - What is wrong with the settings goes to the console, or to `log`, and visitors read only that something is.
+
+## React
+
+`@hallkeep/js/react` is for the pages, and the server stays as it is above. Hand each page `hallkeep.forBrowser(session)`: who is there, at which organization, with which roles, and no token.
+
+```tsx
+import { HallkeepProvider, SignIn, SignOut, SwitchOrganization, useSession } from "@hallkeep/js/react";
+
+function Page() {
+  const session = useSession<"editor">();
+  if (!session) return <SignIn returnTo="/notes" />;
+  return (
+    <>
+      <p>{session.person.name} at {session.organization.title}</p>
+      {session.hasRole("editor") && <button>Write</button>}
+      <SwitchOrganization /> <SignOut />
+    </>
+  );
+}
+
+// `from` is what `hallkeep.forBrowser(session)` gave on the server
+<HallkeepProvider from={from}><Page /></HallkeepProvider>
+```
+
+Send every page that has it in it so that no browser keeps it. Otherwise the back button shows the page of whoever was there last, for a moment also when somebody else sits there now:
+
+```ts
+new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+```
+
+**What a page knows decides what is shown, and never what is allowed.** Anybody can change what their own browser says, so the server looks at `session` and its roles each time.
+
+A browser has one sign-in, and another tab can go over to another customer. So each time somebody comes back to a tab, the provider asks `/auth/me` who is there. When that is somebody else, or the same person at another organization, the page is covered, with the way back. Your own words go into `cover`. What the same person typed is there again once they are back; of a page of anybody else nothing is left. When the app does not answer, the page stays as it is.
+
+**The cover hides, and stops nothing.** What a page does by itself, such as saving what was typed, goes on under it, so each address that it asks names the organization (`/api/o/<id>/notes`), and the server gives that to `session`. A dialog that is drawn outside of the provider, as with `createPortal` into `document.body`, stays in sight above it: draw it inside, or close it when your `cover` is shown.
+
+- `/auth/me` is one request to your app, so a policy for the page (`Content-Security-Policy`) needs `connect-src 'self'`, and `form-action` has to name your app and Hallkeep's address.
+- When the JSON of `forBrowser` stands in a `<script>` of the page, write each `<` in it as `\u003c`: a customer's title could end the script.
 
 ## An API
 
@@ -174,7 +212,7 @@ Three functions: `get`, `set` with a time to keep, and `delete`. A `get` must gi
 - Groups. An organization makes its own, and one of a customer's could be called `admins`: use roles, which are yours.
 - Two sign-ins of one browser at once, such as two customers side by side.
 - Telling the app that a role was changed.
-- Anything for React or for code in a browser, and apps without a client secret.
+- Apps without a client secret, such as one that is only code in a browser.
 - An app under a path, such as `https://example.com/notes`.
 - A new `secret` without signing everyone out.
 - A store for Redis or a database: write the three functions.

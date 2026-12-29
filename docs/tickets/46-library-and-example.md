@@ -157,3 +157,19 @@ Two readers: one tried to mix customers up, with an app written by the README al
 **Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
 
 **The reading of 46b-2:** Ctrl-C ended Hallkeep with Notes when `try` had started both, and all that was made was lost: `scripts/demo` starts it in a process group of its own now. Notes no longer shows whoever asks the words of an error, and answers 400 to a form that it cannot read. The README's fourth step begins at the bakery and says what June chooses.
+
+## Result of 46b-3 (2026-12-29)
+
+**`@hallkeep/js/react`:** `HallkeepProvider`, `useSession`, `SignIn`, `SwitchOrganization` and `SignOut`, and on the server `hallkeep.forBrowser(session)` with the route `/auth/me`, which answers the same. One page of Notes uses them: it searches the notes in the browser.
+
+- **`forBrowser` takes each part by its name,** so a token does not go along, not even one that somebody put into the session by hand.
+- **Coming back to a tab asks who is there** (focus, the tab being seen again, the browser's way back). Somebody else, or the same person at another organization, covers the page. Of the same person it is only hidden, so what they typed is there again; of anybody else nothing is left in the page.
+- **When the app does not answer, the page stays.** That says nothing about who is there, and the server refuses what is wrong.
+- **A role that the app does not name is an error** in the page too.
+- React is an optional peer, so an app without it installs nothing more. A test holds that nothing of the server gets into a page.
+
+**After its first reading:** the way back in the browser asks too when the page is read again from what the browser kept, which Chromium and Firefox do and call nothing "kept whole"; the README sends such pages with `no-store`. The newest question counts while an older one hangs, an answer that is not the app's covers nothing, and the cover has a heading that takes the focus. The README says that the cover hides and stops nothing.
+
+**Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
+
+**Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.

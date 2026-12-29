@@ -17,6 +17,10 @@
     "./workers": {
       "types": "./dist/workers.d.ts",
       "default": "./dist/workers.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
     }
   },
   "files": ["dist", "src", "README.md"],
@@ -33,10 +37,22 @@
     "jose": "6.3.1",
     "openid-client": "6.9.1"
   },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/bun": "1.5.0",
     "@types/node": "24",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "miniflare": "5.20261217.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.1.2"
   }
 }

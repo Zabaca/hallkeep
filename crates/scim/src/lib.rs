@@ -57,6 +57,7 @@ mod matching;
 mod preview;
 mod reading;
 mod sending;
+mod setup;
 mod taking;
 
 pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
@@ -70,4 +71,5 @@ pub use preview::{
     By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear, Undone, Waits,
 };
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
+pub use setup::Setup;
 pub use taking::Taken;

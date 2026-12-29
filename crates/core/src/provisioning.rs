@@ -9,18 +9,20 @@ use std::fmt;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use url::{Origin, Url};
 use uuid::Uuid;
 
 use crate::manage::Setter;
 use crate::saml::words;
-use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
+use crate::{Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId, Ref, Storage};
 
 mod answers;
 mod deletions;
 mod everybody;
 mod previews;
 mod settling;
+mod setup;
 
 pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
@@ -29,6 +31,7 @@ pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
 };
 pub use settling::{Found, MADE_LATE, Settled, ShouldBe, Side, ToSettle};
+pub use setup::{AppSetup, Untried};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +213,20 @@ fn origin(address: &str) -> Option<Origin> {
 fn is_elsewhere(from: &str, to: &str) -> bool {
     let (from, to) = (origin(from), origin(to));
     from.is_none() || from != to
+}
+
+/// Whether two addresses are one place, however they are written. An account there with the same id is the same one.
+pub fn is_one_place(one: &str, other: &str) -> bool {
+    let place = |address: &str| {
+        let origin = origin(address)?;
+        let path = Url::parse(address)
+            .ok()?
+            .path()
+            .trim_end_matches('/')
+            .to_owned();
+        Some((origin, path))
+    };
+    place(one).is_some_and(|one| place(other) == Some(one))
 }
 
 impl Connection {
@@ -453,6 +470,9 @@ pub enum ProvisioningFailure {
     /// it is. These are the members whose questions were about such accounts, in the order in which they were given. Who
     /// uses them is not said.
     StillUsed(Vec<MembershipId>),
+    /// This app of the organization is connected at the same place already. Whoever loses the one and keeps the other would
+    /// be closed out of both.
+    SamePlace(Mention<AppId>),
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.
@@ -463,6 +483,17 @@ pub trait Provisioning: Storage {
         by: &Acting,
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<Option<ProvisionedApp>, Self::Error>> + Send;
+
+    /// Whether this app can be asked now, at an address and with a token that whoever this is has typed. Whoever may not
+    /// connect it there is refused before anything is sent, and each organization has
+    /// [`TRIES_OF_APPS`](crate::TRIES_OF_APPS), over all copies of the program.
+    fn may_try_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 
     /// Changes how an app is connected, or connects it. `version` is the one that the change was made for:
     /// without it, any will do.
