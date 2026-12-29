@@ -484,6 +484,7 @@ const HELD: &[(&str, Held)] = &[
     ("people::vouch", Not("the machine itself")),
     ("ending::ended_organizations", Not("the machine itself")),
     ("ending::bring_back", Not("the machine itself")),
+    ("ending::who_may_be_two_people", Not("the machine itself")),
     ("ending::remove_ended_within", Not("the program itself")),
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
