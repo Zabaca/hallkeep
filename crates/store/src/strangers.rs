@@ -204,12 +204,13 @@ const REQUEST: Ask = |store, _| {
         assert_eq!(found, Ok(None));
     })
 };
-const OWNER: Ask = |store, known| {
+const APP_SHOWN: Ask = |store, known| {
     Box::pin(async move {
-        assert!(store.owner_of(known.app).await.unwrap().is_some());
-        assert_eq!(store.owner_of(AppId::new()).await, Ok(None));
+        assert!(store.of_app(known.app).await.unwrap().is_some());
+        assert_eq!(store.of_app(AppId::new()).await, Ok(None));
     })
 };
+const ONLY_LOOK: Ask = |store, _| Box::pin(async move { assert!(store.only_look().await.is_ok()) });
 const INVITATION: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.invited(made_up(), now).await, Ok(None)) })
@@ -552,15 +553,19 @@ const HELD: &[(&str, Held)] = &[
         "invitations::take_back",
         Not("someone who joins by a link that works, and the machine itself"),
     ),
+    ("looks::apps_shown", Together(&[APP_SHOWN])),
+    ("looks::only_looks", Together(&[ONLY_LOOK])),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
     ("ending::ended_organizations", Not("the machine itself")),
     ("ending::bring_back", Not("the machine itself")),
+    ("ending::who_may_be_two_people", Not("the machine itself")),
     ("ending::remove_ended_within", Not("the program itself")),
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
@@ -596,7 +601,6 @@ const HELD: &[(&str, Held)] = &[
         "outside_people::unknown_account",
         After(&[Try::SignInBegun], &[UNKNOWN_ACCOUNT]),
     ),
-    ("waiting::app_owners", Together(&[OWNER])),
     ("waiting::requests", Together(&[REQUEST])),
     (
         "waiting::keep_request",

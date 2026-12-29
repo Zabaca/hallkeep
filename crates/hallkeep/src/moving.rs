@@ -3,6 +3,7 @@
 //! owner says yes to it on their page (`signin`), and nobody is brought before ([`bring`]).
 
 mod bring;
+mod ids;
 
 use std::collections::BTreeMap;
 
@@ -165,6 +166,8 @@ async fn read(
     let meets: BTreeMap<_, _> = meets.map_err(stored)?;
     let mut list = reading.list(asked.address.trim(), &meets, asked.unused_days);
     list.owners_wait = store.owners_who_wait(to.id).await.map_err(stored)?;
+    list.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
+    list.set_ids_here(&store.ids_kept(to.id).await.map_err(stored)?);
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();
@@ -274,7 +277,7 @@ fn the_one<'a>(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use hallkeep_core::{AppComes, ChangedThere, IdsOf, WhyNoId};
+    use hallkeep_core::{AppComes, CameFromThere, ChangedThere, IdsOf, WhyNoId};
 
     use super::*;
 
@@ -288,6 +291,7 @@ mod tests {
             people: BTreeMap::new(),
             stay: Vec::new(),
             owners_wait: Vec::new(),
+            came_before: Vec::new(),
             changed: ChangedThere::default(),
             apps: vec![AppComes {
                 app: "wiki".to_owned(),
@@ -302,6 +306,7 @@ mod tests {
                 tells_login: false,
                 without: BTreeMap::new(),
                 lose_nothing: BTreeSet::new(),
+                kept_otherwise: Vec::new(),
                 nobody_knows: Vec::new(),
             }],
             let_past: Vec::new(),
@@ -309,7 +314,14 @@ mod tests {
             login: None,
         };
         let who = || "7".to_owned();
-        let changes: [&dyn Fn(&mut MoveList); 6] = [
+        let before = CameFromThere {
+            id_there: who(),
+            name: "Kim".to_owned(),
+            address: "kim@example.com".to_owned(),
+            login: "kim".to_owned(),
+        };
+        let changes: [&dyn Fn(&mut MoveList); 7] = [
+            &|list| list.set_came_before(vec![before.clone()]),
             &|_| {},
             &|list| list.page += 1,
             &|list| list.changed.logins = [who()].into(),

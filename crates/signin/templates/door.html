@@ -4,6 +4,7 @@
 <head>
 {% let assets = &frame.assets %}
 {% include "head.html" %}
+{% let look = &frame.look %}{% include "sheet.html" %}
 <title>{% block title %}{% endblock %}</title>
 {% block script %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endblock %}
 </head>
@@ -16,6 +17,7 @@
 {% block more %}{% endblock %}
 </div>
 <div class="last">
+{% let look = &frame.look %}{% include "links.html" %}
 <p class="soft small">{% block note %}{% endblock %}</p>
 {% let line = &frame.line %}{% include "line.html" %}
 </div>

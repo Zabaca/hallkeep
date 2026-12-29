@@ -2,13 +2,14 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use hallkeep_core::{
     ApprovalFailure, CustomerRow, Customers, Decision, Failure, Holder, Invitations, KeyStorage,
-    Management, NewKey, NotAllowed, Organizations, SamlLogins, SignsUpTo, decide_access,
+    Management, NewKey, NotAllowed, Organizations, PersonId, SamlLogins, SignsUpTo, decide_access,
     decide_again, decide_fully_signed_in, decide_inside, decide_key,
 };
 use sqlx::Executor;
 use time::Duration;
 
 use super::*;
+use crate::Vouched;
 use crate::changes::{functions_with, in_all_files};
 use crate::error::Error;
 use crate::manage::tests::{agent, inside};
@@ -686,7 +687,7 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     for (purpose, table) in places {
         assert!(found(purpose, table).await > 0, "{table}");
     }
-    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
     assert_eq!(owners.unwrap().len(), 2);
     let before = [ground(a.app).await, ground(b.app).await];
     assert!(!before.contains(&"none".to_owned()), "{before:?}");
@@ -697,7 +698,7 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     }
     assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
     // Two are asked for in one trip, by two visitors, and the other one's still gets its answer.
-    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
     let owners: Vec<_> = owners.unwrap().into_keys().collect();
     assert_eq!(owners, [b.app]);
 
@@ -1083,4 +1084,110 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "tries::note_one",
         ]
     );
+}
+
+/// What a page shows of an organization that has ended, and of its apps, is nothing, and it holds up
+/// nobody else who is asked about in the same trip.
+#[tokio::test]
+async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
+    use hallkeep_core::{Look, Waiting as _};
+    let fixture = Fixture::create().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    let before = fixture.store.of_app(a.app).await.unwrap().unwrap();
+    assert!(before.look.colour.is_some(), "{before:?}");
+    // With two organizations, a sign-in for no app looks as neither.
+    assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
+    end(&fixture, a).await;
+    assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
+    let asked = fixture.store.clone().apps_shown(vec![a.app, b.app]).await;
+    let asked = asked.unwrap();
+    assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");
+    // With one left, the look of no app is that one's.
+    let only = fixture.store.only_look().await.unwrap();
+    assert_eq!(only.colour, asked[&b.app].look.colour, "{only:?}");
+    assert!(only.colour.is_some(), "{only:?}");
+}
+
+/// Who has an address of which somebody else has shown since the end that they read the mail there, and nobody whom
+/// that does not concern. Each counts once, whatever they have.
+#[tokio::test]
+async fn it_is_found_who_may_be_two_people_since_the_end() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let found = async |since| {
+        let found = store.who_may_be_two_people(a.organization, since).await;
+        let found = found.unwrap().into_iter();
+        found.map(|one| one.addresses).collect::<Vec<_>>()
+    };
+    let since = now() - time::Duration::days(3);
+    let none: Vec<Vec<String>> = Vec::new();
+    // Each address with who is in the organization, whether it counts as theirs, and since when it is another's.
+    let has = |address: &str, person: PersonId, counts: bool| {
+        format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), '{}', '{address}', {});",
+            person.as_uuid(),
+            if counts { "now()" } else { "NULL" }
+        )
+    };
+    let takes = |address: &str, ago: &str| {
+        format!(
+            "INSERT INTO people (id, name) VALUES (md5('{address}')::uuid, 'New');
+            INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), md5('{address}')::uuid, '{address}', now() - interval '{ago}');"
+        )
+    };
+    let (member, admin) = (a.member.person, a.admin.person);
+    let theirs = [
+        // Not the address that the organization shows, and written otherwise.
+        has("Read@example.com", member, false),
+        takes("read@example.com", "1 day"),
+        // Another's before the end.
+        has("long-ago@example.com", member, false),
+        takes("long-ago@example.com", "4 days"),
+        // Nobody else has shown it.
+        has("nobodys@example.com", admin, false),
+        has("still@example.com", admin, true),
+        // They said themselves that it is not theirs.
+        has("given-up@example.com", admin, false),
+        takes("given-up@example.com", "1 day"),
+        "UPDATE person_emails SET given = false, given_up_at = now() WHERE address = 'given-up@example.com'
+            AND verified_at IS NULL;"
+            .to_owned(),
+        // Of another organization.
+        has("elsewhere@example.com", fixture.b.member.person, false),
+        takes("elsewhere@example.com", "1 day"),
+    ];
+    database.run(theirs.concat()).await;
+    assert_eq!(found(since).await, [["Read@example.com"]]);
+    assert_eq!(found(now()).await, none);
+
+    // The README's two steps, for an address that the organization does not show.
+    let new = format!(
+        "INSERT INTO memberships (id, organization_id, person_id, name, address)
+        VALUES (gen_random_uuid(), '{}', md5('read@example.com')::uuid, 'New', 'read@example.com')",
+        fixture.b.organization
+    );
+    database.run(new).await;
+    let name = name_of(&fixture, a).await;
+    let taken = store.take_back_address("Read@example.com", now()).await;
+    assert_eq!(taken.unwrap().unwrap().name, "New");
+    let vouched = store.vouch("Read@example.com", Some(&name), true, now());
+    let vouched = vouched.await.unwrap();
+    assert!(matches!(vouched, Vouched::Now(..)), "{vouched:?}");
+    assert_eq!(found(since).await, none);
+
+    let since_then = "UPDATE person_emails SET verified_at = now()
+        WHERE address = 'long-ago@example.com' AND verified_at IS NOT NULL";
+    database.run(since_then).await;
+    assert_eq!(found(since).await, [["long-ago@example.com"]]);
+
+    // Nobody who has left.
+    let left = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+        a.member.membership
+    );
+    database.run(left).await;
+    assert_eq!(found(since).await, none);
 }

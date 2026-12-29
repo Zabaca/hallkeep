@@ -639,6 +639,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         set_up: Option<Box<SamlSetUp>>,
     },
+    // 43
+    /// What the pages of the way in show of an app, or of the organization itself, was set anew.
+    LookChanged {
+        /// None when it is the organization's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Mention<AppId>>,
+        changes: Vec<Change>,
+    },
 
     // 33
     /// Somebody said yes to what would be done with the accounts in an app, as they were shown it.
@@ -909,6 +917,7 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
@@ -1081,6 +1090,8 @@ impl Event {
         "account_answered",
         // 40
         "signed_up",
+        // 43
+        "look_changed",
         "organization_ended",
         "organization_brought_back",
         // 44
@@ -1998,6 +2009,13 @@ mod tests {
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
             // 44
+            (
+                Event::LookChanged {
+                    app: Some(app.clone()),
+                    changes: changes(),
+                },
+                json!({ "kind": "look_changed", "app": wiki, "changes": changed }),
+            ),
             (
                 Event::OrganizationEnded {
                     organization: organization(),

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_authentik::{
-    Access, Authentik, Moving, Said as TheySay, TheirApp, TheirPerson, Why, seen,
+    Access, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Why, seen,
 };
 use hallkeep_core::plain_or;
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ struct Here {
     groups: Vec<GroupHere>,
     /// Who can open each app, by its short name.
     apps: BTreeMap<String, BTreeSet<String>>,
+    /// Of those, whom it knows by an id that was kept for them.
+    known: BTreeMap<String, BTreeSet<String>>,
 }
 
 struct GroupHere {
@@ -92,9 +94,12 @@ async fn ask(server: &Server, named: &BTreeMap<TheirApp, String>) -> Result<Here
         let path = ["apps", &name, "people"];
         let ask = || Ask::get(&path).with("opens", Some("true"));
         let opens = server.list(ask, ALL).await?;
-        let opens = items(&opens, "/items").iter();
-        let opens = opens.filter_map(|one| here.people.get(&text(one, "/person/id")).cloned());
-        let opens = opens.collect();
+        let opens = items(&opens, "/items");
+        let address = |one: &Value| here.people.get(&text(one, "/person/id")).cloned();
+        let known = opens.iter().filter(|one| flag(one, "/known_before"));
+        let known = known.filter_map(address).collect();
+        let opens = opens.iter().filter_map(address).collect();
+        here.known.insert(name.clone(), known);
         here.apps.insert(name, opens);
     }
     Ok(here)
@@ -209,7 +214,7 @@ fn compared(
             apps.push(json!({
                 "app": id.0, "name": name, "is_here": false, "both": 0, "only_here": [],
                 "only_there": [], "not_members_yet": [], "not_compared": not_compared,
-                "not_counted": not_counted,
+                "not_counted": not_counted, "ids_kept": 0, "new_to_it": [],
             }));
             continue;
         };
@@ -222,13 +227,22 @@ fn compared(
             .partition(|address| members.contains(*address));
         not_compared.extend(shared_among(&can.union(&could).cloned().collect()));
         same &= only_here.is_empty() && only_there.is_empty() && not_yet.is_empty();
+        let both: BTreeSet<_> = can.intersection(&could).collect();
+        // One that is only a link is told of nobody.
+        let is_told = !matches!(app.connection, Connection::None);
+        let known = here.known.get(name);
+        let is_known = |one: &&String| known.is_some_and(|known| known.contains(*one));
+        let (known, new_to_it): (Vec<&String>, Vec<&String>) =
+            both.iter().copied().filter(|_| is_told).partition(is_known);
         // What nobody can tell is not said to be the same.
-        same &= not_compared.is_empty() && not_counted.is_empty();
+        same &= not_compared.is_empty() && not_counted.is_empty() && known.is_empty();
         apps.push(json!({
             "app": id.0,
             "name": name,
             "is_here": true,
-            "both": can.intersection(&could).count(),
+            "both": both.len(),
+            "ids_kept": known.len(),
+            "new_to_it": new_to_it,
             "only_here": only_here,
             "only_there": only_there,
             "not_members_yet": not_yet,
@@ -265,9 +279,19 @@ fn compared(
         });
         answer = with(answer, rest);
     }
-    let (detail, fix) = IDS;
-    let notes = json!([{ "code": "ids_do_not_come", "detail": detail, "fix": fix }]);
+    let notes = if lacks_ids(&answer) {
+        let (detail, fix) = IDS;
+        json!([{ "code": "ids_are_not_kept", "detail": detail, "fix": fix }])
+    } else {
+        json!([])
+    };
     with(answer, json!({ "same": same, "notes": notes }))
+}
+
+/// Whether some app here would take somebody for somebody new.
+fn lacks_ids(answer: &Value) -> bool {
+    let mut apps = items(answer, "/apps").iter();
+    apps.any(|app| !flag(app, "/is_here") || !items(app, "/new_to_it").is_empty())
 }
 
 /// The groups that are not the same, among those who are members here.
@@ -401,8 +425,10 @@ fn words(answer: &Value) -> String {
                 .to_owned(),
         );
     }
-    let (detail, fix) = IDS;
-    said.push(format!("{detail}\n  {fix}"));
+    if lacks_ids(answer) {
+        let (detail, fix) = IDS;
+        said.push(format!("{detail}\n  {fix}"));
+    }
     said.join("\n\n")
 }
 
@@ -420,6 +446,19 @@ fn app(app: &Value) -> String {
     let both = text(app, "/both");
     let people = if both == "1" { "person" } else { "people" };
     let mut said = format!("{name}: {both} {people} can open it in both.");
+    let new_to_it = names(app, "/new_to_it");
+    let kept = text(app, "/ids_kept");
+    if !new_to_it.is_empty() {
+        said.push_str(&format!(
+            "\n  Of {kept} of them an id is kept. These would start from nothing in it: {}",
+            some(&new_to_it)
+        ));
+    } else if kept != "0" {
+        said.push_str("\n  An id is kept of all of them.");
+    }
+    if kept != "0" {
+        said.push_str("\n  Not compared. Whether an id that is kept is still the one that authentik tells the app. \"hallkeep import authentik people\" compares them, and the page that it makes names whoever has another by now.");
+    }
     let only_here = items(app, "/only_here");
     for (why, told) in [
         ("disabled_there", "Here, and disabled there"),

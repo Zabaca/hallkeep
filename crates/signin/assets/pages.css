@@ -223,6 +223,16 @@ code {
 .last .line {
   margin-top: var(--space-3);
 }
+/* Where the organization, or the app, has more to read. */
+.last .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.last .links a {
+  padding-block: 0.125rem;
+}
 /* What somebody else wrote never looks like the words around it, or a title could say them itself.
    Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
    also stands on a ground of its own, which goes on over a line break. The first of these is the
@@ -893,16 +903,18 @@ noscript .trouble {
 .trial p + p {
   margin-top: var(--space-3);
 }
-.trial code {
+.trial code,
+.trial dt {
   overflow-wrap: anywhere;
 }
 .trial dl {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   gap: var(--space-2) var(--space-5);
   margin: var(--space-3) 0;
 }
 .trial dd {
+  grid-column: 2;
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -926,6 +938,10 @@ noscript .trouble {
   }
   .door h1 + .lede {
     margin-top: var(--space-4);
+  }
+  /* With links under it, a heading that names much gives up a line, and the answer stays near. */
+  .ask:has(.links) h1.named {
+    -webkit-line-clamp: 3;
   }
   .door h1.long {
     font-size: 2.125rem;

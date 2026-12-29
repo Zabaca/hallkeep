@@ -83,6 +83,35 @@ impl SamlFault {
         Self::WayNotThere,
     ];
 
+    /// As the log has it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoApp => "no_app",
+            Self::SeveralApps => "several_apps",
+            Self::Address => "address",
+            Self::NotSigned => "not_signed",
+            Self::WrongSignature => "wrong_signature",
+            Self::UnfitSignature => "unfit_signature",
+            Self::SignedInside => "signed_inside",
+            Self::TooLong => "too_long",
+            Self::Unreadable => "unreadable",
+            Self::NoIssuer => "no_issuer",
+            Self::UnfitId => "unfit_id",
+            Self::TooOld => "too_old",
+            Self::NotYet => "not_yet",
+            Self::ForAnotherAddress => "for_another_address",
+            Self::AnotherVersion => "another_version",
+            Self::AnotherBinding => "another_binding",
+            Self::AsksForSomeone => "asks_for_someone",
+            Self::EmailNames => "email_names",
+            Self::PersistentNames => "persistent_names",
+            Self::OtherNames => "other_names",
+            Self::NameMeantFor => "name_meant_for",
+            Self::WayNotMet => "way_not_met",
+            Self::WayNotThere => "way_not_there",
+        }
+    }
+
     /// The kind of name that was asked for, where the app is set up to get another one. Whether it still is
     /// shows in how it is set up now.
     pub fn asked_name(self) -> Option<SamlNameAsked> {
@@ -112,4 +141,16 @@ pub enum SamlStop {
     },
     /// With all their groups and roles, it would be told more than an app takes.
     ToldTooMuch,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_is_called_what_the_log_calls_it() {
+        for fault in SamlFault::ALL {
+            assert_eq!(serde_json::to_value(fault).unwrap(), fault.code());
+        }
+    }
 }

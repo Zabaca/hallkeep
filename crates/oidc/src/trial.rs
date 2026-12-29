@@ -15,8 +15,8 @@ use axum::extract::{Query, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::{
-    CameFrom, Compared, ConnectedApp, PendingRequest, Reason, RequestFault, Session, compare,
-    decide_trying,
+    CameFrom, Compared, ConnectedApp, PendingRequest, Reason, RequestFault, Session, TriedThrough,
+    compare, decide_trying,
 };
 use hallkeep_visits::{By, Failed, GoOn, redirect};
 use serde_json::Value;
@@ -91,6 +91,10 @@ pub struct Trial {
     pub is_its_own: bool,
     /// The request names an organization, and what is said is of that one.
     pub is_named: bool,
+    /// None when the named one is not theirs.
+    pub through: Option<TriedThrough>,
+    /// The app wants no page shown, and they would have to choose an organization on one.
+    pub is_not_asked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +300,8 @@ impl<S: Storage, P: Pages> App<S, P> {
             fault: None,
             refused: tried.now.err(),
             is_named: named.is_some(),
+            through: tried.through,
+            is_not_asked: false,
             address: None,
             id_token: Vec::new(),
             userinfo: Vec::new(),
@@ -305,7 +311,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         match wanted {
             Err(wrong) => trial.fault = Some(TrialFault::of(wrong, &app)),
             Ok((wanted, address)) => {
-                // Through a named organization that is none of theirs, the app would be told nothing.
+                let choices = trial.through.as_ref().map(|through| &through.choices);
+                trial.is_not_asked =
+                    wanted.quietly && choices.is_some_and(|choices| !choices.is_empty());
+                // Through a named organization that is none of theirs, or one whose rules they have not met, the
+                // app would be told nothing.
                 let Some(tells) = &tried.tells else {
                     return Ok(Some(trial));
                 };

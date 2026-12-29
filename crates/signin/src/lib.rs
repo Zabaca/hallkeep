@@ -56,7 +56,7 @@ pub use answer_page::AnswerPage;
 pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
-pub use trial::{TrialFault, TrialPage};
+pub use trial::{ByRequest, InAnswer, KeptOut, NotAsked, Told as TrialTold, TrialFault, TrialPage};
 
 use hashing::Hashing;
 use passkeys::NewPasskeys;

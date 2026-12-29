@@ -1541,6 +1541,17 @@
                 "example": false,
                 "type": "boolean"
               },
+              "same_saml_id": {
+                "description": "The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could\nnot be read.",
+                "example": null,
+                "items": {
+                  "$ref": "#/components/schemas/SameSamlId"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
               "set_by_file": {
                 "description": "The configuration file that sets this. Null when none does.",
                 "example": "hallkeep.toml",
@@ -1565,6 +1576,7 @@
               "sign_ins",
               "lacking_names",
               "lacking_names_not_looked_up",
+              "same_saml_id",
               "set_by_file",
               "for_good"
             ],
@@ -2368,6 +2380,7 @@
               "accounts_agreed",
               "account_answered",
               "signed_up",
+              "look_changed",
               "organization_ended",
               "organization_brought_back",
               "outside_login_added",
@@ -4222,6 +4235,127 @@
         },
         "type": "object"
       },
+      "Look": {
+        "description": "What the sign-in pages show of an organization, or of one of its apps.",
+        "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "The app whose look this is. Null for the organization's own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set": {
+            "$ref": "#/components/schemas/LookParts",
+            "description": "What is set here."
+          },
+          "shown": {
+            "$ref": "#/components/schemas/LookParts",
+            "description": "What the pages show. For an app this is what is set for it, and the organization's where\nnothing is."
+          },
+          "version": {
+            "description": "The app's, or the organization's. Send it as `If-Match` with a change that rests on what you\nread.",
+            "example": 2,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "set",
+          "shown",
+          "version"
+        ],
+        "type": "object"
+      },
+      "LookParts": {
+        "description": "The parts of a look. Each is null where it is not set.",
+        "properties": {
+          "colour": {
+            "description": "The one colour.",
+            "example": "#1a7f64",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "help_address": {
+            "description": "Where somebody who cannot get in asks for help.",
+            "example": "https://example.com/help",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_address": {
+            "description": "Where it says what is done with what is known of somebody.",
+            "example": "https://example.com/privacy",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terms_address": {
+            "description": "Where the terms of use stand.",
+            "example": "https://example.com/terms",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "colour",
+          "help_address",
+          "terms_address",
+          "privacy_address"
+        ],
+        "type": "object"
+      },
+      "LookToChange": {
+        "description": "What to change of a look. What is sent as null is set no more, and what is left out stays.",
+        "example": {
+          "colour": "#1a7f64",
+          "terms_address": "https://example.com/terms"
+        },
+        "properties": {
+          "colour": {
+            "description": "Written `#rgb`, `#rrggbb`, `rgb()`, `hsl()` or `oklch()`, and kept as `#rrggbb`.",
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "help_address": {
+            "description": "Each address begins with https:// and has no name or password in it.",
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_address": {
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terms_address": {
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MailSecurity": {
         "description": "How what is sent is kept from others on the way.",
         "enum": [
@@ -5788,12 +5922,18 @@
           },
           {
             "properties": {
+              "known_before": {
+                "description": "Whether the app knew them before it came here, by an id from another login server that is kept for them.\nIt takes whoever has none for somebody new when they first come from here.",
+                "example": false,
+                "type": "boolean"
+              },
               "person": {
                 "$ref": "#/components/schemas/Who"
               }
             },
             "required": [
-              "person"
+              "person",
+              "known_before"
             ],
             "type": "object"
           }
@@ -6422,6 +6562,7 @@
           "changes_app_accounts",
           "changes_way_in",
           "changes_mail",
+          "changes_sign_in_page",
           "changes_approval",
           "ends_organization"
         ],
@@ -6586,6 +6727,27 @@
           "or_more"
         ],
         "type": "object"
+      },
+      "SameSamlId": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Short"
+          },
+          {
+            "properties": {
+              "another_account": {
+                "description": "Whether a person said that the two are two accounts at their service, each with people of its own.\nOtherwise they count as one: whoever has a name at one is the same person at the other.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "another_account"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Another app here that calls itself the same."
       },
       "Saml": {
         "description": "How an app is connected with SAML.",
@@ -10815,6 +10977,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -11035,6 +11198,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "same_saml_id": null,
                   "saml": {
                     "addresses": [
                       {
@@ -12003,6 +12167,240 @@
         "summary": "Makes a new key for the proxy of an app, in place of the one it has."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/look": {
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "get_app_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "set": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "shown": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "version": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what the sign-in pages of an app show: what is set for it, and what that comes to over the organization's."
+      },
+      "patch": {
+        "description": "The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `manage_apps`.",
+        "operationId": "change_app_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "colour": "#1a7f64",
+                "terms_address": "https://example.com/terms"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/LookToChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "set": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "shown": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "version": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Changes what is sent of the look of an app, and leaves the rest as it is."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/offers": {
       "post": {
         "description": "Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim \"organization\", with its id and name. An organization that refuses one can be offered nothing more by this one for a day. Needs the permission `manage_apps`.",
@@ -12488,6 +12886,7 @@
                           "role": null
                         }
                       ],
+                      "known_before": false,
                       "opens": true,
                       "person": {
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -14342,6 +14741,7 @@
                 "accounts_agreed",
                 "account_answered",
                 "signed_up",
+                "look_changed",
                 "organization_ended",
                 "organization_brought_back",
                 "outside_login_added",
@@ -14601,6 +15001,7 @@
                 "accounts_agreed",
                 "account_answered",
                 "signed_up",
+                "look_changed",
                 "organization_ended",
                 "organization_brought_back",
                 "outside_login_added",
@@ -14794,7 +15195,7 @@
     },
     "/api/v1/organizations/{organization}/end": {
       "post": {
-        "description": "Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards. Needs the permission `change_organization`.",
+        "description": "Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards. Somebody who belongs only to this one can begin elsewhere as somebody new in those 30 days, when they sign up or accept an invitation with the same address and are not signed in to Hallkeep at that moment. They are then here as two people, and that address leads to the new one. Needs the permission `change_organization`.",
         "operationId": "end_organization",
         "parameters": [
           {
@@ -17403,6 +17804,222 @@
           }
         },
         "summary": "Makes another key for the same agent that is good for the same, on the word of whoever asks."
+      }
+    },
+    "/api/v1/organizations/{organization}/look": {
+      "get": {
+        "description": "An app shows its own part by part, and the organization's where it has none. Needs the permission `read`.",
+        "operationId": "get_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "set": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "shown": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "version": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows what the sign-in pages show of the organization: its colour, and where they link to."
+      },
+      "patch": {
+        "description": "The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `change_organization`.",
+        "operationId": "change_look",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "colour": "#1a7f64",
+                "terms_address": "https://example.com/terms"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/LookToChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "set": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "shown": {
+                    "colour": "#1a7f64",
+                    "help_address": "https://example.com/help",
+                    "privacy_address": "https://example.com/privacy",
+                    "terms_address": "https://example.com/terms"
+                  },
+                  "version": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Look"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Changes what is sent of the organization's look, and leaves the rest as it is."
       }
     },
     "/api/v1/organizations/{organization}/mail": {
