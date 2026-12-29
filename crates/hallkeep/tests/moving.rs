@@ -1476,6 +1476,55 @@ async fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
     assert_eq!(there.value(kept).await, "kim lee.hart login3 ann");
 }
 
+/// Refusal R41: whoever wrote what they sign in as in authentik themselves, by its log, is named with it on the page and
+/// by the command, also when they come for the first time. The owner may say yes to it all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_wrote_their_sign_in_name_is_named_as_known() {
+    let all = ["Kim Aziz", "Lee Hart"].iter().zip(1..);
+    let all = all.map(|(name, number)| {
+        let mut one = person(number, name);
+        one["is_told_by_login"] = json!(true);
+        // Since the log goes back, so that of Lee it is known that they wrote nothing.
+        one["date_joined"] = json!("2026-06-02T10:00:00Z");
+        one
+    });
+    let mut there = Move::of(all.collect()).await;
+    let people = there.people.clone();
+    people.lock().unwrap()[0]["wrote_login"] = json!("login1");
+    let known = "Kim Aziz wrote this sign-in name themselves.";
+    for (login, right) in [("login1", 0), ("kim", 1)] {
+        people.lock().unwrap()[0]["username"] = json!(login);
+        people.lock().unwrap()[0]["wrote_login"] = json!(login);
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        assert!(
+            page.contains(known) && !page.contains("may have written"),
+            "{page}"
+        );
+        there.says_yes(&path).await;
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("from-authentik");
+        let done = there.brings(&id, &format!("--into {}", folder.display()));
+        assert_eq!(done["sign_in_names_put_right"], right);
+        if right == 0 {
+            there.applies(&folder).await;
+        }
+        let done = there.brings(&id, "");
+        let wrote = &done["wrote_sign_in_name_themselves"];
+        assert_eq!(names(wrote), [("Kim Aziz", "wrote_sign_in_name")]);
+        assert_eq!(done["apps"][0]["told_sign_in_name_they_wrote"], 1);
+        let (_, said) = there.types(&format!("--move {id}"));
+        for says in [
+            "Wrote the sign-in name themselves that they have in authentik:",
+            &format!("An app that is told one is told {login}. Look whether it is their own"),
+            "1 person wrote theirs themselves, as said above.",
+        ] {
+            assert!(said.contains(says), "{says}: {said}");
+        }
+        assert!(!said.contains("it knows"), "{said}");
+    }
+}
+
 /// Once ids are kept, a later page on which nothing can be read of the app does not make the command say that there
 /// are none.
 #[tokio::test(flavor = "multi_thread")]

@@ -336,6 +336,8 @@ pub struct ChangedThere {
     pub before: Vec<String>,
     /// Those who come and wrote what they sign in as there themselves, or of whom nobody can tell.
     pub logins: BTreeSet<String>,
+    /// Those among them of whom the log there says that they did.
+    pub wrote_logins: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -942,37 +942,28 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         )
     });
     let logins = logins.into_iter().enumerate().filter_map(|(at, (who, apps))| {
-        let wrote = |id: &str| list.changed.logins.contains(id);
-        let lines = who.iter().filter_map(|id| Some((*id, list.people.get(*id)?)));
-        // Whoever has to be looked at comes first.
-        let (first, others): (Vec<_>, Vec<_>) = lines.partition(|(id, _)| wrote(id));
-        let line = |(id, one): (&str, &PersonComes)| {
-            let mut more = vec![format!("goes on being {} there", one.login)];
-            if wrote(id) {
-                more.push("may have written that themselves".to_owned());
-            }
-            Line {
+        let lines = who.iter().filter_map(|id| {
+            let one = list.people.get(*id)?;
+            let line = Line {
                 name: one.name.clone(),
-                more,
+                more: vec![format!("goes on being {} there", one.login)],
                 ..Line::default()
-            }
-        };
-        let count = first.len();
-        let mut lines = sorted(first.into_iter().map(line).collect());
-        lines.extend(sorted(others.into_iter().map(line).collect()));
+            };
+            Some((*id, line))
+        });
+        let (lines, wrote) = by_who_wrote(list, lines.collect());
         let is = if apps.len() == 1 { "is" } else { "are" };
         let item = item(&format!("logins-{at}"), lines, |_| {
             format!("{} {is} also told a sign-in name", titles(&apps))
         })?;
         let item = item.then("For each person it stays the one from the old login, for good. An app can know people by it, so it has to be their own.");
-        Some(if count == 0 {
-            item
-        } else {
-            item.then(format!(
-                "{} written it themselves. Look whether it is another person's: with that they could find that person's things.",
-                who_may(count)
-            ))
-            .mark(Mark::BeforeYes)
+        Some(match wrote {
+            None => item,
+            Some(wrote) => item
+                .then(format!(
+                    "{wrote} Look whether it is another person's: with that they could find that person's things."
+                ))
+                .mark(Mark::BeforeYes),
         })
     });
     let wrote = list.changed.logins.iter().filter_map(|id| {
@@ -983,10 +974,12 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 .is_some_and(|here| here.stays.is_some())
         };
         let one = list.people.get(id).filter(|one| !keeps(one))?;
-        Some(Line::of(one).and(&format!("is {} at the old login", one.login)))
+        let line = Line::of(one).and(&format!("is {} at the old login", one.login));
+        Some((id.as_str(), line))
     });
-    let wrote = (!can_be_told.is_empty()).then(|| sorted(wrote.collect()));
-    let wrote = item("logins-unsettled", wrote.unwrap_or_default(), |count| {
+    let wrote = (!can_be_told.is_empty()).then(|| wrote.collect());
+    let (wrote, who_wrote) = by_who_wrote(list, wrote.unwrap_or_default());
+    let wrote = item("logins-unsettled", wrote, |count| {
         format!(
             "The sign-in name of {} may be one that they wrote themselves",
             people(count)
@@ -997,7 +990,10 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             "An app can know people by it, and so may {}. It is copied with this yes, and never changes again once an app was told it.",
             titles(&can_be_told)
         ))
-        .then("Look whether it is another person's: with that they could find that person's things. If it is, do not say yes, and tell whoever runs the move.")
+        .then(format!(
+            "{} Look whether it is another person's: with that they could find that person's things. If it is, do not say yes, and tell whoever runs the move.",
+            who_wrote.unwrap_or_default()
+        ))
         .mark(Mark::BeforeYes)
     });
     let others = logins_put_right(list).into_iter();
@@ -1024,6 +1020,39 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     }
 }
 
+/// First whoever wrote what they sign in as there themselves, then those of whom nobody can say, then all others. The
+/// text says it of the first by name, since that is known.
+fn by_who_wrote(list: &MoveList, lines: Vec<(&str, Line)>) -> (Vec<Line>, Option<String>) {
+    let (mut wrote, mut may, mut others) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, mut line) in lines {
+        let (more, all) = if list.changed.wrote_logins.contains(id) {
+            (Some("wrote this sign-in name themselves"), &mut wrote)
+        } else if list.changed.logins.contains(id) {
+            (Some("may have written that themselves"), &mut may)
+        } else {
+            (None, &mut others)
+        };
+        line.more.extend(more.map(ToOwned::to_owned));
+        all.push(line);
+    }
+    let (wrote, may) = (sorted(wrote), sorted(may));
+    let names: Vec<_> = wrote.iter().map(|line| line.name.as_str()).collect();
+    let known = match &names[..] {
+        [] => None,
+        [one] => Some(format!("{one} wrote this sign-in name themselves.")),
+        [_, _] | [_, _, _] => Some(format!("{} wrote theirs themselves.", titles(&names))),
+        all => Some(format!("{} people wrote theirs themselves.", all.len())),
+    };
+    let unknown = (!may.is_empty()).then(|| {
+        let who = who_may(may.len());
+        format!("{who} written it themselves, and nobody can say whether they did.")
+    });
+    let says: Vec<_> = known.into_iter().chain(unknown).collect();
+    let says = (!says.is_empty()).then(|| says.join(" "));
+    let lines = wrote.into_iter().chain(may).chain(sorted(others));
+    (lines.collect(), says)
+}
+
 fn both_logins(here: &str, there: &str) -> String {
     format!("is {here} here, and {there} at the old login by now")
 }
@@ -1035,16 +1064,14 @@ fn logins_put_right(list: &MoveList) -> Option<Item> {
             .login_here
             .as_ref()
             .filter(|here| here.stays.is_none())?;
-        let mut more = vec![both_logins(&here.login, &one.login)];
-        if list.changed.logins.contains(id) {
-            more.push("may have written that themselves".to_owned());
-        }
-        Some(Line {
-            more,
+        let line = Line {
+            more: vec![both_logins(&here.login, &one.login)],
             ..Line::of(one)
-        })
+        };
+        Some((id.as_str(), line))
     });
-    let item = item("logins-right", sorted(names.collect()), |count| {
+    let (names, wrote) = by_who_wrote(list, names.collect());
+    let item = item("logins-right", names, |count| {
         format!("{} another sign-in name here", who(count, "gets", "get"))
     })?;
     let item = item
@@ -1054,13 +1081,12 @@ fn logins_put_right(list: &MoveList) -> Option<Item> {
     if told.is_empty() {
         return Some(item);
     }
-    Some(
-        item.then(format!(
-            "{} can know people by it: with another person's sign-in name they could find that person's things.",
-            titles(&told)
-        ))
-        .mark(Mark::BeforeYes),
-    )
+    let look = format!(
+        "{} can know people by it: with another person's sign-in name they could find that person's things.",
+        titles(&told)
+    );
+    let look = wrote.into_iter().chain([look]).collect::<Vec<_>>();
+    Some(item.then(look.join(" ")).mark(Mark::BeforeYes))
 }
 
 /// Those who came before with another sign-in name than they have there by now, and keep it, when some app is told

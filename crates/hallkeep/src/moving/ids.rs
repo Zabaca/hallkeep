@@ -29,6 +29,8 @@ pub struct Ids<'a> {
     pub now: &'a MoveList,
     /// So many are here with another sign-in name than the one there.
     pub other_logins: usize,
+    /// So many have one there that they wrote themselves.
+    pub wrote_logins: usize,
 }
 
 pub struct AtApp<'a> {
@@ -46,6 +48,7 @@ pub struct AtApp<'a> {
     not: Vec<Named>,
     /// Of so many it is told a sign-in name that is not the one there.
     other_logins: usize,
+    wrote_logins: usize,
     /// Those of whom one is kept that is not, or not surely, the one that authentik tells today.
     otherwise: Vec<KeptOtherwise>,
     compare: Vec<(&'a PersonComes, &'a str)>,
@@ -173,6 +176,7 @@ impl<'a> Ids<'a> {
             none,
             not,
             other_logins: if is_told { self.other_logins } else { 0 },
+            wrote_logins: if is_told { self.wrote_logins } else { 0 },
             otherwise,
             compare,
         })
@@ -309,6 +313,7 @@ impl AtApp<'_> {
             "kept_before": self.kept.saturating_sub(self.new),
             "kept_otherwise": otherwise.collect::<Vec<_>>(),
             "told_another_sign_in_name": self.other_logins,
+            "told_sign_in_name_they_wrote": self.wrote_logins,
             "not_kept": self.not.iter().map(Named::json).collect::<Vec<_>>(),
             "compare": compare.collect::<Vec<_>>(),
         });
@@ -331,11 +336,17 @@ impl AtApp<'_> {
                 "{called}: no more ids are kept than the {} from before, of {}. {why} {fix}\n  Whoever has none it takes for somebody new.",
                 self.kept, self.of
             ),
-            None if self.otherwise.is_empty() && self.other_logins == 0 => {
+            None if self.otherwise.is_empty() && self.other_logins + self.wrote_logins == 0 => {
                 format!("{called}: it knows {} of {} again.", self.kept, self.of)
             }
             None => format!("{called}: an id is kept of {} of {}.", self.kept, self.of),
         };
+        if self.wrote_logins > 0 {
+            said += &format!(
+                "\nIt is also told a sign-in name, and {} theirs themselves, as said above. Before you switch this app, look whether it is their own.",
+                many(self.wrote_logins, "person wrote", "people wrote")
+            );
+        }
         if self.other_logins > 0 {
             said += &format!(
                 "\nIt is also told a sign-in name, and {} another one here than there, as said above. Where the one here is not their own, do not switch this app: with another person's they could find that person's things.",
