@@ -536,8 +536,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Signing up: whoever has many /48s of IPv6 counts as many sites (26 use up the letters of one app, 83 those of all) | Count by the network's owner, if it is ever seen | PR 224 |
 | Signing in by SAML takes longer with the number of apps with SAML that the organization has or had: 2.7 ms with 100, 8 with 1,000, 23 with 5,000 | A column with the folded addresses and an index on it, if anybody has thousands | PR 218 |
 | The page for signing up by a link does not say whose customer somebody becomes | Say the app's organization on it, by 43b's line | PR 214 |
-| A customer's owner does not see an app that was opened to them: their console says "No apps yet" and `GET .../apps` lists only their own; access is given by the command or the API. **Before 46b-5** | A list of the apps that are open to an organization, for its owner | 46b-2 |
-| The console lets somebody in to an app without asking for a role, also where the app has roles | Offer the roles in the same step | 46b-2 |
 | Moving in: whoever is locked or turned off in an authentik stays behind and is named | 36d-4: bring them turned off until an admin says so; a mark on the membership that every place reads which asks who gets in | 36 |
 | Moving in: apps with SAML are left behind | A ticket of its own; 32 has what they need | 36 |
 | An outside account that was taken off somebody, and is another one's, cannot be connected by them, and an admin can do nothing about it. **With part 4 of 44** | Part 4: an admin gives it free | PR 221 |
@@ -592,3 +590,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | SAML: an app that is called by the address and gets the permanent id beside it is told an old id that is an address, and that one is not kept as told | Keep it too (`store/src/saml.rs`); a trial is there | `told-addresses` |
 | While a copy of the version before 0076 still runs, it keeps no address as told | Said in the notes of an update | `told-addresses` |
 | The console's view of a look shows the first step of a sign-in alone, and no button of an outside login | Show both, or say so beside it | ticket 43, part f |
+| Keeping which address an app was told, at the proxy's request and userinfo: a lock on the membership held for some 8 s by a move and a new address together cost 503s | A limit of about 1 s for that write alone; the answer goes out without it | `told-addresses` |
+| `hallkeep access what` said "group app-writers, group app-writers" for somebody in the demo's app; not looked into | See whether the access is given twice, or said twice (most likely once for each role) | ticket 46b, part 4 |
+| The trial of a move from a real authentik ends when authentik itself answers one of its own previews with 503 (seen once, after 27 minutes; ours had gone through) | Ask authentik again for a minute before the test gives up (`crates/authentik/tests/filled/mod.rs`, `get`) | PR 233 |
+| Nobody can add an address of their own at "How you sign in"; only those that an organization gave them stand there, so whoever has another at an app with certain domains has to be invited | Add one, shown by a code | ticket 41, part 6 |

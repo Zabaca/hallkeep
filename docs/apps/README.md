@@ -46,7 +46,7 @@ This makes the organization, opens your app to it, and sends June a letter with 
 - **An agent's key waits for a person,** with exit code 9 and a link. That is as it should be: whoever says yes brings in somebody from outside.
 - **It takes a mail server** (`HALLKEEP_MAIL_HOST`). Without one an agent is refused with `no_mail_server`, since it would be handed the link of an owner.
 
-June says who else of hers has the app, and as what: `hallkeep access grant --app <the app's id> --group staff --role editor`. She sees the id with `hallkeep app from-others`, and not in her console yet.
+June says who else of hers has the app, and as what, in her console: Apps, "From other organizations". The command for it is `hallkeep access grant --app <the app's id> --group staff --role editor`, with the id from `hallkeep app from-others`.
 
 An organization that is there already takes your app by an offer. You run `hallkeep offer make notes --to <its id>`, which `hallkeep organization show` says to somebody there, and they run `hallkeep offer accept <the offer's id>`. At both of these an agent's key waits for a person.
 
