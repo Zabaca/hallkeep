@@ -603,3 +603,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `check`: ids kept first, and "Include claims in id_token" turned off there afterwards: the usual sign-in name is assumed, and the yes says "the same id and sign-in name" (by reading) | Say that the name could not be compared | PR 235 |
 | `check`: that an app which is named and is not here ends with 11 is held by no test that a reader found red | One line in `command.rs` | PR 235 |
 | Turning an outside login off by a yes counts who loses it again, with an end after five seconds: in a very large organization or on a slow database the yes would fail and the login stay on (by reading; an admin who turns it off themselves is not counted for) | Turn it off without the counts when counting takes too long | PR 240 |
+| Signing up: "try again in" can say a longer time than it takes, since places come back as soon as digits are typed | A shorter time on the page | PR 224 |
+| Signing up: an app is spared, while all apps together are short of letters, only as long as it has little open itself; an app that has much open by itself, as at a launch, is not, and waits | Look at it with real numbers | PR 224 |
+| Signing up: how long to wait (`Retry-After`) lets a stranger tell which of the two limits holds; it names nobody | One time for both | PR 224 |
+| `SignUpFrom` counts by address, where the others count by site | Count by site | PR 224 |
+| `x1@sam.fastmail.com` to `x8@...` count as eight mailboxes under no domain | Know such services | PR 224 |
+| `known::whoever_belongs_there_or_was_ended_there_reads_so`: the test's own statement met a deadlock on `asked_access` once in ten runs at a load of about 45 | Have it take its locks in the program's order | PR 224 |
+| `fakes::an_office_of_100_people_signs_up_on_the_same_morning` is red about 1 time in 10 on a Mac at a load of 32 to 64, by a 503, "doing as much as it can"; 28 of 28 one after the other, and green in CI | Let the test try again after a 503, as a person would, and count how many there were | PR 224 |
+| Nobody can come to an organization with an outside login's "everybody" on after its client ID changed, also at servers whose names for people do not hang on it | Keep which servers those are | ticket 44, part 3 |
