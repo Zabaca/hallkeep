@@ -46,7 +46,8 @@ export function settingPath(what: string, path: string): string {
   return read;
 }
 
-/** The longest path to come back to. It goes along in a cookie, and browsers drop one over 4,096 bytes. */
+/** The longest path to come back to, as it is written in the cookie that it goes along in: browsers drop one
+ * over 4,096 bytes, and a backslash takes two letters there. */
 const LONGEST = 2000;
 
 /**
@@ -67,5 +68,5 @@ export function returnPath(sent: string | null): string {
   // `/.//host` is a path here and becomes `//host`, which a browser reads as another site.
   if (at.origin !== "https://app.invalid" || at.pathname.startsWith("//")) return "/";
   const path = `${at.pathname}${at.search}${at.hash}`;
-  return path.length > LONGEST ? "/" : path;
+  return JSON.stringify(path).length - 2 > LONGEST ? "/" : path;
 }
