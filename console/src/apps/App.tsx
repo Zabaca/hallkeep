@@ -11,6 +11,7 @@ import { Connect } from "./Connect.tsx";
 import { words as connectWords } from "./Connect.words.ts";
 import { Connection } from "./Connection.tsx";
 import { Ends } from "./Ends.tsx";
+import FromOther from "./FromOther.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
@@ -57,6 +58,10 @@ const Address = ({ app }: { app: AppInFull }) => {
 
 export default function App({ id }: { id: string }) {
   const read = useRead("/apps/{app}", { app: id });
+  // Whoever is let in to one of another organization has it on their page by the same kind of link.
+  if (read.load.state === "failed" && read.load.problem.code === "app_not_found") {
+    return <FromOther id={id} missing={read.load.problem} />;
+  }
   return (
     <Thing
       of={read.load}
