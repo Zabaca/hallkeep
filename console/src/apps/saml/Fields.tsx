@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Button } from "../../kit/Button.tsx";
 import { Field } from "../../kit/Form.tsx";
 import { moveFocus } from "../../lib/focus.ts";
@@ -44,8 +44,8 @@ export const Basics = ({ of, onId }: { of: Of; onId: () => void }) => {
   );
 };
 
-/** What is as usual for most apps. */
-export const Rarer = ({ of }: { of: Of }) => {
+/** What is as usual for most apps. `certificates` stands in place of the field for them, always. */
+export const Rarer = ({ of, certificates }: { of: Of; certificates?: ReactNode }) => {
   const checks = of.checks;
   return (
     <>
@@ -61,7 +61,8 @@ export const Rarer = ({ of }: { of: Of }) => {
         ]}
       />
       <Tick {...checks} label={words.checks} note={words.checksNote} />
-      {checks.value && (
+      {certificates}
+      {certificates === undefined && checks.value && (
         <Field
           {...of.certificates}
           name="saml.certificates"

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, LetPast, LoginThere, Method,
-    OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter, WhyNoId, WhyNoIds, WhyShut,
-    WhyStays,
+    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, KeptOtherwise,
+    LetPast, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter,
+    WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -49,6 +49,7 @@ fn list(count: usize) -> MoveList {
             .collect(),
         stay: Vec::new(),
         owners_wait: Vec::new(),
+        came_before: Vec::new(),
         changed: ChangedThere {
             since: Some(NOW - Duration::days(365)),
             ..ChangedThere::default()
@@ -66,6 +67,7 @@ fn list(count: usize) -> MoveList {
             tells_login: false,
             without: BTreeMap::new(),
             lose_nothing: BTreeSet::new(),
+            kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
         }],
         let_past: Vec::new(),
@@ -611,6 +613,65 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
     assert!(!shown.contains("goes on being boss there"), "{shown}");
 }
 
+/// Refusal: an app is told of everybody who came, so whoever stays behind this time or is there no more is named
+/// too, with the name that is kept. Where no app is told one, nobody has to look.
+#[test]
+fn whoever_came_before_and_does_not_come_now_is_shown_with_the_name_that_is_kept() {
+    let mut list = list(2);
+    let came = |number: usize, login: &str| CameFromThere {
+        id_there: id(number),
+        name: format!("Person {number}"),
+        address: format!("person{number}@example.com"),
+        login: login.to_owned(),
+    };
+    for (number, login) in [(5, "lee"), (6, "same")] {
+        list.stay.push(Stays {
+            person: Some(id(number)),
+            name: format!("Person {number}"),
+            login: login.to_owned(),
+            address: None,
+            why: WhyStays::WritesAddress,
+        });
+    }
+    // Of the first it is said where they stand, since they come.
+    let all = vec![
+        came(0, "boss"),
+        came(5, "boss5"),
+        came(6, "same"),
+        came(7, "boss7"),
+    ];
+    list.set_came_before(all);
+    let nobody = read_with_mail(&list);
+    assert!(!format!("{nobody:?}").contains("logins-"), "{nobody:?}");
+    list.apps[0].tells_login = true;
+    let read = read_with_mail(&list);
+    let one = |key| {
+        let item = of(&read, key);
+        assert_eq!(item.names.len(), 1, "{item:?}");
+        (
+            item.names[0].name.as_str(),
+            item.names[0].more.join(", "),
+            item.mark,
+        )
+    };
+    assert_eq!(
+        one("logins-here"),
+        (
+            "Person 5",
+            "is boss5 here, and lee at the old login by now, stays behind this time".to_owned(),
+            Some(Mark::BeforeYes)
+        )
+    );
+    assert_eq!(
+        one("logins-gone"),
+        (
+            "Person 7",
+            "is boss7 here".to_owned(),
+            Some(Mark::BeforeSwitch)
+        )
+    );
+}
+
 /// Refusal: what stands there by now is not shown as if it were the address here.
 #[test]
 fn whoever_came_before_stands_with_the_address_here() {
@@ -693,4 +754,39 @@ fn no_two_lists_have_one_key() {
     keys.dedup();
     assert_eq!(keys.len(), count);
     assert!(count > 7, "{keys:?}");
+}
+
+/// Refusal: an app of which somebody has a wrong id here is not among those that go well (R41).
+#[test]
+fn whoever_is_known_to_an_app_by_another_id_than_today_is_named() {
+    let kept = |who: usize, there: Option<&str>, now_of: Option<&str>| KeptOtherwise {
+        person: id(who),
+        name: format!("Name {who}"),
+        address: format!("name{who}@example.com"),
+        id_here: "desk".to_owned(),
+        id_there: there.map(ToOwned::to_owned),
+        now_of: now_of.map(ToOwned::to_owned),
+    };
+    let mut list = list(4);
+    list.apps[0].kept_otherwise = vec![
+        kept(0, Some("kim"), Some("Lee Hart")),
+        kept(1, Some("robin"), None),
+        kept(9, None, None),
+    ];
+    list.apps[0].without = BTreeMap::from([(id(2), WhyNoId::KeptForAnother)]);
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+    assert_eq!(
+        says(&chapter.items),
+        [
+            "What was copied for Wiki is not right any more for 2 people",
+            "Nobody can tell whether what was copied for Wiki is still right for 1 person",
+            "In Wiki 1 person would start from nothing",
+        ]
+    );
+    let wrong = of(&read, "kept-wiki");
+    assert_eq!(wrong.names[0].more, ["has what is Lee Hart's by now"]);
+    assert_eq!(wrong.mark, Some(Mark::BeforeSwitch));
+    let text = format!("{:?}", chapter.items);
+    assert!(!text.contains("find their own things again"), "{text}");
 }

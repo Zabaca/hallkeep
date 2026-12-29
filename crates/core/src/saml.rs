@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AppId, Change, Event, Granted, Listed, MembershipId, Mention, Named, NewSamlKey,
-    NotKept, Once, OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, SamlDoes, Storage,
-    manage::Setter, shown_fingerprint,
+    NotKept, Once, OrganizationId, Page, PersonId, Profile, REQUEST_LASTS, Ref, RequestId,
+    SamlDoes, SamlStop, SessionId, Storage, manage::Setter, shown_fingerprint,
 };
 
 /// How long the id of a request is remembered once it was answered. Somebody can have sent the same request
@@ -734,6 +734,16 @@ pub struct SamlSignIn {
     pub sign_in: Uuid,
 }
 
+/// What an app would be told of somebody who tries it, all of it from one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlWouldTell {
+    pub profile: Profile,
+    /// What they would be called there. None where they get an id of ours as they first come, or have no
+    /// address to be called by.
+    pub name: Option<String>,
+    pub stop: Option<SamlStop>,
+}
+
 /// The apps that use SAML, as the store keeps them.
 pub trait SamlApps: Storage {
     /// Those of this organization that call themselves so. Anybody can ask.
@@ -782,6 +792,14 @@ pub trait SamlApps: Storage {
         change: &SamlChange,
     ) -> impl Future<Output = Result<SamlDoes, Self::Error>> + Send;
 
+    /// The other apps here that call themselves the same now, each with whether a person said of the two that they
+    /// are two accounts. None for an app that does not use SAML.
+    fn saml_same_id(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<Vec<(Mention<AppId>, bool)>, Self::Error>> + Send;
+
     /// Who is called at the app what they were called there before.
     fn saml_person_ids(
         &self,
@@ -817,6 +835,19 @@ pub trait SamlApps: Storage {
         opening: SamlOpening<'_>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SamlOpened, Self::Error>> + Send;
+
+    /// What an app would be told of somebody by [`open_by_saml`](Self::open_by_saml) who comes `through` this
+    /// organization, and who is a member of the one that the app belongs to as well.
+    /// Nothing is written down, and they get no id. None if there is no such app any more. It names whose name
+    /// they would have, so whoever asks has seen that they may know ([`decide_trying`](crate::decide_trying)).
+    fn saml_would_tell(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        owner: OrganizationId,
+        app: AppId,
+        through: OrganizationId,
+    ) -> impl Future<Output = Result<Option<SamlWouldTell>, Self::Error>> + Send;
 }
 
 #[cfg(test)]

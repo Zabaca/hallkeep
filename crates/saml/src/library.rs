@@ -110,7 +110,6 @@ impl Unproven<'_> {
         to(self.0.unverified_request())
     }
 
-    #[cfg(any(test, feature = "fuzz"))]
     pub fn sent_at(&self) -> Option<OffsetDateTime> {
         ours(self.0.unverified_request().issue_instant)
     }

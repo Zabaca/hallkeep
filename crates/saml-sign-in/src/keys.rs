@@ -83,7 +83,15 @@ pub fn new_key(
 /// it does not open: the key is sealed for the organization that the id is made from, and has to be the one
 /// in the certificate.
 pub fn open(ring: &KeyRing, keys: &SamlKeys) -> Result<Signer, KeyError> {
-    opened(ring, keys, keys.active()).map(|(signer, _)| signer)
+    open_with_certificate(ring, keys).map(|(signer, _)| signer)
+}
+
+/// The same, with the certificate that an app needs for what it signs.
+pub fn open_with_certificate(
+    ring: &KeyRing,
+    keys: &SamlKeys,
+) -> Result<(Signer, Certificate), KeyError> {
+    opened(ring, keys, keys.active())
 }
 
 /// The certificates of an organization that apps may be told of. There is always one.
