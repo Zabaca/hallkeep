@@ -5404,7 +5404,7 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "may_still_be_used");
     // That is all that is said: neither that another organization has the app, nor where.
-    let said = "Hallkeep cannot see whether this account is used by somebody else.";
+    let said = "Hallkeep cannot see whether this account is still used.";
     assert_eq!(why["detail"], said);
     let is_told = |word: &str| why.to_string().contains(word);
     assert!(
