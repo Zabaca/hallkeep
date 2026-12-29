@@ -392,17 +392,28 @@ impl Api {
             if route.method == Method::GET && route.id != "whoami" {
                 let asked = asked(&route, &ids, &ids["organization"]);
                 let mut said = self.ask(&Method::GET, &asked, by).await.good();
-                // Reading is a use of the key, and is written down again after five minutes.
-                let items = said.get_mut("items").and_then(Value::as_array_mut);
-                for key in items.into_iter().flatten() {
-                    if let Some(used) = key.get_mut("last_used_at") {
-                        *used = Value::Null;
-                    }
-                }
+                forget_last_used(&mut said);
                 all.push(said);
             }
         }
         all
+    }
+}
+
+/// Reading is a use of the key, which is written down again after five minutes: in a list, and where one key is read.
+fn forget_last_used(said: &mut Value) {
+    match said {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if name == "last_used_at" {
+                    *value = Value::Null;
+                } else {
+                    forget_last_used(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(forget_last_used),
+        _ => {}
     }
 }
 
