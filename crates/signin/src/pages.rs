@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, CodeFor, Has, Home, Look, Method, Next, OfApp, OwnAddress, OwnKey, OwnMeans,
-    OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -306,6 +306,47 @@ pub struct SignInPage {
     pub takes_code: bool,
     /// The app takes people whom nobody invited.
     pub takes_new: bool,
+    /// It is drawn for whoever changes the look, and nobody signs in on it.
+    pub preview: bool,
+}
+
+/// The first page of a sign-in as it would look, by the template of the page itself: with no form token, no
+/// request and no script, so that nothing on it is anybody's.
+pub fn preview(of: &Preview) -> Result<String, askama::Error> {
+    let by = of.app.clone().map(|app| AskedBy {
+        app,
+        owner: of.owner.clone(),
+    });
+    let frame = Frame {
+        assets: assets::version(),
+        issuer: of.issuer.clone(),
+        place: of.place.clone(),
+        form: String::new(),
+        script_lost: false,
+        line: Line::at(&of.issuer),
+        look: Look::default(),
+        owner: String::new(),
+    };
+    SignInPage {
+        frame: frame.on(Way {
+            by,
+            look: of.look.clone(),
+            owner: of.owner.clone(),
+        }),
+        app: of.app.clone(),
+        asked: Asked::default(),
+        signed_out: false,
+        name: None,
+        instead: None,
+        has_passkey: true,
+        has_password: false,
+        new_passkey: None,
+        takes_password: false,
+        takes_code: false,
+        takes_new: false,
+        preview: true,
+    }
+    .render()
 }
 
 const BY_PASSWORD: &str = "Use your password";

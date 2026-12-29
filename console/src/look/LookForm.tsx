@@ -10,6 +10,7 @@ import { accentFor } from "../theme/accent.ts";
 import { words } from "./Look.words.ts";
 import { advancedSet, fieldsOf, type Look, sent } from "./look.ts";
 import { Picture } from "./Picture.tsx";
+import { AppPreview, OrganizationPreview } from "./Preview.tsx";
 import "./Look.css";
 
 /** What a colour picker shows while no colour is set: Hallkeep's own. */
@@ -63,36 +64,49 @@ export const LookForm = ({ at, look }: { at: At; look: Look }) => {
     <Picture dark={dark} look={look} read={at.read} send={(base64) => at.picture(dark, base64)} />
   );
 
+  /** The colour that the view is drawn with while it is not saved. What cannot be read is not tried. */
+  const changed = colour.value !== fieldsOf(look).colour;
+  const tried = changed ? (colour.value === "" ? "" : hexOf(colour.value)) : undefined;
+
   return (
-    <>
-      <SavingForm
-        saving={saving}
-        label={words.form}
-        submit={words.save}
-        busy={words.busy}
-        labels={words.labels}
-      >
-        {picture(false)}
-        <div className="look-colour">
-          <Field {...colour} label={words.labels.colour} help={help("colour")} mono />
-          <label className="look-pick">
-            {words.pick}
-            <input
-              type="color"
-              value={hexOf(colour.value || (look.shown.colour ?? OWN)) ?? hexOf(OWN)}
-              onChange={(event) => colour.onChange(event.target.value)}
-            />
-          </label>
+    <div className="look-box">
+      <div className="look">
+        <div className="look-form">
+          <SavingForm
+            saving={saving}
+            label={words.form}
+            submit={words.save}
+            busy={words.busy}
+            labels={words.labels}
+          >
+            {picture(false)}
+            <div className="look-colour">
+              <Field {...colour} label={words.labels.colour} help={help("colour")} mono />
+              <label className="look-pick">
+                {words.pick}
+                <input
+                  type="color"
+                  value={hexOf(colour.value || (look.shown.colour ?? OWN)) ?? hexOf(OWN)}
+                  onChange={(event) => colour.onChange(event.target.value)}
+                />
+              </label>
+            </div>
+            <Advanced count={5} unusual={advancedSet(look)} open={open}>
+              {picture(true)}
+              {text("line")}
+              {text("help_address")}
+              {text("terms_address")}
+              {text("privacy_address")}
+            </Advanced>
+          </SavingForm>
+          {file.word !== undefined && <p role="status">{file.word}</p>}
         </div>
-        <Advanced count={5} unusual={advancedSet(look)} open={open}>
-          {picture(true)}
-          {text("line")}
-          {text("help_address")}
-          {text("terms_address")}
-          {text("privacy_address")}
-        </Advanced>
-      </SavingForm>
-      {file.word !== undefined && <p role="status">{file.word}</p>}
-    </>
+        {look.app === null ? (
+          <OrganizationPreview colour={tried} />
+        ) : (
+          <AppPreview app={look.app.id} colour={tried} />
+        )}
+      </div>
+    </div>
   );
 };

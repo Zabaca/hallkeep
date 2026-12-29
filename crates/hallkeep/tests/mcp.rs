@@ -1420,6 +1420,8 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "app") => vec![app],
             (.., "group") => vec!["staff"],
             (.., "search") => vec!["guess", "shared"],
+            // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
+            (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
             (.., "address") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],

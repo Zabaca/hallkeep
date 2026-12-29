@@ -288,9 +288,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
             (address.to_string(), address.domain().to_owned(), title)
         }
         Some(made) if !for_setup => {
-            let title = made
-                .organization
-                .unwrap_or_else(|| made.passkey_domain.clone());
+            let title = made.place().to_owned();
             (made.issuer, made.passkey_domain, title)
         }
         None => return Err(Problem::NotSetUp),

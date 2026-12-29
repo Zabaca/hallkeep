@@ -227,7 +227,13 @@ impl All {
             reads: crate::outgoing::outgoing(""),
         };
         let post = crate::mail::no_post(ring.clone());
-        let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post, Arc::new(saml));
+        let api = hallkeep_api::Api::new(
+            store.clone(),
+            ring.clone(),
+            post,
+            Arc::new(saml),
+            Arc::new(crate::pages::Drawn),
+        );
         let others = hallkeep_signin::Others {
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.clone(), crate::outgoing::outgoing("")),

@@ -53,7 +53,7 @@ mod when;
 
 pub use address::{BadAddress, PublicAddress};
 pub use answer_page::AnswerPage;
-pub use pages::ChoosePage;
+pub use pages::{ChoosePage, preview};
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
 pub use trial::{ByRequest, InAnswer, KeptOut, NotAsked, Told as TrialTold, TrialFault, TrialPage};

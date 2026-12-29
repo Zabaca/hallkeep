@@ -494,6 +494,7 @@ async fn shown<S: Storage>(
         frame: frame.on(way),
         app: on_the_way_to.map(|app| app.title),
         takes_new,
+        preview: false,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,

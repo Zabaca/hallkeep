@@ -21,9 +21,10 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, OutsideLogins,
-    Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Asking, Departures, DrawsPreview, Explains, FrontChecks,
+    Installation, Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations,
+    OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps,
+    Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -134,6 +135,7 @@ struct App<S> {
     post: Arc<dyn Postbox>,
     /// What knows SAML, and reaches the metadata of apps.
     saml: Arc<dyn SamlSetup>,
+    draws: Arc<dyn DrawsPreview>,
     tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
@@ -224,6 +226,7 @@ impl<S: Storage> Api<S> {
         ring: Arc<KeyRing>,
         post: Arc<dyn Postbox>,
         saml: Arc<dyn SamlSetup>,
+        draws: Arc<dyn DrawsPreview>,
     ) -> Self {
         Self {
             app: Arc::new(App {
@@ -231,6 +234,7 @@ impl<S: Storage> Api<S> {
                 ring,
                 post,
                 saml,
+                draws,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),
                 callers: limits::Callers::default(),

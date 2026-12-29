@@ -96,7 +96,13 @@ pub fn router(
         ring: ring.clone(),
         reads: outgoing.clone(),
     };
-    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone(), Arc::new(saml));
+    let api = hallkeep_api::Api::new(
+        store.clone(),
+        ring.clone(),
+        post.clone(),
+        Arc::new(saml),
+        Arc::new(Drawn),
+    );
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),

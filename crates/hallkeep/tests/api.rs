@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Customers, Event, ForCustomer, GroupId, KeyId, Mail, Management, MayTry,
-    NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer, PersonId, Postbox,
-    Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
+    ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
+    Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
+    PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
+    Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -147,6 +148,15 @@ impl Said {
     }
 }
 
+/// The sign-in page draws the preview, as in the program.
+struct Draws;
+
+impl DrawsPreview for Draws {
+    fn sign_in(&self, of: &Preview) -> Result<String, String> {
+        hallkeep_signin::preview(of).map_err(|failed| failed.to_string())
+    }
+}
+
 /// What a request is made of.
 #[derive(Clone, Default)]
 struct Asked {
@@ -178,7 +188,8 @@ impl Api {
             fixture.store.begin_saml(&by, &key, now).await.unwrap();
         }
         let store = fixture.store.clone();
-        let router = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml)).routes();
+        let api = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml), Arc::new(Draws));
+        let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });

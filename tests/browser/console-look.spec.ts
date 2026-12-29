@@ -23,6 +23,13 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(row).toContainText("As Hallkeep draws it");
   await row.click();
   const panel = beside(page);
+  // The sign-in page itself, as the server draws it, which nobody can get into.
+  const view = panel.getByRole("img", { name: "The sign-in page as it looks, on a phone" });
+  const drawn = panel.frameLocator("iframe");
+  await expect(drawn.getByText("Use your passkey")).toBeVisible();
+  await expect(drawn.locator("script")).toHaveCount(0);
+  await expect(drawn.getByText("Passkeys need JavaScript.")).toHaveCount(0);
+  await expect(view).toBeVisible();
 
   // A file that the server would not even read is told of here.
   const choose = panel.locator('input[data-picture="picture"]');
@@ -41,6 +48,9 @@ test("an admin sets the look of the organization and of one app", async ({
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(panel.getByLabel("Colour", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await panel.getByLabel("Colour", { exact: true }).fill("#1a7f64");
+  // The colour is in the view before it is saved, and nothing else is changed by that.
+  await expect(drawn.locator('link[href$="/look/1a7f64.css"]')).toHaveCount(1);
+  expect((await read()).set.colour).toBeNull();
   await expect(panel.getByLabel("Or pick a colour")).toHaveValue("#1a7f64");
   await panel.getByText("Advanced").click();
   await panel.getByLabel("Line of text").fill("Lost? Ask the front desk.");
@@ -49,6 +59,13 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(panel).toContainText("Saved");
   await expect(row).toContainText("With a picture, a colour, a line of text and links");
   await expect.poll(async () => (await read()).set.line).toBe("Lost? Ask the front desk.");
+  await expect(drawn.getByText("Lost? Ask the front desk.")).toBeVisible();
+  // Tab goes through the form and past the view, never into it.
+  await panel.getByLabel("Line of text").focus();
+  for (let pressed = 0; pressed < 12; pressed += 1) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("IFRAME");
+  }
 
   // What is left empty is set no more.
   await panel.getByLabel("Line of text").fill("");
