@@ -1417,6 +1417,7 @@ dependencies = [
  "hallkeep-config",
  "hallkeep-core",
  "hallkeep-keys",
+ "hallkeep-look",
  "hallkeep-outside",
  "serde",
  "serde_json",
@@ -1458,6 +1459,7 @@ dependencies = [
 name = "hallkeep-cli"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "clap",
  "hallkeep-authentik",
  "hallkeep-config",

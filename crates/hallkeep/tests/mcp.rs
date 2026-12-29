@@ -1528,6 +1528,8 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("put" | "delete", "/look/picture" | "/look/picture-dark")
+        | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (
             "patch" | "delete",
             "/apps/{app}/roles/{app_role}" | "/groups/{group}" | "/outside-logins/{outside_login}",
