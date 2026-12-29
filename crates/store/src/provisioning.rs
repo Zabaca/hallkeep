@@ -1385,16 +1385,17 @@ mod tests {
         let fixture = Fixture::create().await;
         let (a, store) = (&fixture.a, &fixture.store);
         let second = AppId::new();
+        // The other organization is there.
+        let place = "https://wiki.example.com/scim";
         let sql = format!(
             "SET session_replication_role = replica; DELETE FROM provisioning WHERE organization_id = '{0}';
             INSERT INTO apps (id, organization_id, issuer_id, name, title)
-                SELECT '{second}', '{0}', issuer_id, 'second', 'Second' FROM apps WHERE id = '{1}'",
+                SELECT '{second}', '{0}', issuer_id, 'second', 'Second' FROM apps WHERE id = '{1}';
+            UPDATE provisioning SET address = '{place}'",
             a.organization, a.app
         );
         fixture.database.run(sql).await;
         let by = inside(store, a, &a.admin).await;
-        // The other organization is at this one.
-        let place = "https://wiki.example.com/scim";
         let to = |address: &str| ConnectionChange {
             address: Some(address.to_owned()),
             token: Some(SealedToken(vec![1])),

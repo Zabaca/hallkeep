@@ -765,7 +765,8 @@ async fn side(
         "INSERT INTO saml_app_ids (organization_id, entity_id, app_id, addresses, attributes) VALUES ($1, 'https://wiki.example.com', $2, ARRAY['https://wiki.example.com/saml'], '{}')",
         "INSERT INTO saml_other_accounts (organization_id, entity_id, app_id, other_app_id) VALUES ($1, 'https://before.example.com', $2, $2)",
         "INSERT INTO saml_requests (organization_id, app_id, hash, expires_at) VALUES ($1, $2, $8, now() + interval '1 hour')",
-        "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right) VALUES ($1, $2, 'https://wiki.example.com/scim', 'sealed', '{}', 'deactivate', false)",
+        // Each at a place of its own: whoever has two apps at one place still uses the account there.
+        "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right) VALUES ($1, $2, 'https://wiki.example.com/' || $1::uuid, 'sealed', '{}', 'deactivate', false)",
         "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin')",
         "INSERT INTO accounts_once_known (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin before')",
         "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts) VALUES ($1, $2, $6, $8, '{}')",

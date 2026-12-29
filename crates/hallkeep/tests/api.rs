@@ -5659,6 +5659,8 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
 async fn two_apps_are_not_connected_at_one_place() {
     let api = Api::start().await;
     let a = &api.fixture.a;
+    let sql = "SET session_replication_role = replica; UPDATE provisioning SET address = 'https://wiki.example.com/scim'";
+    api.fixture.database.run(sql).await;
     let person = api.console(a.admin.person).await;
     let agent = api.admin(a).await;
     let second = json!({ "name": "second", "title": "Second",
@@ -5668,7 +5670,7 @@ async fn two_apps_are_not_connected_at_one_place() {
         .good();
     let path = format!("{HERE}/apps/second/provisioning");
     let to = |address: &str| json!({ "address": address, "token": "sesame" });
-    // The app that the fixture has connected, however the address is written.
+    // Where the wiki is, however the address is written.
     for by in [&person, &agent] {
         for address in [
             "https://wiki.example.com/scim",
