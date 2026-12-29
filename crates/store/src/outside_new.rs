@@ -308,7 +308,8 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<System> {
-    /// Whom an account was connected to here, also by a login that is gone and when they have taken it off.
+    /// Whom an account was connected to here, also by a login that is gone and when they have taken it off. Also one by SAML with
+    /// the same names: it is most likely the same server, and nobody comes in by what this finds.
     async fn whose_account(
         self,
         here: OrganizationId,

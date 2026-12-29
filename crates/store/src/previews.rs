@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, ProvisioningFailure,
-    SHOWN_FOR, ShownLine, Side, State, ToRead, UnderWay,
+    AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, Previews,
+    ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, ToRead, UnderWay,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
@@ -20,10 +20,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::answers::{named, named_in};
 use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::{Error, Result};
 use crate::jobs::attempts;
 use crate::manage::each;
+use crate::provisioning::names_there;
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::settling::known_account;
 
@@ -37,8 +39,10 @@ impl Tx<InOrganization> {
     /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
     /// they see it.
     async fn whom_to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
-        let rows = sqlx::query(
-            "WITH may AS MATERIALIZED (
+        let rows = sqlx::query(concat!(
+            "WITH ",
+            names_there!(),
+            ", may AS MATERIALIZED (
                 SELECT g.membership_id AS id FROM access g
                 WHERE g.organization_id = $1 AND g.app_id = $2 AND g.membership_id IS NOT NULL
                 UNION
@@ -47,6 +51,7 @@ impl Tx<InOrganization> {
                 WHERE g.organization_id = $1 AND g.app_id = $2)
             SELECT m.id, m.name::text, m.given_name::text, m.family_name::text,
                 CASE WHEN m.address_said THEN m.address::text END AS address,
+                n.name_there,
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
@@ -55,13 +60,14 @@ impl Tx<InOrganization> {
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
                 ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+            LEFT JOIN names n ON n.membership_id = m.id
             LEFT JOIN (SELECT membership_id, array_agg(account_id ORDER BY account_id) AS ids
                 FROM accounts_once_known WHERE organization_id = $1 AND app_id = $2 GROUP BY membership_id) h
                 ON h.membership_id = m.id
             WHERE m.organization_id = $1
                 AND (may.id IS NOT NULL AND m.ended_at IS NULL OR k.membership_id IS NOT NULL OR h.ids IS NOT NULL)
-            ORDER BY m.id",
-        )
+            ORDER BY m.id"
+        ))
         .bind(self.organization())
         .bind(app.as_uuid())
         .fetch_all(self.connection())
@@ -80,6 +86,7 @@ impl Tx<InOrganization> {
                 given_name: name_part_in(row, "given_name")?,
                 family_name: name_part_in(row, "family_name")?,
                 address: row.try_get("address")?,
+                name_there: row.try_get("name_there")?,
                 waits: row.try_get("waits")?,
             })
         };
@@ -151,9 +158,10 @@ impl Tx<InOrganization> {
             sqlx::query(
                 "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
                 SELECT $1, $2, ($3 + n - 1)::integer, member,
-                    jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb)
-                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[]) WITH ORDINALITY
-                    AS each (member, kind, should, step, n)",
+                    jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb,
+                        'can_be_anothers', can_be_anothers)
+                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::boolean[]) WITH ORDINALITY
+                    AS each (member, kind, should, step, can_be_anothers, n)",
             )
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -162,6 +170,7 @@ impl Tx<InOrganization> {
             .bind(each(some, |line| line.kind.as_str()))
             .bind(each(some, |line| line.member.map(|(_, side)| side.as_str())))
             .bind(each(some, |line| line.step.as_deref()))
+            .bind(each(some, |line| line.can_be_anothers))
             .execute(self.connection())
             .await?;
         }
@@ -269,10 +278,8 @@ fn preview(row: &PgRow) -> Result<Preview> {
     })
 }
 
-impl Store {
-    /// Has the app's list read, for somebody who wants to see what would be done. One that is asked for already does
-    /// for them too. It changes nothing, so it is in no log; who asked stands in the preview.
-    pub async fn ask_for_preview(&self, by: &Acting, app: &Ref<AppId>) -> Result<()> {
+impl Previews for Store {
+    async fn ask_for_preview(&self, by: &Acting, app: &Ref<AppId>) -> Result<()> {
         self.in_organization(by.organization(), |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             tx.may_about(by, Permission::ManageApps, app).await?;
@@ -297,8 +304,7 @@ impl Store {
         .await
     }
 
-    /// The last preview of an app, and whether another one is on its way.
-    pub async fn last_look(&self, by: &Acting, app: &Ref<AppId>) -> Result<Look> {
+    async fn last_look(&self, by: &Acting, app: &Ref<AppId>) -> Result<Look> {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
@@ -330,35 +336,39 @@ impl Store {
         .await
     }
 
-    /// The lines of a preview from this place on. An agent gets those of the people here, without what the app has of
-    /// them, and of all other accounts no more than how many there are.
-    pub async fn preview_lines(
+    async fn preview_lines(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         id: PreviewId,
+        kind: Option<Kind>,
         from: u32,
         limit: u16,
     ) -> Result<Vec<ShownLine>> {
         let is_agent = matches!(by.actor(), Actor::Agent(_));
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
-            let rows = sqlx::query(
-                "SELECT s.place, s.membership_id, m.name::text AS name, s.step ->> 'kind' AS kind,
+            let rows = sqlx::query(concat!(
+                "SELECT s.place, s.membership_id, m.name::text AS name, m.address::text AS address, s.step ->> 'kind' AS kind, ",
+                named_in!("s.step, '$.**.member'"),
+                " AS others,
+                    coalesce((s.step -> 'can_be_anothers')::boolean, false) AS can_be_anothers,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
                 LEFT JOIN memberships m ON m.organization_id = s.organization_id AND m.id = s.membership_id
                 WHERE s.organization_id = $1 AND v.app_id = $2 AND s.preview_id = $3 AND s.place >= $4
                     AND v.expires_at > now() AND NOT ($6 AND s.membership_id IS NULL)
+                    AND ($7::text IS NULL OR s.step ->> 'kind' = $7)
                 ORDER BY s.place LIMIT $5",
-            )
+            ))
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(id.as_uuid())
             .bind(i64::from(from))
             .bind(i64::from(limit))
             .bind(is_agent)
+            .bind(kind.map(Kind::as_str))
             .fetch_all(tx.connection())
             .await?;
             let read = |row: &PgRow| -> Result<ShownLine> {
@@ -366,12 +376,18 @@ impl Store {
                 let member: Option<Uuid> = row.try_get("membership_id")?;
                 let member = member.map(MembershipId::from_uuid);
                 let member = member.zip(if_name_in(row, "name")?);
+                let member = member.map(|(id, name)| Named { id, name });
+                let mut others = named(row, "others")?;
+                others.retain(|one| Some(one) != member.as_ref());
                 let kind = Kind::from_word(row.try_get("kind")?);
                 Ok(ShownLine {
                     place: number(place.into()),
-                    member: member.map(|(id, name)| Named { id, name }),
+                    member,
+                    address: row.try_get("address")?,
+                    others,
                     // A later version has others. Whoever does not know what it is has to look.
                     kind: kind.unwrap_or(Kind::Asks),
+                    can_be_anothers: row.try_get("can_be_anothers")?,
                     step: row.try_get("step")?,
                 })
             };
@@ -380,7 +396,9 @@ impl Store {
         })
         .await
     }
+}
 
+impl Store {
     /// Somebody's yes to a part of what was shown. After the first one the accounts are looked after. Each step that
     /// it covers is done once if it is still right by then, within [`AGREED_FOR`].
     ///

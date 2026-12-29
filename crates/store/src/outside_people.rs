@@ -172,7 +172,8 @@ impl OutsidePeople for Store {
     ) -> Result<Option<BegunOutside>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "DELETE FROM outside_begun WHERE state_hash = $1 AND expires_at > $2
+                "DELETE FROM outside_begun
+                WHERE state_hash = $1 AND what IN ('try', 'sign_in') AND expires_at > $2
                 RETURNING id, what, organization_id, login_id, version, person_id, edition, sealed",
             )
             .bind(state.as_slice())
@@ -453,7 +454,7 @@ impl Tx<AsPerson> {
     ) -> Result<Connected> {
         const TAKEN_UP: &str =
             "UPDATE outside_people SET login_id = $4, address = $7, connected_at = $8, last_used_at = NULL
-            WHERE person_id = $1 AND organization_id = $2 AND issuer = $5 AND subject = $6
+            WHERE person_id = $1 AND organization_id = $2 AND issuer = $5 AND subject = $6 AND NOT by_saml
                 AND outside_login_stands($4, $3, $2) AND $9::uuid IS NOT NULL";
         // Somebody else's row is not seen here, only that there is one.
         const NEW: &str = "INSERT INTO outside_people (id, person_id, organization_id, login_id,
@@ -721,7 +722,7 @@ pub(crate) mod tests {
         for (change, expected) in [
             ("SELECT".to_owned(), Connected::Done),
             (format!("{LOGIN} disabled_at = now()"), Connected::Over),
-            (format!("{LOGIN} client_id = 'another'"), Connected::Over),
+            (format!("{LOGIN} client_id = 'another' WHERE NOT by_saml"), Connected::Over),
             (format!("{LOGIN} title = 'Another'"), Connected::Done),
             ("DELETE FROM outside_logins".to_owned(), Connected::Over),
             (
@@ -770,7 +771,7 @@ pub(crate) mod tests {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let unknown = came(store, a.outside).await;
-        let change = format!("{LOGIN} client_id = 'another'");
+        let change = format!("{LOGIN} client_id = 'another' WHERE NOT by_saml");
         fixture.database.run(change).await;
         let edition = format!(
             "SELECT edition FROM outside_editions WHERE login_id = '{}'",
@@ -851,6 +852,31 @@ pub(crate) mod tests {
             Connected::Done
         );
         assert_eq!(whose(store, another, "0042").await, Some(a.member.person));
+    }
+
+    /// Refusal R68: whoever has one name at a server by both ways it speaks connects the one, and the other stays as
+    /// it is.
+    #[tokio::test]
+    async fn an_account_by_saml_is_not_taken_up_by_another_way() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let done = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(done, Connected::Done);
+        let (person, of) = (a.member.person.as_uuid(), a.organization);
+        let by_saml = format!(
+            "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+            SELECT gen_random_uuid(), p.organization_id, p.person_id, l.id, p.issuer, p.subject, '2026-01-01', true
+            FROM outside_people p JOIN outside_logins l USING (organization_id)
+            WHERE p.subject = '0042' AND p.person_id = '{person}' AND p.organization_id = '{of}' AND l.by_saml"
+        );
+        fixture.database.run(by_saml).await;
+        let left =
+            "SELECT count(*) FROM outside_people p JOIN outside_logins l ON l.id = p.login_id
+            WHERE p.subject = '0042' AND p.by_saml AND l.by_saml AND p.connected_at = '2026-01-01'";
+        assert_eq!(fixture.database.value(left).await, "1");
+        let again = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(again, Connected::Done);
+        assert_eq!(fixture.database.value(left).await, "1");
     }
 
     /// Refusal R60: somebody sees every account that gets somebody in as them, and none of anybody else's. One that they
