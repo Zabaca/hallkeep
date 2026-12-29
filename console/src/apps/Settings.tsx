@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, useList } from "../api/read.ts";
+import { type Read, useList, useRead } from "../api/read.ts";
 import { Advanced } from "../kit/Advanced.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
@@ -11,6 +11,7 @@ import { NotShown, SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
 import { useSaving } from "../save/use-saving.ts";
 import { AddressList } from "./AddressList.tsx";
+import { Making } from "./Making.tsx";
 import { type OidcApp, usesOidc } from "./oidc.ts";
 import { words } from "./Settings.words.ts";
 import { Tick } from "./Tick.tsx";
@@ -133,8 +134,10 @@ export const Settings = ({
   const count =
     Object.keys(fieldsOf(app)).length + (check ? Object.keys(words.frontLabels).length : 0);
   const open = useWasKept(`app.${app.id}`, `front.${app.id}`);
+  const making = useRead("/apps/{app}/customer-making", { app: app.id });
+  const unasked = making.load.state === "ready" && making.load.value.on;
   return (
-    <Advanced count={count} unusual={unusualOf(app, check)} open={open}>
+    <Advanced count={count + 1} unusual={unusualOf(app, check) + Number(unasked)} open={open}>
       {may ? (
         <AppSettings read={read} app={app} />
       ) : (
@@ -148,6 +151,7 @@ export const Settings = ({
         ) : (
           <Shown labels={words.frontLabels} values={checkFieldsOf(check)} />
         ))}
+      <Making read={making} app={app.id} title={app.title} />
       <Elsewhere app={app.id} />
       {end}
     </Advanced>
