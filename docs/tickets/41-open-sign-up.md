@@ -376,6 +376,21 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 
 **Not checked:** the page of somebody signed in who makes their own, in a browser; a screen reader; other browsers.
 
+## Result of part 4b-2
+
+**An app can now have each who signs up make an organization of their own:** `hallkeep app sign-up notes --own --keeps-apart`, or `own` and `keeps_apart` at `POST /api/v1/organizations/{organization}/apps/{app}/sign-up`. No tool over MCP does it: an agent uses the command or the API.
+
+- **It takes the maker's word** that the app keeps its customers apart by the claim `organization`. Without it the refusal `has_to_keep_apart` says why and what to do. The word is asked for each time that this begins to hold, also when signing up is turned on again, and is not kept. It is asked for by nothing else that changes who can sign up.
+- **An agent waits for a person,** whatever its organization lets agents do, and the page of the yes shows the word and what comes of it when it is not true.
+- **It does not go together with waiting for a yes** (`nobody_says_yes`), and an organization that somebody made by signing up cannot turn it on (`made_by_signing_up`).
+- **No owner is asked for,** since whoever signs up is one. Going back with `own` false asks for one, where no organization for all is there yet.
+- [The guide for makers](../apps/README.md#customers-who-sign-up-by-themselves) says what the app has to do for it.
+- **What the pages say:** where the app named an organization, whoever is invited already is sent to the letter. Whoever has made ten is told that one that has ended counts for 30 days more. A page that says that nobody can sign up, or not with that address, no longer offers "Go to my apps", also not to somebody who has some.
+
+**Checked with:** the tests at R57, and seven deciding lines broken by hand, each of which turns a test red.
+
+**Not checked:** an app made with the library that signs people up like this, from end to end. A file (`hallkeep apply`) cannot say it yet, nor can the console: part 5.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.

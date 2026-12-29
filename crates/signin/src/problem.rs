@@ -203,6 +203,20 @@ struct ProblemPage<'a> {
 }
 
 impl ProblemPage<'_> {
+    /// Whether nothing of Hallkeep's helps them on. Whoever could not sign up has no apps here yet, most likely.
+    fn leads_nowhere(&self) -> bool {
+        matches!(
+            self.shown.code,
+            "not_set_up"
+                | "link_over"
+                | "sign_up_not_open"
+                | "sign_up_not_there"
+                | "sign_up_throwaway_address"
+                | "sign_up_wrong_domain"
+                | "sign_up_changed"
+        )
+    }
+
     /// Whether what they were doing goes on from the page about how they sign in. It asks for a new
     /// sign-in first, where that is what is missing.
     fn is_about_ways_in(&self) -> bool {

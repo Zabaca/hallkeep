@@ -433,11 +433,13 @@ async fn an_app_that_names_an_organization_makes_nobody_one_of_their_own() {
         assert_eq!(page.status, 404, "{}", page.body);
         for says in [
             "Nobody gets in there by signing up",
-            "Ask somebody there to invite you.",
+            "Invited already? Open the link in that letter. If not, ask somebody there to invite you.",
             "To start with an organization of your own, open the app from its first page",
         ] {
             assert!(page.body.contains(says), "{says}: {}", page.body);
         }
+        // Whoever is new has none.
+        assert!(!page.body.contains("Go to my apps"), "{}", page.body);
         let own = robin.get(&format!("{to}&own")).await;
         assert_eq!(own.status, 404, "{}", own.body);
         let words = page.body.split("<h1").nth(1).unwrap().replace(named, "");

@@ -1593,8 +1593,12 @@ fn about_a_person(
             .collect(),
         // Whether the address of the owner is somebody's already is not said.
         ("post", "/apps/{app}/sign-up") => ["guess@example.com", "new@example.com"]
-            .map(|owner| (None, json!({ "owner": owner })))
-            .into(),
+            .into_iter()
+            .flat_map(|owner| {
+                let own = json!({ "owner": owner, "own": true, "keeps_apart": true });
+                [(None, json!({ "owner": owner })), (None, own)]
+            })
+            .collect(),
         ("delete", "/apps/{app}/sign-up") => after(
             "/api/v1/organizations/{organization}/apps/{app}/sign-up",
             &json!({ "owner": "guess@example.com" }),

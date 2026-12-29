@@ -53,12 +53,12 @@ const NOT_THERE: Told = Told {
     status: StatusCode::NOT_FOUND,
     code: "sign_up_not_there",
     title: "Nobody gets in there by signing up",
-    detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+    detail: "The app asked for one organization, and people get into that one by an invitation alone. Invited already? Open the link in that letter. If not, ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
 };
 
 /// The same of an app where each makes their own.
 const NOT_THERE_BUT_OWN: Told = Told {
-    detail: "The app asked for one organization that is there already, and people get into that one by an invitation alone. Ask somebody there to invite you. To start with an organization of your own, open the app from its first page and sign up from there. If you have been here before, open the app again and sign in.",
+    detail: "The app asked for one organization that is there already, and people get into that one by an invitation alone. Invited already? Open the link in that letter. If not, ask somebody there to invite you. To start with an organization of your own, open the app from its first page and sign up from there. If you have been here before, open the app again and sign in.",
     ..NOT_THERE
 };
 
@@ -113,7 +113,7 @@ const MADE_MOST: Told = Told {
     status: StatusCode::CONFLICT,
     code: "sign_up_made_most",
     title: "You have made ten organizations already",
-    detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need removed.",
+    detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need ended. That one still counts for 30 days after its end.",
 };
 
 pub fn routes<S: Storage>() -> Router<App<S>> {
