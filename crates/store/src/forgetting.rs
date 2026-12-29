@@ -130,14 +130,18 @@ impl Store {
                 .bind(id.as_uuid())
                 .execute(tx.connection())
                 .await?;
+            // The address can be somebody else's by now: what they accepted since is theirs.
             sqlx::query(
-                "UPDATE invitations SET address = $4, name = $3
-                WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")",
+                "UPDATE invitations i SET address = $4, name = $3 FROM memberships m
+                WHERE i.organization_id = $1 AND i.address_key = lower($2 COLLATE \"C\")
+                    AND m.organization_id = $1 AND m.id = $5
+                    AND (i.used_at IS NULL OR i.created_at <= m.last_ended_at)",
             )
             .bind(tx.organization())
             .bind(&address)
             .bind(SOMEBODY)
             .bind(NO_ADDRESS)
+            .bind(id.as_uuid())
             .execute(tx.connection())
             .await?;
             sqlx::query(
@@ -440,8 +444,24 @@ mod tests {
         let again = store.remove_name(&by, who).await;
         assert_eq!(again, refused(OrganizationFailure::InvitedAgain));
         assert_eq!(still_say(&fixture).await, before);
+        // Somebody else has the address since, and accepted an invitation to it. One that was never
+        // accepted was theirs.
         fixture.database.run("DELETE FROM invitations").await;
+        let since = format!(
+            "INSERT INTO invitations (id, organization_id, address, name, role_id, token_hash, expires_at,
+                used_at, revoked_at)
+            SELECT gen_random_uuid(), m.organization_id, m.address, one.name, '{role}',
+                decode(repeat(one.hash, 32), 'hex'), now() + interval '1 day', one.used_at, one.revoked_at
+            FROM memberships m, (VALUES ('Somebody New', 'cd', now(), NULL::timestamptz),
+                ('Zyx Quill', 'ef', NULL, now())) AS one (name, hash, used_at, revoked_at)
+            WHERE m.id = '{who}'",
+            role = a.roles.member.as_uuid()
+        );
+        fixture.database.run(since).await;
         store.remove_name(&by, who).await.unwrap();
+        let names = "SELECT string_agg(name::text, ', ' ORDER BY name::text) FROM invitations";
+        let names = fixture.database.value(names).await;
+        assert_eq!(names, format!("Somebody New, {SOMEBODY}"));
     }
 
     /// The log and the reports are changed by nothing else.
