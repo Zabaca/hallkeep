@@ -181,9 +181,9 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **The choice of a role stands by itself** (`console/src/apps/Role.tsx`), for the pages of a customer (42f). It is there for one's own apps too, and only where the app has roles: up to five side by side, more in a list that opens. Somebody who has the app can be let in once more as something else, since access is given for each role.
 - **When its owner renames it or turns it off,** the name is the new one at once, and the list and the page say that it is turned off and by whom. Who was let in stays. What the owner itself is called stays as it was in the offer, since the API says it so.
 - **Whoever may not give it up** (an auditor, a helper) reads the same page without its buttons. An owner and an admin may do both, so nobody can let in and not give up.
-- **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that they are signed out, that an app with SAML ends that itself, and that only the other organization can open it again.
+- **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that every sign-in from here ends, that an app which does not listen for sign-outs, or uses SAML, is told nothing and keeps whoever is in it until it ends that itself, and that only the other organization can open it again. The API and the command said that everybody is signed out, for giving up, for closing and for somebody who leaves; they say the same as the page now.
 - A link to such an app from a person, a group or an agent leads to this page.
 
 **Left out:** saying yes to an offer in the console; the command and the page for a yes do that.
 
-**Weak:** the list of such apps does not say whether one uses SAML, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.
+**Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.

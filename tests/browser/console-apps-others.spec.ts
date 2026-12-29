@@ -111,6 +111,9 @@ test("one that is renamed and turned off, taken away and given up", async ({ hal
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Ana Duarte, Jonas Weber and Sam Whitlock can no longer use Notebook from here.");
   await expect(dialog).toContainText("Lakeside Software would have to open Notebook to you again.");
+  // Notebook has no address for sign-outs, and whoever is in such an app stays in.
+  await expect(dialog).toContainText("whoever is in it now stays in until it ends that itself");
+  await expect(dialog).not.toContainText("is signed out of it");
   await expect(dialog.getByRole("button", { name: "Keep Notebook" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
