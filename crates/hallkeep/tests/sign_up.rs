@@ -1094,3 +1094,34 @@ async fn whoever_brings_one_back_is_told_when_nobody_began_anew_and_when_that_is
         assert_eq!(place.value(ended).await, "0");
     }
 }
+
+/// A customer who was then taken on by whoever has the app, and leaves: the app opens to them as before, so the
+/// report does not say that they are without it.
+#[tokio::test]
+async fn whoever_leaves_and_is_a_customer_of_the_app_keeps_it() {
+    let mut place = Place::open().await;
+    let mut there = place.server.browser();
+    let name = place.to_the_name(&mut there, "sam@example.com", 0).await;
+    let done = there.fill_in(&name, &[("name", "Sam New")]).await;
+    assert!(Place::is_opened(&mut there, &done.onward()).await);
+    let taken_on = "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT md5('staff')::uuid, o.id, p.id, 'Sam New', 'sam@example.com'
+            FROM organizations o, people p WHERE o.title = 'Northwind Dental' AND p.name = 'Sam New';
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, md5('notes')::uuid, id FROM memberships
+            WHERE id = md5('staff')::uuid";
+    place.run(taken_on).await;
+
+    let member = place.value("SELECT md5('staff')::uuid").await;
+    let ended = place.owner.delete(&format!("{HERE}/people/{member}")).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let report = place
+        .owner
+        .get(&format!("{HERE}/people/{member}/departure"))
+        .await;
+    for said in [ended.json(), report.json()] {
+        assert_eq!(said["apps"][0]["account"], "customer", "{said}");
+    }
+    let app = place.value("SELECT md5('notes')::uuid").await;
+    assert!(Place::is_opened(&mut there, &request_of(&app)).await);
+}
