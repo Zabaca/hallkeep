@@ -10,7 +10,7 @@ import { ready } from "../lib/load.ts";
 import { addedAtSamePlace } from "./address.ts";
 import { type About, words } from "./Explained.words.ts";
 import "./apps.css";
-import { forPeople, type Safe, safeOf } from "./explaining.ts";
+import { commandOf, forPeople, type Safe, safeOf } from "./explaining.ts";
 import { useMade } from "./made.ts";
 import { ClientSecret, NewSecret } from "./Secret.tsx";
 import { useUsers } from "./use-users.ts";
@@ -137,6 +137,7 @@ export const Explained = ({
   // Not all of what was sent is written down, so it cannot be added as it stands.
   const partly = !of.mended && safe === undefined && compared?.sent.includes("...") === true;
   const address = !of.mended && safe?.kind === "address";
+  const command = commandOf(fix?.requests ?? []);
   // The fix says to make a new secret, and the button for that stands there.
   const secret = !of.mended && of.code === "app_not_proven" && may("manage_apps");
   return (
@@ -191,8 +192,23 @@ export const Explained = ({
           <p>
             {forPeople(
               // "As here" points at a button, which is here for a secret alone.
-              secret ? fix.detail : fix.detail.replace(/,? as here/g, words.there),
-              compared === null ? undefined : words.underAdvanced,
+              secret
+                ? fix.detail
+                : fix.detail.replace(
+                    /,? as here/g,
+                    command === undefined ? words.there : words.byIt,
+                  ),
+              compared !== null
+                ? words.underAdvanced
+                : of.app !== null && fix.detail.includes('"saml.')
+                  ? words.inEither(app)
+                  : undefined,
+            )}
+            {command !== undefined && (
+              <>
+                {" "}
+                <code>{command}</code>
+              </>
             )}
           </p>
         )

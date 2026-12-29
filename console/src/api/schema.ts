@@ -1642,7 +1642,7 @@ export interface components {
          * @example by_hand
          * @enum {string}
          */
-        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known";
+        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
         /** @description Who did something. */
         Actor: {
             /**
@@ -2298,6 +2298,12 @@ export interface components {
              * @example false
              */
             lacking_names_not_looked_up: boolean;
+            /**
+             * @description The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could
+             *     not be read.
+             * @example null
+             */
+            same_saml_id: components["schemas"]["SameSamlId"][] | null;
             /**
              * @description The configuration file that sets this. Null when none does.
              * @example hallkeep.toml
@@ -4719,6 +4725,15 @@ export interface components {
              * @example 1
              */
             times: number;
+        };
+        /** @description Another app here that calls itself the same. */
+        SameSamlId: components["schemas"]["Short"] & {
+            /**
+             * @description Whether a person said that the two are two accounts at their service, each with people of its own.
+             *     Otherwise they count as one: whoever has a name at one is the same person at the other.
+             * @example false
+             */
+            another_account: boolean;
         };
         /** @description How an app is connected with SAML. */
         Saml: {
@@ -7859,6 +7874,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {
@@ -8215,6 +8231,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {

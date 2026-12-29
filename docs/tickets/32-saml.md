@@ -591,3 +591,29 @@ Built 2026-12-28. Any app with SAML is added in the console, without a template 
 **Not checked:** Firefox and WebKit, also for saving the certificate as a file. A service on the internet.
 
 **Left:** the name typed in the picker is lost when the page is loaded again, unless it was changed in the form, as with any app with OpenID Connect. The API says of a list of addresses that one of them is none, and not which; the console finds that out by itself.
+
+## Result of 32g-2
+
+Built 2026-12-28. The page of an app with SAML says how it stands, and how it is connected is changed there.
+
+- **The first line** comes from the log: nobody was sent there, who was last and when, or that a sign-in stopped here, with why. The log is of this organization alone, so the line speaks of its people alone, and says nothing of another one that has the app too. It never says that somebody got in, since the app does not tell. Then the way to open it.
+- **Advanced is a form,** with the fields of adding. Its one button is "See what this does". That asks the check and shows corrections; the button that saves stands under them and says what it does.
+- **What was looked at is what is saved.** Whoever types on, or whose app was changed meanwhile by somebody else, looks again. When people would be called something else, or would wait for somebody's word, a tick comes first.
+- **Another account:** the page names each app with the same id, and of which it was said (`same_saml_id` in `GET /apps/{app}`). A new address ends that word, so the look offers to say it again.
+- **Its metadata read again** fills the fields and saves nothing. What people are called stays as it is unless the metadata says it, and certificates that the app has stay by their fingerprints.
+- **"Was somebody in Notes before?"** shows who has an ID from before, and the command that gives one. It says that this counts only where the app knows people by their name ID.
+- **A refused name** names both ways on, with the whole command. Before, the console left the requests out of such a text and nothing of the way was left.
+
+**Other than on paper:**
+
+- `same_saml_id` stands in the place of `other_accounts`: one list says who has the same id and of whom it was said.
+- A request in the app's name that was refused after somebody had been sent there is one folded line without colour. Anybody can write such a link.
+- The sentence on apps that know people by an attribute stands with the IDs from before, always, and not beside the attributes.
+
+**Tried:** `console-saml-change.spec.ts`, at 360 and 1440 px, light and dark, by keyboard and with axe. Eight deciding lines were broken one at a time. One was held by nothing, the colour of a stranger's request; it has a test now, and each of the eight is red.
+
+**Not checked:** Firefox and WebKit. A change against an app that others make, as python3-saml. The whole browser suite: only the tests of apps, the picker, the log and the settings ran.
+
+**Mended after its review:** the number of people whom an app knows, which somebody ticks before the kind of name is changed, was only of those who came since the app has the id of now. An app that got another id knows the others still, so all are counted, by the console, the command and the API alike.
+
+**Left:** "See what Notes would be told of you" waits for the second part of 32f, and "nobody was sent there since it has the new certificate" for 32g-5.
