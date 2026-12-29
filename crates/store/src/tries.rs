@@ -72,6 +72,9 @@ const NOTED_OF_STRANGERS: Rate = Rate {
     every: Duration::seconds(5),
 };
 
+/// Those that are counted together: what they count for, and how many they leave alone.
+type Alike = (Count, i32);
+
 /// What something is counted under: its kind, and the hash of what it is.
 type Count = (&'static str, [u8; 32]);
 
@@ -285,7 +288,7 @@ struct Remembered {
     /// them, so the next time is when there are twice as many as were left.
     noted_cleared_at: usize,
     /// What waits to be counted together. It is there for as long as someone sees to it.
-    together: HashMap<Count, Waiting>,
+    together: HashMap<Alike, Waiting>,
 }
 
 /// What the entries are counted for that a refusal makes, by whose log they are in. Who is a person that
@@ -397,28 +400,28 @@ impl Memory {
     }
 
     /// Adds something to what is counted together. Whether nobody sees to it yet.
-    fn join(&self, count: Count, add: impl FnOnce(&mut Waiting)) -> bool {
+    fn join(&self, alike: Alike, add: impl FnOnce(&mut Waiting)) -> bool {
         let together = &mut self.lock().together;
-        let is_first = !together.contains_key(&count);
-        add(together.entry(count).or_default());
+        let is_first = !together.contains_key(&alike);
+        add(together.entry(alike).or_default());
         is_first
     }
 
     /// Whether anything waits to be counted. If not, nobody sees to it any more.
-    fn is_waited_for(&self, count: Count) -> bool {
+    fn is_waited_for(&self, alike: Alike) -> bool {
         let together = &mut self.lock().together;
-        let there = together.get(&count);
+        let there = together.get(&alike);
         let waits = there.is_some_and(|all| !(all.takes.is_empty() && all.returns.is_empty()));
         if !waits {
-            together.remove(&count);
+            together.remove(&alike);
         }
         waits
     }
 
-    fn waiting(&self, count: Count) -> Waiting {
+    fn waiting(&self, alike: Alike) -> Waiting {
         let there = &mut self.lock().together;
         there
-            .get_mut(&count)
+            .get_mut(&alike)
             .map(std::mem::take)
             .unwrap_or_default()
     }
@@ -642,17 +645,17 @@ impl Store {
             .map_err(|_| Error::Busy)?
     }
 
-    /// It goes on when whoever came first has gone away, since others wait for it too. Those that come at the same
-    /// moment leave as many alone as the first of them.
+    /// It goes on when whoever came first has gone away, since others wait for it too. Only those are counted together
+    /// that leave as many alone: whoever is to leave none would be held by what another one leaves.
     fn see_to(&self, of: Of, leaves: i32, line: Line, add: impl FnOnce(&mut Waiting)) {
-        let count = of.known_as;
-        if self.memory.join(count, add) {
+        let alike = (of.known_as, leaves);
+        if self.memory.join(alike, add) {
             let store = self.clone();
             tokio::spawn(async move {
-                while store.memory.is_waited_for(count) {
+                while store.memory.is_waited_for(alike) {
                     let turn = store.turn_to_count(line).await;
                     // Only now, so that all who came while it waited are among them.
-                    let waiting = store.memory.waiting(count);
+                    let waiting = store.memory.waiting(alike);
                     match turn {
                         Ok((over, turn)) => {
                             // Apart, so that if it panics there is still someone who sees to the next.
@@ -1457,6 +1460,66 @@ mod tests {
         assert_eq!(letters(store, "ours", "192.0.2.99", at).await, 2);
     }
 
+    /// How many of those who ask for a letter are held while others at the same moment type their digits. Each of the
+    /// first networks has some of the letters open that there are `before`, and one asks from each of the others.
+    async fn held_while_others_type(
+        fixture: &Fixture,
+        (type_there, ask_there): ([&str; 4], [&str; 4]),
+        open: usize,
+        before: &str,
+    ) -> usize {
+        let store = copy(fixture).await;
+        let mut held = 0;
+        for _ in 0..15 {
+            fixture.database.run("DELETE FROM tries").await;
+            store.memory.lock().held.clear();
+            for n in 0..open {
+                let from = type_there.get(n % 4).unwrap();
+                let may = store.may_try_all(&letter("ours", from), now()).await;
+                assert_eq!(may, Ok(Ok(())));
+            }
+            fixture.database.run(before).await;
+            let mut all = JoinSet::new();
+            for (types, asks) in type_there.into_iter().zip(ask_there) {
+                let (types, asks) = (types.to_owned(), asks.to_owned());
+                let (typing, asking) = (store.clone(), store.clone());
+                all.spawn(async move {
+                    for one in letter("ours", &types) {
+                        typing.it_worked(one).await;
+                    }
+                    true
+                });
+                all.spawn(async move {
+                    let may = asking.may_try_all(&letter("ours", &asks), now()).await;
+                    may.unwrap().is_ok()
+                });
+            }
+            held += all.join_all().await.iter().filter(|may| !**may).count();
+        }
+        held
+    }
+
+    /// Whoever asks for a letter while others there type their digits waits for nothing, when nothing is short.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_letter_goes_out_while_others_type_their_digits() {
+        let fixture = Fixture::create().await;
+        let office = ["198.51.100.1"; 4];
+        let held = held_while_others_type(&fixture, (office, office), 30, "SELECT 1").await;
+        assert_eq!(held, 0);
+    }
+
+    /// Nor at an app with little open, when all together have none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_app_with_little_open_is_spared_while_others_type_their_digits() {
+        let fixture = Fixture::create().await;
+        let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
+            WHERE kind = 'sign_up_of_all'";
+        let homes = ["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"];
+        let others = ["203.0.113.5", "203.0.113.6", "203.0.113.7", "203.0.113.8"];
+        let held = held_while_others_type(&fixture, (homes, others), 4, used_up).await;
+        assert_eq!(held, 0);
+    }
+
     /// Whoever runs it says how many letters each app has.
     #[tokio::test]
     async fn an_operator_says_how_many_letters_an_app_has_for_people_who_sign_up() {
@@ -2062,7 +2125,7 @@ mod tests {
         let store = fixture.store.with_patience(patience);
         let robin = about(Try::Password, "robin", "192.0.2.1");
         for of in Counts::of(&robin, None, SIGN_UP_LETTERS).rates {
-            assert!(store.memory.join(of.count, |_| ()));
+            assert!(store.memory.join((of.count, 0), |_| ()));
         }
         let started = Instant::now();
         let told = store.may_try(robin, now()).await;
