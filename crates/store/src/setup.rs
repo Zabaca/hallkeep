@@ -1838,13 +1838,13 @@ mod tests {
         assert_eq!(database.value(format!("{told} NULL")).await, "young");
     }
 
-    /// Refusal: an id from before 0078 stays for everybody alike where the app is open to others, or was by the log.
+    /// Refusal: an id from before 0082 stays for everybody alike where the app is open to others, or was by the log.
     #[tokio::test]
     async fn the_ids_from_before_of_an_app_that_was_open_to_others_count_as_told() {
         let login = TestLogin::create("").await;
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
-        migrate_before(78, &url).await;
+        migrate_before(82, &url).await;
         let rows = "SET search_path = hallkeep; SET session_replication_role = replica;
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
                 SELECT md5('org')::uuid, md5(app)::uuid, md5(served)::uuid

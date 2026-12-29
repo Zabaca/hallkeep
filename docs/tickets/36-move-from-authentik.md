@@ -631,7 +631,7 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 **Decided here, where it differs from the paper**
 
-- *That an app was told of somebody is kept with their id at the app* (`app_person_ids.told_at`), written with the sign-in and before the app hears of it. The paper went by `app_sessions` and `last_opened`. The first goes a day after its end, the second with the log, and after that the name of somebody whom an app has known for years could have been changed. It also sees who came through another organization. An account in the app counts from the moment at which the app is told an address for it. Since 0078 it also counts for everybody once the app is open to others ("An app that is open to others").
+- *That an app was told of somebody is kept with their id at the app* (`app_person_ids.told_at`), written with the sign-in and before the app hears of it. The paper went by `app_sessions` and `last_opened`. The first goes a day after its end, the second with the log, and after that the name of somebody whom an app has known for years could have been changed. It also sees who came through another organization. An account in the app counts from the moment at which the app is told an address for it. Since 0082 it also counts for everybody once the app is open to others ("An app that is open to others").
 - *An id from before 0051 counts as told where nobody can say.* The migration goes by the sign-ins, `last_opened` and the accounts. The second goes with the log, which can be kept for as little as 30 days, so an id that is older than that counts as told also without a trace.
 - *It is no mark for everybody who opens an app.* It stands with an id that is kept, and whoever opened the app through another organization before that has none yet. For them each sign-in to any app would have to leave a row for good, also of people whom no move brought. That is not cheap, so what 36d-2b leaves open there stays open, and the command says when not to go on.
 - *An app that knows people by their sign-in name counts as one that is told it,* also when it gets no `preferred_username`.
@@ -668,14 +668,14 @@ And two more:
 
 ## An app that is open to others: built
 
-**A sign-in name stays for everybody while an app is open to others.** From the moment at which an app is opened to another organization, every id that is kept for it counts as told, and with it the sign-in name that the app is told or knows people by (0078). Both stay for everybody alike and for good, also when the app is closed to the others again. The page and the command say "was told the one here already, or can have been", for whoever it is.
+**A sign-in name stays for everybody while an app is open to others.** From the moment at which an app is opened to another organization, every id that is kept for it counts as told, and with it the sign-in name that the app is told or knows people by (0082). Both stay for everybody alike and for good, also when the app is closed to the others again. The page and the command say "was told the one here already, or can have been", for whoever it is.
 
 - *It is written once, and not asked each time.* The paper for this put the question whether the app is open to others into each place that reads `told_at`: the page's names, the page's ids, the ids that the command keeps. There were three such places and two triggers that refuse. All of them read the one column, so the column has the answer now: when the app was first told of somebody, or can have been.
 - *It goes by the app and not by the person,* also for one that was open and is closed again. That is the rule of 36e-1: no answer about somebody depends on what they did through another organization.
 - *What it costs:* once an app is open to others, no name and no id that is kept for it is put right any more. Whoever wants that does it before the app is opened, and the guide says so.
 - *Ids that are kept after the app is closed again* are new, and can be put right like any others until it is opened once more.
 - *Whoever keeps ids holds the app whole,* so that an organization that comes at that moment is either seen or waits. Before, both could go through at once, and ids were kept for an app that was open to others.
-- *From before 0078* the ids count as told where the app is open to others, or where the log says that an organization answered an offer of it or that it was closed to one. What the log no longer has nobody can say.
+- *From before 0082* the ids count as told where the app is open to others, or where the log says that an organization answered an offer of it or that it was closed to one. What the log no longer has nobody can say.
 - With 10,000 kept ids the first opening takes 0.1 s, and each one after it 4 ms (a debug run on a busy machine, once).
 
 Refusal: R41, `moving::what_an_app_was_open_to_others_with_stays_for_everybody_alike` in the store, and `moving::a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others` with the real program: page, `check` and log. Each was seen red without the trigger, and the first also without the lock.
