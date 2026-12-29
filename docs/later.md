@@ -581,3 +581,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: apps are not told when one is turned off | Say it to those that listen, when an app asks for it | ticket 44, part 2b |
 | Outside logins: a stranger in the office's own network with made-up codes slows down that office alone | The number stands in the ticket | ticket 44, part 2b |
 | `rounds::nobody_is_sent_round_in_a_circle` was red once on a loaded Mac, by a page with 500 or above; its words were not kept, five runs since were green | Look when it comes again | ticket 44, part 2b |
+| The nights for the fuzz targets: a find is tried again without its target's own options, so one that only takes too much memory goes to `mended` (the night stays red all the same) | Read the options before the second try (`scripts/fuzz-night`) | PR 233 |
+| The nights for the fuzz targets: a target that is renamed or removed takes what was found with it, and the night is green | Red for a folder with finds that no target has. Until then: look into the finds before a target is renamed | PR 233 |
+| The nights read the newest 100 artifacts of a name alone, those of the mutants too | Read all pages | PR 233 |
