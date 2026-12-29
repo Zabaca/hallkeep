@@ -429,11 +429,15 @@ async fn a_yes_does_nothing_to_what_is_somebody_elses_by_then() {
 #[tokio::test]
 async fn an_account_that_says_only_a_name_is_closed_under_that_name() {
     let robin = has(ROBIN, "Robin Vega");
-    for (more, since, is_theirs) in [
-        (json!({}), "Robin Vega", true),
-        (json!({}), "Kim Lee", false),
-        (json!({ "emails": [{ "value": ROBIN }] }), "Kim Lee", true),
-        (json!({ "userName": "robin" }), "Kim Lee", true),
+    for (more, since, expected) in [
+        (json!({}), "Robin Vega", Err(Fault::NotTaken)),
+        (json!({}), "Kim Lee", Err(Fault::Different)),
+        (
+            json!({ "emails": [{ "value": ROBIN }] }),
+            "Kim Lee",
+            Err(Fault::NotTaken),
+        ),
+        (json!({ "userName": "robin" }), "Kim Lee", Ok(())),
     ] {
         let peer = StandIn::new(STRICT);
         let app = app(&peer, &Ways::default(), Closing::Deactivate);
@@ -444,9 +448,9 @@ async fn an_account_that_says_only_a_name_is_closed_under_that_name() {
         let close = app.look_up(&peer, &gone, &nobody(), NOW).await.unwrap();
         assert!(matches!(close, Step::Close { .. }) && close.waits_for_a_person());
         peer.alter(&at, json!({ "displayName": since })).await;
-        // This app closes none without a user name. It was asked to, which is what this is about.
+        // This app was asked to close it, and does that for none without a user name.
         let done = take(&app, &peer, &gone, &close).await;
-        assert_eq!(done != Err(Fault::Different), is_theirs, "{done:?}");
+        assert_eq!(done.map(|_| ()), expected);
     }
 }
 

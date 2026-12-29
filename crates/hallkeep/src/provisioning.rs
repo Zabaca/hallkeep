@@ -148,7 +148,7 @@ struct How {
     by_a_yes: bool,
     /// The app's list as it was a while ago.
     by_a_list: bool,
-    /// Turning off what was to be deleted, since many others were before.
+    /// Turning off what was to be deleted, since many others were before, or since it is never the same twice.
     turns_off: bool,
 }
 
@@ -380,7 +380,7 @@ impl<S: Sends> Accounts<'_, S> {
             by_a_list: job.attempts <= 1,
             turns_off: false,
         };
-        for _ in 0..ROUNDS {
+        for round in 1..=ROUNDS {
             let to = self.store.to_settle(self.owner, self.app, member).await;
             let Some(to) = to.map_err(NotDone::silence)? else {
                 return Ok(());
@@ -395,7 +395,11 @@ impl<S: Sends> Accounts<'_, S> {
             how.by_a_list = false;
             let is_over = match done {
                 Ok(settled) => self.end(job, &to, settled.as_ref()).await?,
-                Err(Stop::Again) => false,
+                Err(Stop::Again) => {
+                    // An app can say one account otherwise each time. It does not stay open for that.
+                    how.turns_off |= round + 1 == ROUNDS;
+                    false
+                }
                 Err(Stop::NotAsAgreed) => {
                     how.by_a_yes = false;
                     false

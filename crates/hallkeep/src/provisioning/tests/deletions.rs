@@ -310,3 +310,95 @@ async fn an_account_that_changed_since_the_yes_is_asked_about_anew() {
         assert_eq!(peer.all().await.len(), many - 1, "{what}");
     }
 }
+
+/// An app that says one account in two ways.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Says {
+    /// Its list leaves out the names that the account itself has.
+    LessInAList,
+    /// Every other time the addresses come in another order.
+    InAnyOrder,
+}
+
+struct TwoWays<'a> {
+    peer: &'a StandIn,
+    says: Says,
+    read: AtomicUsize,
+}
+
+impl Sends for TwoWays<'_> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        let is_question = request.method == Method::Get;
+        let mut answer = self.peer.send(request).await?;
+        let Ok(mut body) = serde_json::from_slice::<Value>(&answer.body) else {
+            return Ok(answer);
+        };
+        if let Some(all) = body.get_mut("Resources").and_then(Value::as_array_mut) {
+            let all = all.iter_mut().filter_map(Value::as_object_mut);
+            for one in all.filter(|_| self.says == Says::LessInAList) {
+                one.remove("displayName");
+                one.remove("name");
+            }
+        } else if let Some(all) = body.get_mut("emails").and_then(Value::as_array_mut)
+            && is_question
+            && self.says == Says::InAnyOrder
+            && self.read.fetch_add(1, Ordering::Relaxed).is_multiple_of(2)
+        {
+            all.reverse();
+        }
+        answer.body = body.to_string().into_bytes();
+        Ok(answer)
+    }
+}
+
+/// Refusal R40. Whoever left has an account with our id, whose number in the app is not known here, as when the answer to
+/// its making was lost. The app's list says less than the account does. It is the same account all the same, and is
+/// deleted.
+#[tokio::test]
+async fn whoever_left_has_no_open_account_where_a_list_says_less() {
+    let (peer, world) = deletes(STRICT).await;
+    world.have(&peer, "goes", 1).await;
+    let many = peer.all().await.len();
+    world
+        .run(
+            "UPDATE app_accounts SET account_id = NULL WHERE 'goes-1@example.com' = ANY (known_as)",
+        )
+        .await;
+    world.lose("goes").await;
+    let app = TwoWays {
+        peer: &peer,
+        says: Says::LessInAList,
+        read: AtomicUsize::new(0),
+    };
+    world.closes_all(&app).await;
+    assert_eq!(peer.all().await.len(), many - 1);
+    assert!(world.held(&peer).await.is_empty());
+}
+
+/// Refusal R40. An account that the app says otherwise each time is never the very one that was seen, so it is not deleted.
+/// It does not stay open for that: it is turned off, and somebody is asked.
+#[tokio::test]
+async fn whoever_left_has_no_open_account_where_it_is_said_otherwise_each_time() {
+    let (peer, world) = deletes(STRICT).await;
+    world.have(&peer, "goes", 1).await;
+    let all = peer.all().await;
+    let id = all.last().unwrap()["id"].as_str().unwrap().to_owned();
+    let two = json!([{ "value": "goes-1@example.com" }, { "value": "goes-1b@example.com" }]);
+    peer.alter(&id, json!({ "emails": two })).await;
+    world
+        .run(
+            "UPDATE app_accounts SET known_as = known_as || ARRAY['goes-1b@example.com']
+            WHERE 'goes-1@example.com' = ANY (known_as)",
+        )
+        .await;
+    world.lose("goes").await;
+    let app = TwoWays {
+        peer: &peer,
+        says: Says::InAnyOrder,
+        read: AtomicUsize::new(0),
+    };
+    world.closes_all(&app).await;
+    assert_eq!(peer.all().await.len(), all.len());
+    assert_eq!(world.held(&peer).await, [("goes 1".to_owned(), false)]);
+    assert_eq!(world.asked().await[0].answer, Some(YesTo::Delete));
+}
