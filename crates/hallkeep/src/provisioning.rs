@@ -1049,12 +1049,17 @@ impl Touched {
     }
 }
 
-/// Members whom the organization shows with an address in the account that this is about.
+/// Members whom the organization shows with an address in the account that this is about, or who are known to have it.
 fn beside(step: &Step) -> Vec<MembershipId> {
-    let all = step.strange().iter().flat_map(|one| &one.of);
+    let have = match step {
+        Step::Unclear(Unclear::SomebodyElses { who, .. }) => std::slice::from_ref(who),
+        Step::Unclear(Unclear::SeveralPeople { who, .. }) => who,
+        _ => &[],
+    };
+    let all = step.strange().iter().flat_map(|one| &one.of).chain(have);
     all.filter_map(|who| match who {
         Who::Member(id) => Some(*id),
-        _ => None,
+        Who::Invited(_) => None,
     })
     .collect()
 }

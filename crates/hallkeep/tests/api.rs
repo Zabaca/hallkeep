@@ -5360,6 +5360,18 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(used).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "still_used");
+    let elsewhere =
+        "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps_elsewhere\" }'";
+    api.fixture.database.run(elsewhere).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "can_be_used_elsewhere");
+    // It is not said that another organization has the app.
+    assert!(!why.to_string().contains("rganization"), "{why}");
+    // Nobody is asked without a reason.
+    let nothing = "UPDATE provisioning_steps SET step = '{ \"kind\": \"asks\", \"should\": \"have_none\", \"step\": \"nothing\" }'";
+    api.fixture.database.run(nothing).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "may_be_there");
     let told = api.get(&lines, &agent).await;
     assert!(!told.text.contains("still_used"), "{}", told.text);
     assert!(!told.text.contains("can_be_anothers"), "{}", told.text);

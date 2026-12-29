@@ -972,7 +972,9 @@ impl LineShown {
                 .and_then(|kept| told.step(&kept))
                 .map(|step| StepShown::of(step, line.member.iter().chain(&line.others)))
                 .map(|step| StepShown {
-                    why: used.or(step.why),
+                    why: used
+                        .or(step.why)
+                        .or_else(|| (line.kind == Kind::Asks).then(may_have_been_made)),
                     ..step
                 }),
             person: line.member.map(person),
@@ -1026,6 +1028,15 @@ impl StepShown {
     }
 }
 
+/// Why somebody is asked about whoever left, where no account of theirs is known.
+fn may_have_been_made() -> Note {
+    Note::new(
+        "may_be_there",
+        "An account was to be made for them, and the app never said whether it was.",
+        "Look in the app for one with their name or address, and close it there. Hallkeep looks again each night.",
+    )
+}
+
 /// Why an account of somebody who left stays as it is, whatever anybody says.
 fn is_somebody_elses() -> Note {
     Note::new(
@@ -1040,7 +1051,7 @@ fn can_be_somebody_elses() -> Note {
     Note::new(
         "can_be_anothers",
         "The app knew somebody else by an address in this account, and they may still use it. Hallkeep cannot tell whose it is.",
-        "Look in the app whose it is. A person is asked before it is turned off, and Hallkeep does not delete it.",
+        "Look in the app whose it is. Hallkeep turns it off only when a person has said so, and does not delete it.",
     )
 }
 
@@ -1049,7 +1060,7 @@ fn can_be_used_elsewhere() -> Note {
     Note::new(
         "can_be_used_elsewhere",
         "Several customers of an app can have one address there, so Hallkeep cannot tell whether this account is used elsewhere too.",
-        "Look in the app whether it still has work in it. A person is asked before it is turned off, and Hallkeep does not delete it.",
+        "Look in the app whether anybody still works with it. Hallkeep turns it off only when a person has said so, which can be undone, and does not delete it. If you cannot tell, have it turned off.",
     )
 }
 

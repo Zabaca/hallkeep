@@ -656,7 +656,7 @@ export interface paths {
         head?: never;
         /**
          * Connects an app by SCIM 2.0, or changes what is sent of how it is connected.
-         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
+         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
          */
         patch: operations["change_provisioning"];
         trace?: never;

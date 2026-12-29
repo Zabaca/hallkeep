@@ -240,7 +240,7 @@ impl<S: Sends> Accounts<'_, S> {
             };
             if still_have.contains(&id) {
                 line.kind = Kind::Stays;
-            } else if line.kind != Kind::Asks {
+            } else {
                 self.mark_whose_it_can_be(id, line).await?;
             }
         }
@@ -248,19 +248,20 @@ impl<S: Sends> Accounts<'_, S> {
     }
 
     /// An account that can be somebody else's is not closed before a person has said so, and not deleted. One that somebody
-    /// else still uses is left as it is, also after a yes.
+    /// else still uses is left as it is, also after a yes. It is said of what a person is asked about already too: they may
+    /// be about to close it in the app.
     async fn mark_whose_it_can_be(&self, id: MembershipId, line: &mut Line) -> Result<(), NotDone> {
         let step = line.step.as_deref().map(serde_json::from_str::<Step>);
         let Some(step) = step.transpose().map_err(NotDone::silence)? else {
             return Ok(());
         };
-        let Step::Close { account, .. } = &step else {
+        let Some(account) = step.asks_about() else {
             return Ok(());
         };
         let is_used = self
             .still_used(&Touched::of_whoever_left(id, account, beside(&step)))
             .await?;
-        if is_used == StillUsed::Yes {
+        if is_used == StillUsed::Yes || matches!(step, Step::Unclear(_)) {
             line.kind = Kind::Asks;
             line.used = is_used;
             return Ok(());

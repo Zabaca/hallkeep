@@ -1508,6 +1508,12 @@ async fn whether_an_app_elsewhere_has_the_same_accounts_is_said_by_somebody_else
                 assert_eq!(asked[0].used, Some(StillUsed::PerhapsElsewhere), "{what}");
                 assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
                 assert!(!world.log_of_stays().await.contains("shared"), "{what}");
+                let preview = world.reads(&peer).await;
+                let lines = world.lines(preview).await;
+                let of_kim = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
+                let line = lines.iter().find(of_kim).unwrap();
+                let is = (line.kind, line.used);
+                assert_eq!(is, (Kind::Asks, StillUsed::PerhapsElsewhere), "{what}");
                 world.yes_to(&[&asked[0]]).await.unwrap();
                 for _ in 0..2 {
                     world.hours(&peer).await;
@@ -1659,4 +1665,55 @@ async fn connected_anew_at_the_same_place_a_yes_closes_their_account() {
     world.yes_to(&[&asked[0]]).await.unwrap();
     world.hours(&peer).await;
     assert!(!peer.all().await.iter().any(|one| one["id"] == id.as_str()));
+}
+
+/// Refusal R40. What a person is asked about in a preview already says too that somebody still uses the account, whether a yes
+/// could close it or it is closed by hand in the app, and whether it would be turned off or deleted.
+#[tokio::test]
+async fn a_line_that_asks_already_says_that_somebody_uses_the_account() {
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        for keeps_our_id in [true, false] {
+            for is_used in [true, false] {
+                let what = format!("{closing:?} {keeps_our_id} {is_used}");
+                let (peer, world, robins) = robins_is_kims(true, false).await;
+                world.closing(closing).await;
+                if !keeps_our_id {
+                    // Then it says of nothing that it is Robin's.
+                    let not_kept = Ways {
+                        external_ids: ExternalIds::NotKept,
+                        ..peer_ways(&STRICT)
+                    };
+                    world
+                        .connect(ConnectionChange {
+                            ways: Some(not_kept),
+                            ..ConnectionChange::default()
+                        })
+                        .await;
+                    world.run("UPDATE provisioning SET agreed_at = now()").await;
+                    peer.alter(&robins, json!({ "externalId": null })).await;
+                }
+                if is_used {
+                    world.opens_it_elsewhere().await;
+                }
+                let preview = world.reads(&peer).await;
+                let robin = world.robin().membership;
+                let lines = world.lines(preview).await;
+                let of_robin =
+                    |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
+                let line = lines.iter().find(of_robin).unwrap();
+                let used = if is_used {
+                    StillUsed::Yes
+                } else {
+                    StillUsed::No
+                };
+                assert_eq!(line.used, used, "{what}");
+                assert_eq!(
+                    line.kind == Kind::Asks,
+                    is_used || !(keeps_our_id && closing == Closes::Deactivate),
+                    "{what} {:?}",
+                    line.kind
+                );
+            }
+        }
+    }
 }
