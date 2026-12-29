@@ -458,3 +458,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Provisioning, deletions: an account closed by hand in the app before the yes is carried out is not deleted, and the question is gone | Say so in the log | PR 215 |
 | Provisioning, deletions: one refused without a question has an empty `answer`, so nobody can answer it; and a 409 to a deletion is explained as a taken address | With 33g | PR 215 |
 | `docs/refusals.md`, R59: it says "a look on a page that decides about Hallkeep itself", and names neither the test for the signed-out page nor the one for links that an agent changes | Name both; with 43d | PR 201 |
+| The pages for signing up take no look (colour, links for terms and privacy), and their last line does not say whose app it is | With 41's part 7, what was agreed to, or 43d | PR 201 |
