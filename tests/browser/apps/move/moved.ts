@@ -29,6 +29,12 @@ export interface Moved {
   leaves: (page: Page) => Promise<void>;
   /** Whether it is there. */
   finds: (page: Page) => Promise<boolean>;
+  /** A group at authentik that Kim is in and Lee is not, and whether somebody can do more in the app by it. The app is
+   * given its name as `leads` of the connection. */
+  leads?: { group: string; does: (page: Page) => Promise<boolean> };
+  /** For whoever moves it by hand, with `--stop`: how the app is run here, and what Kim has in it. Never what the guide
+   * has to say. */
+  atHand?: string[];
   /** What has to be done in the app beside its settings. Until then it says `refuses` to whoever was in it before. */
   besides?: {
     refuses: string;

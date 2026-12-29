@@ -645,7 +645,7 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 - *Of two accounts at Home Assistant the earlier one in its own list is theirs,* there and back. Which login server it is by does not tell. The script goes by that only while the file is in the order in which Home Assistant writes it. Otherwise it names neither.
 - Not tried: somebody who says "Not now" when they are asked whether their address is theirs, groups that give rights in the app, and an authentik 2026.8.
 
-Left: somebody who has only the guide.
+Left: somebody who has only the guide. `scripts/try-app --move --stop APP` ends for them once two people are in by authentik, with an empty Hallkeep beside it, and says where everything is and how to take it down. What the guide has to say it does not. In Grafana somebody is an admin by a group there, and the trial goes by that too, there and back.
 
 ## 36d-2c, the name: built
 

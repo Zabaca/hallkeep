@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { type Browser, expect, type Page } from "@playwright/test";
 import { answers, appUrl, browserSettings, compose, inside, root } from "../common.ts";
-import { configuration, putsIn, setsItUp } from "../home-assistant.ts";
+import { configuration, password, putsIn, setsItUp } from "../home-assistant.ts";
 import { idsOfAll } from "./authentik.ts";
 import { type Connection, filled, type Moved } from "./moved.ts";
 
@@ -46,6 +46,12 @@ export default async (browser: Browser): Promise<Moved> => {
   return {
     known: "hashed_user_id",
     isPublic: true,
+    atHand: [
+      "Its folder /config is the volume hk36-home-assistant_app. A shell in it, with python3, also while Home Assistant is stopped:",
+      "  docker run --rm --interactive --tty --volume hk36-home-assistant_app:/config --entrypoint sh ghcr.io/home-assistant/home-assistant:2026.12.3",
+      `Without any login server: local-admin, ${password}.`,
+      "Kim has it in German, and Lee does not.",
+    ],
     back: `${appUrl}/auth/oidc/callback`,
     connect: async (connection) => {
       const settings: Record<string, string> = { ...filled("home-assistant", connection), display_name: "the company" };
@@ -79,11 +85,11 @@ export default async (browser: Browser): Promise<Moved> => {
       );
     },
     leaves: async (page) => {
-      await asks(page, { type: "frontend/set_user_data", key: "boats", value: { of: "Kim" } });
+      await asks(page, { type: "frontend/set_user_data", key: "language", value: { language: "de" } });
     },
     finds: async (page) => {
-      const kept = await asks(page, { type: "frontend/get_user_data", key: "boats" });
-      return (kept?.value as { of?: string } | null)?.of === "Kim";
+      const kept = await asks(page, { type: "frontend/get_user_data", key: "language" });
+      return (kept?.value as { language?: string } | null)?.language === "de";
     },
     everybody: async () => {
       // It writes the file a little after a change.

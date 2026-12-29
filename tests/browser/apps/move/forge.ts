@@ -15,6 +15,11 @@ export async function forge(browser: Browser, app: string, at: { sources: string
   return {
     known: at.known,
     withoutPkce: true,
+    atHand: [
+      `Its settings for signing in are in its own pages, at ${appUrl}${at.sources}, for an admin.`,
+      `Without any login server: local-admin, ${password}.`,
+      "Kim has a private repository in it, kim/boats. Lee does not see it.",
+    ],
     back: `${appUrl}/user/oauth2/${name}/callback`,
     connect: async (connection) => {
       // The two templates write the same names with other capitals.

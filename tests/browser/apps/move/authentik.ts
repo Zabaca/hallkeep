@@ -69,14 +69,16 @@ export async function starts() {
   await expect.poll(isThere, { timeout: 8 * 60_000, intervals: [3_000] }).toBe(true);
 }
 
-export async function addPeople(people: Somebody[]) {
+/** Everybody is of the staff, and the first of them in the group that leads, if there is one. */
+export async function addPeople(people: Somebody[], leads?: string) {
   const group = await ask("POST", "core/groups/", { name: "staff" });
+  const more = leads && (await ask("POST", "core/groups/", { name: leads }));
   for (const one of people) {
     const { pk } = await ask("POST", "core/users/", {
       username: one.login,
       name: one.name,
       email: one.email,
-      groups: [group.pk],
+      groups: more && one === people[0] ? [group.pk, more.pk] : [group.pk],
       type: "internal",
     });
     await ask("POST", `core/users/${pk}/set_password/`, { password: one.password });

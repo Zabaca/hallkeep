@@ -3,12 +3,16 @@
 
 import { readFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { app, appUrl, browserSettings, compose, hallkeep, hk, hkWith, type Person, passkey, root, setUpHallkeep } from "../common.ts";
+import { app, appUrl, browserSettings, compose, hallkeep, hk, hkWith, type Person, passkey, root, setUpHallkeep, startHallkeep } from "../common.ts";
 import { addApp, addPeople, authentik, digitsOf, type Somebody, signsInThere, starts, token } from "./authentik.ts";
+import { standsAtHand } from "./at-hand.ts";
 import type { Connection, Moved } from "./moved.ts";
 
 test.describe.configure({ mode: "serial" });
 test.use({ ...browserSettings, screenshot: "only-on-failure", actionTimeout: 60_000 });
+
+/** With --stop: two people are in by authentik, and somebody goes on by hand. */
+const stops = process.env.STOPS === "1";
 
 let moved: Moved;
 let owner: Person;
@@ -70,6 +74,13 @@ async function comesIn(who: Somebody, signsIn: (who: Somebody) => Promise<void>)
   await signsIn(who);
 }
 
+/** Whoever is in the group that leads can do more in the app, and nobody else. */
+async function whoLeads() {
+  if (!moved.leads) return;
+  const can = await Promise.all(people.map((who) => moved.leads!.does(who.page)));
+  expect(can).toEqual([true, false]);
+}
+
 /** Where an app asks for their address, whoever came with a move says here first that it is theirs. */
 async function saysTheAddressIsTheirs(page: Page) {
   const question = page.getByRole("heading", { name: "Is this address yours?" });
@@ -111,10 +122,11 @@ test("two people have something in the app, which goes by authentik", async ({ b
     await somebody(browser, "lee", "Lee Hart", "3938373635343332313039383736353433323130"),
   ];
   await starts();
-  await addPeople(people);
+  await addPeople(people, moved.leads?.group);
   const made = await addApp(app, { by: moved.known, back: moved.back, verified: moved.verified === true, isPublic: moved.isPublic === true });
   const page = await (await browser.newContext(browserSettings)).newPage();
   there = await connection(page, `${authentik}/application/o/${app}/`, made.client_id, made.client_secret);
+  if (moved.leads) there.leads = moved.leads.group;
   await moved.connect(there);
   for (const who of people) {
     await comesIn(who, signsInThere);
@@ -123,11 +135,18 @@ test("two people have something in the app, which goes by authentik", async ({ b
   expect(await moved.finds(people[0]!.page)).toBe(false);
   await moved.leaves(people[0]!.page);
   expect(await moved.finds(people[0]!.page)).toBe(true);
+  await whoLeads();
   everybody = await moved.everybody();
   console.log(`by authentik the app has ${JSON.stringify(everybody)}`);
 });
 
+test("and it stays there, for somebody who goes on by hand", async () => {
+  test.skip(!stops);
+  standsAtHand(await startHallkeep(), people, moved.atHand);
+});
+
 test("they come to Hallkeep by the guide, with their ids", async ({ browser }) => {
+  test.skip(stops);
   test.setTimeout(15 * 60_000);
   owner = await setUpHallkeep(browser);
   owner.context.setDefaultTimeout(60_000);
@@ -162,10 +181,16 @@ test("they come to Hallkeep by the guide, with their ids", async ({ browser }) =
 });
 
 test("moved to Hallkeep, the app knows them again", async () => {
+  test.skip(stops);
   test.setTimeout(20 * 60_000);
   // One that has no secret gets none.
   const made = JSON.parse(hk("app", moved.isPublic ? "show" : "new-secret", app, "--json"));
   here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
+  if (moved.leads) {
+    // Its name there is its title here, and an app is told the short one.
+    const { items } = JSON.parse(hk("group", "list", "--json"));
+    here.leads = items.find((one: { title: string }) => one.title === moved.leads!.group).name;
+  }
   if (moved.withoutPkce) hk("app", "change", app, "--pkce", "false");
   await moved.connect(here);
   await needs("there", there, here, signsInHere);
@@ -176,10 +201,12 @@ test("moved to Hallkeep, the app knows them again", async () => {
   }
   expect(await moved.finds(people[0]!.page)).toBe(true);
   expect(await moved.finds(people[1]!.page)).toBe(false);
+  await whoLeads();
   expect(await moved.everybody()).toEqual(everybody);
 });
 
 test("and back with the three old values, it does so too", async () => {
+  test.skip(stops);
   test.setTimeout(20 * 60_000);
   await moved.connect(there);
   await needs("back", here, there, signsInThere);
@@ -189,5 +216,6 @@ test("and back with the three old values, it does so too", async () => {
   }
   expect(await moved.finds(people[0]!.page)).toBe(true);
   expect(await moved.finds(people[1]!.page)).toBe(false);
+  await whoLeads();
   expect(await moved.everybody()).toEqual(everybody);
 });
