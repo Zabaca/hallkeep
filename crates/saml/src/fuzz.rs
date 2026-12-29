@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::OutsideLoginId;
 use time::{Duration, OffsetDateTime};
 
-use crate::outside::{Begun, Fault, Login, Returned, SetUp};
+use crate::outside::{Begun, Fault, Login, Returned, SetUp, Theirs};
 use crate::{Address, App, AppMetadata, Asked, Certificate, NewKey, Refusal, Requests, Sent};
 
 const AT: &str = "https://login.example.com/saml";
@@ -131,6 +131,7 @@ static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
     Login::new(SetUp {
         id: *LOGIN_ID,
         them: "https://sso.northwind.example/metadata",
+        sign_in: "https://sso.northwind.example/sign-in",
         certificates: pems.into_iter().flat_map(Certificate::from_text).collect(),
         us: "https://login.example.com/outside/7/metadata",
         back_to: "https://login.example.com/outside/7/answer",
@@ -138,6 +139,37 @@ static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
         name_in: None,
     })
 });
+
+/// The metadata of a customer's server. Whatever is read of it can be set up, and sends a browser to the address that
+/// whoever pasted it was shown. Says whether anything was read.
+pub fn their_metadata(sent: &str) -> bool {
+    let Ok(read) = Theirs::read(sent) else {
+        return false;
+    };
+    let login = Login::new(SetUp {
+        id: *LOGIN_ID,
+        them: &read.id,
+        sign_in: &read.sign_in,
+        certificates: read.certificates,
+        us: "https://login.example.com/outside/7/metadata",
+        back_to: "https://login.example.com/outside/7/answer",
+        address_in: None,
+        name_in: None,
+    });
+    let sent_off = login.and_then(|login| login.begin(OffsetDateTime::UNIX_EPOCH, true));
+    let address = sent_off.map(|(_, address)| address).unwrap_or_default();
+    assert!(address.starts_with("https://"));
+    // It goes into a header.
+    assert!(address.bytes().all(|byte| byte.is_ascii_graphic()));
+    let added = address.strip_prefix(&read.sign_in).unwrap_or_default();
+    assert!(
+        added
+            .trim_start_matches(['?', '&'])
+            .starts_with("SAMLRequest=")
+    );
+    assert_eq!(address.matches("SAMLRequest=").count(), 1);
+    true
+}
 
 /// 2027-01-10T12:01:00Z.
 const THEN: i64 = 1_799_582_460;
@@ -197,6 +229,16 @@ mod tests {
     pub(super) const REQUEST: &str = r##"<?xml version="1.0"?><p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="2026-12-27T10:00:00Z" Destination="https://login.example.com/saml" AssertionConsumerServiceURL="https://wiki.example.com/saml" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" ForceAuthn="true"><a:Issuer>https://wiki.example.com</a:Issuer><p:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" AllowCreate="true"/></p:AuthnRequest>"##;
 
     const METADATA: &str = r##"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://wiki.example.com"><md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>AAAA</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://wiki.example.com/saml" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>"##;
+
+    /// A server's metadata, with a certificate that reads. Its key was thrown away.
+    static THEIRS: LazyLock<String> = LazyLock::new(|| {
+        let pem = include_str!("../../../tests/saml/hostile/answers/northwind.pem");
+        let lines = pem.lines().filter(|line| !line.starts_with('-'));
+        let certificate: String = lines.collect();
+        format!(
+            r##"<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sso.northwind.example/metadata"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.northwind.example/sign-in?a=b"/><KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>{certificate}</X509Certificate></X509Data></KeyInfo></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>"##
+        )
+    });
 
     /// What takes the place of a few letters.
     fn put_in() -> impl Strategy<Value = String> {
@@ -271,6 +313,7 @@ mod tests {
         }
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));
+        assert!(their_metadata(&THEIRS));
     }
 
     /// The answers of `tests/saml/hostile`, good ones among them.
@@ -379,6 +422,24 @@ mod tests {
             let list = "EntitiesDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\"";
             let list = format!("<md:{list}>{without}</md:EntitiesDescriptor>");
             metadata(&altered(&list, &changes));
+        }
+
+        #[test]
+        fn altered_metadata_of_theirs_is_read_or_refused(
+            changes in changes(),
+            // Most of it is the certificate, so the rest is altered by itself too.
+            put_in in put_in(),
+            (at, place) in (0..8_usize, any::<Index>()),
+        ) {
+            their_metadata(&altered(&THEIRS, &changes));
+            let mut parts: Vec<_> = THEIRS.split('"').map(str::to_owned).collect();
+            // The address, more often than anything else.
+            let leads = parts.iter().position(|part| part.ends_with("?a=b")).unwrap();
+            let part = if at < 5 { leads } else { place.index(parts.len()) };
+            let ends = parts[part].char_indices().map(|(at, _)| at).collect::<Vec<_>>();
+            let at = ends.get(place.index(ends.len().max(1))).copied().unwrap_or(0);
+            parts[part].insert_str(at, &put_in);
+            their_metadata(&parts.join("\""));
         }
     }
 }

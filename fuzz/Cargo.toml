@@ -96,6 +96,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "saml_their_metadata"
+path = "fuzz_targets/saml_their_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "saml_answer"
 path = "fuzz_targets/saml_answer.rs"
 test = false
