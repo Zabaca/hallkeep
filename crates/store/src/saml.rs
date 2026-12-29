@@ -407,6 +407,12 @@ impl SamlApps for Store {
                     id: member,
                     name: whom.name,
                 };
+                // Of somebody whose name was taken out, the log does not say it again.
+                let from = if whom.name_removed_at.is_some() {
+                    None
+                } else {
+                    from
+                };
                 let changes = vec![SamlPersonId::change(from, id)];
                 let event = Event::SamlPersonIdChanged {
                     app,

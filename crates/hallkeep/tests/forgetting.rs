@@ -98,6 +98,19 @@ async fn an_owner_takes_out_a_name_and_so_does_whoever_runs_it_and_no_key() {
     assert_eq!(kept.status, 200, "{}", kept.body);
     assert_eq!(kept.json(), json!({ "apps": [], "elsewhere": null }));
 
+    // It cannot be undone, so a sign-in from a while ago is not enough.
+    let signed_in = |ago: u32| {
+        format!(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '{ago} minutes'"
+        )
+    };
+    server.database.run(signed_in(20)).await;
+    let old = owner.delete(&name).await;
+    assert_eq!((old.status, old.code().as_str()), (403, "sign_in_again"));
+    assert!(said(&mut owner, &zyx).await.contains("Zyx Quill"));
+    server.database.run(signed_in(0)).await;
+
     let removed = owner.delete(&name).await;
     assert_eq!(removed.status, 200, "{}", removed.body);
     let person = removed.json();
@@ -115,7 +128,15 @@ async fn an_owner_takes_out_a_name_and_so_does_whoever_runs_it_and_no_key() {
     // The other is as they were.
     assert!(all.contains("Wim Vexley"), "{all}");
 
-    // Whoever runs Hallkeep, at the machine. First it says what it would do.
+    // Whoever runs Hallkeep, at the machine. Of somebody who is still here it asks for no yes.
+    belongs(&server, "Kim Park", "kim@example.com").await;
+    let (good, told) = run(&server.database, &["remove-name", NAME, "kim@example.com"]);
+    assert!(!good && told.contains("[not_left_long_enough]"), "{told}");
+    assert!(!told.contains("--yes"), "{told}");
+    // Of somebody whose name is out it says so.
+    let (good, told) = run(&server.database, &["remove-name", NAME, &zyx]);
+    assert!(good && told.contains("taken out already"), "{told}");
+    // And first it says what it would do.
     let command = |more: &[&str]| {
         let given = [&["remove-name", NAME, "wim@example.com"], more].concat();
         run(&server.database, &given)

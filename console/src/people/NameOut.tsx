@@ -111,6 +111,7 @@ const Question = ({ person, no }: { person: Person; no: () => void }) => {
                 {stays && <Line>{words.stays}</Line>}
                 <Line>{words.ids}</Line>
                 <Line>{words.own}</Line>
+                <Line>{words.waits}</Line>
                 <Line>{words.typed}</Line>
               </Lines>
               <p>

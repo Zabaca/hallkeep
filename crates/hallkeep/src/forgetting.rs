@@ -1,9 +1,10 @@
 //! Taking out the name of somebody who left, for whoever runs Hallkeep. An owner does it in the console.
 
 use hallkeep_core::{
-    Acting, Departures, Management, Member, MemberFilter, MembershipId, NameKept, Page,
+    Acting, Departures, Failure, Management, Member, MemberFilter, MembershipId, NameKept,
+    OrganizationFailure, Page,
 };
-use hallkeep_store::Store;
+use hallkeep_store::{Error, Store};
 use serde_json::json;
 use time::format_description::well_known::Rfc3339;
 
@@ -24,22 +25,41 @@ pub async fn remove_name(
     let by = Acting::operator(organization.id);
     let member = found(&store, &by, person).await?;
     if !is_sure {
+        // Nothing is asked for that would be refused.
+        if store.name_can_go(&by, member.id).await.map_err(why_not)? {
+            return Ok(
+                "Their name and address are taken out already. Nothing was changed.".to_owned(),
+            );
+        }
         let left = member.ended_at.and_then(|at| at.format(&Rfc3339).ok());
-        let when = left.map_or_else(|| "still here".to_owned(), |at| format!("gone since {at}"));
+        let when = left.map_or_else(String::new, |at| format!(", gone since {at},"));
         let kept = store.name_kept(&by, member.id).await.map_err(coded)?;
         return Err(format!(
-            "This would take the name and the address of {} ({}), {when}, out of their membership in {}, its invitations, the audit log and the reports, which say \"somebody who left\" from then on. {} Their name stays where they changed something for others. What somebody typed is not looked through. Nothing was changed. It cannot be taken back. To do it, say --yes. [not_sure]",
+            "This would take the name and the address of {} ({}){when} out of their membership in {}, the invitations that they accepted or were asked back with, the audit log and the reports, which say \"somebody who left\" from then on. {} Their name stays where they changed something for others themselves; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them stays up to about 30 days more. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed. Nothing was changed. It cannot be taken back. To do it, say --yes. [not_sure]",
             member.name,
             member.address,
             organization.title,
             stays_with(member.id, &kept)
         ));
     }
-    store.remove_name(&by, member.id).await.map_err(coded)?;
+    store.remove_name(&by, member.id).await.map_err(why_not)?;
     if json {
         return Ok(format!("{:#}", json!({ "id": member.id })));
     }
     Ok("Their name and address are taken out, for good.".to_owned())
+}
+
+/// In words of its own: what the store says of these is for a program.
+fn why_not(error: Error) -> String {
+    let Error::Management(Failure::Organization(failure)) = &error else {
+        return coded(error);
+    };
+    match failure {
+        OrganizationFailure::NotLeftLongEnough => "Their name can be taken out once they have been gone 30 days. Nothing was changed. [not_left_long_enough]".to_owned(),
+        OrganizationFailure::AccountStillOpen => "An account of theirs in an app waits for a person, or is still to be closed. Nothing was changed. Look at their report and at the apps with provisioning. [account_still_open]".to_owned(),
+        OrganizationFailure::InvitedAgain => "An invitation to their address can still be accepted. Nothing was changed. End it first if they are not coming back. [invited_again]".to_owned(),
+        _ => coded(error),
+    }
 }
 
 fn stays_with(person: MembershipId, kept: &NameKept) -> String {

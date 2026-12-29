@@ -30,8 +30,10 @@ CREATE POLICY forgetting_changes ON departures FOR UPDATE
 -- What an entry or a report says, without what somebody is called: their name wherever it stands with one of
 -- their ids, and their address wherever it stands alone. What stands there for an address has to be one, as the
 -- columns want, at a domain that there never is. `set_by` and `by` say who did something: they stay where
--- it was done for another, and go with the rest where the entry or the report is their own.
-CREATE FUNCTION without_their_name(said jsonb, ids text[], addresses text[], own boolean) RETURNS jsonb
+-- it was done for another, and go with the rest where the entry or the report is their own. A report lists an
+-- invitation by its id and address: of one of theirs (`invited`), that address goes in any report.
+CREATE FUNCTION without_their_name(said jsonb, ids text[], addresses text[], own boolean, invited text[])
+    RETURNS jsonb
     LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE
     becomes jsonb;
@@ -39,15 +41,18 @@ BEGIN
     CASE jsonb_typeof(said)
         WHEN 'object' THEN
             SELECT coalesce(jsonb_object_agg(key, CASE WHEN key IN ('set_by', 'by') AND NOT own THEN value
-                    ELSE hallkeep.without_their_name(value, ids, addresses, own) END), '{}')
+                    ELSE hallkeep.without_their_name(value, ids, addresses, own, invited) END), '{}')
                 INTO becomes FROM jsonb_each(said);
             IF said ->> 'id' = ANY (ids) AND said ? 'name' THEN
                 becomes := jsonb_set(becomes, '{name}', '"somebody who left"');
             END IF;
+            IF said ->> 'id' = ANY (invited) AND said ? 'address' THEN
+                becomes := jsonb_set(becomes, '{address}', '"removed@invalid"');
+            END IF;
             RETURN becomes;
         WHEN 'array' THEN
-            SELECT coalesce(jsonb_agg(hallkeep.without_their_name(value, ids, addresses, own) ORDER BY place),
-                    '[]')
+            SELECT coalesce(jsonb_agg(
+                    hallkeep.without_their_name(value, ids, addresses, own, invited) ORDER BY place), '[]')
                 INTO becomes FROM jsonb_array_elements(said) WITH ORDINALITY AS one (value, place);
             RETURN becomes;
         WHEN 'string' THEN
@@ -64,12 +69,21 @@ $$;
 -- The one way to change the log and the reports. It asks by itself whether the membership ended long enough
 -- ago, since it can run with the rights of a superuser whom no policy holds, and it takes out names and
 -- addresses and nothing else. It reads the address, so it runs before the membership loses it.
+--
+-- Only what is about them changes. Their name goes where it stands with one of their ids. An address goes only
+-- from what names them as the member, from their own sign-ins, from the invitations that they accepted, and
+-- from what was written after they left about the address that they left with: an address that was theirs once
+-- can be somebody else's, whom the log is then not to forget. Each entry is found by an index: an organization
+-- can have millions.
 CREATE FUNCTION forget_in_the_log(organization uuid, membership uuid) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = hallkeep, pg_temp AS $$
 DECLARE
     gone record;
     ids text[];
     addresses text[];
+    accepted text[];
+    since uuid[];
+    invited text[];
     before text := coalesce(current_setting('hallkeep.system', true), '');
 BEGIN
     IF organization IS DISTINCT FROM scope_organization() THEN
@@ -88,34 +102,62 @@ BEGIN
         SELECT gone.address
         UNION ALL
         SELECT lower(one.value COLLATE "C")
-        FROM audit_log e
+        FROM audit_log_about a
+        JOIN audit_log e ON e.organization_id = a.organization_id AND e.id = a.entry_id
         CROSS JOIN jsonb_array_elements(e.details -> 'changes') AS change (said)
         CROSS JOIN LATERAL (VALUES (change.said ->> 'from'), (change.said ->> 'to')) AS one (value)
-        WHERE e.organization_id = organization AND e.kind = 'member_changed'
+        WHERE a.organization_id = organization AND a.about = membership AND e.kind = 'member_changed'
             AND e.details -> 'member' ->> 'id' = membership::text AND change.said ->> 'field' = 'address'
     ) AS had (address);
     addresses := coalesce(addresses, '{}');
+    -- The invitations that made them a member here, or brought them back.
+    SELECT coalesce(array_agg(e.details ->> 'invitation'), '{}') INTO accepted FROM audit_log_about a
+        JOIN audit_log e ON e.organization_id = a.organization_id AND e.id = a.entry_id
+        WHERE a.organization_id = organization AND a.about = membership AND e.kind = 'invitation_accepted'
+            AND e.details -> 'member' ->> 'id' = membership::text;
+    -- What was written after they left about inviting that address, or asking to: they were asked back, and
+    -- did not come. Not where somebody else has had the address since.
+    SELECT coalesce(array_agg(e.id), '{}'), accepted || coalesce(array_agg(e.details ->> 'invitation')
+            FILTER (WHERE e.details ? 'invitation'), '{}')
+        INTO since, invited FROM audit_log e
+        WHERE e.organization_id = organization
+            AND e.kind IN ('invitation_made', 'invitation_ended', 'approval_asked', 'approval_answered')
+            AND e.at > gone.last_ended_at AND NOT e.details ? 'member'
+            AND lower((e.details ->> 'address') COLLATE "C") = gone.address
+            AND NOT EXISTS (SELECT FROM memberships o WHERE o.organization_id = organization
+                AND o.id <> membership AND lower(o.address COLLATE "C") = gone.address)
+            AND NOT EXISTS (SELECT FROM audit_log o WHERE o.organization_id = organization
+                AND o.kind = 'invitation_accepted' AND o.details ->> 'invitation' = e.details ->> 'invitation');
 
     WITH about AS MATERIALIZED (
         SELECT entry_id AS id FROM audit_log_about
         WHERE organization_id = organization AND about IN (membership, gone.person_id)
+    ), found AS MATERIALIZED (
+        SELECT id FROM about
+        UNION SELECT e.id FROM audit_log e WHERE e.organization_id = organization AND e.actor_id = membership
+        UNION SELECT e.id FROM audit_log e
+            WHERE e.organization_id = organization AND e.kind IN ('invitation_made', 'invitation_ended')
+                AND e.details ->> 'invitation' = ANY (accepted)
+        UNION SELECT unnest(since)
     ), theirs AS (
-        -- What names them, what they did on their own pages, and what was written about their address until
-        -- they left, before they were anybody here.
+        -- What names them, what they did, and the invitations that are theirs.
         SELECT e.id, e.actor_name, e.details, e.id IN (SELECT id FROM about) AS names_them,
             e.person_id IS NOT DISTINCT FROM gone.person_id
+                OR e.details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text
+                OR coalesce(e.details ->> 'invitation' = ANY (accepted), false)
+                OR e.id = ANY (since) AS has_their_address,
+            e.person_id IS NOT DISTINCT FROM gone.person_id
+                -- An app's wrong request on their way into it names them as who did it, and nobody else.
                 OR e.actor_id IS NOT DISTINCT FROM membership
-                    AND e.details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text AS is_their_own
+                    AND (e.details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text
+                        OR e.kind = 'app_request_refused') AS is_their_own
         FROM audit_log e
-        WHERE e.organization_id = organization
-            AND (e.id IN (SELECT id FROM about) OR e.person_id = gone.person_id
-                OR e.at <= gone.last_ended_at AND EXISTS (SELECT FROM unnest(addresses) AS a (address)
-                    WHERE strpos(lower(e.details::text COLLATE "C"), a.address) > 0))
+        WHERE e.organization_id = organization AND e.id IN (SELECT id FROM found)
     ), without AS (
         SELECT id, CASE WHEN is_their_own AND actor_name IS NOT NULL THEN 'somebody who left'
                 ELSE actor_name END AS actor_name,
-            without_their_name(details, ids, addresses,
-                details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text) AS details,
+            without_their_name(details, ids, CASE WHEN has_their_address THEN addresses ELSE '{}' END,
+                details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text, invited) AS details,
             -- What a change of them says in text, and what an app calls them.
             names_them AND details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text AS is_of_them
         FROM theirs
@@ -135,11 +177,11 @@ BEGIN
     WHERE e.organization_id = organization AND e.id = b.id
         AND (e.actor_name IS DISTINCT FROM b.actor_name OR e.details IS DISTINCT FROM b.details);
 
-    UPDATE departures d SET report = without_their_name(d.report, ids, addresses, d.membership_id = membership)
+    UPDATE departures d SET report = without_their_name(d.report, ids,
+        CASE WHEN d.membership_id = membership THEN addresses ELSE '{}' END, d.membership_id = membership, invited)
     WHERE d.organization_id = organization
         AND (d.membership_id = membership OR strpos(d.report::text, membership::text) > 0
-            OR d.at <= gone.last_ended_at AND EXISTS (SELECT FROM unnest(addresses) AS a (address)
-                WHERE strpos(lower(d.report::text COLLATE "C"), a.address) > 0));
+            OR EXISTS (SELECT FROM unnest(invited) AS i (id) WHERE strpos(d.report::text, i.id) > 0));
     PERFORM set_config('hallkeep.system', before, true);
 END
 $$;
