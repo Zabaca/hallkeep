@@ -171,7 +171,7 @@ The left side of the first row is safe because a login that is off believes nobo
 | Their document and keys | in memory, for each login | an hour |
 
 - **Walls:** the settings and the secret are read in the organization's scope, and by a purpose of its own that finds one login by its id for the sign-in page and gives neither the secret nor the narrowing. `outside_people` is found by login and subject under a purpose of its own, and otherwise belongs to the person; the organization's admins see since when somebody is connected and the address that came, and not the subject.
-- **A stranger can have us ask the other server** only with a state that this browser was given ten minutes ago at most, once each. Counted for each network, as every sign-in that is begun. At most 50 such questions are on their way at once in each copy, and none holds a connection to Postgres while it waits. When all are taken: "Many are signing in with Google just now".
+- **A stranger can have us ask the other server** only with a state that this browser was given ten minutes ago at most, once each. Counted for each network, as every sign-in that is begun. At most 50 such questions are on their way at once in each copy, of which 10 for one organization, and none holds a connection to Postgres while it waits. When all are taken: "Many are signing in with Google just now".
 - **What they send back is outside input:** the crate's limits hold, and the page shows it as text.
 - **Whoever runs the other server learns** when their people sign in, and through which organization's client. The page of settings says so. They learn nothing of other organizations (R22), and an unknown account is told nothing about any address.
 
@@ -324,12 +324,15 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 - **The button is not shown** where means of one's own are asked for, nor to whoever came by that login within the last fifteen minutes and was asked for more: it would lead round in a circle.
 - **The other server's faults are written down** for the admins, with the number that the page shows, and as often as other refusals of strangers. Somebody's own no is not.
 - **One account is one row in an organization.** With two logins there at one server, connecting it by the second moves it there, and only the person themselves can. By the first they are then asked to connect again. Two such logins are of no use that I can see.
+- **The turns to ask another server are counted by organization:** 50 at once in each copy as before, of which one organization has 10 at most, and whoever waits for one of these takes none of all others'. So one slow server holds up its own organization alone. Five that are slow at the same time, each with ten people who wait, still hold up everybody, for as long as an answer may take.
+- **An organization that has ended** has no button, no way out and no way back in, by the walls of 0062, and what is known of its accounts is removed with it.
 - `?through=` shows the logins of the organization that it names, also on the way to an app that does not open through it.
 
-**Checked with:** the made-up server of part 1, and one check after the other broken by hand, fourteen of them. Thirteen were seen by a test. The fourteenth, that the browser is the one that left, is looked at twice, here and in the crate, and one of the two is enough. The page of an unknown account took 48 to 49 ms at the median for each of four kinds of address, 150 times each in turn.
+**Checked with:** the made-up server of part 1, and one check after the other broken by hand, twenty-two of them. All but one were seen by a test. That one, that the browser is the one that left, is looked at twice, here and in the crate, and one of the two is enough. The page of an unknown account took 48 to 49 ms at the median for each of four kinds of address, 150 times each in turn.
 
 **Not checked**
 
+- That ten at once are enough for a large organization on a Monday morning. A sign-in asks two or three times, and with an answer in 200 ms ten turns are some twenty sign-ins a second.
 - **No real server through the program, and nobody signed in to Google or GitHub,** as in part 1.
 - In three real browsers somebody leaves by the link and comes back with a no. The pages after a yes were looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe. No test does that again.
 
