@@ -38,6 +38,7 @@ macro_rules! question {
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
     o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
+    coalesce(seen ->> 'should' = 'have_none', false) AS is_out,
     o.id AS had_id, o.name::text AS had_by,
     (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
         WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
@@ -87,6 +88,7 @@ macro_rules! whose {
             ")
             AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
         WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
+            AND k.seen ->> 'should' IS DISTINCT FROM 'stays'
             -- Somebody has said by name that it is another person's now, so nobody is asked about it for this one.
             AND NOT EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
                 AND g.membership_id <> k.membership_id AND g.waits #> '{agreed,step,unclear}' IS NOT NULL
@@ -278,8 +280,12 @@ impl Store {
             .fetch_all(tx.connection())
             .await?;
             let mut all = Vec::with_capacity(rows.len());
+            let mut out = Vec::new();
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
+                if row.try_get("is_out")? {
+                    out.push(id);
+                }
                 let asked = question(row)?;
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
@@ -311,6 +317,16 @@ impl Store {
                 .flat_map(|(_, _, event, _)| event.changes_people());
             if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
+            }
+            // Whoever is to be out, and whoever had the account. Those who can open the app here get what is theirs.
+            let had = all.iter().filter_map(|(_, _, event, _)| match event {
+                Event::AccountAnswered { had_by, .. } => had_by.as_ref().map(|one| one.id),
+                _ => None,
+            });
+            let had = had.chain(out).collect::<Vec<_>>();
+            let (mut tx, still_have) = tx.who_has_without(app, &had).await?;
+            if !still_have.is_empty() {
+                return Err(ProvisioningFailure::StillUsed.into());
             }
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,

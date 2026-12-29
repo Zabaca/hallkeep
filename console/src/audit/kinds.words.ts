@@ -212,4 +212,5 @@ export const kinds: Record<string, Kind> = {
     "An app was told to delete an account",
     "provisioning scim left removed",
   ),
+  account_stays: told("Someone's account in an app was left as it is", "provisioning scim closed"),
 };

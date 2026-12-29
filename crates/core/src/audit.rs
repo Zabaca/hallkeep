@@ -672,6 +672,12 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// Somebody should have no account in an app any more, and theirs is left as it is, since they still have the app
+    /// without this organization. It says no more than that.
+    AccountStays {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -946,7 +952,8 @@ impl Event {
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
-            | Self::AccountDeletionSent { .. } => false,
+            | Self::AccountDeletionSent { .. }
+            | Self::AccountStays { .. } => false,
         }
     }
 
@@ -1053,6 +1060,7 @@ impl Event {
         "accounts_agreed",
         "account_answered",
         "account_deletion_sent",
+        "account_stays",
         // 40
         "signed_up",
         "organization_ended",

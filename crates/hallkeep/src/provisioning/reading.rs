@@ -27,7 +27,7 @@ const A_WHILE: Duration = Duration::from_secs(10);
 /// None for somebody of whom the app may not be told.
 fn told(one: &ToRead) -> Option<Person> {
     let should = match (one.side, &one.address) {
-        (Side::HaveNone, _) => Should::HaveNone,
+        (Side::HaveNone | Side::Stays, _) => Should::HaveNone,
         (Side::Have, None) => return None,
         (Side::Have, Some(address)) => Should::Have(Profile {
             address: address.clone(),
@@ -182,7 +182,8 @@ impl<S: Sends> Accounts<'_, S> {
                 let new = spawn_blocking(move || {
                     worked_out(&app, &people, &everybody, &listing, (with.state, asked_by))
                 });
-                let new = new.await.map_err(NotDone::silence)??;
+                let mut new = new.await.map_err(NotDone::silence)??;
+                self.mark_what_stays(&mut new).await?;
                 let kept = self
                     .store
                     .keep_preview((self.owner, self.app), &with, &new)
@@ -214,6 +215,24 @@ impl<S: Sends> Accounts<'_, S> {
                 self.stop(&with, why).await.map(drop)
             }
         }
+    }
+
+    /// Of those who should have none, only whoever has an open account is asked about.
+    async fn mark_what_stays(&self, new: &mut NewPreview) -> Result<(), NotDone> {
+        let is_out = |line: &Line| {
+            let member = line.member.filter(|(_, side)| *side == Side::HaveNone);
+            member.filter(|_| line.kind.is_of_an_open_one())
+        };
+        let out: Vec<_> = new.lines.iter().filter_map(is_out).collect();
+        let out: Vec<_> = out.into_iter().map(|(id, _)| id).collect();
+        let still_have = self.store.who_still_has(self.owner, self.app, &out).await;
+        let still_have = still_have.map_err(NotDone::silence)?;
+        for line in &mut new.lines {
+            if is_out(line).is_some_and(|(id, _)| still_have.contains(&id)) {
+                line.kind = Kind::Stays;
+            }
+        }
+        Ok(())
     }
 
     /// The whole list, with the accounts that are known and that it leaves out, and whom it is read for.

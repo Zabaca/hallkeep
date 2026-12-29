@@ -55,6 +55,7 @@ const WORDS: &[&str] = &[
     "access_taken",
     "account_answered",
     "account_deletion_sent",
+    "account_stays",
     "accounts_agreed",
     "acr_values",
     "active",

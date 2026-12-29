@@ -305,6 +305,7 @@ impl Event {
             | Self::SignedUp { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -512,6 +513,7 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
+            | Self::AccountStays { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -649,6 +651,7 @@ impl Event {
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
+            | Self::AccountStays { app, .. }
             | Self::SignedUp { app, .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }

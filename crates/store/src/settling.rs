@@ -8,11 +8,15 @@
 //! Whoever locks somebody's row in `app_accounts` and their job locks the row first, and of several rows those of
 //! the smaller membership.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::provisioning::{
-    Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled, ShouldBe, State,
-    ToSettle,
+    Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled, ShouldBe, Side,
+    State, ToSettle,
 };
-use hallkeep_core::{AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, PersonId};
+use hallkeep_core::{
+    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
+};
 use serde_json::{Value, json};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,10 +24,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::Result;
 use crate::jobs::attempts;
 use crate::manage::each;
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, Tx};
 
 /// How many of the accounts that are known are asked for after a new token. When the app has none of those that
 /// were seen last, it is another one.
@@ -105,7 +110,59 @@ impl<S> Tx<S> {
     }
 }
 
+impl Tx<AsPerson> {
+    /// Whether this person has an app of the organization without it: through another one, which can have been made for the
+    /// app. It is read as the person, who sees all that they belong to, and no more than the yes or no may be told
+    /// (ADR 0002). That the app is turned off for now changes nothing.
+    async fn has_without(&mut self, owner: OrganizationId, app: AppId) -> Result<bool> {
+        let has = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM memberships m
+                JOIN app_organizations o ON o.served_organization_id = m.organization_id
+                WHERE m.person_id = $1 AND m.ended_at IS NULL AND m.organization_id <> $2
+                    AND o.organization_id = $2 AND o.app_id = $3
+                    AND EXISTS (SELECT FROM access g
+                        WHERE g.organization_id = m.organization_id AND g.app_id = $3
+                            AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
+                                WHERE i.organization_id = m.organization_id AND i.membership_id = m.id))))",
+        )
+        .bind(self.person())
+        .bind(owner.as_uuid())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(has)
+    }
+}
+
 impl Tx<InOrganization> {
+    /// Which of these members have the app without this organization, whether or not they can open it here.
+    pub(crate) async fn who_has_without(
+        mut self,
+        app: AppId,
+        members: &[MembershipId],
+    ) -> Result<(Self, BTreeSet<MembershipId>)> {
+        let mut have = BTreeSet::new();
+        if members.is_empty() {
+            return Ok((self, have));
+        }
+        let owner = OrganizationId::from_uuid(self.organization());
+        let people: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id, person_id FROM memberships WHERE organization_id = $1 AND id = ANY ($2) ORDER BY id",
+        )
+        .bind(self.organization())
+        .bind(each(members, |one| one.as_uuid()))
+        .fetch_all(self.connection())
+        .await?;
+        for (member, person) in people {
+            let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+            if theirs.has_without(owner, app).await? {
+                have.insert(MembershipId::from_uuid(member));
+            }
+            self = theirs.in_organization(owner).await?;
+        }
+        Ok((self, have))
+    }
+
     /// Whatever is written down as done here is followed in the apps. It is once for all that one transaction
     /// does, but for each whose name or address is another one.
     pub(crate) async fn follow(&mut self, event: &Event) -> Result<()> {
@@ -181,30 +238,30 @@ impl Tx<InOrganization> {
         let (Some(row), Some(with)) = (row, with) else {
             return Ok((self, None));
         };
-        let has: Option<Uuid> = sqlx::query_scalar(
-            "SELECT m.person_id FROM memberships m
-            WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
+        let (person, has): (Uuid, bool) = sqlx::query_as(
+            "SELECT m.person_id, m.ended_at IS NULL
                 AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1)
                 AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
                     AND (g.membership_id = m.id OR g.group_id IN (
                         SELECT i.group_id FROM group_members i
-                        WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
+                        WHERE i.organization_id = $1 AND i.membership_id = m.id)))
+            FROM memberships m WHERE m.organization_id = $1 AND m.id = $3",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(member.as_uuid())
-        .fetch_optional(self.connection())
+        .fetch_one(self.connection())
         .await?;
-        let should = match has {
-            Some(person) => {
-                let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
-                let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
-                self = theirs.in_organization(owner).await?;
-                ShouldBe::Have(profile)
-            }
-            None => ShouldBe::HaveNone,
+        let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+        let should = if has {
+            ShouldBe::Have(theirs.profile(owner, Some(app), Some(owner)).await?)
+        } else if theirs.has_without(owner, app).await? {
+            ShouldBe::Stays
+        } else {
+            ShouldBe::HaveNone
         };
+        self = theirs.in_organization(owner).await?;
         let found = ToSettle {
             with,
             should,
@@ -215,6 +272,33 @@ impl Tx<InOrganization> {
             read_at: row.try_get("read_at")?,
         };
         Ok((self, Some(found)))
+    }
+
+    /// Writes down that nothing is done with somebody's account, once for as long as that is so.
+    async fn say_that_it_stays(&mut self, app: AppId, member: MembershipId) -> Result<()> {
+        let row = sqlx::query(
+            "SELECT m.name::text, k.seen ->> 'should' = 'stays' IS TRUE AS is_said FROM memberships m
+            JOIN app_accounts k ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
+            WHERE m.organization_id = $1 AND m.id = $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        if row.try_get("is_said")? {
+            return Ok(());
+        }
+        if let Some(is) = self.provisioned(app).await? {
+            let name = name_in(&row, "name")?;
+            let member = Named { id: member, name };
+            let event = Event::AccountStays {
+                app: is.app,
+                member,
+            };
+            self.record(Actor::System, &event).await?;
+        }
+        Ok(())
     }
 
     /// Ends a job where its work is written down. It is this copy's no more when the answer is no.
@@ -236,6 +320,9 @@ impl Tx<InOrganization> {
     /// app refused: a deletion that waits for a person's word goes on waiting. Of anything else the step is kept beside why it
     /// was not done, since the account that somebody was asked about, or said yes to, need not be known otherwise (`Undone`
     /// of the crate `scim`). A yes to deleting is a question again by that, so that nothing is deleted later without one.
+    ///
+    /// While an account stays nobody is asked about it. What they wait with is kept, since it can be all that tells which
+    /// account it is, and a yes to it is over.
     async fn write_settled(
         &mut self,
         app: AppId,
@@ -243,6 +330,9 @@ impl Tx<InOrganization> {
         settled: &Settled,
         is_given_up: bool,
     ) -> Result<()> {
+        if settled.side == Side::Stays {
+            self.say_that_it_stays(app, member).await?;
+        }
         sqlx::query(
             "UPDATE app_accounts k SET
                 seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
@@ -250,6 +340,8 @@ impl Tx<InOrganization> {
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END
             FROM (SELECT membership_id, CASE
+                    WHEN $4 = 'stays' AND waits ? 'agreed' THEN jsonb_build_object('step', waits #> '{agreed,step}')
+                    WHEN $4 = 'stays' THEN waits
                     WHEN $7 AND waits ?| ARRAY['step', 'may_be_there'] THEN waits
                     WHEN NOT ($7 OR coalesce($6::jsonb ? 'refused', false)) THEN $6::jsonb
                     WHEN waits #>> '{step,close,how}' = 'delete' OR waits ? 'may_be_there' THEN waits
@@ -330,7 +422,7 @@ impl Store {
                         ON i.organization_id = $1 AND i.group_id = g.group_id
                     WHERE g.organization_id = $1 AND g.app_id = $2),
                 people AS MATERIALIZED (
-                    SELECT m.id, m.address_said, k.membership_id IS NOT NULL AS is_known, k.wanted, k.seen,
+                    SELECT m.id, m.address_said, k.membership_id IS NOT NULL AS is_known, k.wanted, k.seen, k.seen_at,
                         app.is_on, app.is_open AND m.ended_at IS NULL AND may.id IS NOT NULL AS has
                     FROM app CROSS JOIN memberships m
                     LEFT JOIN may ON may.id = m.id
@@ -341,7 +433,10 @@ impl Store {
                     SELECT id, has, is_on AND (address_said OR NOT has) AS is_queued FROM people
                     WHERE is_known AND id = ANY ($3)
                         OR is_on AND (address_said OR NOT has) AND CASE WHEN is_known THEN
-                            seen ->> 'should' IS DISTINCT FROM CASE WHEN has THEN 'have' ELSE 'have_none' END
+                            CASE WHEN has THEN seen ->> 'should' IS DISTINCT FROM 'have'
+                                -- Whether they still have it without this organization is asked again each day.
+                                WHEN seen ->> 'should' = 'stays' THEN seen_at < now() - interval '1 day'
+                                ELSE seen ->> 'should' IS DISTINCT FROM 'have_none' END
                                 OR (seen ->> 'wanted')::bigint IS DISTINCT FROM wanted
                             ELSE has END),
                 counted AS (
@@ -394,6 +489,17 @@ impl Store {
         member: MembershipId,
     ) -> Result<Option<ToSettle>> {
         self.in_organization(owner, |tx| tx.read_to_settle(app, member))
+            .await
+    }
+
+    /// Which of these have the app without this organization, so that their accounts stay as they are.
+    pub async fn who_still_has(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        members: &[MembershipId],
+    ) -> Result<BTreeSet<MembershipId>> {
+        self.in_organization(owner, |tx| tx.who_has_without(app, members))
             .await
     }
 
@@ -487,6 +593,11 @@ impl Store {
             .await?;
             for other in others {
                 let settled = Settled {
+                    // Of the others nobody has asked whether theirs stays.
+                    side: match settled.side {
+                        Side::Stays => Side::HaveNone,
+                        side => side,
+                    },
                     account: None,
                     ..settled.clone()
                 };
@@ -537,6 +648,10 @@ impl Store {
                 is_new && other.seen_at < Some(was.read_at) || from == Some(other.known.member)
             });
             if !is_as_read || !is_free {
+                return Ok((tx, false));
+            }
+            let (mut tx, still_have) = tx.who_has_without(app, from.as_slice()).await?;
+            if !still_have.is_empty() {
                 return Ok((tx, false));
             }
             if id.is_some() && others.next().is_some() {

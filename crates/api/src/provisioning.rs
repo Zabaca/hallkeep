@@ -79,6 +79,11 @@ impl From<ProvisioningFailure> for Problem {
                 "Up to 100 App accounts take one yes, when the same is asked about each and none has to do with somebody else here. Nothing was agreed to.",
                 "Say yes to each by itself, or to those that are alike.",
             ),
+            ProvisioningFailure::StillUsed => Self::new(
+                Code::AccountStays,
+                "This App account stays as it is, because its person still has this app. Nothing was agreed to.",
+                "Leave it. If it has to go all the same, that can only be done in the app itself.",
+            ),
         }
     }
 }

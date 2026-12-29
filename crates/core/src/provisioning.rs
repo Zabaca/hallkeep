@@ -449,6 +449,8 @@ pub enum ProvisioningFailure {
     /// Somebody said yes to several at once that take one each: more than [`ANSWERED_AT_ONCE`], or not the same for
     /// all, or one names somebody else here.
     OneByOne,
+    /// Somebody whose account it is or was has the app without this organization as well, so it stays theirs.
+    StillUsed,
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.

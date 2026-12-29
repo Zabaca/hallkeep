@@ -853,7 +853,7 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::OfOthers | Kind::OfNobody => {
+            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
                 ("is left alone", "are left alone")
             }
         };
@@ -1194,6 +1194,11 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountStays { app: one, member } => format!(
+            "leaves the account of {} in {} as it is, because they still have this app",
+            member.name,
+            app(one)
+        ),
         Event::AccountAnswered {
             app: one,
             member,

@@ -14,6 +14,10 @@ pub enum ShouldBe {
     Have(Profile),
     /// They have left, or cannot open it any more.
     HaveNone,
+    /// The same, and they have the app without this organization as well: through another one, or as a customer. The app
+    /// knows them by one id whichever way they come, so it is one account, and it stays as it is. Which way that is, is
+    /// told to nobody.
+    Stays,
 }
 
 /// All that is known of somebody and an app at one moment.
@@ -62,6 +66,7 @@ impl ToSettle {
 pub enum Side {
     Have,
     HaveNone,
+    Stays,
 }
 
 impl Side {
@@ -69,6 +74,7 @@ impl Side {
         match self {
             Self::Have => "have",
             Self::HaveNone => "have_none",
+            Self::Stays => "stays",
         }
     }
 }
@@ -78,6 +84,7 @@ impl ShouldBe {
         match self {
             Self::Have(_) => Side::Have,
             Self::HaveNone => Side::HaveNone,
+            Self::Stays => Side::Stays,
         }
     }
 }

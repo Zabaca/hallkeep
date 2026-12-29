@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
-    Everybody, Found, MayDelete, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped,
-    ToSettle, Who,
+    Everybody, Found, MayDelete, OwnConnection, Provisioning, Settled, ShouldBe, Side, State,
+    Stopped, ToSettle, Who,
 };
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
@@ -25,6 +25,7 @@ use hallkeep_store::Store;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::jobs::NotDone;
 
@@ -283,7 +284,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
         ..
     } = match is {
         ShouldBe::Have(profile) => profile.clone(),
-        ShouldBe::HaveNone => return Some(Should::HaveNone),
+        ShouldBe::HaveNone | ShouldBe::Stays => return Some(Should::HaveNone),
     };
     Some(Should::Have(Profile {
         address: address?,
@@ -451,7 +452,7 @@ impl<S: Sends> Accounts<'_, S> {
         if let Some(later) = later(fault) {
             // Whoever left or came back since the job was taken has a day from then.
             let closes = matches!(job.work, Work::CloseAccount { .. });
-            let is_as_taken = closes == matches!(to.should, ShouldBe::HaveNone);
+            let is_as_taken = closes != matches!(to.should, ShouldBe::Have(_));
             if !is_as_taken || now() < job.created_at + GIVEN_UP_AFTER {
                 return Err(later);
             }
@@ -620,6 +621,23 @@ impl<S: Sends> Accounts<'_, S> {
                 .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
             person = only.unwrap_or(person);
         }
+        if to.should == ShouldBe::Stays {
+            // Where nothing is open and nothing can come, there is nothing that stays.
+            let is_there = found != Step::Nothing || to.unsure_since.is_some();
+            return Ok(Some(Settled {
+                side: if is_there {
+                    Side::Stays
+                } else {
+                    Side::HaveNone
+                },
+                account: found
+                    .account()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(NotDone::silence)?,
+                waits: None,
+            }));
+        }
         if found == Step::Nothing {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);
@@ -693,6 +711,7 @@ impl<S: Sends> Accounts<'_, S> {
             accounts: self,
             to,
             tells,
+            takes_from: Vec::new(),
             deletes: step.account().map(|account| (&account.id, is_agreed)),
             stopped: OnceLock::new(),
         };
@@ -784,6 +803,18 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
+    /// A yes to taking an account from somebody is none while they have the app without this organization.
+    async fn nobody_still_has_it(&self, whom: &[MembershipId]) -> Result<(), Stop> {
+        if whom.is_empty() {
+            return Ok(());
+        }
+        let still_have = self.store.who_still_has(self.owner, self.app, whom).await;
+        if still_have.map_err(NotDone::silence)?.is_empty() {
+            return Ok(());
+        }
+        Err(Stop::NotAsAgreed)
+    }
+
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
     /// somebody has said yes to it.
     async fn take_over(
@@ -799,10 +830,17 @@ impl<S: Sends> Accounts<'_, S> {
             Should::Have(profile) => Some(profile.address.as_str()),
             Should::HaveNone => None,
         };
+        // Whose it is until now, and whose id of ours is in it.
+        let id = seen.external_id.as_deref();
+        let id = id.and_then(|id| Uuid::try_parse(id).ok());
+        let takes_from = from.into_iter().chain(id.map(MembershipId::from_uuid));
+        let takes_from: Vec<_> = takes_from.filter(|one| *one != person.id).collect();
+        self.nobody_still_has_it(&takes_from).await?;
         let sends = AsRead {
             accounts: self,
             to,
             tells,
+            takes_from,
             deletes: None,
             stopped: OnceLock::new(),
         };
@@ -912,6 +950,8 @@ struct AsRead<'a, S> {
     to: &'a ToSettle,
     /// The address that it is told.
     tells: Option<&'a str>,
+    /// Those whose account it is until now.
+    takes_from: Vec<MembershipId>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
     deletes: Option<(&'a AccountId, bool)>,
     /// Why nothing was sent.
@@ -929,6 +969,7 @@ impl<S: Sends> AsRead<'_, S> {
         if !now.is_some_and(|now| self.to.is_still(&now)) {
             return Err(Stop::Again);
         }
+        self.accounts.nobody_still_has_it(&self.takes_from).await?;
         if let Some(address) = self.tells {
             let makes = method == Method::Post;
             let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);
