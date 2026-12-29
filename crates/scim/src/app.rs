@@ -602,6 +602,16 @@ impl App {
         for filter in questions {
             self.add_to(&mut found, sends, person, filter, now).await?;
         }
+        if person.should == Should::HaveNone && self.closing == Closing::Delete {
+            // A list can say less than the account does, and what is deleted is the very account that was seen.
+            for one in &mut found.accounts {
+                if person.account.as_ref() != Some(&one.id)
+                    && let Some(read) = self.read_one(sends, &one.id, now).await?
+                {
+                    *one = read.account;
+                }
+            }
+        }
         Ok(found)
     }
 

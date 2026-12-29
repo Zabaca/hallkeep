@@ -159,6 +159,7 @@ impl Reading {
             release: self.moving.version.clone(),
             // Hallkeep's own database has them.
             owners_wait: Vec::new(),
+            came_before: Vec::new(),
             changed: self.changed_there(&people),
             people,
             stay,
@@ -402,6 +403,7 @@ impl Reading {
             tells_login,
             without: BTreeMap::new(),
             lose_nothing: BTreeSet::new(),
+            kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
         };
         let ids = list.ids_of(&comes);

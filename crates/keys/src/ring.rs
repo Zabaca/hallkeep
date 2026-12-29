@@ -66,6 +66,12 @@ pub enum Purpose {
     /// What an app lets Hallkeep in with, to look after the accounts there. Its owner is the organization, and
     /// its row the app.
     AppToken,
+    /// What an organization shows another login server to be known there. Its owner is the organization, and its
+    /// row the outside login.
+    OutsideSecret,
+    /// What is kept of somebody who was sent to another login server until they are back. Its owner is the
+    /// outside login.
+    OutsideBegun,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -384,6 +390,8 @@ impl Purpose {
             Self::Approval => "approval",
             Self::SamlKey => "saml key",
             Self::AppToken => "app token",
+            Self::OutsideSecret => "outside secret",
+            Self::OutsideBegun => "outside begun",
         }
     }
 }
