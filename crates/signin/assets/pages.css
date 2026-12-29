@@ -893,16 +893,18 @@ noscript .trouble {
 .trial p + p {
   margin-top: var(--space-3);
 }
-.trial code {
+.trial code,
+.trial dt {
   overflow-wrap: anywhere;
 }
 .trial dl {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   gap: var(--space-2) var(--space-5);
   margin: var(--space-3) 0;
 }
 .trial dd {
+  grid-column: 2;
   margin: 0;
 }
 

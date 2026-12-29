@@ -11,7 +11,7 @@ mod test_server;
 use std::time::Duration;
 
 use serde_json::json;
-use support::{Browser, ISSUER, Page, SESSION, Server, field};
+use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, field};
 use test_server::{Answers, Security, TestServer};
 use tokio::time::{Instant, sleep};
 
@@ -854,6 +854,263 @@ async fn a_person_who_may_no_more_is_told_what_helps_a_person() {
     let fix = refused.json()["fix"].as_str().unwrap().to_owned();
     assert!(fix.starts_with("Sign in again"), "{fix}");
     assert!(!fix.contains("key"), "{fix}");
+}
+
+/// With a second app, Wiki, which has customers of its own. Gives the short name of their organization.
+async fn with_wiki(place: &mut Place) -> String {
+    place
+        .run(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT md5('wiki')::uuid, o.id, i.id, 'wiki', 'Wiki' FROM organizations o, issuers i
+                WHERE o.name = 'northwind-dental';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, organization_id FROM apps WHERE name = 'wiki';
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                SELECT organization_id, id, id, '{https://notes.example.com/callback}' FROM apps
+                WHERE name = 'wiki'",
+        )
+        .await;
+    let sign_up = format!("{HERE}/apps/wiki/sign-up");
+    let on = place.owner.post(&sign_up, &json!({ "owner": OPS })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    let theirs = "SELECT name FROM organizations WHERE title = 'Customers of Wiki'";
+    place.value(theirs).await
+}
+
+/// Signs up to an app with digits alone, and is in it.
+async fn signs_up_to(place: &Place, app: &str, address: &str, before: usize) -> Browser {
+    let mut browser = place.server.browser();
+    let app = place.value(&format!("SELECT md5('{app}')::uuid")).await;
+    let sign_in = browser.get(&request_of(&app)).await.onward();
+    let to = sign_in.replace("/sign-in?", "/sign-up?");
+    let to = browser.fill_in(&to, &[("address", address)]).await.onward();
+    let digits = place.digits(address, before).await;
+    let name = browser.fill_in(&to, &[("code", &digits)]).await.onward();
+    assert!(name.contains("/name?request="), "{name}");
+    let on = browser.fill_in(&name, &[("name", "Robin New")]).await;
+    assert!(Place::is_opened(&mut browser, &on.onward()).await);
+    browser
+}
+
+/// The same moment for the database and for this machine, whose clocks need not agree to the second.
+const ENDED_A_MINUTE_AGO: &str = "SET session_replication_role = replica;
+    UPDATE organization_ends SET ended_at = ended_at - interval '1 minute'";
+
+/// What it says of whoever may be here as two people. Neither whose the address was nor what would move it: that
+/// person may never have read the mail there.
+fn names_and_moves_nothing(said: &str) {
+    for never in [
+        "hallkeep vouch",
+        "--take-back",
+        "--yes",
+        "back to them",
+        "the address of",
+    ] {
+        assert!(!said.contains(never), "{never}: {said}");
+    }
+    asks_both(said);
+}
+
+/// Refusal: a yes of whoever reads the mail alone, who can get into somebody else's place by it, or of whoever is at
+/// the organization alone, who gets the address by it.
+fn asks_both(said: &str) {
+    for never in ["not who is named here", "Do not ask the person"] {
+        assert!(!said.contains(never), "{never}: {said}");
+    }
+    for asked in [
+        "Write to the address itself",
+        "by another way than that address",
+        "neither is enough alone",
+        "says no or cannot be reached, change nothing",
+    ] {
+        assert!(said.contains(asked), "{asked}: {said}");
+    }
+}
+
+/// Robin belonged only to the organization that ended, and signed up elsewhere before it came back. Whoever brings
+/// it back is told, and what the README says then has Robin be who they were.
+#[tokio::test]
+async fn whoever_began_anew_elsewhere_is_named_when_their_organization_is_back() {
+    const ROBIN: &str = "robin.new@example.com";
+    const HOME: &str = "robin.home@example.com";
+    let mut place = Place::open().await;
+    let theirs = with_wiki(&mut place).await;
+    let theirs = theirs.as_str();
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    let was =
+        "SELECT m.person_id FROM memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.title = 'Customers of Wiki' AND m.address = 'robin.new@example.com'";
+    let mut first = signs_up_to(&place, "wiki", ROBIN, 0).await;
+    let mut kim = signs_up_to(&place, "wiki", KIM, 0).await;
+    let was = place.value(was).await;
+    // Robin has shown a second address too.
+    let home = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{was}', '{HOME}', now())"
+    );
+    place.run(&home).await;
+
+    // Before the end, whoever ends it reads that this can come about.
+    let (good, said) = command(&["end-organization", theirs]);
+    assert!(
+        !good && said.contains("can begin elsewhere as somebody new"),
+        "{said}"
+    );
+    assert!(command(&["end-organization", theirs, "--yes"]).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    signs_up_to(&place, "notes", ROBIN, 1).await;
+    signs_up_to(&place, "notes", HOME, 0).await;
+
+    let (good, said) = command(&["end-organization", theirs, "--take-back"]);
+    assert!(good, "{said}");
+    names_and_moves_nothing(&said);
+    // One person, whatever they have.
+    assert!(said.contains("1 person here"), "{said}");
+    let both = format!("Robin New: {HOME}, {ROBIN}");
+    assert!(said.contains(&both), "{said}");
+    assert!(!said.contains(KIM), "{said}");
+    assert!(said.contains("may be signed out"), "{said}");
+    assert_ne!(first.get("/api/v1/me").await.status, 200);
+    assert_eq!(kim.get("/api/v1/me").await.status, 200);
+
+    // The README's two steps, and Robin is again who they were.
+    let readme = include_str!("../../../README.md");
+    let about = |line: &&str| line.starts_with("**Somebody who is here as two people.**");
+    asks_both(readme.lines().find(about).unwrap());
+    for step in [
+        "hallkeep vouch robin@example.com --take-back",
+        "hallkeep vouch robin@example.com --organization northwind",
+    ] {
+        assert!(readme.contains(&format!("`{step}`")), "{step}");
+    }
+    assert!(command(&["vouch", ROBIN, "--take-back"]).0);
+    // Where the second refuses, the new one can have it again.
+    let new = "SELECT o.name FROM organizations o WHERE o.title = 'Customers of Notes'";
+    let new = place.value(new).await;
+    let (good, said) = command(&["vouch", ROBIN, "--organization", &new, "--yes"]);
+    assert!(good, "{said}");
+    assert!(command(&["vouch", ROBIN, "--take-back"]).0);
+    let gives = ["vouch", ROBIN, "--organization", theirs];
+    let (good, said) = command(&gives);
+    assert!(!good && said.contains("[not_sure]"), "{said}");
+    assert!(command(&[&gives[..], &["--yes"]].concat()).0);
+    let mut last = place.server.browser();
+    let page = last.fill_in("/sign-in/code", &[("address", ROBIN)]).await;
+    let digits = place.digits(ROBIN, 2).await;
+    let page = last.fill_in(&page.onward(), &[("code", &digits)]).await;
+    assert_eq!(page.status, 303, "{}", page.body);
+    let who =
+        "SELECT person_id FROM sessions WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1";
+    assert_eq!(place.value(who).await, was);
+}
+
+/// Refusal: an admin invited an address and passed the link on, so that whoever joined never showed that they read
+/// the mail there. Whoever does showed it elsewhere since. Nothing that is printed hands it to the first.
+#[tokio::test]
+async fn an_address_that_was_only_typed_is_not_said_to_have_been_theirs() {
+    const ROBIN: &str = "robin.new@example.com";
+    let place = Place::open().await;
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    let made = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "eve@example.com",
+    ];
+    let (good, said) = command(&made);
+    assert!(good, "{said}");
+    let link = support::link_in(&said).unwrap();
+    let mut eve = place.server.browser();
+    let done = eve
+        .make(&link, json!({ "name": "Eve Lund" }), &mut Passkey::new())
+        .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let new = json!({ "address": ROBIN, "send": false });
+    let invitations = "/api/v1/organizations/southwind/invitations";
+    let made = eve.post(invitations, &new).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap();
+    let mut planted = place.server.browser();
+    let done = planted
+        .make(link, json!({ "name": "Robin New" }), &mut Passkey::new())
+        .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert!(command(&["end-organization", "southwind", "--yes"]).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    let mut robin = signs_up_to(&place, "notes", ROBIN, 0).await;
+
+    let (good, said) = command(&["end-organization", "southwind", "--take-back"]);
+    assert!(
+        good && said.contains(&format!("Robin New: {ROBIN}")),
+        "{said}"
+    );
+    names_and_moves_nothing(&said);
+    assert!(said.contains("does not know whether"), "{said}");
+    // Whoever is named can still be signed in, so it is not said that they are out.
+    assert_eq!(planted.get("/api/v1/me").await.status, 200);
+    assert_eq!(robin.get("/api/v1/me").await.status, 200);
+}
+
+/// Nobody is named for whom nothing went, and a program reads who it is as well. The organization is back also when
+/// it cannot be found out, and then that is said.
+#[tokio::test]
+async fn whoever_brings_one_back_is_told_when_nobody_began_anew_and_when_that_is_not_known() {
+    const ROBIN: &str = "robin.new@example.com";
+    let mut place = Place::open().await;
+    let theirs = with_wiki(&mut place).await;
+    let theirs = theirs.as_str();
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    signs_up_to(&place, "wiki", ROBIN, 0).await;
+    let end = ["end-organization", theirs, "--yes"];
+    let back = ["end-organization", theirs, "--take-back"];
+    let back_json = ["end-organization", theirs, "--take-back", "--json"];
+    let read = |said: &str| serde_json::from_str::<serde_json::Value>(said).unwrap();
+
+    assert!(command(&end).0);
+    let (good, said) = command(&back);
+    assert!(
+        good && said.contains("still is where that has not run out"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("named below") && !said.contains("somebody else"),
+        "{said}"
+    );
+    assert!(command(&end).0);
+    let (good, said) = command(&back_json);
+    assert!(good, "{said}");
+    assert_eq!(read(&said)["maybe_two_people"], json!([]), "{said}");
+
+    assert!(command(&end).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    signs_up_to(&place, "notes", ROBIN, 1).await;
+    let (good, said) = command(&back_json);
+    assert!(good, "{said}");
+    let theirs_too = json!([{ "name": "Robin New", "addresses": [ROBIN] }]);
+    assert_eq!(read(&said)["maybe_two_people"], theirs_too, "{said}");
+
+    // Refusal: it does not say that nobody did when it could not look.
+    let hidden = "ALTER TABLE person_emails RENAME COLUMN verified_at TO hidden";
+    let shown = "ALTER TABLE person_emails RENAME COLUMN hidden TO verified_at";
+    for asks in [&back[..], &back_json[..]] {
+        assert!(command(&end).0);
+        place.run(hidden).await;
+        let (good, said) = command(asks);
+        place.run(shown).await;
+        assert!(good, "{said}");
+        if asks.contains(&"--json") {
+            assert!(read(&said)["maybe_two_people"].is_null(), "{said}");
+            assert!(read(&said)["not_looked"].is_string(), "{said}");
+        } else {
+            assert!(said.contains("could not be looked up"), "{said}");
+            assert!(said.contains("may be signed out"), "{said}");
+            assert!(!said.contains("hallkeep vouch"), "{said}");
+        }
+        let ended = "SELECT count(*) FROM organization_ends WHERE taken_back_at IS NULL";
+        assert_eq!(place.value(ended).await, "0");
+    }
 }
 
 /// A customer who was then taken on by whoever has the app, and leaves: the app opens to them as before, so the
