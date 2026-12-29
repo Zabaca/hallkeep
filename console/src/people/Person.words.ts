@@ -8,8 +8,11 @@ export const words = {
     title: "Leaves on a date",
     leaves: (when: string) => `Leaves ${when}.`,
     by: (name: string) => `Set by ${name}. Until then nothing changes, and nobody tells them.`,
+    mine: (name: string) => `Set by ${name}. Until then nothing changes.`,
     held: (when: string) =>
       `Was to leave ${when}, and is the only owner, so nothing was done. Make somebody else an owner, then set a date again or end the membership.`,
+    decided:
+      "Somebody else set this date, so you cannot take it back or move it. Ask another person who may end your membership: an owner, or an admin if you are not an owner.",
     stays: "Take the date back",
     taking: "Taking it back…",
     you: "you",

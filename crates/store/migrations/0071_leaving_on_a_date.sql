@@ -14,6 +14,9 @@ CREATE TABLE leaving_dates (
     -- The date has come and it was done, though the person had a higher role by then than whoever set it.
     -- Only such a row outlives the membership, for the owners to read. Any other goes with it.
     done_at timestamptz,
+    -- The person that it is about set it, or said yes to the agent that did. What somebody else decided
+    -- about them they do not take back or move.
+    is_theirs boolean NOT NULL DEFAULT false,
     PRIMARY KEY (organization_id, membership_id),
     FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id),
     FOREIGN KEY (organization_id, set_by_membership) REFERENCES memberships (organization_id, id),

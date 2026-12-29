@@ -2962,7 +2962,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "no_leave_date" | "leave_date_passed" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "outside_login_not_found" | "too_many_outside_logins";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "outside_login_not_found" | "too_many_outside_logins";
         /** @description A date that whoever runs the organization should know of. */
         DateToKnow: {
             date: components["schemas"]["LeaveDate"];
@@ -3747,6 +3747,12 @@ export interface components {
              * @example false
              */
             held: boolean;
+            /**
+             * @description The person who leaves set it, or said yes to the agent that did. They take back or move only such a
+             *     date. Another one is for somebody else who may end their membership.
+             * @example false
+             */
+            own: boolean;
         };
         /**
          * @description When a person is to leave.
@@ -5968,6 +5974,7 @@ export interface components {
          *     | `departure_not_written` | 404 | The report on them was not written |
          *     | `no_leave_date` | 404 | No date is set on which they leave |
          *     | `leave_date_passed` | 409 | The time has come |
+         *     | `leave_date_decided` | 403 | Somebody else set your date |
          *     | `content_type_wrong` | 415 | The body has to be JSON |
          *     | `body_too_long` | 413 | The body is too long |
          *     | `body_unreadable` | 400 | The body is not JSON |
@@ -12577,7 +12584,8 @@ export interface operations {
                      *               "kind": "agent",
                      *               "name": "deploy-agent"
                      *             },
-                     *             "held": false
+                     *             "held": false,
+                     *             "own": false
                      *           },
                      *           "name": "Robin Vega",
                      *           "roles": [
@@ -12656,7 +12664,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "roles": [
@@ -12793,7 +12802,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "roles": [
@@ -14052,7 +14062,8 @@ export interface operations {
                      *               "kind": "agent",
                      *               "name": "deploy-agent"
                      *             },
-                     *             "held": false
+                     *             "held": false,
+                     *             "own": false
                      *           },
                      *           "person": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -15671,7 +15682,8 @@ export interface operations {
                      *               "kind": "agent",
                      *               "name": "deploy-agent"
                      *             },
-                     *             "held": false
+                     *             "held": false,
+                     *             "own": false
                      *           },
                      *           "name": "Robin Vega",
                      *           "roles": [
@@ -15746,7 +15758,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "recovery": {
@@ -16036,7 +16049,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "notes": [
@@ -16375,7 +16389,8 @@ export interface operations {
                      *         "kind": "agent",
                      *         "name": "deploy-agent"
                      *       },
-                     *       "held": false
+                     *       "held": false,
+                     *       "own": false
                      *     }
                      */
                     "application/json": components["schemas"]["LeaveDate"];
@@ -16481,7 +16496,8 @@ export interface operations {
                      *         "kind": "agent",
                      *         "name": "deploy-agent"
                      *       },
-                     *       "held": false
+                     *       "held": false,
+                     *       "own": false
                      *     }
                      */
                     "application/json": components["schemas"]["LeaveDate"];
@@ -16824,7 +16840,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "roles": [
@@ -16971,7 +16988,8 @@ export interface operations {
                      *           "kind": "agent",
                      *           "name": "deploy-agent"
                      *         },
-                     *         "held": false
+                     *         "held": false,
+                     *         "own": false
                      *       },
                      *       "name": "Robin Vega",
                      *       "roles": [

@@ -297,6 +297,7 @@ const WORDS: &[&str] = &[
     "last_sign_in",
     "launch_address",
     "leave_date_held",
+    "leave_date_decided",
     "leave_date_passed",
     "leave_date_set",
     "leave_date_taken_back",

@@ -3366,6 +3366,40 @@ async fn a_date_set_or_taken_back_by_an_agent_waits_where_nothing_else_does() {
     assert_eq!(place.get(&person, &agent).await["leaving"], set);
 }
 
+/// Saying yes to an agent is one's own word: nobody takes back that way what somebody else decided about them,
+/// also where nobody else could answer it.
+#[tokio::test]
+async fn a_yes_takes_back_no_date_that_somebody_else_set_for_whoever_says_it() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (leaver, other) = (place.a.admin.membership, place.a.member.membership);
+    let set = format!(
+        "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_membership, set_as)
+        VALUES ('{}', '{}', now() + interval '1 day', '{}', 'admin')",
+        place.a.organization,
+        leaver.as_uuid(),
+        other.as_uuid()
+    );
+    place.server.database.run(set).await;
+    let date = format!("/people/{}/leaving", leaver.as_uuid());
+    let asked = place.ask(Method::DELETE, &date, None, &agent).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let said = answers(&mut admin, &asked.page(), "yes").await;
+    assert!(
+        said.body
+            .contains("Somebody else set the date on which you leave"),
+        "{} {}",
+        said.status,
+        said.body
+    );
+    let person = format!("/people/{}", leaver.as_uuid());
+    assert!(place.get(&person, &agent).await["leaving"].is_object());
+    // It waits for somebody who may say so.
+    let id = asked.body["approval"]["id"].as_str().unwrap().to_owned();
+    let is = place.get(&format!("/approvals/{id}"), &agent).await;
+    assert_eq!(is["state"], "waits", "{is}");
+}
+
 /// As their end: a person who sets a date for an admin has signed in a moment ago, and for a member need not.
 #[tokio::test]
 async fn a_date_of_an_admin_takes_a_sign_in_from_the_last_minutes() {

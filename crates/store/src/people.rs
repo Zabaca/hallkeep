@@ -82,7 +82,7 @@ macro_rules! select_members {
             "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.given_name::text, m.family_name::text,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
-                l.leaves_at, l.leave_held, l.leave_by_member, l.leave_by_agent,
+                l.leaves_at, l.leave_held, l.leave_is_theirs, l.leave_by_member, l.leave_by_agent,
                 coalesce(
                     (SELECT w.name::text FROM memberships w
                         WHERE w.organization_id = m.organization_id AND w.id = l.leave_by_member),
@@ -109,7 +109,7 @@ macro_rules! select_members {
                 ) AS groups
             FROM memberships m
             LEFT JOIN LATERAL (
-                SELECT d.leaves_at, d.held_at IS NOT NULL AS leave_held,
+                SELECT d.leaves_at, d.held_at IS NOT NULL AS leave_held, d.is_theirs AS leave_is_theirs,
                     d.set_by_membership AS leave_by_member, d.set_by_agent AS leave_by_agent
                 FROM leaving_dates d
                 WHERE d.organization_id = m.organization_id AND d.membership_id = m.id
@@ -134,6 +134,7 @@ fn leave_date(row: &PgRow) -> Result<Option<LeaveDate>> {
             name,
         ),
         is_held: row.try_get("leave_held")?,
+        is_theirs: row.try_get("leave_is_theirs")?,
     }))
 }
 

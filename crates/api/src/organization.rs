@@ -1494,6 +1494,11 @@ impl From<OrganizationFailure> for Problem {
                 "This time has come already. Nothing was changed.",
                 "Give a time that is still to come, or end their membership now with \"DELETE /api/v1/organizations/{organization}/people/{person}\".",
             ),
+            OrganizationFailure::LeaveDateDecided => Self::new(
+                Code::LeaveDateDecided,
+                "Somebody else set the date on which you leave, so you cannot take it back or move it. Nothing was changed.",
+                "Ask another person who may end your membership: an owner, or an admin if you are not an owner.",
+            ),
             OrganizationFailure::RoleNotHeld => Self::new(
                 Code::RoleNotHeld,
                 "The person does not have this role. Nothing was changed.",

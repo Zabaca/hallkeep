@@ -73,6 +73,10 @@ pub struct LeaveDateShown {
     /// The time has come and they were the only owner, so nothing was done.
     #[schema(example = false)]
     pub held: bool,
+    /// The person who leaves set it, or said yes to the agent that did. They take back or move only such a
+    /// date. Another one is for somebody else who may end their membership.
+    #[schema(example = false)]
+    pub own: bool,
 }
 
 impl From<LeaveDate> for LeaveDateShown {
@@ -81,6 +85,7 @@ impl From<LeaveDate> for LeaveDateShown {
             at: date.at,
             by: date.by.into(),
             held: date.is_held,
+            own: date.is_theirs,
         }
     }
 }

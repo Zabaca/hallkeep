@@ -81,6 +81,9 @@ const Leaves = ({
 }) => {
   const api = useApi();
   const { caller } = useOrganization();
+  const self = caller.id === it.id;
+  // What somebody else decided about them is not theirs to undo.
+  const decided = self && !date.own && !date.held;
   const by = date.by.id === caller.id ? words.date.you : (date.by.name ?? undefined);
   const stays = async () => {
     await api.remove("/people/{person}/leaving", { person: it.id });
@@ -94,10 +97,13 @@ const Leaves = ({
       ) : (
         <>
           <p className="told-large">{words.date.leaves(moment(date.at))}</p>
-          {by !== undefined && <p className="soft">{words.date.by(by)}</p>}
+          {by !== undefined && (
+            <p className="soft">{self ? words.date.mine(by) : words.date.by(by)}</p>
+          )}
         </>
       )}
-      {may && (
+      {may && decided && <p>{words.date.decided}</p>}
+      {may && !decided && (
         <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
       )}
     </Section>

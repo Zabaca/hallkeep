@@ -93,6 +93,11 @@ impl Watched {
         self.allowed.is_some()
     }
 
+    /// Who said yes.
+    pub(crate) fn allowed_by(&self) -> Option<Actor> {
+        self.allowed.as_ref().map(|allowed| allowed.by)
+    }
+
     /// Where they were signed in who said yes.
     pub(crate) fn allowed_through(&self) -> Option<Through> {
         self.allowed.as_ref().map(|allowed| allowed.through)

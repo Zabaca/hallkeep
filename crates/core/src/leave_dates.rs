@@ -22,6 +22,9 @@ pub struct LeaveDate {
     pub by: Maker,
     /// The date has come and they were the only owner, so nothing was done.
     pub is_held: bool,
+    /// The person that it is about set it, or said yes to the agent that did. Only such a date do they take
+    /// back or move themselves.
+    pub is_theirs: bool,
 }
 
 /// A date that whoever runs the organization should know of.
@@ -56,7 +59,8 @@ pub trait LeaveDates: Storage {
         by: &Acting,
     ) -> impl Future<Output = Result<Vec<DateToKnow>, Self::Error>> + Send;
 
-    /// Ends whoever's date has come, in every organization. It is the program's own to call, and asks for
-    /// nobody. Answers with how many it ended.
+    /// Ends whoever's date has come, in every organization, a round at a time. It is the program's own to
+    /// call, and asks for nobody. Answers with how many it ended, and with 0 only when nobody is due any more,
+    /// also when another copy of the program ended them.
     fn end_who_is_due(&self) -> impl Future<Output = Result<usize, Self::Error>> + Send;
 }

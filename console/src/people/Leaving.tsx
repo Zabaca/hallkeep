@@ -109,8 +109,10 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
   const self = organization.caller.id === it.id;
   const voice = self ? words.you : words.them;
   const text = voice.once;
-  // Whoever has a date is here to move it.
-  const [when, setWhen] = useState<"now" | "on">(it.leaving === null ? "now" : "on");
+  // Whoever has a date is here to move it, unless it is about themselves and somebody else set it: then
+  // they can only leave now.
+  const decided = self && it.leaving !== null && !it.leaving.own && !it.leaving.held;
+  const [when, setWhen] = useState<"now" | "on">(it.leaving === null || decided ? "now" : "on");
   const [day, setDay] = useState(() => (it.leaving === null ? "" : dayTyped(it.leaving.at)));
   const [clock, setClock] = useState(() =>
     it.leaving === null ? "18:00" : clockTyped(it.leaving.at),
@@ -195,17 +197,19 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
 
   return (
     <>
-      <Choice
-        name="when"
-        legend={words.when}
-        options={[
-          { id: "now", label: words.now },
-          { id: "on", label: words.on },
-        ]}
-        value={when}
-        onChange={setWhen}
-        note={later ? words.until : undefined}
-      />
+      {!decided && (
+        <Choice
+          name="when"
+          legend={words.when}
+          options={[
+            { id: "now", label: words.now },
+            { id: "on", label: words.on },
+          ]}
+          value={when}
+          onChange={setWhen}
+          note={later ? words.until : undefined}
+        />
+      )}
       {self && !later && <p>{words.self}</p>}
       <div className="stack-tight">
         <details className="more">

@@ -5,6 +5,8 @@
 //! The clock of the program says nothing here: one that was set back or forward would end people early, or
 //! keep them.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
     Acting, Actor, AgentId, DateToKnow, Event, LeaveDate, LeaveDates, Maker, MembershipId, Named,
     OrganizationFailure, OrganizationId, Permission, Role, RoleChange, SAID_AHEAD, Standing,
@@ -27,12 +29,13 @@ use crate::turns::Caller;
 
 /// How many dates that have come are looked at in one round. What is left is found in the next.
 const IN_A_ROUND: i64 = 100;
+const OF_ONE_IN_A_ROUND: i64 = 5;
 
 /// A date as it stands in its row, with whoever set it as they are called now.
 macro_rules! select_dates {
     ($($rest:expr),*) => {
         concat!(
-            "SELECT d.membership_id, d.leaves_at, d.held_at IS NOT NULL AS is_held, d.set_as,
+            "SELECT d.membership_id, d.leaves_at, d.held_at IS NOT NULL AS is_held, d.is_theirs, d.set_as,
                 d.done_at IS NOT NULL AS is_done, d.set_by_membership, d.set_by_agent,
                 m.name::text AS name,
                 coalesce(
@@ -82,6 +85,7 @@ fn date(row: &PgRow) -> Result<LeaveDate> {
             name.map(|Called(name)| name),
         ),
         is_held: row.try_get("is_held")?,
+        is_theirs: row.try_get("is_theirs")?,
     })
 }
 
@@ -124,6 +128,7 @@ impl Tx<InOrganization> {
         set_as: Role,
         done: bool,
     ) -> Result<()> {
+        let is_theirs = self.is_about(by, id);
         let (member, agent) = match by {
             Actor::Person(member) => (Some(member.as_uuid()), None),
             Actor::Agent(agent) => (None, Some(agent.as_uuid())),
@@ -131,11 +136,11 @@ impl Tx<InOrganization> {
         };
         sqlx::query(
             "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_membership,
-                set_by_agent, set_as, done_at)
-            VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN now() END)
+                set_by_agent, set_as, done_at, is_theirs)
+            VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN now() END, $8)
             ON CONFLICT (organization_id, membership_id) DO UPDATE SET leaves_at = excluded.leaves_at,
                 set_by_membership = excluded.set_by_membership, set_by_agent = excluded.set_by_agent,
-                set_as = excluded.set_as, held_at = NULL",
+                set_as = excluded.set_as, held_at = NULL, is_theirs = excluded.is_theirs",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -144,9 +149,38 @@ impl Tx<InOrganization> {
         .bind(agent)
         .bind(set_as.as_str())
         .bind(done)
+        .bind(is_theirs)
         .execute(self.connection())
         .await?;
         Ok(())
+    }
+
+    /// Whether the person that the date is about is the one who acts, or who said yes to the agent that does.
+    fn is_about(&self, by: Actor, id: MembershipId) -> bool {
+        let them = Actor::Person(id);
+        by == them || self.watched.allowed_by() == Some(them)
+    }
+
+    /// Whether this may change the date that there is. After the hour nobody may. What somebody else decided
+    /// about them is not undone by whoever is to leave. A date that was held while nobody else could answer
+    /// for it is theirs to answer.
+    async fn may_change_date(
+        &mut self,
+        by: &Acting,
+        id: MembershipId,
+        was: &LeaveDate,
+    ) -> Result<()> {
+        // Once the hour is here it is being done, by this copy of the program or another.
+        if !was.is_held && was.at <= self.database_now().await? {
+            return Err(OrganizationFailure::LeaveDatePassed.into());
+        }
+        if was.is_theirs || !self.is_about(by.actor(), id) {
+            return Ok(());
+        }
+        if was.is_held && !self.has_other_owner(id).await? {
+            return Ok(());
+        }
+        Err(OrganizationFailure::LeaveDateDecided.into())
     }
 
     async fn set_date(
@@ -167,8 +201,13 @@ impl Tx<InOrganization> {
         let was = self.dated(id).await?;
         let same = "SELECT $1::timestamptz = $2::timestamptz";
         if let Some(was) = was {
+            self.may_change_date(by, id, &was.date).await?;
             let same = sqlx::query_scalar(same).bind(was.date.at).bind(at);
-            if !was.date.is_held && same.fetch_one(self.connection()).await? {
+            // The same instant from somebody else makes it their decision, where it was the person's own.
+            if !was.date.is_held
+                && was.date.is_theirs == self.is_about(by.actor(), id)
+                && same.fetch_one(self.connection()).await?
+            {
                 return Ok(was.date);
             }
         }
@@ -196,10 +235,7 @@ impl Tx<InOrganization> {
         standing.allows(RoleChange::End)?;
         let was = self.dated(id).await?;
         let was = was.ok_or(OrganizationFailure::NoLeaveDate)?.date;
-        // Once the hour is here it is being done, by this copy of the program or another.
-        if !was.is_held && was.at <= self.database_now().await? {
-            return Err(OrganizationFailure::LeaveDatePassed.into());
-        }
+        self.may_change_date(by, id, &was).await?;
         sqlx::query("DELETE FROM leaving_dates WHERE organization_id = $1 AND membership_id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -320,34 +356,55 @@ impl LeaveDates for Store {
     }
 
     async fn end_who_is_due(&self) -> Result<usize> {
-        let due: Vec<(Uuid, Uuid)> = self
-            .system(System::Jobs, |mut tx| async move {
-                // The walls show this scope what has come, and nothing else.
-                let due = sqlx::query_as(
-                    "SELECT organization_id, membership_id FROM leaving_dates
-                    ORDER BY leaves_at, membership_id LIMIT $1",
-                )
-                .bind(IN_A_ROUND)
-                .fetch_all(tx.connection())
+        loop {
+            let due: Vec<(Uuid, Uuid)> = self
+                .system(System::Jobs, |mut tx| async move {
+                    // The walls show this scope what has come, and nothing else. Some of each
+                    // organization in turn, so that the many of one do not keep those of another here.
+                    let due = sqlx::query_as(
+                        "SELECT organization_id, membership_id FROM (
+                            SELECT organization_id, membership_id, leaves_at, row_number() OVER (
+                                PARTITION BY organization_id ORDER BY leaves_at, membership_id) AS turn
+                            FROM leaving_dates) AS due
+                        WHERE turn <= $1 ORDER BY turn, leaves_at, membership_id LIMIT $2",
+                    )
+                    .bind(OF_ONE_IN_A_ROUND)
+                    .bind(IN_A_ROUND)
+                    .fetch_all(tx.connection())
+                    .await?;
+                    Ok::<_, Error>((tx, due))
+                })
                 .await?;
-                Ok::<_, Error>((tx, due))
-            })
-            .await?;
-        // One that cannot be ended does not keep the others here.
-        let (mut ended, mut failed) = (0, None);
-        for (organization, member) in due {
-            let organization = OrganizationId::from_uuid(organization);
-            match self
-                .end_by_date(organization, MembershipId::from_uuid(member))
-                .await
-            {
-                Ok(true) => ended += 1,
-                // The organization ended since the list was read, and its dates with it.
-                Ok(false) | Err(Error::Ended) => {}
-                Err(error) => failed = Some(error),
+            if due.is_empty() {
+                return Ok(0);
+            }
+            // An organization where one does not work is left for this round, so that it holds up no other.
+            let (mut ended, mut failed, mut stuck) = (0, None, BTreeSet::new());
+            for (organization, member) in due {
+                if stuck.contains(&organization) {
+                    continue;
+                }
+                let of = OrganizationId::from_uuid(organization);
+                match self.end_by_date(of, MembershipId::from_uuid(member)).await {
+                    Ok(true) => ended += 1,
+                    // Another copy did it, or it was moved. Or the organization ended since the list was
+                    // read, and its dates with it.
+                    Ok(false) | Err(Error::Ended) => {}
+                    Err(error) => {
+                        stuck.insert(organization);
+                        failed = Some(error);
+                    }
+                }
+            }
+            // What failed is said once nothing else can be done. A round in which another copy was first
+            // at all of them says nothing of those that are due after them, so the list is read again.
+            if ended > 0 {
+                return Ok(ended);
+            }
+            if let Some(error) = failed {
+                return Err(error);
             }
         }
-        failed.map_or(Ok(ended), Err)
     }
 }
 
@@ -732,5 +789,147 @@ mod tests {
         come(&fixture, b.member.membership, "1 second").await;
         assert_eq!(store.end_who_is_due().await, Ok(1));
         assert!(is_here(&fixture, a.member.membership).await);
+    }
+
+    /// What an owner decided about an admin is not theirs to undo, and after the hour nobody undoes anything.
+    #[tokio::test]
+    async fn nobody_takes_back_or_moves_what_somebody_else_decided_about_them() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        let owns = store.give_role(&operator, a.shared.membership, Role::Owner);
+        owns.await.unwrap();
+        let owner = inside(store, a, &a.shared).await;
+        let leaver = inside(store, a, &a.admin).await;
+        let me = a.admin.membership;
+        let set = store.set_leave_date(&owner, me, in_days(1)).await.unwrap();
+        assert!(!set.is_theirs);
+        let decided = refused(OrganizationFailure::LeaveDateDecided);
+        assert_eq!(store.take_back_leave_date(&leaver, me).await, decided);
+        for at in [set.at, in_days(700)] {
+            assert_eq!(store.set_leave_date(&leaver, me, at).await, decided);
+        }
+        come(&fixture, me, "1 second").await;
+        let passed = refused(OrganizationFailure::LeaveDatePassed);
+        for by in [&leaver, &owner] {
+            assert_eq!(store.set_leave_date(by, me, in_days(9)).await, passed);
+            assert_eq!(store.take_back_leave_date(by, me).await, passed);
+        }
+        assert_eq!(dates(&fixture).await, "1");
+    }
+
+    /// Their own date they move and take back, until somebody else makes it theirs, also with the same time.
+    #[tokio::test]
+    async fn whoever_set_their_own_date_takes_it_back_until_somebody_else_decides() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        let owns = store.give_role(&operator, a.shared.membership, Role::Owner);
+        owns.await.unwrap();
+        let owner = inside(store, a, &a.shared).await;
+        let leaver = inside(store, a, &a.admin).await;
+        let me = a.admin.membership;
+        let set = store.set_leave_date(&leaver, me, in_days(1)).await.unwrap();
+        assert!(set.is_theirs);
+        let moved = store.set_leave_date(&leaver, me, in_days(2)).await.unwrap();
+        store.take_back_leave_date(&leaver, me).await.unwrap();
+        store.set_leave_date(&leaver, me, moved.at).await.unwrap();
+        let same = store.set_leave_date(&owner, me, moved.at).await.unwrap();
+        assert!(!same.is_theirs);
+        let decided = refused(OrganizationFailure::LeaveDateDecided);
+        assert_eq!(store.take_back_leave_date(&leaver, me).await, decided);
+    }
+
+    /// Some of each organization in turn: the many of one do not keep somebody of another here.
+    #[tokio::test]
+    async fn the_many_of_one_organization_do_not_keep_those_of_another_here() {
+        let fixture = fixture().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TEMP TABLE new AS
+                SELECT uuidv7() AS person, uuidv7() AS member, n FROM generate_series(1, 20) n;
+            INSERT INTO people (id, name) SELECT person, 'P ' || n FROM new;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{}', person, 'P ' || n, 'p' || n || '@example.com' FROM new;
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                SELECT '{}', member, now() - interval '1 hour', 'owner' FROM new;
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                VALUES ('{}', '{}', now(), 'owner')",
+            a.organization, a.organization, b.organization, b.member.membership
+        );
+        fixture.database.run(many).await;
+        // One round: five of the first, and the one of the other.
+        assert_eq!(store.end_who_is_due().await, Ok(6));
+        assert!(!is_here(&fixture, b.member.membership).await);
+        assert_eq!(dates(&fixture).await, "15");
+    }
+
+    /// Another copy was first at all that a round found. That none is left is not said before it is so.
+    #[tokio::test]
+    async fn a_round_that_another_copy_did_is_not_the_end_of_the_dates() {
+        let fixture = fixture().await;
+        let (store, a) = (&crate::testing::patient(&fixture.store), &fixture.a);
+        let people = [&a.member, &a.admin, &a.shared];
+        let ids = people.map(|one| one.membership);
+        let operator = Acting::operator(a.organization);
+        for (n, id) in ids.into_iter().enumerate() {
+            store
+                .set_leave_date(&operator, id, in_days(1))
+                .await
+                .unwrap();
+            come(&fixture, id, &format!("{} minutes", 3 - n)).await;
+        }
+        let more = format!(
+            "SET session_replication_role = replica;
+            CREATE TEMP TABLE new AS
+                SELECT uuidv7() AS person, uuidv7() AS member, n FROM generate_series(1, 3) n;
+            INSERT INTO people (id, name) SELECT person, 'P ' || n FROM new;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{0}', person, 'P ' || n, 'p' || n || '@example.com' FROM new;
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                SELECT '{0}', member, now(), 'owner' FROM new",
+            a.organization
+        );
+        fixture.database.run(more).await;
+        let held = format!(
+            "BEGIN; SELECT FROM organizations WHERE id = '{}' FOR UPDATE",
+            a.organization
+        );
+        let mut holder = fixture.database.superuser().await;
+        holder.execute(AssertSqlSafe(held)).await.unwrap();
+        let (ended, ()) = tokio::join!(store.end_who_is_due(), async {
+            fixture.database.until_waiting(1, || false).await;
+            // As the other copy leaves them: the first five have no date any more.
+            let first = "DELETE FROM leaving_dates WHERE membership_id IN (
+                SELECT membership_id FROM leaving_dates ORDER BY leaves_at, membership_id LIMIT 5);
+                COMMIT";
+            holder.execute(first).await.unwrap();
+        });
+        assert_eq!(ended, Ok(1));
+        assert_eq!(dates(&fixture).await, "0");
+        holder.close().await.unwrap();
+    }
+
+    /// A date that was moved, or held, since the list of those due was read ends nobody.
+    #[tokio::test]
+    async fn a_date_that_moved_since_it_was_found_ends_nobody() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        let me = a.member.membership;
+        store
+            .set_leave_date(&operator, me, in_days(1))
+            .await
+            .unwrap();
+        let ends = store.end_by_date(a.organization, me).await;
+        assert!(!ends.unwrap());
+        come(&fixture, me, "1 second").await;
+        let held = "UPDATE leaving_dates SET held_at = now()";
+        fixture.database.run(held).await;
+        let ends = store.end_by_date(a.organization, me).await;
+        assert!(!ends.unwrap());
+        assert!(is_here(&fixture, me).await);
+        assert_eq!(entries(&fixture, "leave_date_held").await, "0");
     }
 }

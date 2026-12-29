@@ -46,11 +46,13 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 
 - **One instant, and the database's clock says when it has come.** The program looks each second, and at its start before it answers anybody. The end is the end of today (`Tx::end`), made in the name of whoever set the date, with `due` in the report and `on_date` in the log.
 - **Refused when set as the end would be.** At the hour only the last owner is held: nothing is done, the date stays, and owners read it on Home. A higher role that the person got since is ended too, and owners read that.
+- **What somebody else decided about them is not theirs to undo:** not by themselves, and not by saying yes to an agent. A date that they set, or said yes to, they move and take back. After the hour nobody moves a date.
+- **In turn:** a round takes a few of each organization, and one where a date does not work is left for that round. The list is read until none is due, so a second copy does not answer while some still are.
 - **An agent's date always waits** (`changes_leaving`); one about an admin or an owner needs a sign-in from the last minutes of whoever allows it.
 - **A date ends** when the membership ends, when somebody comes back, and when the organization ends, also one that is brought back. At most two years ahead.
 - **The person is told nothing.** Before the date is set the console and the command say so when the person has a role and can therefore read it.
 - **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `customer`.
-- *Measured:* 300 dates due at once are ended in 22 s, 75 ms each, on a machine with a load of 70. They are ended before the start listens, so that many together would hold a start that long.
+- *Measured:* dates that have come are ended before the start listens, about 10 a second on a machine with a load of 40 to 55: 5,000 take 8 minutes. Killed midway, every end is whole, and the next start goes on with the rest.
 
 ## From the reading of PR 141 (2026-12-27)
 
