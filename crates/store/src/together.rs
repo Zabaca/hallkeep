@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use crate::Store;
 use crate::error::{Error, Result};
@@ -69,7 +69,7 @@ impl Store {
         V: Clone + Send + 'static,
         F: Future<Output = Result<HashMap<K, V>>> + Send + 'static,
     {
-        let (tell, told) = oneshot::channel();
+        let (since, (tell, told)) = (Instant::now(), oneshot::channel());
         if of(self).ask(key, tell) {
             // What it goes on with is not only for the one who came first, and has no turn of theirs.
             let store = Self {
@@ -92,7 +92,7 @@ impl Store {
         }
         // The one who came first may be ready to wait for longer than this one is.
         let told = timeout(self.patience + TO_BE_TOLD, told).await;
-        told.map_err(|_| Error::Unavailable)?
+        told.map_err(|_| self.gives_up(since))?
             .map_err(|_| Error::Busy)?
     }
 }
@@ -155,7 +155,8 @@ mod tests {
 
     #[tokio::test]
     async fn what_is_asked_at_once_is_one_question_and_each_has_its_own_answer() {
-        let store = Fixture::create().await.store;
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
         let ask = |number| {
             let store = store.clone();
             async move { store.together(|_| &NUMBERS, number, double).await }
@@ -186,6 +187,13 @@ mod tests {
         let hurried = store.with_patience(Duration::from_millis(50));
         let late = hurried.together(|_| &NUMBERS, 2, double).await;
         assert_eq!(late, Err(Error::Unavailable));
+        // The database is not away while others hear from it.
+        let someone = async { store.is_set_up().await };
+        let late = hurried.together(|_| &NUMBERS, 6, double);
+        let (late, someone) = tokio::join!(late, someone);
+        assert!(someone.is_ok());
+        assert_eq!(late, Err(Error::Busy));
+        MAY_ANSWER.add_permits(1);
         MAY_ANSWER.add_permits(1);
         MAY_ANSWER.add_permits(1);
         assert_eq!(ask(4).await, Ok(Some(8)));

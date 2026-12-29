@@ -145,7 +145,7 @@ pub async fn to_an_app<S: Storage>(call: &Call<S>) -> Result<ToAnApp, Problem> {
         }
         None => notes.push(Note::new(
             "no_saml_key",
-            "There is no key for SAML yet, and so no certificate to enter in the app.",
+            "There is no key for SAML yet: no certificate to enter in the app, and nothing at the address of the metadata.",
             format!("Make it with \"POST /api/v1/organizations/{organization}/saml/keys\", and read this again. It is also made with the first app that uses SAML."),
         )),
     }

@@ -88,6 +88,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e:** when an agent asks for another SAML key, the log says "asked for an approval (stops sign in)", the raw word, since that sentence expects an app. It names the organization's SAML sign-in instead.
 - **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
 - **32g, from the review of 32e-3:** an id that is given to somebody and that Hallkeep never heard of rests on the admin's word alone. So the page says to look at the app whose it is there, before the yes.
+- **32g, from 35's part 3:** any app with SAML is not in the picker. `?open=new-app.any-saml` says today "Hallkeep knows no app of this name that it can add.", with a way back: the console reads the list of templates, which leaves the general ones out, and `GET .../templates/any-saml` answers with its settings and blanks. Its two blanks and what goes into the app are what `apps/saml/AddBySaml.tsx` shows for the nine; it needs a name asked first, and its own title does not read in "Add ..." and "Put these into ...".
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e-2, from the review of 32e-1:** who is still in is said wherever somebody acts on it when a person leaves. `hallkeep app remove` answers "Nobody can sign in to it any more" and `hallkeep access remove` says nothing of it; the agents' `person_leaves` says that "every sign-in of theirs to an app" ends; `explain.rs` in `api` says of an app that was turned off "which ends every sign-in to it". None of that is so with SAML.
@@ -555,3 +556,20 @@ Built 2026-12-28. Nothing in the program was changed: none of the three programs
 **Left:** whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does, as GitLab above.
 
 Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.
+
+## Result of signing aside
+
+Built 2026-12-28, after 32h. No migration.
+
+- **Answers by SAML are signed apart from the web threads,** a few at once, as passwords are looked at (`saml-sign-in`, `signing.rs`). Also the one that is signed only to measure whether an app would take it.
+- **Whoever is signed in goes before everybody else,** however long the others have waited. One person has only so many places at once, so nobody who is signed in holds up all others either.
+- **A place is taken before the sign-in is saved.** Whoever finds none reads "Many people are signing in at this moment" (`many_sign_in`), nothing was saved, and the same request works again. There are only so many places that all of them get their turn on a slow machine too. Should one still take too long, the page is the same and the app is to be opened again, as it says.
+- **An app's quiet question about nobody counts** as every sign-in that begins does, with the same limit. Over it the page says that it was tried too often. About somebody who is signed in it is not counted.
+- **An app that asked quietly reads the same page** where there is no turn, since an answer in its own terms would have to be signed as well.
+- **"Hallkeep cannot reach its database" is said only where nobody in this program heard from the database** while somebody waited. Otherwise it is "Hallkeep is doing as much as it can", also in the log.
+
+**Left where it is,** since it was measured to take little, or only an admin or an app with a good secret can ask for it: ID tokens, logout tokens, the token of a front check, our metadata, opening the key, and the answer about nobody that an explanation measures.
+
+**Tried:** each line that decides whose turn it is, where it is signed, and that nothing is asked of the database after a signature was broken by hand, and a test was red each time.
+
+**Left:** in a crowd it is now a connection to the database that people wait for, for as long as a page waits for one. Whoever gets none reads that Hallkeep is doing as much as it can. Nothing was saved, and the same request works again.

@@ -379,7 +379,7 @@ const EXPIRED: [&str; 31] = [
     // 10b
     "DELETE FROM tries WHERE kept_until < now()",
     // 12
-    "DELETE FROM email_codes WHERE expires_at < now()",
+    "DELETE FROM email_codes WHERE expires_at < now() AND (shown_until < now() OR shown_until IS NULL)",
     "DELETE FROM first_steps WHERE expires_at < now()",
     // 31
     "DELETE FROM moves WHERE expires_at < now()",
@@ -1357,6 +1357,30 @@ mod tests {
         assert_eq!(removed, 5 + people.parse::<u64>().unwrap());
         let steps = "SELECT count(*) FROM passkey_steps";
         assert_eq!(fixture.database.value(steps).await, "1");
+    }
+
+    /// The digits of somebody who signs up are over after ten minutes. That they were right is good for an hour, in
+    /// which they say what they are called.
+    #[tokio::test]
+    async fn digits_that_were_right_outlast_the_digits_of_a_letter() {
+        let fixture = Fixture::create().await;
+        fixture.database.run("DELETE FROM email_codes").await;
+        let sql = format!(
+            "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, app_id, shown_until, expires_at)
+            SELECT gen_random_uuid(), decode(repeat('07', 32), 'hex'), name, 'sign_up', 'sealed', '{}', shown_until, expires_at
+            FROM (VALUES ('never@example.com', NULL, now() - interval '1 second'),
+                ('long.ago@example.com', now() - interval '1 second', now() - interval '51 minutes'),
+                ('typed@example.com', now() + interval '1 minute', now() - interval '49 minutes'),
+                ('coming@example.com', NULL, now() + interval '1 minute')) c (name, shown_until, expires_at)",
+            fixture.a.app
+        );
+        fixture.database.run(sql).await;
+        fixture.store.remove_expired().await.unwrap();
+        let left = "SELECT string_agg(address, ', ' ORDER BY address) FROM email_codes";
+        assert_eq!(
+            fixture.database.value(left).await,
+            "coming@example.com, typed@example.com"
+        );
     }
 
     /// More than one portion of each. Nobody ends most sign-ins to apps, and without this they would

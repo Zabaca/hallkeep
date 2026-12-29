@@ -16,6 +16,7 @@
       "type": "oidc",
       "hallkeep": "ready",
       "pkce": "setting",
+      "first": ["Leave omniauth_auto_link_user out unless people move over from older accounts: whoever gets the address of somebody who left gets that person's account by it."],
       "add": {
         "redirect_addresses": ["{app_url}/users/auth/openid_connect/callback"],
         "public": false,
@@ -38,7 +39,7 @@
         { "field": "args.client_options.redirect_uri", "value": "{app_url}/users/auth/openid_connect/callback" },
         { "field": "omniauth_allow_single_sign_on", "value": "['openid_connect']", "optional": true, "note": "Makes accounts at the first sign-in. Without it each one has to exist and be connected by its owner." },
         { "field": "omniauth_block_auto_created_users", "value": "false", "optional": true, "note": "Otherwise an admin has to approve each new account. Who may sign in is then decided in Hallkeep alone." },
-        { "field": "omniauth_auto_link_user", "value": "['openid_connect']", "optional": true, "note": "Joins somebody to the account with the same address, without asking them. Whoever gets the address of somebody who left gets that account. Without it, GitLab 19.4 and later asks them to sign in to the old account once and join it themselves, which GitLab's page calls more secure." }
+        { "field": "omniauth_auto_link_user", "value": "['openid_connect']", "optional": true, "note": "Leave it out unless people move over from older accounts. It joins somebody to the account with the same address, without asking them. Take it out once all of them have signed in this way, since GitLab then knows them without it. While it is there, whoever gets the address of somebody who left gets that person's account, also when it was joined to them before. So block or delete the accounts of those who left first. Without it, GitLab 19.4 and later asks them to sign in to the old account once and join it themselves, which GitLab's page calls more secure." }
       ],
       "scopes": ["openid", "profile", "email"],
       "reads": [
@@ -52,8 +53,8 @@
     },
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Hallkeep does not set SAML up from a template yet. GitLab can be connected by OpenID Connect today, but SCIM wants SAML.",
+      "hallkeep": "ready",
+      "first": ["Leave omniauth_auto_link_saml_user out unless people move over from older accounts: whoever gets the address of somebody who left gets that person's account by it."],
       "add": {
         "id": "{app_url}",
         "addresses": ["{app_url}/users/auth/saml/callback"],
@@ -74,7 +75,7 @@
         { "field": "name_identifier_format", "value": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" },
         { "field": "omniauth_allow_single_sign_on", "value": "['saml']", "optional": true, "note": "Makes accounts at the first sign-in. Without it each one has to exist and be connected by its owner." },
         { "field": "omniauth_block_auto_created_users", "value": "false", "optional": true, "note": "Otherwise an admin has to approve each new account. Who may sign in is then decided in Hallkeep alone." },
-        { "field": "omniauth_auto_link_saml_user", "value": "true", "optional": true, "note": "Only while people move over: it joins somebody to the account with the same address, without asking them. Take it out once all of them have signed in this way, since GitLab then knows them without it. While it is there, whoever gets the address of somebody who left gets that person's account, also when it was joined to them before. So block or delete the accounts of those who left first. Without it GitLab asks people to sign in to the old account once and join it themselves." }
+        { "field": "omniauth_auto_link_saml_user", "value": "true", "optional": true, "note": "Leave it out unless people move over from older accounts. It joins somebody to the account with the same address, without asking them. Take it out once all of them have signed in this way, since GitLab then knows them without it. While it is there, whoever gets the address of somebody who left gets that person's account, also when it was joined to them before. So block or delete the accounts of those who left first. Without it GitLab asks people to sign in to the old account once and join it themselves." }
       ],
       "from": ["saml", "tried-saml"]
     }

@@ -44,6 +44,7 @@
   ],
   "provisioning": { "scim": "unknown" },
   "notes": [
+    { "text": "Portainer knows people by their address: before an address is given to somebody new, end the old account there.", "from": ["login"] },
     {
       "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
       "from": ["claims"]

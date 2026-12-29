@@ -311,6 +311,12 @@ impl Writer<'_> {
         for (there, own) in own {
             let app = &own.app;
             let _ = write!(file, "\n[apps.{}]\n", app.name);
+            // As words for whoever reads it, and not as the key: a file that names a template needs its blanks, which
+            // are not kept, and lets it fill in what is left out. Every setting is written here.
+            if let Some(template) = &app.template {
+                let template = quoted(template);
+                let _ = writeln!(file, "# Made from the template {template}.");
+            }
             line(file, "title", quoted(&app.title));
             line(file, "enabled", app.enabled);
             let or_none = |address: &Option<String>| quoted(address.as_deref().unwrap_or_default());

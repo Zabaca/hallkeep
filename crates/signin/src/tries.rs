@@ -18,6 +18,14 @@ impl Here {
             session: self.session_shown(),
         }
     }
+
+    /// The same for what counts alike whoever is signed in there.
+    pub fn attempt_of_nobody<'a>(&self, what: Try, about: Option<&'a [u8]>) -> Attempt<'a> {
+        Attempt {
+            session: None,
+            ..self.attempt(what, about)
+        }
+    }
 }
 
 impl<S: Tries> App<S> {
@@ -59,6 +67,14 @@ mod tests {
     impl Tries for Full {
         async fn may_try(&self, _: Attempt<'_>, _: OffsetDateTime) -> io::Result<MayTry> {
             Ok(MayTry::After(WAIT))
+        }
+
+        async fn may_try_all(
+            &self,
+            _: &[Attempt<'_>],
+            _: OffsetDateTime,
+        ) -> io::Result<Result<(), (usize, Duration)>> {
+            Ok(Err((0, WAIT)))
         }
 
         async fn it_worked(&self, _: Attempt<'_>) {}

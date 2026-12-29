@@ -45,6 +45,8 @@ const OF_ANY = Object.keys({
   in_the_app: true,
   // Said before it is removed.
   for_good: true,
+  // Which template made it. It is no setting.
+  template: true,
 } satisfies Record<Exclude<keyof AppInFull, "oidc" | "saml">, true>);
 const KNOWN = [
   ...OF_ANY,
@@ -181,10 +183,13 @@ export const GeneralSettings = ({
   read,
   app,
   end,
+  children,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
   end?: ReactNode;
+  /** What else there is to know of how the app is connected. */
+  children?: ReactNode;
 }) => {
   const may = useOrganization().may("manage_apps");
   const open = useWasKept(`app.${app.id}`);
@@ -198,6 +203,7 @@ export const GeneralSettings = ({
       ) : (
         <Shown labels={labels} values={values} />
       )}
+      {children}
       <Elsewhere app={app.id} />
       {end}
     </Advanced>

@@ -273,6 +273,7 @@ impl Store {
             role,
             patience,
             open,
+            heard: Arc::default(),
             limits: Limits::USUAL,
             judging: lane(judging),
             reading: lane(others),
@@ -1397,7 +1398,7 @@ mod tests {
 
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
-        let there = |version: i64| version < 55 || [56, 68].contains(&version);
+        let there = |version: i64| version < 55 || [56, 68, 69].contains(&version);
         migrate_some(there, &url).await;
         let ids = [(); 8].map(|()| uuid::Uuid::now_v7());
         let [
