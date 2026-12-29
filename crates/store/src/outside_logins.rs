@@ -312,6 +312,7 @@ async fn a_proof_that_names_no_login_counts_for_nothing() {
 
 /// What of a login counts: a change of it ends what the login proved.
 const COUNTS: &[&str] = &[
+    "address_in",
     "client_id",
     "created_at",
     "disabled_at",
@@ -319,13 +320,24 @@ const COUNTS: &[&str] = &[
     "issuer",
     "kind",
     "lets_in",
+    "name_in",
     "only_claim",
     "only_is",
     "organization_id",
+    "sign_in",
 ];
 
-/// What of a login does not, with the reason at `outside_login_harmless` in 0055.
-const HARMLESS: &[&str] = &["title", "tried_at", "version"];
+/// What of a login does not, with the reason at `outside_login_harmless` in 0078.
+const HARMLESS: &[&str] = &[
+    "by_saml",
+    "sign_in_set_at",
+    "sign_in_set_by_agent",
+    "sign_in_set_by_membership",
+    "title",
+    "tried_at",
+    "turned_on_at",
+    "version",
+];
 
 /// Refusal R51: whoever adds a column to a login says here on which side it is. What says whom the login lets in,
 /// and what is believed of them, counts: the address, the client ID, whose people come, whether its second step is

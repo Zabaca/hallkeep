@@ -122,9 +122,13 @@ pub enum Should {
 /// What an app is told of a person. `Debug` shows none of it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
-    /// Theirs and verified, or the one that the organization shows. It becomes `userName` and the
-    /// main one in `emails`.
+    /// Theirs and verified, or the one that the organization shows. It becomes the main one in `emails`, and
+    /// `userName` where the app is told no other.
     pub address: String,
+    /// What the app hears as their name when they sign in, where that is not the address: what they signed in with at the
+    /// login server that the app had before. Then it is `userName`, since the app finds them by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
     pub name: String,
     /// The first and the last name, where the organization has said them. What is there is told as it is, and
     /// nothing is told in the place of what is not. Whoever lacks one gets no account in an app that cannot do
@@ -142,6 +146,11 @@ impl fmt::Debug for Profile {
 }
 
 impl Profile {
+    /// What stands in `userName`.
+    pub(crate) fn called(&self) -> &str {
+        self.user_name.as_deref().unwrap_or(&self.address)
+    }
+
     /// The first and the last name, as the app is told them.
     pub(crate) fn in_two(&self) -> (Option<&str>, Option<&str>) {
         let is_said = |part: &&str| !part.trim().is_empty();

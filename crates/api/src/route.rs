@@ -931,7 +931,7 @@ pub fn page<I>(query: &mut Fields, id: fn(Uuid) -> I) -> Page<I> {
     }
 }
 
-fn limit(query: &mut Fields) -> u16 {
+pub fn limit(query: &mut Fields) -> u16 {
     let limit = query.may("limit", |value| {
         let limit = value.as_str().and_then(|text| text.parse().ok());
         limit

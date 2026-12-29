@@ -670,6 +670,11 @@ pub enum InvitationFailure {
     TooManyLettersToOne,
     /// The customers of the organization's apps have sent that many to this address between them.
     TooManyLettersToOneForApps,
+    /// Somebody made the organization by signing up to an app, and it has sent as many as one of those may in a day,
+    /// which is this many.
+    TooManyLettersOfOwn(i64),
+    /// All organizations together that were made by signing up to that app have. The next one can go after this.
+    TooManyLettersOfAll(Duration),
 }
 
 #[cfg(test)]

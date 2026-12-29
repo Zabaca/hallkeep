@@ -54,7 +54,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerInvitation>(),
             invite,
         )
-        .more("For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, or from whom an admin there took the app, is not let in by this: an admin there has to. The letters count with those of the customers that the app's organization makes in a day.")
+        .more("For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day.")
         .takes::<CustomerToInvite>(),
         Route::at_customer(
             Method::PUT,
@@ -65,7 +65,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerPerson>(),
             give,
         )
-        .more("For a key of the app alone. What they have through a group of the customer stays. From whom an admin there took the app, it is refused.")
+        .more("For a key of the app alone. What they have through a group of the customer stays. It is refused for somebody from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, or who signed up there and waits for a yes: an admin there has to say.")
         .takes::<CustomerAccessToGive>(),
         Route::at_customer(
             Method::DELETE,

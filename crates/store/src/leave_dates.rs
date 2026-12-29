@@ -303,6 +303,7 @@ impl Store {
                 actor: by,
                 through: Through::Machine,
                 due: Some(date.at),
+                asked: tokio::time::Instant::now(),
             };
             let (mut tx, _, _) = tx.end(whom, of, now).await?;
             if was_owner_by_then {

@@ -1,25 +1,51 @@
-//! How an app is connected in which Hallkeep looks after the accounts that people have there (ticket 33).
+//! The accounts that people have in an app, and how Hallkeep looks after them (ticket 33).
+//!
+//! What an app says of an account is text that nobody here wrote. It is shown to whoever manages apps and to no agent, which
+//! gets the numbers and who of here it is about. The store leaves it out.
 
 use axum::http::Method;
 use hallkeep_core::provisioning::{
-    Changes, Closing, Connection, ConnectionChange, ExternalIds, FindsByAddress, ProvisionedApp,
-    ProvisioningFailure, SealedToken, State, Stopped, Untried, Ways, deletions_in_a_day,
+    AccountTold, AppSetup, Changes, Closing, Connection, ConnectionChange, ExternalIds,
+    FindsByAddress, Kind, Look, Preview, ProvisionedApp, ProvisioningFailure, Puzzle, SHOWN_FOR,
+    SealedToken, ShownLine, State, StepTold, Stopped, Untried, Ways, deletions_in_a_day,
 };
-use hallkeep_core::{App, AppId, MayTry, Permission, Ref, TRIES_OF_APPS, Thing};
+use hallkeep_core::{
+    App, AppId, MayTry, MembershipId, Named, Permission, PreviewId, Ref, TRIES_OF_APPS, Thing,
+};
 use hallkeep_keys::app_token_place;
 use serde::Serialize;
 use serde_json::Value;
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 use tokio::time::timeout;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
-use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, flag, text, wrong};
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Route};
-use crate::shown::{Note, Short};
+use crate::route::{Answer, Call, Parameter, Route, Takes, limit};
+use crate::shown::{List, Note, Short, Who};
+use crate::{Storage, rules};
+
+/// What the names in its paths stand for.
+pub const NAMES: &[(&str, &str)] = &[("preview", "The id of a preview of the accounts in an app.")];
+
+/// Each [`Kind`] by its name.
+const KINDS: &[&str] = &[
+    "asks",
+    "delete",
+    "delete_at_once",
+    "make",
+    "match",
+    "change",
+    "turn_off",
+    "fits",
+    "not_told",
+    "stays",
+    "of_others",
+    "of_nobody",
+];
 
 /// Shorter than any request may take, so that it is told that the app is slow, and not Hallkeep.
 const TRIED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -62,6 +88,41 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .more("It closes nobody's account. Each stays as it is in the app, also when its person leaves, until the app is connected again or somebody closes it there. The answer says how many those are.")
         .versioned()
         .tells_version(),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/provisioning/preview",
+            "get_accounts_preview",
+            "Shows what would be done with the accounts in an app, in numbers, as it was read last.",
+            Permission::Read,
+            Shape::of::<LookShown>(),
+            look,
+        ),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/provisioning/preview",
+            "preview_accounts",
+            "Has the list of accounts in an app read, to see what would be done.",
+            Permission::ManageApps,
+            Shape::of::<LookShown>(),
+            ask,
+        )
+        .more("Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null."),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/provisioning/preview/{preview}/lines",
+            "list_preview_lines",
+            "Lists what a preview says of each person, and of each account that is nobody's here. Whatever waits for somebody comes first.",
+            Permission::ManageApps,
+            Shape::list_of::<LineShown>(),
+            lines,
+        )
+        .more("An agent gets the people here and what would be done, and nothing of what the app says.")
+        .lists(&[Parameter {
+            name: "kind",
+            what: "Only the lines of this kind, as the preview counts them.",
+            example: "make",
+            takes: Takes::OneOf(KINDS),
+        }]),
     ]
 }
 
@@ -132,6 +193,38 @@ told!(
         PatchTogether,
         /// PUT, for an app that takes no PATCH.
         Put,
+    }
+);
+
+told!(
+    /// What one line of a preview is about.
+    #[schema(as = PreviewKind, example = "asks")]
+    KindShown = Kind {
+        /// Only a person can say whose account it is, for each by itself.
+        Asks,
+        /// The account would be deleted, which takes a yes of its own.
+        Delete,
+        /// It is deleted without a yes as soon as it is their turn, since the app is looked after already and closing is
+        /// deleting. There is a limit for a day, and what is over it waits for a person.
+        DeleteAtOnce,
+        /// One is made for them.
+        Make,
+        /// One is there with their address and nobody else's. It becomes theirs, and is opened if it is closed.
+        Match,
+        /// What the app says of them is another name, address or id than it should be, or it is closed.
+        Change,
+        /// It is closed and not deleted.
+        TurnOff,
+        /// It is as it should be.
+        Fits,
+        /// They have not shown that their address is theirs, so the app may not be told of them. Nothing is done.
+        NotTold,
+        /// It is no longer theirs by this organization, and stays as it is because they still have the app.
+        Stays,
+        /// An account that has to do with somebody here and is not to be theirs. Nothing is done with it.
+        OfOthers,
+        /// Hallkeep knows nothing of whose it is, and never touches it.
+        OfNobody,
     }
 );
 
@@ -259,8 +352,180 @@ pub struct WaysToChange {
     plain_json: Option<bool>,
 }
 
+/// The last look at the accounts in an app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountsLook)]
+pub struct LookShown {
+    /// A list that somebody asked for and that is not read yet.
+    #[schema(required = true)]
+    under_way: Option<UnderWayShown>,
+    /// Null when there is none, or it is older than a week.
+    #[schema(required = true)]
+    last: Option<PreviewShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = LookUnderWay)]
+pub struct UnderWayShown {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    since: OffsetDateTime,
+    /// Why it did not come to anything the last time. It is tried again.
+    #[schema(required = true, example = json!(null))]
+    trouble: Option<String>,
+}
+
+/// What would be done with the accounts in an app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountsPreview)]
+pub struct PreviewShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    made_at: OffsetDateTime,
+    /// Until when somebody can say yes to it, if nothing changes before.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T10:30:00Z")]
+    good_until: OffsetDateTime,
+    /// Whether somebody of the organization asked for it. Otherwise it is the look that Hallkeep takes by itself each day,
+    /// or whoever runs the machine asked for it there.
+    #[schema(example = true)]
+    asked_for: bool,
+    /// How many there are of each kind.
+    counts: PreviewCounts,
+    /// Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
+    /// have one already.
+    #[schema(example = 0)]
+    unread: u32,
+    /// How many accounts that are known the app's list leaves out. It may leave out others too.
+    #[schema(example = 0)]
+    left_out: u32,
+    /// When somebody said yes to it. The log says who.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true, value_type = Option<String>, format = DateTime, example = json!(null))]
+    agreed_at: Option<OffsetDateTime>,
+}
+
+/// How many there are of each kind.
+#[derive(Serialize, ToSchema)]
+pub struct PreviewCounts {
+    #[schema(example = 6)]
+    asks: u32,
+    #[schema(example = 0)]
+    delete: u32,
+    #[schema(example = 0)]
+    delete_at_once: u32,
+    #[schema(example = 3)]
+    make: u32,
+    #[schema(example = 41)]
+    r#match: u32,
+    #[schema(example = 2)]
+    change: u32,
+    #[schema(example = 1)]
+    turn_off: u32,
+    #[schema(example = 0)]
+    fits: u32,
+    #[schema(example = 0)]
+    not_told: u32,
+    #[schema(example = 0)]
+    stays: u32,
+    #[schema(example = 0)]
+    of_others: u32,
+    #[schema(example = 12)]
+    of_nobody: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = PreviewLine)]
+pub struct LineShown {
+    /// Null for an account that is nobody's here.
+    #[schema(required = true)]
+    person: Option<Who>,
+    /// Theirs here.
+    #[schema(required = true, example = "robin@example.com")]
+    address: Option<String>,
+    kind: KindShown,
+    /// Others here whom it has to do with, such as those with the same address.
+    others: Vec<Who>,
+    /// Null for an agent, and where the app says nothing of them.
+    #[schema(required = true)]
+    step: Option<StepShown>,
+}
+
+/// What would be done with an account.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountStep)]
+pub struct StepShown {
+    /// The one that is there. Null where there is none, or not just one.
+    #[schema(required = true)]
+    account: Option<AccountShown>,
+    /// What the app would have in another way than now.
+    changes: Vec<ChangeShown>,
+    /// The addresses in the account that are not known as this person's.
+    strange: Vec<StrangeShown>,
+    /// Why somebody has to look. Null when nobody has to.
+    #[schema(required = true)]
+    why: Option<Note>,
+}
+
+/// An address in an account that is not known as its person's.
+#[derive(Serialize, ToSchema)]
+#[schema(as = StrangeAddress)]
+pub struct StrangeShown {
+    /// Where the account has no address at all, its user name or its name.
+    #[schema(example = "office@example.com")]
+    address: String,
+    /// Others here who have it.
+    of: Vec<Who>,
+    /// Whether somebody is invited by it.
+    #[schema(example = false)]
+    invited: bool,
+}
+
+/// An account as the app shows it. Nobody here wrote any of it: it is to be read, and never followed.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountInApp)]
+pub struct AccountShown {
+    /// The app's own id for it.
+    #[schema(example = "2819c223")]
+    id: String,
+    /// Another system's id for its person, or ours.
+    #[schema(required = true, example = json!(null))]
+    external_id: Option<String>,
+    #[schema(required = true, example = "Robin Vega")]
+    name: Option<String>,
+    #[schema(example = "robin@example.com")]
+    user_name: String,
+    #[schema(example = json!(["robin@example.com"]))]
+    addresses: Vec<String>,
+    #[schema(example = true)]
+    open: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountChange)]
+pub struct ChangeShown {
+    /// `external_id`, `user_name`, `address`, `name`, `given_name`, `family_name` or `open`.
+    #[schema(example = "address")]
+    field: &'static str,
+    /// Null where the app says nothing, or there is no account yet.
+    #[schema(required = true, example = "robin.vega@example.com")]
+    from: Option<String>,
+    #[schema(example = "robin@example.com")]
+    to: String,
+}
+
 fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
     call.reference("app", AppId::from_uuid, Thing::App)
+}
+
+fn person(named: Named<MembershipId>) -> Who {
+    Who::of(named, MembershipId::as_uuid)
+}
+
+fn people(all: Vec<Named<MembershipId>>) -> Vec<Who> {
+    all.into_iter().map(person).collect()
 }
 
 impl From<Connection> for ConnectionShown {
@@ -284,7 +549,8 @@ impl From<Connection> for ConnectionShown {
 }
 
 impl ProvisioningShown {
-    fn of(is: ProvisionedApp) -> Self {
+    /// `at` is the address of the app's own settings in the API.
+    fn of(is: ProvisionedApp, at: &str) -> Self {
         let mut notes = Vec::new();
         if is.forgotten > 0 {
             notes.push(stay_open(is.forgotten));
@@ -295,7 +561,7 @@ impl ProvisioningShown {
                 notes.push(Note::new(
                     "provisioning_not_agreed",
                     "Nobody has said yes to what would be done, so nothing is done in the app.",
-                    "The connection is kept. There is no way yet to show what would be done and to take a yes, and until there is, nothing comes of it.",
+                    format!("Have the app's accounts read with \"POST {at}/preview\" and look at what would be done. There is no way yet to say yes to it, and until there is, nothing is done."),
                 ));
                 StateShown::SettingUp
             }
@@ -366,7 +632,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let is = call.storage.provisioning(&call.by, &wanted).await;
     if let Some(is) = is.map_err(failed)? {
-        return Ok(answer(&ProvisioningShown::of(is)));
+        return Ok(answer(&ProvisioningShown::of(is, &at_api(&call))));
     }
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     let connect = Note::new(
@@ -501,7 +767,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_provisioning(&call.by, &wanted, version, &change);
     let done = done.await.map_err(failed)?;
-    Ok(answer(&ProvisioningShown::of(done)))
+    Ok(answer(&ProvisioningShown::of(done, &at_api(&call))))
 }
 
 fn tried_too_often(wait: Duration) -> Problem {
@@ -580,6 +846,243 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         ..not_connected(app, left.into_iter().collect())
     };
     Ok(answer(&shown))
+}
+
+impl From<Look> for LookShown {
+    fn from(look: Look) -> Self {
+        Self {
+            under_way: look.under_way.map(|one| UnderWayShown {
+                since: one.since,
+                trouble: one.trouble,
+            }),
+            last: look.last.map(PreviewShown::from),
+        }
+    }
+}
+
+impl From<Preview> for PreviewShown {
+    fn from(one: Preview) -> Self {
+        let many = |kind| one.counts.get(&kind).copied().unwrap_or(0);
+        Self {
+            id: one.id.as_uuid(),
+            made_at: one.made_at,
+            good_until: one.made_at + SHOWN_FOR,
+            asked_for: one.asked_by.is_some(),
+            counts: PreviewCounts {
+                asks: many(Kind::Asks),
+                delete: many(Kind::Delete),
+                delete_at_once: many(Kind::DeleteAtOnce),
+                make: many(Kind::Make),
+                r#match: many(Kind::Match),
+                change: many(Kind::Change),
+                turn_off: many(Kind::TurnOff),
+                fits: many(Kind::Fits),
+                not_told: many(Kind::NotTold),
+                stays: many(Kind::Stays),
+                of_others: many(Kind::OfOthers),
+                of_nobody: many(Kind::OfNobody),
+            },
+            unread: one.unread,
+            left_out: one.left_out,
+            agreed_at: one.agreed.map(|(_, at)| at),
+        }
+    }
+}
+
+async fn look<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let look = call.storage.last_look(&call.by, &wanted(&call)?).await;
+    Ok(Answer::of(&LookShown::from(look.map_err(failed)?)))
+}
+
+async fn ask<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let asked = call
+        .storage
+        .ask_for_preview(&call.by, &wanted(&call)?)
+        .await;
+    asked.map_err(failed)?;
+    look(call).await
+}
+
+fn preview<S>(call: &Call<S>) -> Result<PreviewId, Problem> {
+    // One that never was is as one that is over.
+    let id = rules::uuid(call.name("preview")).map(PreviewId::from_uuid);
+    id.ok_or_else(|| ProvisioningFailure::PreviewOld.into())
+}
+
+fn not_here<T>() -> Read<T> {
+    wrong(
+        "This is not where this list can go on.",
+        "Give \"next\" from the answer before, as it is. Leave it out to begin.",
+    )
+}
+
+/// As many as were asked for, and where the list goes on when there are more.
+fn listed<T, R: ToSchema>(
+    mut found: Vec<T>,
+    limit: u16,
+    next: impl Fn(&T) -> String,
+    show: impl Fn(T) -> R,
+) -> List<R> {
+    let has_more = found.len() > usize::from(limit);
+    found.truncate(limit.into());
+    List {
+        next: found.last().filter(|_| has_more).map(next),
+        items: found.into_iter().map(show).collect(),
+    }
+}
+
+async fn lines<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let from = query.may("after", |value| {
+        let after = value.as_str().and_then(|text| text.parse::<u32>().ok());
+        after
+            .and_then(|after| after.checked_add(1))
+            .map_or_else(not_here, Ok)
+    });
+    let kind = query.may("kind", |value| word(value, Kind::ALL, Kind::as_str));
+    let limit = limit(&mut query);
+    query.done(Some(()))?;
+    let (app, id) = (wanted(&call)?, preview(&call)?);
+    let from = from.unwrap_or(0);
+    let found = call
+        .storage
+        .preview_lines(&call.by, &app, id, kind, from, limit + 1);
+    let shown = listed(
+        found.await.map_err(failed)?,
+        limit,
+        |line| line.place.to_string(),
+        |line| LineShown::of(line, &*call.provisioning),
+    );
+    Ok(Answer::of(&shown))
+}
+
+impl LineShown {
+    fn of(line: ShownLine, told: &dyn AppSetup) -> Self {
+        let can_be_anothers = line.can_be_anothers;
+        Self {
+            address: line.address,
+            kind: line.kind.into(),
+            step: line
+                .step
+                .and_then(|kept| told.step(&kept))
+                .map(|step| StepShown::of(step, line.member.iter().chain(&line.others)))
+                .map(|step| StepShown {
+                    why: can_be_anothers.then(can_be_somebody_elses).or(step.why),
+                    ..step
+                }),
+            person: line.member.map(person),
+            others: people(line.others),
+        }
+    }
+}
+
+impl From<AccountTold> for AccountShown {
+    fn from(one: AccountTold) -> Self {
+        Self {
+            id: one.id,
+            external_id: one.external_id,
+            name: one.name,
+            user_name: one.user_name,
+            addresses: one.addresses,
+            open: one.is_open,
+        }
+    }
+}
+
+impl StepShown {
+    /// With everybody whom it can name.
+    fn of<'a>(
+        step: StepTold,
+        names: impl Iterator<Item = &'a Named<MembershipId>> + Clone,
+    ) -> Self {
+        let changes = step.changes.into_iter().map(|one| ChangeShown {
+            field: one.field,
+            from: one.from,
+            to: one.to,
+        });
+        Self {
+            account: step.account.map(AccountShown::from),
+            changes: changes.collect(),
+            strange: step
+                .strange
+                .into_iter()
+                .map(|one| StrangeShown {
+                    address: one.address,
+                    of: names
+                        .clone()
+                        .filter(|named| one.of.contains(&named.id))
+                        .map(|named| person(named.clone()))
+                        .collect(),
+                    invited: one.is_invited,
+                })
+                .collect(),
+            why: step.why.map(why),
+        }
+    }
+}
+
+/// Why an account of somebody who left is only turned off, and by a person's word.
+fn can_be_somebody_elses() -> Note {
+    Note::new(
+        "can_be_anothers",
+        "The app knew somebody else by an address in this account, and they may still use it. Hallkeep cannot tell whose it is.",
+        "Look in the app whose it is. A person is asked before it is turned off, and Hallkeep does not delete it.",
+    )
+}
+
+fn why(puzzle: Puzzle) -> Note {
+    let several;
+    let (code, detail, fix) = match puzzle {
+        Puzzle::SeveralAccounts(many) => {
+            several = format!("{many} accounts in the app are theirs by an address or an id.");
+            (
+                "several_accounts",
+                several.as_str(),
+                "Leave one of them in the app, and take their addresses and our id out of the others.",
+            )
+        }
+        Puzzle::SeveralPeople => (
+            "several_people",
+            "The account fits several people here.",
+            "Give each their own address, here or in the app.",
+        ),
+        Puzzle::SomebodyElses => (
+            "somebody_elses",
+            "The account is known as somebody else's here.",
+            "Look whose it is. With a yes it is this person's, and the other has none any more.",
+        ),
+        Puzzle::AnotherId => (
+            "another_id",
+            "The account has another system's id for its person.",
+            "Look whether another login server still looks after it. With a yes, Hallkeep does.",
+        ),
+        Puzzle::NoLongerFits => (
+            "no_longer_fits",
+            "The account was theirs, and nothing in it says so any more.",
+            "Look in the app whose it is now.",
+        ),
+        Puzzle::LeftOut => (
+            "left_out",
+            "Their account is known, and the app's list does not have it.",
+            "Look in the app whether it is still there.",
+        ),
+        Puzzle::NoFullName => (
+            "no_full_name",
+            "The app needs a first and a last name, and theirs are not known apart.",
+            "Have them give both, on the page about themselves.",
+        ),
+        Puzzle::ByAddress => (
+            "by_address",
+            "Nothing but an address says that the account is theirs.",
+            "Look at the name and the addresses in it. Say yes if it is theirs.",
+        ),
+        Puzzle::Strange => (
+            "strange_address",
+            "The account has an address that is not known as theirs.",
+            "Look whose it is. Say yes if the account is theirs all the same.",
+        ),
+    };
+    Note::new(code, detail, fix)
 }
 
 /// Why nothing more is asked of an app, and what to do.
@@ -685,5 +1188,16 @@ impl From<ProvisioningFailure> for Problem {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_can_be_asked_for_by_each_kind() {
+        let all: Vec<_> = Kind::ALL.iter().map(|kind| kind.as_str()).collect();
+        assert_eq!(KINDS, all);
     }
 }

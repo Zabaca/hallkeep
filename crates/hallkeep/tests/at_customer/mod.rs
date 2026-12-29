@@ -1,6 +1,6 @@
 //! What an app's key does at a customer of it, over the API (ticket 42, refusal R58).
 
-use hallkeep_core::{AppId, MembershipId};
+use hallkeep_core::{AccessRequestId, Answer, Answers, AppId, MembershipId};
 
 use super::*;
 
@@ -706,4 +706,50 @@ async fn the_key_goes_past_neither_a_wait_nor_a_no() {
         assert_eq!(invited.problem(), "their_admin_decides", "{address}");
     }
     assert_eq!(there.rows().await, before);
+}
+
+/// Refusal R58: who asks an admin there for the app, or was told no, gets it by the app's key in neither way.
+#[tokio::test]
+async fn the_key_does_not_give_what_an_admin_there_has_to_say() {
+    let there = There::start().await;
+    let a = &there.api.fixture.a;
+    let key = there.app_key().await;
+    let id = AccessRequestId::new();
+    let asks = format!(
+        "INSERT INTO access_requests
+            (organization_id, id, app_id, membership_id, person_id, created_at, expires_at)
+        VALUES ('{}', '{}', '{}', '{}', '{}', now(), now() + interval '9 days')",
+        there.id,
+        id.as_uuid(),
+        a.app,
+        there.robin.as_uuid(),
+        a.member.person.as_uuid()
+    );
+    there.api.fixture.database.run(asks).await;
+    for told_no in [false, true] {
+        if told_no {
+            let (by, no) = (Acting::operator(there.id), Answer::No { reason: None });
+            let now = OffsetDateTime::now_utc();
+            let answered = there
+                .api
+                .fixture
+                .store
+                .answer_access_request(&by, id, &no, now);
+            answered.await.unwrap();
+        }
+        let before = there.rows().await;
+        let put = Asked {
+            path: there.path(&format!("/people/{}", there.robin)),
+            body: Some(json!({})),
+        };
+        let given = there.api.ask(&Method::PUT, &put, &key).await;
+        assert_eq!(given.problem(), "their_admin_decides", "{told_no}");
+        let body = json!({ "address": "member-a@example.com" });
+        let invited = there
+            .api
+            .post(&there.path("/invitations"), body, &key)
+            .await;
+        assert_eq!(invited.problem(), "their_admin_decides", "{told_no}");
+        assert_eq!(there.rows().await, before, "{told_no}");
+    }
 }

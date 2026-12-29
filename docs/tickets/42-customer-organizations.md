@@ -204,7 +204,7 @@ What differs from the paper, or it did not say:
 - `DELETE` refuses as long as the app also comes through a group, so that its 204 always means that the person has it no more.
 - A second invitation while one that brings the app waits is answered with that one, and no letter goes out. One that waits and does not bring the app is `their_admin_decides`, as is whatever else the customer has of the address.
 - An invitation by the key for somebody who belongs there already adds the role to what they have.
-- Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
+- Losing the app is remembered, and so is an admin's no to somebody who asked for it, until a person there gives them the app. While somebody's asking is open there, the key does not give them the app either. A role that an admin took while the app stayed can be given again by the key.
 - An invitation that the key sent brings back nobody who was ended or left there, whatever address it went to, since somebody can have several or had theirs changed. The key is answered as for anybody. An admin of the customer who sends it again makes it their own.
 - The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.
 - Whoever signed up at the customer and waits for a yes there, or was told no, the key does not let in: `their_admin_decides`, and what they asked for stays open.

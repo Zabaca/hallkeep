@@ -12,7 +12,7 @@ pub fn they_learn(kind: &OutsideKind) -> String {
     let they = match kind {
         OutsideKind::Google => "Google learns",
         OutsideKind::GitHub => "GitHub learns",
-        OutsideKind::OpenId { .. } => "Whoever runs that server learns",
+        OutsideKind::OpenId { .. } | OutsideKind::Saml(_) => "Whoever runs that server learns",
     };
     format!(
         "{they} when your people sign in with it, and that they do so at your organization. It learns nothing of what they open."
@@ -27,7 +27,7 @@ pub fn who_could_come(kind: &OutsideKind, only: Option<&OnlyIf>) -> String {
             format!("Whoever has an account that Google manages for {}.", only.is)
         }
         (OutsideKind::GitHub, _) => "Everybody with a GitHub account. They can then reach the page that says you do not know them.".to_owned(),
-        (OutsideKind::OpenId { .. }, None) => "Everybody with an account at that server.".to_owned(),
+        (OutsideKind::OpenId { .. }, None) | (OutsideKind::Saml(_), _) => "Everybody with an account at that server.".to_owned(),
         (OutsideKind::OpenId { .. }, Some(only)) => format!(
             "Whoever has an account at that server of which it says {} = {}.",
             only.claim, only.is
@@ -35,7 +35,7 @@ pub fn who_could_come(kind: &OutsideKind, only: Option<&OnlyIf>) -> String {
     }
 }
 
-/// Where the client ID and the secret come from. The return address goes in at the same place.
+/// Where the other server learns of us, and where to find what we need of it.
 pub fn found_at(kind: &OutsideKind) -> &'static str {
     match kind {
         OutsideKind::Google => {
@@ -46,6 +46,9 @@ pub fn found_at(kind: &OutsideKind) -> &'static str {
         }
         OutsideKind::OpenId { .. } => {
             "In the settings of the other server, where apps are added: make one for the web, with a secret and the authorization code flow, and enter the return address as its redirect URI."
+        }
+        OutsideKind::Saml(_) => {
+            "In the settings of the other server, where an app is added by hand: give it our metadata, or our ID and the return address. Have it tell people apart by an ID that never changes and not by their email address, since an address can go to somebody else one day."
         }
     }
 }
