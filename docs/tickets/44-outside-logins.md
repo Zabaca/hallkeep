@@ -328,6 +328,14 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 - **An organization that has ended** has no button, no way out and no way back in, by the walls of 0062, and what is known of its accounts is removed with it.
 - `?through=` shows the logins of the organization that it names, also on the way to an app that does not open through it.
 
+**Changed after the first reading** (hk-r10b-2, 2026-12-29)
+
+- **What takes away the ways in of a person takes the connected accounts too.** Before, somebody who had a person's sign-in for a moment could connect an account of their own and came in again after everything else was removed. Now a recovery that removes what was there takes them all off, whoever joins after they were ended is asked about each like about a passkey, and `/ways-in` names each (which login, where, the address, since when, last used) and takes it off. The question of a recovery names them too, for whoever would keep what they had.
+- **The row stays without its login,** so that whoever is ended later is known by it still. So an account that was taken off can be connected again by that person alone. If it was somebody else's all along, they cannot connect it to themselves there: the page sends them to an admin, who can do nothing about it before part 4.
+- **It counts at every place that ends or lists what gets somebody in, or here is why not.** Taking one off ends all other sessions, the recovery links that wait and what the login proved in the session that goes on, like a passkey. A new passkey, a new password and "Sign out everywhere else" leave accounts as they leave the other passkeys, and their pages promise no more. The advice to add a second passkey does not count them: they are no means of one's own. The report on leaving is about apps and keys, and whoever was ended comes in by no account. An admin's page of a person says nothing of how they sign in; since when they are connected comes with part 4.
+- **The page before Connect says when the other server does not call the address verified.**
+- That a waiting account is taken only as of the edition that it came by is looked at twice, there and by whether the login still stands as it was. A test holds the first by itself: `outside_people::nothing_is_connected_but_by_whoever_belongs_there_as_it_is_now`.
+
 **Checked with:** the made-up server of part 1, and one check after the other broken by hand, twenty-two of them. All but one were seen by a test. That one, that the browser is the one that left, is looked at twice, here and in the crate, and one of the two is enough. The page of an unknown account took 48 to 49 ms at the median for each of four kinds of address, 150 times each in turn.
 
 **Not checked**

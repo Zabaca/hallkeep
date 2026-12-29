@@ -576,6 +576,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/ways-in/accounts/{id}/remove\"",
+        Ok(&[|they| {
+            let path = format!("/ways-in/accounts/{}/remove", Uuid::now_v7());
+            they.fills_in(&path, "")
+        }]),
+    ),
+    (
         "signin \"/ways-in/password\"",
         Ok(&[
             |they| they.opens("/ways-in/password"),

@@ -1130,6 +1130,9 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginConnected { login } => {
             format!("connected an account of theirs at {}", login.name)
         }
+        Event::OutsideLoginDisconnected { login } => {
+            format!("took off the account that they had at {}", login.name)
+        }
         Event::OutsideLoginFailed { login, why } => format!(
             "could not come in by the outside login {}. {}",
             login.name,

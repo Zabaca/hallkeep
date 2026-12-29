@@ -48,6 +48,7 @@ pub enum Does {
     AnswersNothing,
     IsAway,
     KeepsTheAddress,
+    HasNotVerifiedIt,
 }
 
 pub struct Theirs {
@@ -92,7 +93,7 @@ impl Theirs {
         let mut claims = json!({
             "iss": THEIRS, "sub": subject, "aud": US, "nonce": began["nonce"],
             "iat": now, "exp": now + 300, "name": "Robin <Vega>",
-            "email": address, "email_verified": true,
+            "email": address, "email_verified": does != Does::HasNotVerifiedIt,
         });
         let mut say = |name: &str, value: &str| claims[name] = value.into();
         match does {

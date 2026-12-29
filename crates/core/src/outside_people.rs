@@ -10,8 +10,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, OrganizationId, OutsideLogin,
-    OutsideLoginId, OutsideLoginToTry, PersonId, Storage,
+    AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, MembershipId, Named, OrganizationId,
+    OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
 };
 
 /// How long an account that nobody knows waits for whoever says that it is theirs.
@@ -105,6 +105,47 @@ impl fmt::Debug for OutsideAccount {
     }
 }
 
+/// An account at another server that gets somebody in as a person, for that person alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedAccount {
+    pub id: Uuid,
+    pub organization: OrganizationId,
+    /// Theirs there, also when it has ended.
+    pub membership: MembershipId,
+    pub login: Named<OutsideLoginId>,
+    /// The title of the organization.
+    pub place: String,
+    /// What the other server said when it was connected, which is not known to be theirs.
+    pub address: Option<String>,
+    /// Its id there.
+    pub subject: String,
+    pub connected_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+    /// Not where the login is turned off, or they do not belong any more. Either can change without them.
+    pub lets_in: bool,
+}
+
+impl ConnectedAccount {
+    pub fn place(&self) -> Place {
+        Place {
+            organization: self.organization,
+            membership: self.membership,
+        }
+    }
+
+    /// By what they tell it from another of theirs.
+    pub fn called(&self) -> &str {
+        // Nobody has looked at an id that is not written in plain letters.
+        let is_plain = self.subject.bytes().all(|byte| byte.is_ascii_graphic());
+        let id = if is_plain {
+            &self.subject
+        } else {
+            "An account"
+        };
+        self.address.as_deref().unwrap_or(id)
+    }
+}
+
 /// What came of connecting an account to somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connected {
@@ -147,11 +188,13 @@ pub trait OutsidePeople: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<BegunOutside>, Self::Error>> + Send;
 
-    /// Whom an account was connected to by this login, also when they do not belong to its organization any more.
+    /// Whom an account was connected to by this login, also when they do not belong to its organization any more. It
+    /// notes that it was used.
     fn person_of_account(
         &self,
         login: OutsideLogin,
         account: &OutsideAccount,
+        now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<(PersonId, MeansVersion)>, Self::Error>> + Send;
 
     /// Keeps one for [`UNKNOWN_LASTS`], in the place of any other that this browser came with by the login.
@@ -178,6 +221,13 @@ pub trait OutsidePeople: Storage {
         address: Option<&str>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Connected, Self::Error>> + Send;
+
+    /// Every account that gets somebody in as this person, or would if its login were turned on, oldest first. An
+    /// organization that has ended is left out.
+    fn own_accounts(
+        &self,
+        person: PersonId,
+    ) -> impl Future<Output = Result<Vec<ConnectedAccount>, Self::Error>> + Send;
 
     /// Writes down for the login's organization that nobody could come in by it, and why. `reference` is what they
     /// were shown.

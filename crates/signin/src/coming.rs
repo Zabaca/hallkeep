@@ -113,6 +113,9 @@ struct Came {
     address: Option<String>,
     /// By what they tell the account from another of theirs.
     called: String,
+    /// The other server gives an address, and does not say that they have shown it there.
+    #[serde(default)]
+    is_unverified: bool,
     going: Going,
 }
 
@@ -121,6 +124,7 @@ impl Came {
         let claims = said.claims()?;
         let addresses = claims.addresses.iter().map(|one| one.as_they_say());
         let address = addresses.max_by_key(|one| one.is_main);
+        let is_unverified = address.is_some_and(|one| !one.they_call_it_verified);
         let address = address.map(|one| one.address.clone());
         let name = claims.name.as_ref().map(|name| name.as_they_say().clone());
         let subject = said.who().subject().to_owned();
@@ -129,6 +133,7 @@ impl Came {
             issuer: said.who().issuer().to_owned(),
             subject,
             address,
+            is_unverified,
             going,
         })
     }
@@ -166,6 +171,7 @@ struct UnknownPage {
     login: String,
     place: String,
     called: String,
+    is_unverified: bool,
     /// The way there again, for another account.
     another: String,
 }
@@ -179,6 +185,7 @@ struct ConnectPage {
     login: String,
     place: String,
     called: String,
+    is_unverified: bool,
     /// Who would be signed in by it.
     name: String,
     /// Goes back with the button, which is good for this session alone.
@@ -438,14 +445,14 @@ pub async fn comes<S: Storage, O: Sends>(
         issuer: said.who().issuer().to_owned(),
         subject: said.who().subject().to_owned(),
     };
-    let known = app.storage.person_of_account(login, &account).await;
+    let now = OffsetDateTime::now_utc();
+    let known = app.storage.person_of_account(login, &account, now).await;
     let Some((person, version)) = known.map_err(Problem::stored::<S>)? else {
         return match Came::of(&said, going.clone()) {
             Ok(came) => waits(app, here, login, &came).await,
             Err(fault) => failed(fault).await,
         };
     };
-    let now = OffsetDateTime::now_utc();
     let by = SignedInBy::OutsideLogin(login);
     let shown = there.shown(app, person, by, None, version, now).await?;
     let why = match shown {
@@ -556,6 +563,7 @@ async fn account<S: Storage>(
             login,
             place,
             called: is.came.called,
+            is_unverified: is.came.is_unverified,
             another: format!("{again}{and}another=1"),
         });
     };
@@ -568,6 +576,7 @@ async fn account<S: Storage>(
         login,
         place,
         called: is.came.called,
+        is_unverified: is.came.is_unverified,
         belongs: belongs_to.any(|row| row.organization == is.way.organization),
         name: means.name,
         session: session.id.as_uuid().to_string(),

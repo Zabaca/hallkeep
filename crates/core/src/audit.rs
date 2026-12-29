@@ -694,6 +694,11 @@ pub enum Event {
     OutsideLoginConnected {
         login: Named<OutsideLoginId>,
     },
+    /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
+    /// another organization and did not say that it is theirs.
+    OutsideLoginDisconnected {
+        login: Named<OutsideLoginId>,
+    },
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
     OutsideLoginFailed {
         login: Named<OutsideLoginId>,
@@ -982,6 +987,7 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. } => false,
         }
     }
@@ -1100,6 +1106,7 @@ impl Event {
         "outside_login_tried",
         "outside_login_removed",
         "outside_login_connected",
+        "outside_login_disconnected",
         "outside_login_failed",
         // 41
         "sign_up_turned_on",
@@ -2072,6 +2079,12 @@ mod tests {
                     login: google.clone(),
                 },
                 json!({ "kind": "outside_login_connected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginDisconnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_disconnected", "login": named_google }),
             ),
             (
                 Event::OutsideLoginFailed {

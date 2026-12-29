@@ -3,12 +3,14 @@
 -- Which person an account at another server is, for one organization. **It is known by its issuer and its id
 -- there, and never by an address.** That one belongs to two people here cannot be written down.
 --
--- The row outlasts the end of a membership, so that whoever was ended is known again, and goes with it.
+-- The row outlasts the end of a membership, so that whoever was ended is known again, and goes with it. It outlasts
+-- the connection too, for the same reason.
 CREATE TABLE outside_people (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
     person_id uuid NOT NULL,
-    -- The login that it was connected by. None once that one is gone: then it lets nobody in.
+    -- The login that it was connected by. None once that one is gone, or the person took the account off: then it
+    -- lets nobody in.
     login_id uuid,
     -- Both letter for letter as that server gives them.
     issuer text NOT NULL CHECK (octet_length(issuer) BETWEEN 1 AND 2048),
@@ -16,6 +18,8 @@ CREATE TABLE outside_people (
     -- What that server said when it was connected, to tell one account from another by. Nothing is looked up by it.
     address text CHECK (length(address) BETWEEN 1 AND 320),
     connected_at timestamptz NOT NULL,
+    -- When somebody last came with it, also when they were not let in.
+    last_used_at timestamptz,
     CONSTRAINT outside_people_account_key UNIQUE (organization_id, issuer, subject),
     FOREIGN KEY (organization_id, person_id) REFERENCES memberships (organization_id, person_id) ON DELETE CASCADE,
     FOREIGN KEY (organization_id, login_id) REFERENCES outside_logins (organization_id, id)
@@ -40,6 +44,9 @@ CREATE POLICY person_creates ON outside_people FOR INSERT WITH CHECK (person_id 
 CREATE POLICY person_changes ON outside_people FOR UPDATE USING (person_id = scope_person())
     WITH CHECK (person_id = scope_person() AND EXISTS (SELECT FROM outside_editions e
         WHERE e.organization_id = outside_people.organization_id AND e.login_id = outside_people.login_id));
+-- And take it off, which needs no login that stands, nor to belong there still.
+CREATE POLICY person_takes_off ON outside_people FOR UPDATE USING (person_id = scope_person())
+    WITH CHECK (person_id = scope_person() AND login_id IS NULL);
 -- What an organization had is removed 30 days after it ended (0050).
 CREATE POLICY removal_reads ON outside_people FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

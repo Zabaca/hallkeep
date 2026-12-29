@@ -7,8 +7,9 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, Has, Home, Look, Method, Next, OfApp, OutsideButton, OwnAddress, OwnKey,
-    OwnMeans, OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
+    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show,
+    ToShow,
 };
 
 use crate::asking::Ask;
@@ -238,6 +239,12 @@ impl KeysShown {
     }
 }
 
+/// An account at another server, in one line.
+pub fn said_of(account: &ConnectedAccount) -> String {
+    let (login, place) = (&account.login.name, &account.place);
+    format!("{} through {login} at {place}", account.called())
+}
+
 #[derive(Template)]
 #[template(path = "recover.html")]
 pub struct RecoverPage {
@@ -252,6 +259,7 @@ pub struct RecoverPage {
     pub takes_password: bool,
     /// The organizations that will take a passkey too.
     pub opens: Vec<String>,
+    pub accounts: Vec<String>,
     pub wrong: Option<Wrong>,
 }
 
@@ -267,6 +275,7 @@ pub struct RecoverPasswordPage {
     /// Whether they have a password, which this one takes the place of.
     pub had_password: bool,
     pub keys: KeysShown,
+    pub accounts: Vec<String>,
     /// Whether what they had is to go on working, as far as they have said.
     pub old: Option<bool>,
     pub wrong: Option<&'static str>,
@@ -449,6 +458,7 @@ pub struct WaysInPage {
     pub takes_step: bool,
     pub sends_mail: bool,
     pub means: OwnMeans,
+    pub accounts: Vec<ConnectedAccount>,
     pub signed_in: OwnSessions,
     /// Whether the console has something for them.
     pub has_console: bool,
@@ -552,7 +562,8 @@ impl WaysInPage {
     fn title(&self) -> String {
         let has = &self.means.has;
         let password = has.password_since.is_some() && has.address;
-        match has.passkeys + usize::from(password) {
+        let accounts = self.accounts.iter().filter(|one| one.lets_in).count();
+        match has.passkeys + usize::from(password) + accounts {
             0 => "How you sign in".to_owned(),
             1 => "You have one way to sign in".to_owned(),
             count => format!(
@@ -981,6 +992,7 @@ mod tests {
                 codes_made_at: None,
                 recovered_at: None,
             },
+            accounts: vec![],
             signed_in: OwnSessions::default(),
             has_console: false,
             current: SessionId::new(),

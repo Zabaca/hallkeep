@@ -49,6 +49,10 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
             r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
         ),
         (
+            "outside_login_disconnected",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
             "outside_login_failed",
             r#"{ "login": { "id": "{id}", "name": "Google" }, "why": "no_answer" }"#,
         ),

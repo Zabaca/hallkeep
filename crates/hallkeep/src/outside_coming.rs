@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use hallkeep_core::{
-    Mention, Organizations, OutsideLoginId, PendingRequest, Sessions, Visitor, Waiting,
+    Invitations, Mention, NewInvitation, NewLink, Organizations, OutsideLoginId, PendingRequest,
+    Role, Sessions, SignedInBy, Visitor, Waiting,
 };
-use hallkeep_keys::{TokenHash, TokenKind};
+use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -283,6 +284,171 @@ async fn whoever_was_ended_is_not_brought_back() {
         .await;
     assert_eq!(location(&pressed), at);
     assert_eq!(connected(&all).await, format!("theirs {ended}"));
+}
+
+/// The member is an owner, who comes back by a link alone, and a password is taken.
+async fn is_an_owner_with_a_password(all: &All) {
+    let a = &all.fixture.a;
+    let own = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        SELECT organization_id, '{}', id FROM roles WHERE organization_id = '{}' AND key = 'owner';
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"password\", \"outside_login\"]}}'",
+        a.member.membership, a.organization
+    );
+    all.fixture.database.run(own).await;
+}
+
+/// Refusal R60: somebody had a person's sign-in for a moment, and connected an account of their own. The person finds
+/// it among what gets somebody in as them, and takes it off.
+#[tokio::test]
+async fn an_account_of_somebody_elses_is_found_and_taken_off() {
+    let all = start().await;
+    let member = &all.fixture.a.member;
+    let person = member.person.as_uuid().to_string();
+    let browser = all.signed_in(member.session).await;
+    all.fixture.database.run("DELETE FROM outside_people").await;
+    let page = all.asks(&browser, "/ways-in", None).await;
+    assert!(!page.body.contains("Accounts elsewhere"), "{}", page.body);
+    location(&connects(&all, &browser, "mallorys").await);
+    let page = all.asks(&browser, "/ways-in", None).await;
+    for says in [
+        ADDRESS,
+        "Through People at Organization a.",
+        "not used since",
+    ] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    let came = comes(&all, &stranger(), "mallorys", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, Some(person));
+    let theirs = Browser {
+        session: session_of(&came),
+        ..stranger()
+    };
+    let page = all.asks(&browser, "/ways-in", None).await;
+    assert!(page.body.contains(", last used on "), "{}", page.body);
+
+    let at = page.body.split_once("/ways-in/accounts/").unwrap().1;
+    let at = format!("/ways-in/accounts/{}", at.split('"').next().unwrap());
+    let form = format!("form={}", field(&page.body, "form"));
+    let done = all.asks(&browser, &at, Some(form)).await;
+    let said = format!("{ISSUER}/ways-in?said=account-taken-off");
+    assert_eq!(location(&done), said);
+    let page = all
+        .asks(&browser, "/ways-in?said=account-taken-off", None)
+        .await;
+    assert!(page.body.contains("signs you in no more"), "{}", page.body);
+    assert!(!page.body.contains("Accounts elsewhere"), "{}", page.body);
+    let page = all.asks(&theirs, "/ways-in", None).await;
+    assert!(location(&page).contains("/sign-in"));
+    let came = comes(&all, &stranger(), "mallorys", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, None);
+    location(&came);
+    assert_eq!(noted(&all, "outside_login_disconnected").await, "1");
+}
+
+/// Refusal R60: whoever comes back by a recovery and has what was there before removed is rid of every account that
+/// somebody connected, and one that they keep goes on. The page names each before it asks.
+#[tokio::test]
+async fn a_recovery_takes_off_every_account_unless_all_is_kept() {
+    for keeps in [false, true] {
+        let all = start().await;
+        let member = &all.fixture.a.member;
+        let store = &all.fixture.store;
+        all.fixture.database.run("DELETE FROM outside_people").await;
+        let browser = all.signed_in(member.session).await;
+        location(&connects(&all, &browser, "mallorys").await);
+        is_an_owner_with_a_password(&all).await;
+        let link = RandomToken::new(TokenKind::Recovery).unwrap();
+        let address = "SELECT address FROM memberships WHERE id = ";
+        let address = format!("{address}'{}'", member.membership);
+        let address = all.fixture.database.value(address).await;
+        let hash = *link.hash().as_bytes();
+        let made = store.add_recovery_link(Some(&address), None, hash, OffsetDateTime::now_utc());
+        made.await.unwrap();
+        let browser = stranger();
+        let at = format!("/recover/{}/password", link.expose());
+        let page = all.asks(&browser, &at, None).await;
+        let named = format!("{ADDRESS} through People at Organization a");
+        assert!(page.body.contains(&named), "{}", page.body);
+        let old = if keeps { "keep" } else { "remove" };
+        let form = field(&page.body, "form");
+        let form = format!("form={form}&old={old}&password=quite-another-long-word-7");
+        let done = all.asks(&browser, &at, Some(form)).await;
+        assert!(who(&all, &done).await.is_some(), "{}", done.body);
+        let came = comes(&all, &stranger(), "mallorys", ADDRESS).await;
+        assert_eq!(who(&all, &came).await.is_some(), keeps);
+        let gone = u8::from(!keeps).to_string();
+        assert_eq!(noted(&all, "outside_login_disconnected").await, gone);
+    }
+}
+
+/// Refusal R60: whoever was ended and joins again is asked about each account, and one that they do not say is theirs
+/// gets nobody in.
+#[tokio::test]
+async fn whoever_joins_again_is_asked_about_each_account() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let store = &all.fixture.store;
+    let browser = all.signed_in(a.member.session).await;
+    for subject in ["robins", "mallorys"] {
+        location(&connects(&all, &browser, subject).await);
+    }
+    let end = hallkeep_store::testing::end_membership(store, &all.by, a.member.membership);
+    end.await.unwrap();
+    let link = RandomToken::new(TokenKind::Invitation).unwrap();
+    let new = NewInvitation {
+        address: "member-a@example.com".to_owned(),
+        name: None,
+        role: Role::Member,
+        groups: Vec::new(),
+        link: NewLink {
+            hash: *link.hash().as_bytes(),
+            letter: None,
+            handed: false,
+        },
+    };
+    let now = OffsetDateTime::now_utc();
+    store.invite(&all.by, &new, None, now).await.unwrap();
+    let session = store.start_session(a.member.person, SignedInBy::Passkey, [77; 32], now);
+    let browser = all.signed_in(session.await.unwrap().unwrap()).await;
+    let at = format!("/invitation/{}", link.expose());
+    let page = all.asks(&browser, &at, None).await;
+    let named = format!("{ADDRESS} through People at Organization a");
+    assert_eq!(page.body.matches(&named).count(), 2, "{}", page.body);
+
+    let theirs = "SELECT id FROM outside_people WHERE subject = 'robins'";
+    let theirs = format!("account-{}", all.fixture.database.value(theirs).await);
+    let (form, session) = (field(&page.body, "form"), field(&page.body, "session"));
+    let mut form = format!("form={form}&session={session}&sure=yes");
+    for asked in page.body.split("name=\"asked-").skip(1) {
+        let key = asked.split('"').next().unwrap();
+        form += &format!("&asked-{key}=yes");
+        if key.starts_with("passkey") || key.starts_with(&theirs) {
+            form += &format!("&mine-{key}=yes");
+        }
+    }
+    let done = all.asks(&browser, &format!("{at}/join"), Some(form)).await;
+    location(&done);
+    for (subject, comes_in) in [("robins", true), ("mallorys", false)] {
+        let came = comes(&all, &stranger(), subject, ADDRESS).await;
+        assert_eq!(who(&all, &came).await.is_some(), comes_in, "{subject}");
+    }
+}
+
+/// Whoever is about to connect an account reads that its server does not call the address verified.
+#[tokio::test]
+async fn an_address_that_is_not_verified_there_is_said_to_be_so() {
+    let all = start().await;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    for does in [Does::AllRight, Does::HasNotVerifiedIt] {
+        all.theirs.now(does);
+        for browser in [&member, &stranger()] {
+            let came = comes(&all, browser, "robins", ADDRESS).await;
+            let (_, page) = unknown(&all, browser, &came).await;
+            let says = page.body.contains("was verified there");
+            assert_eq!(says, does == Does::HasNotVerifiedIt, "{}", page.body);
+        }
+    }
 }
 
 /// Refusal R60: fifty who come back with one state are one; nobody comes back in another browser or to another login's

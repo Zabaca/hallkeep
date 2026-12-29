@@ -174,7 +174,8 @@ const PERSON_OF_ACCOUNT: Ask = |store, known| {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
         };
-        let found = store.person_of_account(login, &account).await;
+        let now = OffsetDateTime::now_utc();
+        let found = store.person_of_account(login, &account, now).await;
         assert_eq!(found, Ok(None));
     })
 };

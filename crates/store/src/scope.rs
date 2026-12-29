@@ -715,14 +715,17 @@ impl Tx<InOrganization> {
     }
 }
 
-impl Tx<System> {
+impl<S: Copy> Tx<S> {
     /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
     /// answer. It is not refused as at the door, or all others in the same trip would have none either.
     pub(crate) async fn of_each_organization(
         &mut self,
         organizations: &BTreeSet<Uuid>,
         question: impl Fn(Uuid) -> String,
-    ) -> Result<Vec<PgRow>> {
+    ) -> Result<Vec<PgRow>>
+    where
+        S: Into<Settings>,
+    {
         let mut asked = String::new();
         for id in organizations {
             let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();

@@ -2,7 +2,7 @@
 {% block script %}{% endblock %}
 {% block title %}{% if belongs %}Connect this account?{% else %}You do not belong to {{ place }}{% endif %}{% endblock %}
 {% block question %}{% if belongs %}Connect this {{ login }} account to {{ name }}?{% else %}You do not belong to {{ place }}{% endif %}{% endblock %}
-{% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b></p>{% endblock %}
+{% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b>{% if is_unverified %}<br><small>{{ login }} does not say that this address was verified there.</small>{% endif %}</p>{% endblock %}
 {% block note %}{% if belongs %}Nothing is connected yet. Not your {{ login }} account? Close this page.{% else %}Nothing was connected.{% endif %}{% endblock %}
 {% block answer %}
 {% if belongs %}<p class="big">You are {{ name }} at {{ place }}. From then on this account signs you in there. It opens nothing at other organizations.</p>
