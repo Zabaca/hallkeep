@@ -776,6 +776,7 @@ async fn side(
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
+        "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_agent, set_as) VALUES ($1, $7, now() + interval '30 days', $3, 'admin')",
         "INSERT INTO told_to_read (organization_id) VALUES ($1)",
         "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",

@@ -22,9 +22,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, DrawsPreview, Explains, FrontChecks,
-    Installation, Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations,
-    OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps,
-    Tries,
+    Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management, Means,
+    Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
+    SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -43,6 +43,7 @@ mod groups;
 mod invitations;
 mod json;
 mod keys;
+mod leave_dates;
 mod limits;
 mod log;
 mod looks;
@@ -82,6 +83,7 @@ pub trait Storage:
     + Means
     + Invitations
     + Departures
+    + LeaveDates
     + Mailing
     + Organizations
     + SignUps
@@ -110,6 +112,7 @@ impl<S> Storage for S where
         + Means
         + Invitations
         + Departures
+        + LeaveDates
         + Mailing
         + Organizations
         + SignUps
@@ -174,6 +177,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         log::routes(),
         invitations::routes(),
         departures::routes(),
+        leave_dates::routes(),
         mail::routes(),
         organization::routes(),
         sign_ups::routes(),

@@ -86,6 +86,7 @@ fn said(part: &str) -> String {
         "requests" => "what their agents still waited for",
         "invitations" => "which invitations they sent",
         "files" => "whom every configuration file names",
+        "customers" => "whether they are a customer of one of these apps",
         other => other,
     }
     .to_owned()
@@ -106,7 +107,11 @@ fn first(report: &Value) -> String {
         ("person", name) => name,
         (kind, name) => format!("The {kind} {name}"),
     };
-    let left = format!("{who} left the organization at {at}. {by} ended it");
+    let due = match time(report, "/due") {
+        none if none.is_empty() => String::new(),
+        due => format!(" by the date that was set, {due}"),
+    };
+    let left = format!("{who} left the organization at {at}. {by} ended it{due}");
     if !flag(report, "/person/is_here") {
         return format!(
             "{left}. As a member of it, Hallkeep lets them into no app any more. To have them back, invite them again."

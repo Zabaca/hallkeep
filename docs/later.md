@@ -435,8 +435,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page of an app with SAML: after the app was closed to somebody's organization and opened again, the red line stays until somebody of this organization is sent there | It goes once what stopped them is mended | PR 213 |
 | The page of an app with SAML: "Nobody was given one yet" also stands where an ID was given and taken back | "Nobody has one" | PR 213 |
 | Whoever left as an owner and comes back as a member counts as a member at once, also for what they had in an app as an owner; they accept the invitation themselves | Weigh it with 34 | PR 211 |
-| The report on leaving: no test notices when `customer_of` counts a membership that has ended (`m.ended_at IS NULL`) | One case, with 34c | PR 212 |
-| The report on leaving: `customer_of` runs outside the time limits that each other part has. No harm was found, with locks held and with 300 places | With 34c | PR 212 |
 | A new certificate for SAML, when more than ten apps would go over: ten are named and the rest is a number, which the yes leaves out, so a yes to "10 and 2 more" also counts for 10 and 5 more. The question does say "every app that uses SAML" | Keep the number, or a print of all ids, in what the yes is for | PR 199 |
 | A new certificate for SAML: the note "These apps are answered with this key now" comes from the look before the change; an app that somebody else moved in between is missing there. The log has it | Take the list of the change itself | PR 199 |
 | A new certificate for SAML: no test notices when the log names every app that somebody was given with `apps_stay`, nor when `setup.rs` opens the organization's key in place of the app's | A test for each | PR 199 |
@@ -560,3 +558,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The look at phone width: the view is under the whole form, so whoever changes the colour does not see it change | The view beside the colour, or a small one that stays | PR 234 |
 | A file that adds 350 to 500 apps with SAML at once can end after 8 s, since each app reads the rows of all others | Read them once for the whole plan | PR 218 |
 | Whether somebody still uses an account is answered slower for an address that somebody has shown than for nobody's (6.2 against 4.3 ms inside the program, a debug build; not measured through the API) | Measure through the API when 33e-1b has its route | PR 223 |
+| Taking out somebody's name: where two memberships of an organization hold one address, taking one out also blanks that address in older log entries about the other | By the membership and not by the address | 34e |
+| Connecting an outside account that was taken off somebody else says "This account signs somebody else in here", though it signs in nobody | Say that it was somebody else's here, with part 4 | PR 221 |
+| `setup::tests::a_free_connection_is_waited_for` gives the database 300 ms, and was red once on a Mac under full load ("it does not answer"); six runs after it were green | `testing::patient`, or a longer first wait | PR 222 |
