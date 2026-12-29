@@ -549,7 +549,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Leaving on a date: no test holds "was to leave" in `person list`, nor a held date once there is another owner (`has_other_owner` in `may_change_date`) | Two tests | PR 222 |
 | `/ways-in` with one passkey and one connected account says "You have two ways to sign in" and right under it "Add a second one" | "Add a second passkey" | PR 221 |
 | Outside logins: the log's entry for `they_refused` speaks to the person and not to an admin, and what the server answered (`invalid_scope`) is not in it; for a missing `iss` that is the server's own fault "It says" is not quite right | Keep the answer if it is one of the RFC's names | PR 221 |
-| `customer change --no-their-id --had-by X` is taken without a word, though the second says nothing then | Refuse it | PR 214 |
 | Who has not come: to write to 5 of 100, 95 boxes are emptied one by one | "Mark none" | PR 231 |
 | Who has not come: nothing says how many were written to and how many still wait; on the next day the first 200 are passed by pressing "Show the next 100" twice | Those not yet written to first, and both numbers | PR 231 |
 | The example app: a file sent as `text` is kept as "[object Blob]"; `try` stopped while it fills ends the next time in a stack with `name_taken`; a second `try` with another `NOTES_PORT` prints the new address and listens at the old one; a taken port is a stack and not a sentence; HEAD answers 404 | One small piece | 46b-2 |
