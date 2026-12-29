@@ -402,6 +402,7 @@ impl Reading {
             tells_login,
             without: BTreeMap::new(),
             lose_nothing: BTreeSet::new(),
+            kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
         };
         let ids = list.ids_of(&comes);

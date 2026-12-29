@@ -433,7 +433,7 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
         let said: Value = serde_json::from_str(&said).unwrap();
         let app = &said["apps"][0];
         let new_to_it = app["new_to_it"].as_array().unwrap().len();
-        (app["known_again"].clone(), new_to_it, said["notes"].clone())
+        (app["ids_kept"].clone(), new_to_it, said["notes"].clone())
     };
     assert_eq!((checks().0, checks().1), (json!(0), 5));
 
@@ -1189,5 +1189,183 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
     assert!(
         exit == 7 && said.contains("nobody_to_bring"),
         "{exit} {said}"
+    );
+}
+
+impl Move {
+    /// Everybody is brought, the app is here, and its ids are kept.
+    async fn whole(&mut self) -> String {
+        let id = self.agreed().await;
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("from-authentik");
+        self.brings(&id, &format!("--into {}", folder.display()));
+        self.applies(&folder).await;
+        self.brings(&id, "");
+        id
+    }
+}
+
+/// Refusal: an id that is kept and is somebody else's there by now is told of by the page, by the command and by
+/// `check`, before an app is switched (R41). The next yes puts it right, unless the app was told of them by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
+    for (mode, key, desk, new, is_told) in [
+        (
+            "user_email",
+            "email",
+            "desk@example.com",
+            "kim@example.com",
+            false,
+        ),
+        (
+            "user_email",
+            "email",
+            "desk@example.com",
+            "kim@example.com",
+            true,
+        ),
+        ("user_username", "username", "desk", "kim", false),
+        ("user_username", "username", "desk", "kim", true),
+    ] {
+        let mut all = [person(1, "Kim Aziz"), person(2, "Lee Hart")].to_vec();
+        all[0]["sub_mode"] = json!(mode);
+        all[0][key] = json!(desk);
+        let mut there = Move::of(all).await;
+        let before = there.whole().await;
+        if is_told {
+            let told = "UPDATE app_person_ids SET told_at = now()";
+            there.server.database.run(told).await;
+        }
+        there.people.lock().unwrap()[0][key] = json!(new);
+        there.people.lock().unwrap()[1][key] = json!(desk);
+        // Neither the yes from before puts it right, nor does it hide it.
+        let (exit, said) = there.types(&format!("--move {before}"));
+        assert_ne!(exit, 0, "both are another than the owner read: {said}");
+        let key_here = there.key().await;
+        let check = ["import", "authentik", "check", &there.authentik, "wiki"];
+        let checked = there.types_elsewhere(&key_here, &check);
+        for untrue in ["knows all of them again", "There is no difference"] {
+            assert!(!checked.contains(untrue), "{untrue}: {checked}");
+        }
+        assert!(checked.contains("Whether an id that is kept is still the one"));
+
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        let right = "What was copied for Wiki is put right for 2 people";
+        let stays = [
+            "What was copied for Wiki is not right any more for 2 people",
+            "Wiki must not be switched until it is put right",
+        ];
+        assert_eq!(page.contains(right), !is_told, "{page}");
+        assert!(page.contains("has what is Lee Hart&#39;s by now"), "{page}");
+        for says in stays {
+            assert_eq!(page.contains(says), is_told, "{says}: {page}");
+        }
+        let good = page.contains("find their own things again");
+        // Whether they wrote their sign-in names themselves nobody can say here, so with those it stays in doubt.
+        assert_eq!(good, !is_told && mode == "user_email", "{page}");
+        there.says_yes(&path).await;
+        let (exit, said) = there.types(&format!("--move {id}"));
+        assert_eq!(exit, 0, "{said}");
+        let ids = "SELECT string_agg(called, ' ' ORDER BY called) FROM app_person_ids";
+        let ids = there.value(ids).await;
+        let (_, answer) = there.types(&format!("--move {id} --json"));
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        let wiki = &answer["apps"][0];
+        assert_eq!(wiki["kept"], 2, "{wiki:#}");
+        assert!(!said.contains("start from nothing"), "{said}");
+        if !is_told {
+            assert_eq!(ids, format!("{desk} {new}"));
+            assert!(said.contains("it knows 2 of 2 again"), "{said}");
+            assert_eq!(wiki["kept_otherwise"], json!([]));
+            continue;
+        }
+        assert!(!ids.contains(new), "{ids}");
+        for says in [
+            "2 are known to it by another id than authentik tells it today. Do not switch this app",
+            &format!("{desk} here, {new} there. There {desk} is Lee Hart by now. The app was told"),
+        ] {
+            assert!(said.contains(says), "{says}: {said}");
+        }
+        assert_eq!(wiki["kept_otherwise"][0]["name"], "Kim Aziz", "{wiki:#}");
+        assert_eq!(wiki["kept_otherwise"][0]["now_of"], "Lee Hart");
+        assert_eq!(wiki["compare"], json!([]));
+    }
+}
+
+/// Once an app's ids are kept, the same command does not say that there are none, whatever is another by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_that_are_kept_are_not_said_to_be_missing() {
+    for by_username in [true, false] {
+        let mut all = [person(1, "Kim Aziz"), person(2, "Robin Lee")].to_vec();
+        if by_username {
+            all[0]["sub_mode"] = json!("user_username");
+        }
+        let mut there = Move::of(all).await;
+        let id = there.whole().await;
+        // There is a second organization by then.
+        let again = format!("--move {id} --organization northwind-dental");
+        let (_, said) = there.types(&again);
+        assert!(said.contains("it knows 2 of 2 again"), "{said}");
+        if by_username {
+            there.people.lock().unwrap()[1]["username"] = json!("robin-new");
+        } else {
+            let south = Uuid::now_v7();
+            let serves = format!(
+                "INSERT INTO organizations (id, name, title) VALUES ('{south}', 'south', 'Southwind');
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT organization_id, id, '{south}' FROM apps"
+            );
+            there.server.database.run(serves).await;
+        }
+        let (_, said) = there.types(&again);
+        assert_eq!(
+            there.value("SELECT count(*) FROM app_person_ids").await,
+            "2"
+        );
+        for untrue in ["no ids are kept", "takes everybody"] {
+            assert!(!said.contains(untrue), "{untrue}: {said}");
+        }
+        assert!(
+            said.contains("no more ids are kept than the 2 from before, of 2"),
+            "{said}"
+        );
+        assert_eq!(
+            said.contains("Do not switch this app"),
+            by_username,
+            "{said}"
+        );
+        let (_, said) = there.types(&format!("{again} --json"));
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let wiki = &said["apps"][0];
+        assert_eq!(
+            (&wiki["kept"], &wiki["kept_before"]),
+            (&json!(2), &json!(2))
+        );
+        let otherwise = wiki["kept_otherwise"].as_array().unwrap().len();
+        assert_eq!(otherwise, usize::from(by_username), "{wiki:#}");
+    }
+}
+
+/// Whoever gets no id by the page is counted and named by the command too.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_gets_no_id_by_the_page_is_named_when_the_others_do() {
+    let names = ["Kim Aziz", "Lee Hart", "Robin Lee", "Sam Roe"];
+    let mut all: Vec<_> = (1..)
+        .zip(names)
+        .map(|(at, name)| person(at, name))
+        .collect();
+    all[0]["uid"] = json!("Same");
+    all[1]["uid"] = json!("same");
+    let mut there = Move::of(all).await;
+    let id = there.whole().await;
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(said.contains("it knows 2 of 4 again"), "{said}");
+    let (_, named) = said
+        .split_once("2 are not, and would start from nothing in it:")
+        .unwrap();
+    assert!(
+        named.contains("Kim Aziz") && named.contains("Lee Hart"),
+        "{said}"
     );
 }

@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
-    CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, LoginHere,
-    MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named,
-    NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing,
-    Through, WhyLoginStays, WhyStays, can_be_called,
+    CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, KeptId,
+    LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown,
+    Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role,
+    Thing, Through, WhyLoginStays, WhyStays, can_be_called, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -57,29 +57,6 @@ struct NameByNow {
 
 /// So many get another name in one change, unless some of them wait for each other's.
 const NAMES_AT_ONCE: usize = 500;
-
-/// Each of these wants something that only one can have, beside whoever has it now, if it is somebody else. It is
-/// free once that one lets go of it, and they do so only for what they want themselves. The answer is who cannot
-/// have it: whoever waits for somebody who stays as they are, and whoever waits for one of those. Two who want
-/// what the other has can both have it.
-fn who_waits_in_vain<K: Ord + Copy>(wants: &BTreeMap<K, Option<K>>) -> BTreeSet<K> {
-    let waits = wants.iter();
-    let waits: BTreeMap<K, K> = waits
-        .filter_map(|(one, holder)| Some(((*holder)?, *one)))
-        .collect();
-    let mut next: Vec<K> = waits
-        .iter()
-        .filter(|(holder, _)| !wants.contains_key(holder))
-        .map(|(_, one)| *one)
-        .collect();
-    let mut in_vain = BTreeSet::new();
-    while let Some(one) = next.pop() {
-        if in_vain.insert(one) {
-            next.extend(waits.get(&one));
-        }
-    }
-    in_vain
-}
 
 /// Whom somebody meets here. The parts of those who came before and of those who are members are each None when
 /// there is none.
@@ -271,6 +248,58 @@ impl Store {
             });
             let came = came.collect();
             Ok((tx, came))
+        })
+        .await
+    }
+
+    /// Every id that is kept here, at every app.
+    pub async fn ids_kept(&self, of: OrganizationId) -> Result<Vec<KeptId>> {
+        self.in_organization(of, |mut tx| async move {
+            let organization = tx.organization();
+            // Each table by itself: right after a move Postgres can take one of them for empty, and would go through
+            // it anew for everybody.
+            let there: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT person_id, id_there FROM known_elsewhere
+                WHERE organization_id = $1 AND place = 'authentik'",
+            )
+            .bind(organization)
+            .fetch_all(tx.connection())
+            .await?;
+            let there: HashMap<Uuid, String> = there.into_iter().collect();
+            let members: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+                "SELECT person_id, coalesce(name::text, ''), coalesce(address::text, ''), ended_at IS NULL
+                FROM memberships WHERE organization_id = $1",
+            )
+            .bind(organization)
+            .fetch_all(tx.connection())
+            .await?;
+            let members = members.into_iter();
+            let members: HashMap<Uuid, _> = members
+                .map(|(person, name, address, is_here)| (person, (name, address, is_here)))
+                .collect();
+            let kept: Vec<(String, Uuid, String, bool)> = sqlx::query_as(
+                "SELECT (SELECT a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = i.app_id),
+                    i.person_id, i.called, i.told_at IS NOT NULL
+                FROM app_person_ids i WHERE i.organization_id = $1",
+            )
+            .bind(organization)
+            .fetch_all(tx.connection())
+            .await?;
+            let kept = kept.into_iter().map(|(app, person, called, told)| {
+                let member = members.get(&person).cloned();
+                let (name, address, is_here) = member.unwrap_or_default();
+                KeptId {
+                    app,
+                    id_there: there.get(&person).cloned(),
+                    name,
+                    address,
+                    called,
+                    is_here,
+                    told,
+                }
+            });
+            let kept = kept.collect();
+            Ok((tx, kept))
         })
         .await
     }
@@ -575,7 +604,8 @@ impl Store {
                 return Ok((tx, Some(Err(refused))));
             }
             let mut looked = IdsLookedAt::default();
-            for (who, one) in tx.ids_judged(id, known, false).await? {
+            let (mut tx, elsewhere) = tx.opened_elsewhere(id, known).await?;
+            for (who, one) in tx.ids_judged(id, known, &elsewhere, false).await? {
                 match one {
                     Ok(Some(one)) => {
                         if one.goes_with_others {
@@ -620,7 +650,8 @@ impl Store {
             if let Some(refused) = tx.keeps_no_ids(id).await? {
                 return Ok((tx, Err((None, refused))));
             }
-            let new = match tx.ids_to_keep(id, known).await? {
+            let (mut tx, elsewhere) = tx.opened_elsewhere(id, known).await?;
+            let new = match tx.ids_to_keep(id, known, &elsewhere).await? {
                 Ok(new) => new,
                 Err((who, refused)) => return Ok((tx, Err((Some(who), refused)))),
             };
@@ -1050,13 +1081,40 @@ impl Tx<InOrganization> {
         })
     }
 
+    /// Those of them who opened the app through another organization, which it was closed to since. It knows them by
+    /// the same id as if they had come through this one. Seen only as long as their sign-ins are kept.
+    async fn opened_elsewhere(
+        mut self,
+        app: AppId,
+        known: &BTreeMap<String, IdAtApp>,
+    ) -> Result<(Self, HashSet<Uuid>)> {
+        self.only_by_index().await?;
+        let ids: Vec<&str> = known.keys().map(String::as_str).collect();
+        let came = self.came(&ids).await?;
+        let people: Vec<Uuid> = came.values().map(|one| one.person.as_uuid()).collect();
+        let organization = OrganizationId::from_uuid(self.organization());
+        let mut everywhere = self.enter(System::FindToken).await?;
+        let opened: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT one.id FROM unnest($1::uuid[]) AS one (id) WHERE EXISTS (SELECT FROM app_sessions
+                WHERE person_id = one.id AND app_id = $2 AND organization_id <> $3)",
+        )
+        .bind(&people)
+        .bind(app.as_uuid())
+        .bind(organization.as_uuid())
+        .fetch_all(everywhere.connection())
+        .await?;
+        let tx = everywhere.in_organization(organization).await?;
+        Ok((tx, opened.into_iter().collect()))
+    }
+
     /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
     async fn ids_to_keep<'a>(
         &mut self,
         app: AppId,
         known: &'a BTreeMap<String, IdAtApp>,
+        elsewhere: &HashSet<Uuid>,
     ) -> Result<Result<Vec<ToKeep<'a>>, (String, MoveRefused)>> {
-        let all = self.ids_judged(app, known, true).await?;
+        let all = self.ids_judged(app, known, elsewhere, true).await?;
         let new = all.into_iter().filter_map(|(who, one)| match one {
             Ok(new) => new.map(Ok),
             Err(refused) => Some(Err((who.to_owned(), refused))),
@@ -1070,6 +1128,7 @@ impl Tx<InOrganization> {
         &mut self,
         app: AppId,
         known: &'a BTreeMap<String, IdAtApp>,
+        elsewhere: &HashSet<Uuid>,
         holds: bool,
     ) -> Result<Vec<(&'a str, Judged<'a>)>> {
         self.only_by_index().await?;
@@ -1164,7 +1223,9 @@ impl Tx<InOrganization> {
             {
                 return Err(MoveRefused::OtherLogin);
             }
-            if has.is_none() && opened.contains(&one.membership.as_uuid()) {
+            if has.is_none()
+                && (opened.contains(&one.membership.as_uuid()) || elsewhere.contains(&person))
+            {
                 return Err(MoveRefused::OpenedAlready);
             }
             wants.insert(person, holder.map(|(holder, _)| *holder));
@@ -2029,10 +2090,67 @@ mod tests {
         assert_eq!(met.len(), MANY);
         let put = store.put_names_right(organization, moving.by, &names, now());
         assert_eq!(put.await, Ok(Ok(BTreeMap::new())));
+        assert_eq!(store.ids_kept(organization).await.unwrap().len(), MANY);
         let read = moving.fixture.all_read().await - before;
         let right = "known_elsewhere WHERE name_there = 'another ' || id_there";
         assert_eq!(moving.count(right).await, MANY.to_string());
         assert!(read < 200 * MANY, "{read}");
+    }
+
+    /// Refusal: whoever opened the app through another organization is known to it by the id from here, also once it
+    /// is closed to that one, and gets no second.
+    #[tokio::test]
+    async fn whoever_opened_it_through_another_organization_gets_no_second_id() {
+        use hallkeep_core::{CodeTaken, Connections, Decision, decide_access};
+        let moving = Moving::begin().await;
+        let (fixture, store) = (&moving.fixture, &moving.fixture.store);
+        let (a, b) = (&fixture.a, &fixture.b);
+        moving.came(&a.shared, "2").await;
+        moving.nobody_opened_it().await;
+        fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        let access = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+            b.organization, a.app, b.shared.membership
+        );
+        fixture.database.run(access).await;
+        let opens = async |through: &Side, hash: [u8; 32]| {
+            let (person, session) = (through.shared.person, through.shared.session);
+            let served = Some(through.organization);
+            let decided = decide_access(store, person, a.app, served, session, now()).await;
+            let Decision::Granted(granted) = decided.unwrap() else {
+                panic!("no access")
+            };
+            let code = hallkeep_core::NewCode {
+                may_ask: false,
+                hash,
+                expires_at: now() + Duration::minutes(1),
+                redirect_address: "https://wiki.example.com/callback".to_owned(),
+                code_challenge: None,
+                nonce: None,
+                scopes: vec!["openid".to_owned()],
+                claims: hallkeep_core::ClaimsAsked::default(),
+                answers: None,
+            };
+            store.issue_code(granted, &code, now()).await.unwrap();
+            match store.take_code(a.app, a.organization, hash, now()).await {
+                Ok(CodeTaken::Taken(row)) => row.sign_in.profile.subject.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let first = opens(b, [41; 32]).await;
+        // As the refusal says to.
+        let by = Acting::operator(a.organization);
+        let closed = store.close_app(&by, &Ref::Id(a.app), b.organization).await;
+        closed.unwrap();
+        let kept = moving.keep(&[("2", "kim")], false).await;
+        assert_eq!(opens(a, [42; 32]).await, first, "{kept:?}");
+        assert_eq!(
+            kept,
+            Err((Some("2".to_owned()), MoveRefused::OpenedAlready))
+        );
     }
 
     /// Refusal: a move gives nobody a way in as somebody who is there already, and joins nobody who left.

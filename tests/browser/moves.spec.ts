@@ -54,6 +54,7 @@ const app = (title: string, count: number) => ({
   tells_login: false,
   without: {} as Record<string, string>,
   lose_nothing: [] as string[],
+  kept_otherwise: [] as unknown[],
   nobody_knows: [] as string[],
 });
 
@@ -133,6 +134,18 @@ function odd() {
   nextcloud.tells_login = true;
   nextcloud.without = { [id(11)]: "came_with_another_login" };
   nextcloud.nobody_knows = [id(9), id(10)];
+  const kept = (name: string, number: number, there: string | null, now_of: string | null) => ({
+    person: id(number),
+    name,
+    address: `${name.toLowerCase().replace(" ", ".")}@example.com`,
+    id_here: "desk@example.com",
+    id_there: there,
+    now_of,
+  });
+  nextcloud.kept_otherwise = [
+    kept("Omar Diallo", 9, "omar@example.com", "Bartholomew Featherstonehaugh-Wellington"),
+    kept("Rosa Marin", 50, null, null),
+  ];
   return all;
 }
 
@@ -214,6 +227,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
       await expect(page.getByText('First read the 9 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      const wrong = "What was copied for Nextcloud is not right any more for 1 person";
+      await expect(page.getByText(wrong).first()).toBeVisible();
       // Each thing to look at is one step from the yes, and the yes is in reach from there.
       const leads = page.getByRole("link", { name: "2 people keep another sign-in name here" });
       await leads.click();

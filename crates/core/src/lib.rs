@@ -101,6 +101,7 @@ mod audit;
 mod customers;
 mod departure;
 mod explain;
+mod explain_saml;
 mod front_check;
 mod id;
 mod invitations;
@@ -126,6 +127,7 @@ pub(crate) mod saml;
 mod saml_keys;
 mod saml_setup;
 mod session;
+mod sign_ups;
 mod signin;
 mod title;
 mod tokens;
@@ -177,6 +179,7 @@ pub use asking::*;
 pub use customers::*;
 pub use departure::*;
 pub use explain::*;
+pub use explain_saml::*;
 pub use front_check::*;
 pub use invitations::*;
 pub use jobs::*;
@@ -194,6 +197,7 @@ pub use printed::*;
 pub use saml::*;
 pub use saml_keys::*;
 pub use saml_setup::*;
+pub use sign_ups::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
     title, title_shown,

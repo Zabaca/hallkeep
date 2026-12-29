@@ -214,7 +214,7 @@ fn compared(
             apps.push(json!({
                 "app": id.0, "name": name, "is_here": false, "both": 0, "only_here": [],
                 "only_there": [], "not_members_yet": [], "not_compared": not_compared,
-                "not_counted": not_counted, "known_again": 0, "new_to_it": [],
+                "not_counted": not_counted, "ids_kept": 0, "new_to_it": [],
             }));
             continue;
         };
@@ -235,13 +235,13 @@ fn compared(
         let (known, new_to_it): (Vec<&String>, Vec<&String>) =
             both.iter().copied().filter(|_| is_told).partition(is_known);
         // What nobody can tell is not said to be the same.
-        same &= not_compared.is_empty() && not_counted.is_empty();
+        same &= not_compared.is_empty() && not_counted.is_empty() && known.is_empty();
         apps.push(json!({
             "app": id.0,
             "name": name,
             "is_here": true,
             "both": both.len(),
-            "known_again": known.len(),
+            "ids_kept": known.len(),
             "new_to_it": new_to_it,
             "only_here": only_here,
             "only_there": only_there,
@@ -447,14 +447,17 @@ fn app(app: &Value) -> String {
     let people = if both == "1" { "person" } else { "people" };
     let mut said = format!("{name}: {both} {people} can open it in both.");
     let new_to_it = names(app, "/new_to_it");
-    let known = text(app, "/known_again");
+    let kept = text(app, "/ids_kept");
     if !new_to_it.is_empty() {
         said.push_str(&format!(
-            "\n  It knows {known} of them again. These would start from nothing in it: {}",
+            "\n  Of {kept} of them an id is kept. These would start from nothing in it: {}",
             some(&new_to_it)
         ));
-    } else if known != "0" {
-        said.push_str("\n  It knows all of them again, by the ids that are kept.");
+    } else if kept != "0" {
+        said.push_str("\n  An id is kept of all of them.");
+    }
+    if kept != "0" {
+        said.push_str("\n  Not compared. Whether an id that is kept is still the one that authentik tells the app. \"hallkeep import authentik people\" compares them, and the page that it makes names whoever has another by now.");
     }
     let only_here = items(app, "/only_here");
     for (why, told) in [

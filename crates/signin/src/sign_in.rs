@@ -75,6 +75,9 @@ pub struct Asked {
     /// The id of the organization that they chose to open the app through.
     #[serde(default)]
     pub through: Option<String>,
+    /// That the app named that organization, so that it opens through no other.
+    #[serde(default)]
+    pub only: Option<String>,
     /// The page of their own that they go to first.
     #[serde(default)]
     pub then: Option<String>,
@@ -92,6 +95,11 @@ impl Asked {
     /// One that is no id is of no organization, and so not a choice.
     pub fn through(&self) -> Option<OrganizationId> {
         self.through.as_deref().and_then(|id| id.parse().ok())
+    }
+
+    /// The organization that the app named, when it named one.
+    pub fn named(&self) -> Option<OrganizationId> {
+        self.only.as_ref().and_then(|_| self.through())
     }
 
     fn request(&self) -> Option<RequestId> {
@@ -125,8 +133,12 @@ impl Asked {
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let request = self.request().map(|id| ("request", id.to_string()));
         let through = self.through().map(|id| ("through", id.to_string()));
+        let only = self.named().map(|_| ("only", "1".to_owned()));
         let then = self.own().map(|own| ("then", own.name().to_owned()));
-        [request, through, then].into_iter().flatten().collect()
+        [request, through, only, then]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// A path of this server with all of this in it.
@@ -249,6 +261,14 @@ impl<S: Storage> App<S> {
         };
         let kept = self.storage.keep_request(visitor, &back, now);
         kept.await.map_err(Problem::stored::<S>)
+    }
+
+    /// Whether somebody new gets into the app by signing up. Not where the app names another organization than
+    /// the one that they would come into: they would have signed up, and be turned away.
+    pub async fn takes_new(&self, app: AppId, asked: &Asked) -> Result<bool, Problem> {
+        let takes = self.storage.takes_people(app).await;
+        let takes = takes.map_err(Problem::stored::<S>)?;
+        Ok(takes.is_some_and(|takes| asked.named().is_none_or(|named| named == takes.into)))
     }
 
     /// What the last line of a page on the way to `app` names.
@@ -425,11 +445,17 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    let for_app = request.and_then(|(_, request)| request.app);
-    let by = app.named(for_app.as_ref()).await?;
+    let on_the_way_to = request.and_then(|(_, request)| request.app);
+    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    let takes_new = match &on_the_way_to {
+        Some(to) if session.is_none() && app.sends_mail => app.takes_new(to.id, &asked).await?,
+        _ => false,
+    };
+    let by = app.named(on_the_way_to.as_ref()).await?;
     show(&SignInPage {
         frame: frame.by(by),
-        app: for_app.map(|app| app.title),
+        app: on_the_way_to.map(|app| app.title),
+        takes_new,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,
@@ -519,6 +545,7 @@ pub async fn finish<S: Storage>(
     let asked = Asked {
         request: request.map(|id| id.to_string()),
         through: through.map(|id| id.to_string()),
+        only: None,
         then,
         signed_out: None,
     };
@@ -566,10 +593,11 @@ mod tests {
         let asked = Asked {
             request: Some(request.to_string()),
             through: Some(through.to_string()),
+            only: Some("1".to_owned()),
             then: Some("password".to_owned()),
             signed_out: Some(String::new()),
         };
-        let all = format!("/a?request={request}&through={through}&then=password");
+        let all = format!("/a?request={request}&through={through}&only=1&then=password");
         assert_eq!(asked.at("/a"), all);
         for made_up in [
             "//evil.example",
@@ -582,6 +610,7 @@ mod tests {
             let asked = Asked {
                 request: made_up(),
                 through: made_up(),
+                only: made_up(),
                 then: made_up(),
                 signed_out: None,
             };

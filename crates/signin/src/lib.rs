@@ -17,8 +17,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Moves, Sessions,
-    SignIns, Tries, Waiting,
+    AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
+    Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
@@ -41,6 +41,7 @@ mod recover;
 mod setup;
 mod sign_in;
 mod sign_out;
+mod sign_up;
 mod site;
 mod steps;
 mod trial;
@@ -56,8 +57,10 @@ pub use trial::{TrialFault, TrialPage};
 
 use hashing::Hashing;
 
-/// More than any of these pages sends: the largest is a new passkey.
-const LONGEST_BODY: usize = 64 * 1024;
+/// More than any of these pages sends (refusal R55): the most is a reason of 500 letters that take twelve
+/// signs each in a form, a list of some hundred agents to end, or a new passkey. What is read of a form with
+/// very many names in it takes many times its length.
+const LONGEST_BODY: usize = 16 * 1024;
 
 /// What the pages need of the database.
 pub trait Storage:
@@ -68,6 +71,8 @@ pub trait Storage:
     + Tries
     + Means
     + Invitations
+    + Customers
+    + SignUps
     + Approvals
     + Moves
     + Asks
@@ -84,6 +89,8 @@ impl<S> Storage for S where
         + Tries
         + Means
         + Invitations
+        + Customers
+        + SignUps
         + Approvals
         + Moves
         + Asks
@@ -180,6 +187,7 @@ pub fn routes<S: Storage>(
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())
         .merge(invitations::routes())
+        .merge(sign_up::routes())
         .merge(approvals::routes(for_agents.approves))
         .merge(moves::routes())
         .merge(connect::routes(for_agents.lets_in))

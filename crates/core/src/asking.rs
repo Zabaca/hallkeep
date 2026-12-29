@@ -15,7 +15,8 @@ use crate::{
     Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage, as_seen, title::READ_AT_MOST,
 };
 
-/// For how many apps one person can wait at once.
+/// For how many answers one person can wait at once: one for an app, and one more for each organization that
+/// is asked for it by name.
 pub const MOST_ASKED_FOR: usize = 10;
 /// How long an answer is waited for.
 pub const ASKING_LASTS: Duration = Duration::days(30);
@@ -43,6 +44,46 @@ pub struct AskedFor {
     pub no: Option<No>,
     /// When they were given access while they waited, by whoever gave it and whichever way.
     pub yes: Option<OffsetDateTime>,
+    /// The organization that the app had named when they asked. Then only that it opens through that one is
+    /// a yes. None when they asked without a name.
+    pub named: Option<OrganizationId>,
+    /// The organizations of theirs that it was passed on to. None while it is on its way.
+    pub asked_of: Option<Vec<OrganizationId>>,
+}
+
+impl AskedFor {
+    /// Whether the organization is one that was asked.
+    pub fn is_of(&self, organization: OrganizationId) -> bool {
+        match (self.named, &self.asked_of) {
+            (Some(named), _) => named == organization,
+            (None, asked_of) => asked_of
+                .as_ref()
+                .is_none_or(|all| all.contains(&organization)),
+        }
+    }
+}
+
+/// The asking that speaks on the page of an app, among `all` of theirs, the newest first. `named` is the
+/// organization that the app names, where the person is turned away: then only what was asked of that one
+/// speaks, and no yes, which is of another. One that still holds them back goes before a newer one.
+pub fn standing(
+    all: &[AskedFor],
+    app: AppId,
+    named: Option<OrganizationId>,
+    now: OffsetDateTime,
+) -> Option<&AskedFor> {
+    let of_it = || {
+        all.iter().filter(move |one| {
+            // What was asked by name of one that is not theirs has reached nobody, so it is not what they
+            // wait for where nothing is named.
+            let reached =
+                one.named.is_none() || one.asked_of.as_ref().is_none_or(|all| !all.is_empty());
+            one.app == app && named.map_or(reached, |named| one.is_of(named) && one.yes.is_none())
+        })
+    };
+    of_it()
+        .find(|one| !one.state(now).is_open())
+        .or_else(|| of_it().next())
 }
 
 /// The answer no. When several organizations could have said yes, it is there once each of them has not.
@@ -104,9 +145,14 @@ pub fn waits_for_most(all: &[AskedFor], now: OffsetDateTime) -> bool {
     waiting.count() >= MOST_ASKED_FOR
 }
 
-/// Whether someone can ask for the app now, who asked for all of these.
-pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
-    let before = all.iter().find(|one| one.app == app);
+/// Whether someone can ask for the app now, who asked for all of these. `named` as for [`standing`].
+pub fn may_ask(
+    all: &[AskedFor],
+    app: AppId,
+    named: Option<OrganizationId>,
+    now: OffsetDateTime,
+) -> bool {
+    let before = standing(all, app, named, now);
     before.is_none_or(|one| one.state(now).is_open()) && !waits_for_most(all, now)
 }
 
@@ -232,13 +278,15 @@ pub trait Asks: Storage {
 
     /// Notes that they ask, unless they wait already, may not yet, or wait for too many. It looks at nothing
     /// else and says nothing of it, so whoever asks learns nothing from the answer, nor from how long it
-    /// takes. `title` is what they were shown.
+    /// takes. `title` is what they were shown, and `named` the organization that the app had named. With one,
+    /// the asking is of that one alone, and leaves what was asked of others as it is.
     fn ask_for_access(
         &self,
         person: PersonId,
         app: AppId,
         title: &str,
         why: Option<&str>,
+        named: Option<OrganizationId>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
@@ -315,6 +363,8 @@ mod tests {
             asked_at,
             no: no.map(|at| No { at, reason: None }),
             yes: None,
+            named: None,
+            asked_of: None,
         }
     }
 
@@ -325,7 +375,7 @@ mod tests {
         let second = Duration::SECOND;
         let waits = [asked(app, start, None)];
         for (at, may) in [(start, false), (day(30) - second, false), (day(30), true)] {
-            assert_eq!(may_ask(&waits, app, at), may, "{at}");
+            assert_eq!(may_ask(&waits, app, None, at), may, "{at}");
             let state = if may {
                 AskedState::Unanswered
             } else {
@@ -342,12 +392,12 @@ mod tests {
                 (again - second, Some(again)),
                 (again, None),
             ] {
-                assert_eq!(may_ask(&refused, app, at), from.is_none(), "{at}");
+                assert_eq!(may_ask(&refused, app, None, at), from.is_none(), "{at}");
                 let state = AskedState::No { again_from: from };
                 assert_eq!(refused[0].state(at), state);
             }
         }
-        assert!(may_ask(&[], app, start));
+        assert!(may_ask(&[], app, None, start));
     }
 
     #[test]
@@ -377,9 +427,9 @@ mod tests {
         // What was answered, and what nobody answered in time, is not waited for.
         all.push(asked(AppId::new(), now, Some(now)));
         all.push(asked(AppId::new(), now - ASKING_LASTS, None));
-        assert!(may_ask(&all, app, now));
+        assert!(may_ask(&all, app, None, now));
         all.push(asked(AppId::new(), now, None));
-        assert!(!may_ask(&all, app, now) && waits_for_most(&all, now));
-        assert!(may_ask(&all, app, now + ASKING_LASTS));
+        assert!(!may_ask(&all, app, None, now) && waits_for_most(&all, now));
+        assert!(may_ask(&all, app, None, now + ASKING_LASTS));
     }
 }

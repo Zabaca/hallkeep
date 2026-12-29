@@ -201,7 +201,7 @@ pub enum MoveRefused {
     #[error("The app was told another id of them already, and keeps their things under it.")]
     HasAnother,
     #[error(
-        "The app is open to another organization too, and who opened it from there cannot be seen here. Close it to the others first."
+        "The app is open to another organization too, and who opened it from there cannot be seen here. If people there have used it, do not go on: a day after they are signed out of it nobody can tell any more who they were. Otherwise close it to the others first."
     )]
     ServesOthers,
     #[error("The app knows somebody else by this id, or by one that differs only in capitals.")]

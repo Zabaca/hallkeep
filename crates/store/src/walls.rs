@@ -57,6 +57,7 @@ key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
 known_elsewhere   | siu  | su   | su   |      |
 known_files       | siud |      |      |      |
+last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
@@ -101,6 +102,7 @@ session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |
 sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
+sign_ups          | siud |      |      |      | find_app s
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
@@ -1433,7 +1435,8 @@ async fn keys_do_not_reach_across_organizations() {
 
     // A foreign key between two tables that organizations own holds the organization. The exception
     // is a role in an app: the app is the owner's, and `access` is where the member belongs. That
-    // the app is open to them is another key of the same table.
+    // the app is open to them is another key of the same table. And where whoever signs up to an app goes: that
+    // the app is the organization's is another key of that table too.
     let foreign = text(
         &mut superuser,
         "SELECT c.conname::text FROM pg_constraint c
@@ -1443,7 +1446,11 @@ async fn keys_do_not_reach_across_organizations() {
             .to_owned(),
     )
     .await;
-    assert_eq!(foreign, ["access_app_id_role_id_fkey"]);
+    let expected = [
+        "access_app_id_role_id_fkey",
+        "sign_ups_app_id_into_organization_id_fkey",
+    ];
+    assert_eq!(foreign, expected);
 
     // The numbers of a sequence would count what other organizations do. A function with raised
     // rights is a door in the wall, and there is one.

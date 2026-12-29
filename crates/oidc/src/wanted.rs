@@ -1,6 +1,6 @@
 //! What an app asks for when it sends someone to sign in. Nothing here looks at who they are.
 
-use hallkeep_core::{ClaimsAsked, ConnectedApp, RequestFault};
+use hallkeep_core::{ClaimsAsked, ConnectedApp, OrganizationId, RequestFault};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
@@ -23,6 +23,8 @@ pub const PARAMETERS: &[&str] = &[
     "prompt",
     "max_age",
     "id_token_hint",
+    // Ours: the id that the claim `organization` says, of the one that the app is to be opened through.
+    "organization",
     // These are for whoever draws the pages. A passkey needs neither.
     "login_hint",
     "acr_values",
@@ -157,6 +159,9 @@ pub struct Wanted {
     /// The person has to have signed in in one of these ways, by the names that `acr` has. Any will do
     /// when it is empty.
     pub ways: Vec<String>,
+    /// The organization that the app is to be opened through, by the app's own word. That it names one opens
+    /// nothing: the decision is asked about that one alone.
+    pub organization: Option<OrganizationId>,
 }
 
 impl Wanted {
@@ -249,6 +254,7 @@ impl Wanted {
             hint: sent.get(HINT).map(str::to_owned),
             meant: meant(&claims)?,
             ways: ways(&claims)?,
+            organization: organization(sent)?,
         };
         wanted.fits(app)?;
         Ok(wanted)
@@ -454,6 +460,16 @@ fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
         ));
     }
     Ok((has("none"), has("login") || has("select_account")))
+}
+
+fn organization(sent: &Parameters) -> Result<Option<OrganizationId>, Wrong> {
+    let sent = sent.get("organization").map(|sent| {
+        sent.parse().map_err(|_| {
+            let detail = "The parameter organization is no id. Send the id that the claim organization says, or leave it out.";
+            Wrong::unreadable(detail).sent("organization")
+        })
+    });
+    sent.transpose()
 }
 
 /// Refusal R5: plain is no protection, and is what a method that is left out means.
@@ -708,7 +724,7 @@ mod tests {
             let written = serde_json::to_string(&event).unwrap();
             assert!(!written.contains("HUSH"), "{name}: {written}");
         }
-        assert_eq!(refused, 14);
+        assert_eq!(refused, 15);
     }
 
     #[test]
@@ -725,6 +741,7 @@ mod tests {
             ("scope", "", "invalid_scope"),
             ("scope", "profile+openid2", "invalid_scope"),
             ("prompt", "none+login", "invalid_request"),
+            ("organization", "northwind", "invalid_request"),
             ("max_age", "-1", "invalid_request"),
             ("max_age", "4294967296", "invalid_request"),
             ("claims", "[]", "invalid_request"),

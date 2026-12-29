@@ -146,11 +146,14 @@ It passes over whoever has come, and asks authentik again what it tells each app
 | It says | What it means |
 |---|---|
 | **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
+| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise it cannot be put right here yet, and the app stays with authentik |
 | **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |
 | **Not here yet** | Its file was not applied. Apply it, and give the command again |
 | **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
 
-Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before.
+Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, that counts there as well, and a day after somebody is signed out of the app nobody can see any more that they were in it.
+
+If days go by between this and the switch, make a new page right before it, with the same command without `--move`. The page names whoever has another id by then than the one that is kept.
 
 An app that was told what people sign in as (`preferred_username`) goes on being told it, for those who came with it. If they get another one in authentik later, a new page and a new yes bring it here, but not once an app was told the one before.
 
@@ -162,9 +165,9 @@ Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the
 hallkeep import authentik check https://authentik.example.com wiki
 ```
 
-It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, and **whom the app would take for somebody new,** each with what to do next. Without the name of an app it goes through all of them, and through the groups.
+It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, and **whom the app would take for somebody new,** each with what to do next. It sees that an id is kept, and not which one: whether it still is the one of today the page of `people` says, so make a new one before the first app. Without the name of an app it goes through all of them, and through the groups.
 
-People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at those by hand, or mend their addresses and check again.
+People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Nor does it where ids are kept, since it did not compare those. Look at the people by hand, or mend their addresses and check again.
 
 Then try the app without touching it, with `hallkeep try wiki`.
 
