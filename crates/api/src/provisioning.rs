@@ -92,6 +92,19 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .versioned()
         .tells_version(),
         Route::inside(
+            Method::POST,
+            "/apps/{app}/provisioning/workspace",
+            "say_whose_workspace",
+            "Says that nobody outside the organization uses the workspace at the app, or takes that back.",
+            Permission::ManageApps,
+            Shape::of::<ProvisioningShown>(),
+            say_whose,
+        )
+        .more("Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it.")
+        .takes::<WhoseWorkspace>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
             Method::GET,
             "/apps/{app}/provisioning/preview",
             "get_accounts_preview",
@@ -315,6 +328,13 @@ pub struct ProvisioningShown {
     /// How many have a yes that is not carried out yet.
     #[schema(example = 0)]
     being_done: u32,
+    /// Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is
+    /// asked about the account of whoever loses the app, and it is not deleted.
+    #[schema(example = false)]
+    own_workspace: bool,
+    /// How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.
+    #[schema(example = 4)]
+    closed_when_said: u32,
     /// How many are deleted within 24 hours without a word, by how many are known now. The rest is asked about.
     #[schema(example = 8)]
     deletions_in_a_day: u64,
@@ -639,6 +659,18 @@ pub struct LostShown {
     by: Option<String>,
 }
 
+/// Whose the workspace at an app is.
+#[derive(ToSchema)]
+#[schema(example = json!({ "own": true, "closes": 4 }))]
+#[allow(dead_code, reason = "it describes what `say_whose` reads")]
+pub struct WhoseWorkspace {
+    /// True when nobody outside the organization uses it, and false to take that back.
+    own: bool,
+    /// With `true`: what the connection has under `closed_when_said`, as you have read it.
+    #[schema(nullable = false)]
+    closes: Option<u32>,
+}
+
 /// Which part of a preview somebody says yes to.
 #[derive(ToSchema)]
 #[schema(example = json!({ "part": "usual" }))]
@@ -737,6 +769,9 @@ impl ProvisioningShown {
                 StateShown::Stopped
             }
         };
+        if !is.own_workspace {
+            notes.push(not_said_whose(is.closed_when_said, at));
+        }
         Self {
             app: Short::of(is.app, AppId::as_uuid),
             state,
@@ -744,11 +779,31 @@ impl ProvisioningShown {
             known: is.known,
             waiting: is.waiting,
             being_done: is.being_done,
+            own_workspace: is.own_workspace,
+            closed_when_said: is.closed_when_said,
             deletions_in_a_day: deletions_in_a_day(is.known.into()),
             version: is.version,
             notes,
         }
     }
+}
+
+/// What is said for as long as nobody has said whose the workspace is, with how many wait for that.
+fn not_said_whose(many: u32, at: &str) -> Note {
+    let wait = match many {
+        0 => String::new(),
+        1 => " One account waits for that.".to_owned(),
+        many => format!(" {many} accounts wait for that."),
+    };
+    Note::new(
+        "workspace_not_said",
+        format!(
+            "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{wait}"
+        ),
+        format!(
+            "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them."
+        ),
+    )
 }
 
 /// What is said when what was known of accounts is forgotten.
@@ -774,6 +829,8 @@ fn not_connected(app: App, notes: Vec<Note>) -> ProvisioningShown {
         known: 0,
         waiting: 0,
         being_done: 0,
+        own_workspace: false,
+        closed_when_said: 0,
         deletions_in_a_day: deletions_in_a_day(0),
         version: app.version,
         notes,
@@ -930,6 +987,37 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .change_provisioning(&call.by, &wanted, version, &change);
     let done = done.await.map_err(failed)?;
     Ok(answer(&ProvisioningShown::of(done, &at_api(&call))))
+}
+
+async fn say_whose<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let own = body.need("own", "true", flag);
+    let closes = body.may("closes", |value| {
+        let many = value.as_u64().and_then(|many| u32::try_from(many).ok());
+        many.map_or_else(
+            || {
+                wrong(
+                    "This is not a number of accounts.",
+                    "Give what the connection has under \"closed_when_said\".",
+                )
+            },
+            Ok,
+        )
+    });
+    if own == Some(true) && closes.is_none() {
+        body.fault(
+            "closes",
+            "This closes accounts that wait until now, and it is not said how many.",
+            "Read the connection, and give what it has under \"closed_when_said\".",
+        );
+    }
+    let own = body.done(own)?;
+    let app = wanted(&call)?;
+    let said =
+        call.storage
+            .say_whose_workspace(&call.by, &app, call.version, closes.filter(|_| own));
+    let is = said.await.map_err(failed)?;
+    Ok(answer(&ProvisioningShown::of(is, &at_api(&call))))
 }
 
 fn tried_too_often(wait: Duration) -> Problem {
@@ -1526,6 +1614,13 @@ impl From<ProvisioningFailure> for Problem {
                 Code::QuestionOutdated,
                 "At least one of these App accounts has changed since it was read, needs no answer any more, or can only be put right in the app. Nothing was agreed to.",
                 "Read again who waits, and say yes to what is asked now.",
+            ),
+            ProvisioningFailure::ClosesOthers(many) => Self::new(
+                Code::QuestionOutdated,
+                format!(
+                    "By now this closes up to {many} App accounts that wait, and that is not the number that was sent. Nothing was said."
+                ),
+                "Read the connection again, look who waits, and send the number that it has under \"closed_when_said\" now.",
             ),
             ProvisioningFailure::OneByOne => Self::new(
                 Code::AnsweredOneByOne,

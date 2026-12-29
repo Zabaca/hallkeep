@@ -1469,11 +1469,17 @@ async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspac
                 world.hours(&peer).await;
                 assert!(!is_open(&peer, &id).await, "{what}");
             }
-            world.said_whose(true).await;
+            let app = world.app();
+            let closes = Some(u32::from(!is_agreed_first));
+            let said = world
+                .store()
+                .say_whose_workspace(&world.by, &app, None, closes);
+            said.await.unwrap();
+            world.hours(&peer).await;
+            assert_eq!(world.waits().await, [], "{what}");
             for _ in 0..2 {
                 world.is_a_day_later().await;
                 world.is_night(&peer).await;
-                world.hours(&peer).await;
             }
             let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
             assert_eq!(

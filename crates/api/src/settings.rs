@@ -195,6 +195,23 @@ fn one(change: &Change) -> (String, Option<String>) {
                 "What is found to differ in the app at night is put right without asking anyone.",
             );
         }
+        "provisioning.own_workspace" if on => {
+            return alone(
+                "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            );
+        }
+        "provisioning.own_workspace" => {
+            return alone(
+                "Nobody says any more that its workspace is this organization's alone. Whoever loses this app here is asked about, and none of their accounts is deleted.",
+            );
+        }
+        "provisioning.closes" => {
+            let now = match to {
+                "1" => "1 account that waits for that is closed by it.".to_owned(),
+                many => format!("Up to {many} accounts that wait for that are closed by it."),
+            };
+            return (now, None);
+        }
         "provisioning.puts_right" => {
             return alone("What is found to differ in the app at night is only shown.");
         }
@@ -576,6 +593,30 @@ mod tests {
                 "true",
                 "false",
                 "What is found to differ in the app at night is only shown.",
+            ),
+            (
+                "own_workspace",
+                "false",
+                "true",
+                "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            ),
+            (
+                "own_workspace",
+                "true",
+                "false",
+                "Nobody says any more that its workspace is this organization's alone. Whoever loses this app here is asked about, and none of their accounts is deleted.",
+            ),
+            (
+                "closes",
+                "0",
+                "3",
+                "Up to 3 accounts that wait for that are closed by it.",
+            ),
+            (
+                "closes",
+                "0",
+                "1",
+                "1 account that waits for that is closed by it.",
             ),
             (
                 "token",

@@ -511,6 +511,8 @@ impl Event {
             // Everybody who comes by it is out at that moment.
             | Self::OutsideLoginTurnedOff { .. } => true,
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
+            // After that nobody is asked about whoever loses the app.
+            Self::AppChanged { changes, .. } => provisioning::says_whose_workspace(changes),
             _ => false,
         }
     }
@@ -2408,6 +2410,8 @@ mod tests {
             ("provisioning.closing", "delete", "deactivate", None),
             ("provisioning.puts_right", "false", "true", waits),
             ("provisioning.puts_right", "true", "false", None),
+            ("provisioning.own_workspace", "false", "true", waits),
+            ("provisioning.own_workspace", "true", "false", None),
             ("provisioning.external_ids", "kept", "not_kept", waits),
             ("provisioning.token", "", "given", None),
             ("provisioning.known", "3", "0", waits),

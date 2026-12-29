@@ -23,6 +23,7 @@ pub const PART: Part = Part {
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning       read
 PATCH  /api/v1/organizations/{organization}/apps/{app}/provisioning       manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}/provisioning       manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/workspace manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/preview read
 POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/preview manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/lines manage_apps
@@ -47,10 +48,11 @@ POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes 
         "preview",
         "SELECT id FROM provisioning_previews WHERE organization_id = '{organization}'",
     )],
-    held: 9,
+    held: 10,
     headers: &[
         "change_provisioning If-Match",
         "remove_provisioning If-Match",
+        "say_whose_workspace If-Match",
     ],
     // What an app is connected with anew is a preview no more.
     last: &["change_provisioning", "remove_provisioning"],

@@ -1656,6 +1656,7 @@ async fn the_description_is_true() {
             | "set_leave_date"
             | "take_back_leave_date"
             | "turn_off_outside_login"
+            | "say_whose_workspace"
             | "agree_to_preview"
             | "agree_to_accounts" => &api.console(a.admin.person).await,
             _ => &admin,
