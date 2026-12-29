@@ -554,6 +554,7 @@ mod tests {
             id: hallkeep_core::MembershipId::new(),
             name: name.to_owned(),
             left_at: None,
+            at: None,
         };
         let of = |was, elsewhere| KeptOut::Stop(SamlStop::NameOfSomeoneElse { was, elsewhere });
         for (kept_out, says, is_explained) in [

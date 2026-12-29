@@ -716,6 +716,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
     ("check_saml_change", "It only looks."),
+    ("are_known_again", "It only looks."),
     (
         "set_saml_person_id",
         "Whose something at an app is, is said by somebody who knows, for one person at a time.",
@@ -754,6 +755,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "The first time it makes an organization and invites its owner, which no file does. A file does not say yet whether people can sign up.",
     ),
     ("stop_sign_up", "As for letting them."),
+    (
+        "make_customer",
+        "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
+    ),
+    (
+        "change_customer",
+        "As for making one: it is the app that keeps what it calls them.",
+    ),
     (
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",

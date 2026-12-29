@@ -1250,3 +1250,46 @@ async fn an_app_that_is_opened_to_another_organization_was_answered_all_the_same
     );
     assert_eq!(told.commands(), [""; 0], "{}", told.said);
 }
+
+/// An id that somebody has at another account of a service is given with a word of what becomes of it there, which the
+/// refusal names as the command takes it.
+#[tokio::test]
+async fn an_id_that_somebody_has_at_another_account_is_given_with_a_flag() {
+    let world = World::with(by_address).await;
+    let _kim = world.colleague().await;
+    for name in ["One", "Two"] {
+        connect(&world.server, name, |is| {
+            is.id = "https://notes.example.com".to_owned();
+            is.addresses[0].address = format!("https://notes.example.com/{name}");
+        })
+        .await;
+    }
+    // A person said that they are two accounts.
+    let apart = "SET session_replication_role = replica;
+        INSERT INTO saml_other_accounts (organization_id, entity_id, app_id, other_app_id)
+        SELECT one.organization_id, 'https://notes.example.com', two.id, one.id
+        FROM apps one, apps two WHERE one.name = 'one' AND two.name = 'two'";
+    world.run(apart).await;
+    let first = "hallkeep saml give-id one --person kim@example.com --id-there boss";
+    let (good, said) = world.helper.types(first);
+    assert!(good, "{said}");
+    let id = "SELECT id::text FROM memberships WHERE name = 'Kim Aziz'";
+    let id = world.server.database.value(id).await;
+    let give =
+        format!("hallkeep saml give-id two --person robin@example.com --id-there boss --was {id}");
+    let (good, said) = world.helper.types(&give);
+    assert!(!good, "{said}");
+    for words in [
+        "\"Kim Aziz\" is also called \"boss\" at \"One\", which has the same id.",
+        "--at-other-accounts kept when both are to have it",
+        "--at-other-accounts given_up when it is to be theirs no more",
+    ] {
+        assert!(said.contains(words), "{said}");
+    }
+    assert!(!said.contains("this id belonged"), "{said}");
+    let (good, said) = world
+        .helper
+        .types(&format!("{give} --at-other-accounts kept"));
+    // An agent waits for a person, who reads what becomes of it there.
+    assert!(!good && said.contains("They keep it there."), "{said}");
+}

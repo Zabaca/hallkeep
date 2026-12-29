@@ -8,8 +8,8 @@ use hallkeep_core::{
     NewSamlApp, NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile,
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
-    SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn, SamlSigned,
-    SamlSource, SamlStop, SamlWouldTell, SessionId, Thing,
+    SamlNameThere, SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn,
+    SamlSigned, SamlSource, SamlStop, SamlWouldTell, SessionId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -29,10 +29,12 @@ mod by_chance;
 #[cfg(test)]
 mod in_a_plan;
 mod names;
+mod place;
 mod same_id;
 
 use crate::turns::Caller;
-use names::NameOf;
+use names::{NameGiven, NameOf};
+pub(crate) use place::{Becomes, InPlan};
 
 impl From<SamlFailure> for Error {
     fn from(why: SamlFailure) -> Self {
@@ -254,14 +256,15 @@ impl SamlApps for Store {
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> Result<Made<SamlApp>> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let id = AppId::new();
             if let Some(id) = tx.once(by, once, id.as_uuid(), now).await? {
                 let app = tx.saml_app(&Ref::Id(AppId::from_uuid(id))).await;
                 return Ok((tx, before(app)?));
             }
+            tx.hold_places(&[(None, &new.connection)]).await?;
             let shares = tx.add_saml(by, id, new).await?;
-            tx.tell_shared_ids(by, &[shares]).await?;
+            tx.tell_shared_ids(by, &own, vec![shares]).await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -276,9 +279,10 @@ impl SamlApps for Store {
         version: Option<i64>,
         change: &SamlChange,
     ) -> Result<SamlApp> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let (is, shares) = tx.change_saml(by, app, version, change).await?;
-            tx.tell_shared_ids(by, shares.as_slice()).await?;
+            tx.tell_shared_ids(by, &own, shares.into_iter().collect())
+                .await?;
             Ok((tx, is))
         })
         .await
@@ -291,7 +295,9 @@ impl SamlApps for Store {
         change: &SamlChange,
     ) -> Result<SamlDoes> {
         self.read(by, |mut tx| async move {
-            let does = tx.saml_change_would(app, change, &[]).await?;
+            let does = tx
+                .saml_change_would(app, change, &InPlan::default())
+                .await?;
             Ok((tx, does))
         })
         .await
@@ -367,6 +373,7 @@ impl SamlApps for Store {
         member: MembershipId,
         id: Option<&str>,
         was: &[MembershipId],
+        there: Option<SamlNameThere>,
     ) -> Result<()> {
         self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let held = tx.hold_app(app).await?;
@@ -380,12 +387,12 @@ impl SamlApps for Store {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
-            let had = match id {
+            let NameGiven { had, there: held } = match id {
                 Some(id) => {
-                    tx.take_saml_name(app.id, id, member, from.as_deref())
+                    tx.take_saml_name(app.id, id, member, from.as_deref(), there)
                         .await?
                 }
-                None => Vec::new(),
+                None => NameGiven::default(),
             };
             // What they have can be somebody else's by now, at another app with the same id. Then to give it
             // to them again is no less than to give it.
@@ -395,11 +402,14 @@ impl SamlApps for Store {
                 if !own.reaches(tx.highest_of(&all).await?) {
                     return Err(NotAllowed::AboveOwnRole.into());
                 }
-                if had.iter().any(|one| !was.contains(&one.id)) {
+                let is_open = there.is_none() && !held.is_empty();
+                if is_open || had.iter().any(|one| !was.contains(&one.id)) {
                     let was = SamlIdWas {
                         app,
                         member,
+                        id: id.unwrap_or_default().to_owned(),
                         was: had,
+                        there: held,
                     };
                     return Err(SamlFailure::PersonIdWas(Box::new(was)).into());
                 }
@@ -412,6 +422,8 @@ impl SamlApps for Store {
                     app,
                     member,
                     was: had,
+                    kept: there == Some(SamlNameThere::Kept) && !held.is_empty(),
+                    there: held,
                     changes,
                 };
                 tx.record(by.actor(), &event).await?;
@@ -499,13 +511,21 @@ impl SamlApps for Store {
 pub(crate) struct SamlShares {
     app: Mention<AppId>,
     is: SamlConnection,
-    /// The id that it had, if it was there.
-    had: Option<String>,
+    /// How it was connected, if it was there.
+    had: Option<SamlConnection>,
     /// Those of which it was said until now that they are other accounts.
     over: Vec<AppId>,
+    /// Those of which it is said with this.
+    apart: Vec<AppId>,
     another_account: bool,
     /// Of one that is added: all else that it is set up as.
     set_up: Option<SamlSetUp>,
+}
+
+impl SamlShares {
+    fn had_id(&self) -> Option<&str> {
+        self.had.as_ref().map(|had| had.id.as_str())
+    }
 }
 
 impl Tx<InOrganization> {
@@ -525,6 +545,11 @@ impl Tx<InOrganization> {
         // An app that is not there is told as that.
         self.own_app(app).await?;
         Err(SamlFailure::AnotherWay.into())
+    }
+
+    /// How an app is connected now.
+    pub(crate) async fn saml_connection(&mut self, app: AppId) -> Result<SamlConnection> {
+        Ok(self.saml_app(&Ref::Id(app)).await?.connection)
     }
 
     /// The app alone, without the key that signs what it is told and without a word of who else has its id.
@@ -549,14 +574,17 @@ impl Tx<InOrganization> {
         self.save_saml_connection(id, &new.connection).await?;
         let event = Event::AppAdded { app: app.clone() };
         self.record(by.actor(), &event).await?;
-        if new.another_account {
-            self.say_another_account(id).await?;
-        }
+        let apart = if new.another_account {
+            self.say_another_account(id).await?
+        } else {
+            Vec::new()
+        };
         Ok(SamlShares {
             app,
             is: new.connection.clone(),
             had: None,
             over: Vec::new(),
+            apart,
             another_account: new.another_account,
             set_up: Some(SamlSetUp::of(new)),
         })
@@ -576,6 +604,7 @@ impl Tx<InOrganization> {
         let was = self.saml_app(&Ref::Id(id)).await?;
         expected(version, was.version)?;
         let (becomes, changes) = was.connection.changed(change);
+        self.hold_places(&[(Some(id), &becomes)]).await?;
         let mut over = Vec::new();
         if !changes.is_empty() {
             self.may_become(id, &was.connection, &becomes).await?;
@@ -587,18 +616,20 @@ impl Tx<InOrganization> {
         } else if !change.another_account {
             return Ok((was, None));
         }
-        if change.another_account
-            && !self.say_another_account(id).await?
-            && becomes == was.connection
-        {
-            return Ok((was, None));
+        let mut apart = Vec::new();
+        if change.another_account {
+            apart = self.say_another_account(id).await?;
+            if apart.is_empty() && becomes == was.connection {
+                return Ok((was, None));
+            }
         }
         self.count_app_change(id).await?;
         let shares = SamlShares {
             app: was.app,
             is: becomes,
-            had: Some(was.connection.id),
+            had: Some(was.connection),
             over,
+            apart,
             another_account: change.another_account,
             set_up: None,
         };
@@ -618,16 +649,16 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What a change would bring with it: see [`SamlApps::saml_would`]. Those in `apart` say in the same plan
-    /// that they are other accounts, so that goes on.
+    /// What a change would bring with it, with what comes beside it in the same plan: see
+    /// [`SamlApps::saml_would`].
     pub(crate) async fn saml_change_would(
         &mut self,
         app: &Ref<AppId>,
         change: &SamlChange,
-        apart: &[AppId],
+        beside: &InPlan,
     ) -> Result<SamlDoes> {
         let was = self.saml_app(app).await?;
-        self.saml_would(&was, change, apart).await
+        self.saml_would(&was, change, beside).await
     }
 
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app
@@ -639,7 +670,7 @@ impl Tx<InOrganization> {
         is: &SamlConnection,
     ) -> Result<Vec<AppId>> {
         let addresses = each(&is.addresses, |one| one.address.clone());
-        let over = self.end_other_accounts(app, &addresses).await?;
+        let over = self.end_other_accounts(app, &is.id, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())
@@ -798,14 +829,14 @@ impl Tx<InOrganization> {
         let Some(name) = own else {
             return Ok(Called::NoAddress);
         };
-        let whose = self.saml_name_of(app.app.id, &name, person.as_uuid());
+        let whose = self.whose_saml_name(app.app.id, &name, person.as_uuid());
         Ok(match whose.await? {
-            (NameOf::Theirs, _) => Called::So {
+            NameOf::Theirs => Called::So {
                 name,
                 is_new: false,
             },
-            (NameOf::Nobody, _) => Called::So { name, is_new: true },
-            (NameOf::Another, _) => Called::LikeAnother(name),
+            NameOf::Nobody => Called::So { name, is_new: true },
+            NameOf::Another => Called::LikeAnother(name),
         })
     }
 
@@ -1171,6 +1202,33 @@ pub(crate) mod tests {
         inside(&fixture.store, side, &side.admin).await
     }
 
+    /// Gives the member the role of an owner, as if they had it all along.
+    pub(super) async fn is_owner(fixture: &Fixture, who: &Member) {
+        let a = &fixture.a;
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, who.membership, a.roles.owner
+        );
+        fixture.database.run(owner).await;
+    }
+
+    /// An agent that does as much as an owner.
+    pub(super) async fn agent_of_owners(
+        store: &Store,
+        side: &Side,
+        name: &str,
+        hash: [u8; 32],
+    ) -> Acting {
+        use hallkeep_core::{Management, decide_key};
+
+        let mut new = crate::manage::tests::key(name, hash);
+        new.role = Some(Role::Owner);
+        let by = Acting::operator(side.organization);
+        store.add_key(&by, &new, None, now()).await.unwrap();
+        decide_key(store, hash, now()).await.unwrap().unwrap()
+    }
+
     pub(super) fn waits<T: std::fmt::Debug>(done: Result<T>) -> hallkeep_core::Asked {
         match done {
             Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
@@ -1192,7 +1250,7 @@ pub(crate) mod tests {
         let done = store.change_saml_app(by, &app, None, &change).await;
         walk.did("change_saml_app", done).await;
         let member = side.member.membership;
-        let done = store.set_saml_person_id(by, &app, member, Some("robin"), &[]);
+        let done = store.set_saml_person_id(by, &app, member, Some("robin"), &[], None);
         walk.did("set_saml_person_id", done.await).await;
     }
 
@@ -1266,11 +1324,11 @@ pub(crate) mod tests {
         );
         let member = b.member.membership;
         let set = store
-            .set_saml_person_id(&in_b, &here, member, Some("x"), &[])
+            .set_saml_person_id(&in_b, &here, member, Some("x"), &[], None)
             .await;
         assert_eq!(set, Err(missing(Thing::App)));
         let theirs = store
-            .set_saml_person_id(&in_a, &here, member, Some("x"), &[])
+            .set_saml_person_id(&in_a, &here, member, Some("x"), &[], None)
             .await;
         assert_eq!(theirs, Err(missing(Thing::Person)));
         assert!(store.saml_person_ids(&in_b, &here, PAGE).await.is_err());
@@ -1472,8 +1530,11 @@ pub(crate) mod tests {
         let by = admin(&fixture, a).await;
         let app = Ref::Id(a.app);
         let (member, other) = (a.member.membership, a.admin.membership);
-        let set =
-            async |who, id: Option<&str>| store.set_saml_person_id(&by, &app, who, id, &[]).await;
+        let set = async |who, id: Option<&str>| {
+            store
+                .set_saml_person_id(&by, &app, who, id, &[], None)
+                .await
+        };
         let taken = Err(SamlFailure::PersonIdTaken.into());
         let unfit = Err(SamlFailure::PersonIdUnfit.into());
 
@@ -1565,7 +1626,7 @@ pub(crate) mod tests {
         let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
         let (me, sam) = (&a.admin, &a.member);
         let set = async |by: &Acting, who: &Member, id, was: &[MembershipId]| {
-            let set = store.set_saml_person_id(by, &app, who.membership, id, was);
+            let set = store.set_saml_person_id(by, &app, who.membership, id, was, None);
             set.await
         };
         let whose = |done: Result<()>| match done {
@@ -1650,7 +1711,7 @@ pub(crate) mod tests {
         let app = Ref::Id(a.app);
         let (new, had) = (a.member.membership, a.ended.membership);
         let set = async |id, was: &[_]| {
-            let set = store.set_saml_person_id(&robot, &app, new, id, was);
+            let set = store.set_saml_person_id(&robot, &app, new, id, was, None);
             set.await
         };
         // What nobody had waits for nobody there.
@@ -1679,7 +1740,7 @@ pub(crate) mod tests {
             seen: asked.seen,
         });
         allowed
-            .set_saml_person_id(&robot, &app, new, Some("Kim"), &[had])
+            .set_saml_person_id(&robot, &app, new, Some("Kim"), &[had], None)
             .await
             .unwrap();
         let logged =
@@ -1710,7 +1771,7 @@ pub(crate) mod tests {
         let by = agent(store, a, "caller", [5; 32]).await.0;
         let app = Ref::Id(a.app);
         let member = a.member.membership;
-        let set = store.set_saml_person_id(&by, &app, member, Some("robin"), &[]);
+        let set = store.set_saml_person_id(&by, &app, member, Some("robin"), &[], None);
         let asked = waits(set.await);
         assert_eq!(asked.risks, BTreeSet::from([Risk::ChangesWhoIsWho]));
         assert_eq!(asked.needs, Role::Admin);
@@ -1720,10 +1781,14 @@ pub(crate) mod tests {
             by: admin(&fixture, a).await,
             seen: asked.seen,
         });
-        let set = allowed.set_saml_person_id(&by, &app, member, Some("robin"), &[]);
+        let set = allowed.set_saml_person_id(&by, &app, member, Some("robin"), &[], None);
         set.await.unwrap();
         // What it is already needs nobody, and to take it away does.
-        let set = async |id| store.set_saml_person_id(&by, &app, member, id, &[]).await;
+        let set = async |id| {
+            store
+                .set_saml_person_id(&by, &app, member, id, &[], None)
+                .await
+        };
         set(Some("robin")).await.unwrap();
         waits(set(None).await);
 
@@ -1771,7 +1836,7 @@ pub(crate) mod tests {
         fixture.database.run(sql).await;
         let person = admin(&fixture, a).await;
         let set = store
-            .set_saml_person_id(&person, &app, member, None, &[])
+            .set_saml_person_id(&person, &app, member, None, &[], None)
             .await;
         assert_eq!(set, Err(NotAllowed::AboveOwnRole.into()));
     }
@@ -1911,7 +1976,7 @@ pub(crate) mod tests {
         assert_eq!(logged(one.sign_in).await, "told");
 
         let set = async |member: &Member, id| {
-            let set = store.set_saml_person_id(&by, &app, member.membership, id, &[]);
+            let set = store.set_saml_person_id(&by, &app, member.membership, id, &[], None);
             set.await.unwrap();
         };
         set(me, Some("Robin 7")).await;
@@ -2021,7 +2086,7 @@ pub(crate) mod tests {
         // Who has an id of their own there is told by that, and nothing else of them needs the address.
         let by = admin(&fixture, a).await;
         let app = Ref::Id(a.app);
-        let give = store.set_saml_person_id(&by, &app, me.membership, Some("robin"), &[]);
+        let give = store.set_saml_person_id(&by, &app, me.membership, Some("robin"), &[], None);
         give.await.unwrap();
         assert_eq!(name(open(true).await), "robin");
         let mail = SamlChange {
@@ -2041,7 +2106,7 @@ pub(crate) mod tests {
             panic!("they were asked twice");
         };
         assert_eq!(sign_in.profile.address, None);
-        let take = store.set_saml_person_id(&by, &app, me.membership, None, &[]);
+        let take = store.set_saml_person_id(&by, &app, me.membership, None, &[], None);
         take.await.unwrap();
         assert_eq!(open(true).await, SamlOpened::NoAddress);
     }

@@ -2341,6 +2341,7 @@ async fn an_app_can_send_its_request_as_a_form() {
 }
 
 /// A second organization that the app is opened to, which everyone has joined with their address. Its id.
+/// Somebody's organizations are listed by the id of who they are there, so this one comes after the first.
 async fn second_organization(server: &Server, app: &App) -> String {
     server
         .database
@@ -2348,7 +2349,8 @@ async fn second_organization(server: &Server, app: &App) -> String {
             "INSERT INTO organizations (id, name, title)
             VALUES (gen_random_uuid(), 'southwind', 'Southwind <Dental>');
             INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
+            SELECT ('f0000000-0000-7000-8000-' || right(p.id::text, 12))::uuid, o.id, p.id, p.name,
+                'robin@example.com', true
             FROM organizations o, people p
             WHERE o.name = 'southwind';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)

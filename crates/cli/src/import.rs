@@ -63,9 +63,14 @@ Examples:
         #[command(flatten)]
         look: ToLookAt,
     },
-    /// Say who can open an app in one of the two and not in the other, and whose groups differ.
+    /// Say whether to switch an app, who can open it in one of the two alone, and whose groups differ.
     ///
-    /// It takes the token in AUTHENTIK_TOKEN, and a key for Hallkeep. Do it right before you move an app.
+    /// An app can be switched when Hallkeep would tell it the same id and sign-in name of each person as authentik
+    /// does today. Whoever was not looked at is counted and named: a yes is not about them. It ends with 0 when
+    /// every app can be switched, and otherwise with 11. An app that is not here yet counts only when it is named.
+    ///
+    /// It takes the token in AUTHENTIK_TOKEN, and a key for Hallkeep that may manage apps. Do it right before you
+    /// move an app.
     #[command(after_help = "\
 Examples:
   hallkeep import authentik check https://authentik.example.com wiki

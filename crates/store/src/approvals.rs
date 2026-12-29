@@ -123,6 +123,13 @@ impl Watched {
         }
     }
 
+    /// Whoever says yes to it needs this role, whatever the log says of the change.
+    pub(crate) fn saw_that_it_takes(&mut self, role: Role) {
+        if self.who.is_some() {
+            self.did.takes = self.did.takes.max(Some(role));
+        }
+    }
+
     pub(crate) fn saw_elsewhere(&mut self, what: &[(OrganizationId, Event)], gain: bool) {
         if self.who.is_some() {
             let what = what.iter().cloned();
@@ -329,6 +336,11 @@ impl Tx<InOrganization> {
         app: AppId,
     ) -> Result<()> {
         self.still_may(by, permission).await?;
+        self.key_is_for(by, app).await
+    }
+
+    /// Refuses a key that is good for other apps alone. It holds nothing, so it does for what only reads too.
+    pub(crate) async fn key_is_for(&mut self, by: &Acting, app: AppId) -> Result<()> {
         if let (Actor::Agent(_), Through::Key(key)) = (by.actor(), by.through())
             && let Who::Agent { apps, .. } = self.agent_with(key).await?
             && apps.is_some_and(|apps| !apps.contains(&app))
@@ -2242,7 +2254,9 @@ impl Approvals for Store {
                 if id == new.id {
                     tx.replace(new, key).await?;
                 }
-                let approval = tx.approval(id, now).await?;
+                let mut approval = [tx.approval(id, now).await?];
+                let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
+                let [approval] = approval;
                 return Ok((tx, told_to(by, approval)));
             }
             // It has been answered since it was found.
@@ -2286,7 +2300,9 @@ impl Approvals for Store {
                 about: new.asked.asked_for(),
             };
             tx.record(by.actor(), &event).await?;
-            let approval = tx.approval(new.id, now).await?;
+            let mut approval = [tx.approval(new.id, now).await?];
+            let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
+            let [approval] = approval;
             Ok((tx, told_to(by, approval)))
         })
         .await
@@ -2321,6 +2337,7 @@ impl Approvals for Store {
             tx.end_with_disabled(&words, &mut approvals.items).await?;
             tx.tell_who_can(by, &mut approvals.items, now).await?;
             tx.tell_of_a_no(&mut approvals.items, now).await?;
+            let tx = Box::pin(tx.names_in_approvals(&mut approvals.items)).await?;
             let items = approvals.items.into_iter();
             let items = items.map(|one| told_to(by, one)).collect();
             Ok((tx, Listed { items, ..approvals }))
@@ -2332,6 +2349,7 @@ impl Approvals for Store {
         self.read(by, |mut tx| async move {
             let mut approval = [tx.approval(id, now).await?];
             tx.tell_who_can(by, &mut approval, now).await?;
+            let tx = Box::pin(tx.names_in_approvals(&mut approval)).await?;
             let [approval] = approval;
             Ok((tx, told_to(by, approval)))
         })

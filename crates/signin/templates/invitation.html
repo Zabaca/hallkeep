@@ -18,7 +18,7 @@
 {% block script %}{% include "times.html" %}{% if !self.asks_who() %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }}{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% if invited.by_mail && !self.asks_who() %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% include "brings.html" %}{% if invited.by_mail && !self.asks_who() %}
 <p class="lede">Whoever reads the mail that comes there can get in as you. So go on only if that is nobody but you.</p>{% endif %}{% endblock %}
 {% block note %}Not your address, or do you not know {{ invited.to }}? Close this page: nothing has happened yet. It works until {{ self.until() }}.{% endblock %}
 {% block answer %}

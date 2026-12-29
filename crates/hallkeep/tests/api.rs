@@ -393,6 +393,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
                 *value = json!(id);
             }
         }
+        let people = fields.get_mut("people").and_then(Value::as_array_mut);
+        for one in people.into_iter().flatten() {
+            if let Some(person) = one.get_mut("person") {
+                *person = json!(ids["person"]);
+            }
+        }
         // Taken by the fixture itself.
         if route.id == "add_group" {
             fields["name"] = json!("sales");
@@ -660,9 +666,11 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             letter: None,
             handed: false,
         },
+        their_id: None,
+        had_by: None,
     };
     let owner = Acting::operator(a.organization);
-    store.make_customer(&owner, &new, now).await.unwrap();
+    store.make_customer(&owner, &new, None, now).await.unwrap();
     let ids = api.ids(a).await;
     let customer = new.id.to_string();
     let short_name = format!("SELECT name FROM organizations WHERE id = '{customer}'");
@@ -1273,7 +1281,10 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
 fn whatever_can_be_changed_has_a_version_and_a_change_can_be_tied_to_it() {
     let all = table::<Store>();
     let mut changes = 0;
-    for change in all.iter().filter(|route| route.method == Method::PATCH) {
+    // It says which id it takes the place of, so that of two at once the second takes nothing of the first.
+    let versioned = |route: &&Route<Store>| route.id != "change_customer";
+    let changing = all.iter().filter(|route| route.method == Method::PATCH);
+    for change in changing.filter(versioned) {
         changes += 1;
         assert!(change.versioned && change.tells_version, "{}", change.id);
         let mut same = all.iter().filter(|route| route.path == change.path);
@@ -3482,7 +3493,9 @@ async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
 #[tokio::test]
 async fn before_setup_the_api_says_so() {
     let api = Api::start().await;
-    api.fixture.database.run("TRUNCATE issuers CASCADE").await;
+    // Also the log, which nothing empties while its rules hold.
+    let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+    api.fixture.database.run(empties).await;
     let said = api.get("/api/v1/me", &As::Nobody).await;
     assert_eq!((said.status, said.problem().as_str()), (503, "not_set_up"));
 }
