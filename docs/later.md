@@ -463,4 +463,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Closing an app to a customer while its owner joins is a deadlock in Postgres: the join holds the invitation and wants the opening, the closing the other way round (`use_up`, `close`). It is tried again and ends right, up to 2.2 s later with the join slowed by hand | Lock the opening before the invitation | PR 214 |
 | Removing an app with 10,000 customers took 7.5 and 8.9 s, of which about 0.8 s is 0057's foreign key; main alone was not measured | Measure in stage 6 | PR 214 |
 | A role that an invitation brings and that is removed meanwhile: the invitation still gives the app, without a role, while `access` goes with its role. No route writes such a role yet | Decide with 42d | PR 214 |
-| A customer that has ended stays in the list of the app's customers, which says "keep it open", until it is removed; no date says so | Words and the date, with 42f | PR 214 |
+| Offering an app to an organization again answers the same, whether or not that organization has ended meanwhile | Weigh it against R53, with 42f | PR 178 |
