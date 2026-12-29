@@ -6,7 +6,7 @@
 <p class="lede">Your address here is <b class="address">{{ address }}</b>.</p>{% endblock %}
 {% block note %}Nobody has joined yet. Not your {{ login }} account? Close this page.{% endblock %}
 {% block answer %}
-<p class="big">From then on this {{ login }} account signs you in at {{ place }}. Whoever has it can get in as you there.</p>
+<p class="big">From then on this {{ login }} account signs you in at {{ place }}. Whoever has it can get in as you there. Whoever may read the log of {{ place }}, such as its admins, can read that you connected it, and its address.</p>
 <form method="post" action="{{ at }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>

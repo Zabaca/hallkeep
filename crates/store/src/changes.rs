@@ -423,6 +423,8 @@ async fn every_change_is_in_the_log_of_its_organization() {
             "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
             // And its app that is turned off.
             "end_by" => 2,
+            // And the account that they came with.
+            "join_by_account" => 2,
             // One for each thing that it does, and one for the plan.
             name if name.starts_with("apply_or_try") => 2,
             _ => 1,

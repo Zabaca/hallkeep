@@ -210,6 +210,9 @@ async fn somebody_new_shows_an_address_and_is_a_plain_member() {
     assert!(is.starts_with(&format!("{NEW} t Kim Lind ")), "{is}");
     assert!(is.ends_with(" 1"), "{is}");
     assert_eq!(noted(&all, "joined_by_outside_login").await, "1");
+    // And which account, as whoever connects one is told of.
+    let account = "SELECT string_agg(details ->> 'address', ' ') FROM audit_log WHERE kind = 'outside_login_connected'";
+    assert_eq!(all.fixture.database.value(account).await, ADDRESS);
     let came = comes(&all, &stranger(), "kims", "another@example.com").await;
     assert_eq!(who(&all, &came).await, Some(kim));
     // What waited is used up.
@@ -428,6 +431,10 @@ async fn an_invitation_brings_in_whoever_comes_by_the_login() {
         let address = format!("invited-{by_mail}@example.com");
         let link = invited(&all, &address, by_mail).await;
         let browser = stranger();
+        // Whose it is, and where: whoever set it up chose what it is called.
+        let page = all.asks(&browser, &link, None).await;
+        let whose = "<small>At login.northwind.example, the login of Organization a</small>";
+        assert!(page.body.contains(whose), "{}", page.body);
         let (at, page) = comes_invited(&all, &browser, &link, &address).await;
         let to = if by_mail {
             assert_eq!(location(&page), format!("{at}/join"));

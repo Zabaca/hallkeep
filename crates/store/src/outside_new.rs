@@ -281,18 +281,18 @@ impl Tx<InOrganization> {
         match &brought.invited {
             Some(used) => {
                 tx.use_up(used, member, now).await?;
-                let address = new.their_address.map(str::to_owned);
-                tx.record(actor, &Event::OutsideLoginConnected { login, address })
-                    .await?;
             }
             None => {
                 // Also where no app here has whoever signs up wait: of several the strictest counts.
                 tx.came_by_themselves(member.id).await?;
-                // It says that they connected the account as well.
+                let login = login.clone();
                 tx.record(actor, &Event::JoinedByOutsideLogin { member, login })
                     .await?;
             }
         }
+        let address = new.their_address.map(str::to_owned);
+        tx.record(actor, &Event::OutsideLoginConnected { login, address })
+            .await?;
         Ok((tx, Ok(())))
     }
 

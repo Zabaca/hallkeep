@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use crate::coming::WayOut;
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
 use crate::pages::{Frame, Way, said_of, show, show_as};
@@ -128,7 +129,7 @@ struct InvitationPage {
     name: String,
     typed: Typed,
     /// The outside logins that somebody new can join by.
-    outside: Vec<OutsideButton>,
+    outside: Vec<WayOut>,
 }
 
 impl InvitationPage {
@@ -504,7 +505,12 @@ async fn shown<S: Storage>(
         let outside = if invited.takes.contains(&Method::OutsideLogin) {
             let of = WhoseLogins::Organization(invited.organization);
             let shown = app.storage.outside_buttons(of).await;
-            shown.map_err(Problem::stored::<S>)?
+            let shown = shown.map_err(Problem::stored::<S>)?.into_iter();
+            let way = |button: OutsideButton| WayOut {
+                at: here.link(&format!("/invitation/{link}/by/{}", button.login)),
+                button,
+            };
+            shown.map(way).collect()
         } else {
             Vec::new()
         };

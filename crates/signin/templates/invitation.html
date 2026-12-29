@@ -2,7 +2,7 @@
 {% macro sign_in(yes) %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
 </div>{% endmacro %}
-{% macro by_outside(yes) %}<div class="stack">{% for one in &outside %}<a class="b{% if yes && loop.first %} yes{% endif %}" href="{{ frame.issuer }}/invitation/{{ link }}/by/{{ one.login }}"><span>Join with {{ one.title }}<small>The login of {{ one.place }}</small></span></a>
+{% macro by_outside(yes) %}<div class="stack">{% for way in &outside %}<a class="b{% if yes && loop.first %} yes{% endif %}" href="{{ way.at }}"><span>Join with {{ way.button.title }}<small>{% include "outside_whose.html" %}</small></span></a>
 {% endfor %}</div>
 {% endmacro %}
 {% macro begin() %}{% if invited.takes_passkey() || !invited.takes_password() %}{% if !invited.takes_passkey() %}<p class="big">First make a passkey, which keeps your place here. {% if invited.wants_password() && !invited.by_mail %}{{ invited.to }} lets people in with a password. You can set one once {% if sends_mail %}a code by email{% else %}whoever runs Hallkeep{% endif %} has shown that this address is yours, because this link alone does not.{% else if invited.wants_code() %}{{ invited.to }} lets people in with a code by email, and asks you for one when you open an app.{% else %}{{ invited.to }} asks for its own sign-in when you open an app.{% endif %}</p>

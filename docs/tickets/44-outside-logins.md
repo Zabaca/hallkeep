@@ -184,7 +184,7 @@ Sizes are guesses from what codes by mail and SAML took, tests included.
 | **1** | **An admin sets one up and tries it.** 0055 and R60: the settings, the secret, what was begun; `GET`, `POST`, `PATCH`, `DELETE /outside-logins` and the secret; the way out, the return address, the page of the try; the crate joined to `outgoing.rs`. It cannot be turned on. **Of use at once:** somebody with a Google account can sign in to it for the first time, before anything rests on it | 1,300 | |
 | **2** | **A company's people come in by it.** Turning it on (with a yes), the button, connected people, "I sign in here already" and **Connect**, the refusals, off, change and remove with what was let in, `auth_time` for a recent sign-in, the second step only where it is trusted. Two readers | 1,500 | 1 |
 | **3** | **Somebody new:** by an invitation, by the digits, whoever was ended, "everybody who comes by it". Two readers | 1,300 | 2; 41 part 1 for the digits |
-| **4** | The console's pages, the command, the page of one's own ways in with taking a connection away | 1,300 | 2 |
+| **4** | The console's pages, the command, the page of one's own ways in with taking a connection away. The page that changes the client ID says, before it is saved, that nobody new comes in by the login any more unless "everybody" is said again | 1,300 | 2 |
 | **5** | Everybody must come through it, with owners by name; Hallkeep's own second step after it. Two readers | 900 | 2 |
 | **6** | Google and GitHub for the customers of an app: `Taken`, which customer takes it, signing up with it through 41's `sign_up`, which gets the account beside the address | 1,300 | 3, 41 part 2, 42c |
 | **7** | In a configuration file: settings without the secret, and never "on" for one that nobody tried | 500 | 4 |
@@ -396,7 +396,8 @@ Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can
 - **An invitation gives its role by a login as it does by any other means.** For member, auditor, helper, admin and owner alike: Hallkeep has no rule that keeps a role from coming in by an outside login. The rules hold for the whole organization, and where they do not take one, nobody joins by it, whatever the role. An owner who joined so has no means of their own, and is not counted as one who can still come in when the login is turned off (`no_owner_left`), until they have made one. When part 5 brings a rule by role or by name, joining has to ask it too.
 - **Another client ID at any OpenID server turns "everybody" off,** unless the same change says it again: which servers give each client other subjects is not kept.
 - Letters and joins count under 41's limits, with the login in place of the app, and throwaway domains are refused alike.
-- One entry in the log, `joined_by_outside_login`, which says that the account was connected as well. Whoever is invited has the entry of the invitation, and `outside_login_connected`.
+- **Two entries in the log:** `joined_by_outside_login`, or that of the invitation, and `outside_login_connected` with the account's address, as for whoever connects one. The page to join says that it can be read there, and it goes with their name (0084).
+- **"Join with" on an invitation says at which host the login is,** in the words of every other button to one.
 
 **Found on the way, and mended:** the pages of part 2a named the server where they meant the organization ("login.example.com does not know this Google account yet"). `door.html` set a `place` of its own, which hid the page's. It has another name now, and a test reads the headings.
 
@@ -405,7 +406,7 @@ Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can
 **Not checked**
 
 - No real server, and nobody signed in to Google or GitHub, as in the parts before.
-- No test in a browser walks the new pages. Their HTML, as the tests got it, was looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe, with nothing found.
+- The way back from the other server, in a browser: the program asks it by https alone, and a test has no server that the program would trust. `journeys/outside-new.spec.ts` walks the pages in three browsers, and puts the account that came there itself. The way back is walked in `outside_coming.rs`.
 - How long the page takes for a known address and an unknown one after the digits: by then it says which it is.
 
 ## Result of part 2b-2, what has to hold before one is on
