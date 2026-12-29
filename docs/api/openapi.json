@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_was_used` | 409 | People have signed in by this outside login |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `name_removed_by_owner` | 403 | Only an owner takes out a name |\n| `not_left_long_enough` | 409 | They have not been gone 30 days |\n| `account_still_open` | 409 | An account of theirs is not closed |\n| `invited_again` | 409 | They have an invitation |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_was_used` | 409 | People have signed in by this outside login |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -2394,6 +2394,7 @@
               "leave_date_set",
               "leave_date_taken_back",
               "leave_date_held",
+              "name_removed",
               "group_added",
               "group_removed",
               "group_member_added",
@@ -2736,6 +2737,10 @@
           "role_not_held",
           "too_many_exports",
           "ended_by_owner",
+          "name_removed_by_owner",
+          "not_left_long_enough",
+          "account_still_open",
+          "invited_again",
           "not_its_name",
           "organization_ended",
           "log_shortened_by_owner",
@@ -4485,6 +4490,35 @@
         ],
         "type": "object"
       },
+      "KeptByApp": {
+        "description": "What stays of what one app calls somebody.",
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "given_id": {
+            "description": "Somebody gave them an id there, which whoever may change the app can take away once the account is gone.",
+            "example": false,
+            "type": "boolean"
+          },
+          "names": {
+            "description": "What can be read. Empty where Hallkeep keeps only a print of a name, which cannot be read back.",
+            "example": [
+              "robin@example.com"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "names",
+          "given_id"
+        ],
+        "type": "object"
+      },
       "Key": {
         "description": "A key, without the secret itself.",
         "properties": {
@@ -5462,6 +5496,30 @@
           "permissions",
           "only_apps",
           "notes"
+        ],
+        "type": "object"
+      },
+      "NameKept": {
+        "description": "Who goes on knowing somebody by what they were called.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/KeptByApp"
+            },
+            "type": "array"
+          },
+          "elsewhere": {
+            "description": "What they were called at the server that they were moved from, which is kept as well. Null where they\nwere not moved.",
+            "example": "robin",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "apps",
+          "elsewhere"
         ],
         "type": "object"
       },
@@ -6715,6 +6773,15 @@
             "example": "Robin Vega",
             "type": "string"
           },
+          "name_removed_at": {
+            "description": "When their name and address were taken out of all that the organization keeps, which an owner can ask for\nonce they have been gone 30 days. Null until then, and again if they come back.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "roles": {
             "description": "Inside Hallkeep. What they are in an app is in the access they were given.",
             "items": {
@@ -6742,6 +6809,7 @@
           "joined_at",
           "ended_at",
           "leaving",
+          "name_removed_at",
           "changed"
         ],
         "type": "object"
@@ -18674,6 +18742,7 @@
                 "leave_date_set",
                 "leave_date_taken_back",
                 "leave_date_held",
+                "name_removed",
                 "group_added",
                 "group_removed",
                 "group_member_added",
@@ -18948,6 +19017,7 @@
                 "leave_date_set",
                 "leave_date_taken_back",
                 "leave_date_held",
+                "name_removed",
                 "group_added",
                 "group_removed",
                 "group_member_added",
@@ -20200,6 +20270,7 @@
                         "own": false
                       },
                       "name": "Robin Vega",
+                      "name_removed_at": null,
                       "roles": [
                         "admin"
                       ],
@@ -20297,6 +20368,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "roles": [
                     "admin"
                   ],
@@ -20456,6 +20528,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "roles": [
                     "admin"
                   ],
@@ -23590,6 +23663,7 @@
                         "own": false
                       },
                       "name": "Robin Vega",
+                      "name_removed_at": null,
                       "password_until": "2027-04-10T09:30:00Z",
                       "recovery": {
                         "by": {
@@ -25121,6 +25195,7 @@
                         "own": false
                       },
                       "name": "Robin Vega",
+                      "name_removed_at": null,
                       "roles": [
                         "admin"
                       ],
@@ -25412,6 +25487,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "recovery": {
                     "by": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -25535,6 +25611,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -26158,6 +26235,214 @@
         "summary": "Sets the date on which a person leaves, or moves it."
       }
     },
+    "/api/v1/organizations/{organization}/people/{person}/name": {
+      "delete": {
+        "description": "Only an owner who is there may, with a sign-in from the last 15 minutes, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, the invitations that they accepted or were asked back with, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, an address among it, so that nobody new with the same name comes into their account there: \"GET\" lists it, app by app. Their ids stay. Where they changed something for others themselves, as an admin or a helper, the log keeps their name until it lets it go; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them is itself kept up to about 30 days more; what the audit log says of it stays as long as the log does. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed, such as a reason. Accounts that apps keep by themselves are not reached. It cannot be taken back. Needs the permission `manage_people`.",
+        "operationId": "remove_name",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "changed": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    }
+                  },
+                  "ended_at": null,
+                  "external_id": "e-1042",
+                  "family_name": "Vega",
+                  "given_name": "Robin",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "joined_at": "2027-01-10T09:30:00Z",
+                  "leaving": {
+                    "at": "2027-01-31T17:00:00Z",
+                    "by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "held": false,
+                    "own": false
+                  },
+                  "name": "Robin Vega",
+                  "name_removed_at": null,
+                  "roles": [
+                    "admin"
+                  ],
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Takes the name and address of somebody who left out of all that the organization keeps, for good."
+      },
+      "get": {
+        "description": "Read it before \"DELETE\", which keeps what apps call them, so that nobody new with the same name comes into their account there. Needs the permission `read_audit_log`.",
+        "operationId": "get_name_kept",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "apps": [
+                    {
+                      "app": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "staff",
+                        "title": "Staff"
+                      },
+                      "given_id": false,
+                      "names": [
+                        "robin@example.com"
+                      ]
+                    }
+                  ],
+                  "elsewhere": "robin"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/NameKept"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists what stays of a person's name or address in each app once these are taken out."
+      }
+    },
     "/api/v1/organizations/{organization}/people/{person}/recovery": {
       "delete": {
         "description": "A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not, and where nothing was started here in the last two days the log says nothing of it either. Nobody stops one of someone with a role above their own. Whoever is signed in may stop their own. A key goes by its role alone, whoever made it. Needs the permission `start_recovery`.",
@@ -26464,6 +26749,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "roles": [
                     "admin"
                   ],
@@ -26633,6 +26919,7 @@
                     "own": false
                   },
                   "name": "Robin Vega",
+                  "name_removed_at": null,
                   "roles": [
                     "admin"
                   ],

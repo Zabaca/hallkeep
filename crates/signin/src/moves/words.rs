@@ -1102,7 +1102,10 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
             WhyLoginStays::Told(apps) => {
                 let apps: Vec<_> = apps.iter().map(|app| app.title.as_str()).collect();
                 let was = if apps.len() == 1 { "was" } else { "were" };
-                format!("{} {was} told the one here already", titles(&apps))
+                format!(
+                    "{} {was} told the one here already, or can have been",
+                    titles(&apps)
+                )
             }
             WhyLoginStays::Taken => {
                 "somebody else has the one from the old login, or nearly the same".to_owned()
@@ -1143,6 +1146,7 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
         .then(format!(
             "If the one here is not their own, do not switch {apps}: with another person's sign-in name they could find that person's things. Once what stands beside them is settled at the old login, a new list can put it right, but not where an app was told it already."
         ))
+        .then("An app that is open to another organization, or ever was, can have been told it of anybody. So there it stays for everybody.")
         .mark(Mark::BeforeYes),
     )
 }
@@ -1402,7 +1406,7 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
         if lose.any(|(_, why)| why == WhyNoId::CameWithAnotherLogin) {
             add(
                 format!("{title}: somebody came before with another username"),
-                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came, since an app was told it already, somebody else has the new one, or they can change theirs themselves. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, do not switch the app. What the page says beside their names can be settled in authentik, and the next yes puts it right, but not where an app was told it.".to_owned()],
+                vec!["The app is told the username, and Hallkeep goes on telling the one with which somebody came, since an app was told it already, somebody else has the new one, or they can change theirs themselves. If it is their own, give it to them again in authentik and have the list read again, or they start from nothing in it. If it is not, do not switch the app. What the page says beside their names can be settled in authentik, and the next yes puts it right, but not where an app was told it, or can have been.".to_owned()],
             );
         }
         if has(WhyNoId::Written) {

@@ -268,11 +268,16 @@ impl Tx<InOrganization> {
             .collect()
     }
 
-    /// Whether the organization took the app from them since it last gave it (migration 0065).
+    /// Whether the key may not let them in: the organization took the app from them since it last gave it (migration
+    /// 0065), or they signed up there and nobody has let them into the app, so that they wait for a yes or had a no.
     async fn was_taken(&mut self, app: AppId, member: MembershipId) -> Result<()> {
         let taken: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM app_access_taken
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3)",
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3)
+            OR EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1 AND m.id = $3 AND m.is_stranger
+                AND NOT EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = $2
+                    AND (a.membership_id = $3 OR a.group_id IN (SELECT g.group_id FROM group_members g
+                        WHERE g.organization_id = $1 AND g.membership_id = $3))))",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -355,6 +360,19 @@ impl Tx<InOrganization> {
 
         let customer = hallkeep_core::OrganizationId::from_uuid(tx.organization());
         let mut owner = tx.in_organization(by.owner()).await?;
+        // Where new people wait for a yes there, the key invites nobody new past it.
+        let new_ones_wait: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM sign_ups WHERE organization_id = $1 AND app_id = $2
+                AND into_organization_id = $3 AND on_since IS NOT NULL AND waits)",
+        )
+        .bind(owner.organization())
+        .bind(app.id.as_uuid())
+        .bind(customer.as_uuid())
+        .fetch_one(owner.connection())
+        .await?;
+        if new_ones_wait {
+            return Err(Failure::TheirAdminDecides.into());
+        }
         owner.may_write_for_app(letters_a_day, now).await?;
         owner.writes_to_for_a_customer(&new.counted, now).await?;
         let title: Mention<hallkeep_core::OrganizationId> = owner.customer_named(by).await?;
@@ -541,6 +559,7 @@ mod tests {
         Management, NewInvitation, NewLink, Role, decide_for_customer,
     };
     use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref, Thing};
+    use hallkeep_core::{AccessRequestId, Answer, Answers};
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, Whose, Work};
     use hallkeep_core::{NameParts, NewMeans, NewPasskey, NewPerson, NotAllowed, PersonId};
     use sqlx::{AssertSqlSafe, Executor};
@@ -1203,6 +1222,118 @@ mod tests {
                 assert_eq!(change.await.unwrap(), Err(refused.clone()), "{what}");
             }
             assert_eq!(database.value(rows).await, before, "{what}");
+        }
+    }
+
+    /// Refusal R58: who signed up at the customer and waits for a yes there is not let in by the key, before an
+    /// admin's no and after it, and what they asked for stays open.
+    #[tokio::test]
+    async fn the_key_lets_in_nobody_who_waits_or_was_told_no() {
+        for told_no in [false, true] {
+            let there = there().await;
+            let a = &there.fixture.a;
+            let robin = there.robin.as_uuid();
+            let id = AccessRequestId::new();
+            let waits = format!(
+                "UPDATE memberships SET is_stranger = true WHERE id = '{robin}';
+                INSERT INTO access_requests
+                    (organization_id, id, app_id, membership_id, person_id, created_at, expires_at)
+                VALUES ('{}', '{}', '{}', '{robin}', '{}', now(), now() + interval '9 days')",
+                there.id,
+                id.as_uuid(),
+                a.app,
+                a.member.person.as_uuid()
+            );
+            there.fixture.database.run(waits).await;
+            if told_no {
+                let no = Answer::No { reason: None };
+                let store = &there.fixture.store;
+                let answered = store
+                    .answer_access_request(&there.admin, id, &no, now())
+                    .await;
+                answered.unwrap();
+            }
+            there.key_is_refused().await;
+            let has = format!(
+                "SELECT format('%s %s %s', (SELECT count(*) FROM access WHERE membership_id = '{robin}'),
+                    (SELECT count(*) FROM access_requests WHERE membership_id = '{robin}'),
+                    (SELECT is_stranger FROM memberships WHERE id = '{robin}'))"
+            );
+            let is = there.fixture.database.value(has).await;
+            assert_eq!(is, if told_no { "0 0 t" } else { "0 1 t" }, "{told_no}");
+            // With the app from an admin there, the key may again.
+            there.by_name().await;
+            there.key_may_give().await;
+        }
+    }
+
+    /// Refusal R58: where new people wait for a yes of an admin there, the key invites nobody new past it.
+    #[tokio::test]
+    async fn where_new_people_wait_the_key_invites_nobody_new() {
+        let there = there().await;
+        let (store, a) = (&there.fixture.store, &there.fixture.a);
+        let waits = |waits: bool| {
+            format!(
+                "SET session_replication_role = replica;
+                INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, waits)
+                VALUES ('{}', '{}', '{}', now(), {waits}) ON CONFLICT (organization_id, app_id)
+                    DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now(),
+                        waits = excluded.waits",
+                a.organization, a.app, there.id
+            )
+        };
+        let new = |address: &str| InvitesToApp {
+            address: address.to_owned(),
+            ..there.invitation()
+        };
+        there.fixture.database.run(waits(true)).await;
+        let refused = store
+            .invite_to_app(&there.key, &new("kim@example.com"), now())
+            .await;
+        let decides = Err(Error::Management(Failure::TheirAdminDecides));
+        assert_eq!(refused.map(drop), decides);
+        let made = "SELECT count(*) FROM invitations WHERE address = 'kim@example.com'";
+        assert_eq!(there.fixture.database.value(made).await, "0");
+        // Who belongs there already is nobody new.
+        there.key_may_give().await;
+        there.fixture.database.run(waits(false)).await;
+        let invited = store
+            .invite_to_app(&there.key, &new("kim@example.com"), now())
+            .await;
+        invited.unwrap();
+    }
+
+    /// Refusal R58: an invitation of the key that is out already gives the app neither after an admin's no nor
+    /// after the app was taken. Who belongs there uses no invitation, by the link or by signing up.
+    #[tokio::test]
+    async fn an_invitation_that_is_out_gives_a_member_nothing() {
+        for told_no in [false, true] {
+            let there = there().await;
+            let (store, a) = (&there.fixture.store, &there.fixture.a);
+            let second = InvitesToApp {
+                address: "robin.home@example.com".to_owned(),
+                ..there.invitation()
+            };
+            let invited = store.invite_to_app(&there.key, &second, now()).await;
+            invited.unwrap();
+            if told_no {
+                let sql = format!(
+                    "UPDATE memberships SET is_stranger = true WHERE id = '{}'",
+                    there.robin.as_uuid()
+                );
+                there.fixture.database.run(sql).await;
+            } else {
+                let given = there.by_name().await;
+                there.admin_takes(given).await;
+            }
+            let person = full(store, a.member.person, a.member.session).await;
+            let joined = joins(store, second.link.hash, &person, None).await;
+            assert_eq!(joined, Ok(Accepted::MemberAlready), "{told_no}");
+            let has = format!(
+                "SELECT count(*) FROM access WHERE membership_id = '{}'",
+                there.robin.as_uuid()
+            );
+            assert_eq!(there.fixture.database.value(has).await, "0", "{told_no}");
         }
     }
 }

@@ -107,6 +107,8 @@ pub struct Member {
     pub ended_at: Option<OffsetDateTime>,
     /// The date on which they are to leave. None for almost everybody.
     pub leaving: Option<LeaveDate>,
+    /// When their name and address were taken out, if they left and have not come back since.
+    pub name_removed_at: Option<OffsetDateTime>,
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,
@@ -571,7 +573,8 @@ pub enum Failure {
     NameTaken,
     /// Another customer of the app has this `their_id`.
     TheirIdTaken,
-    /// An app's key does not let in somebody who left, or from whom an admin took the app.
+    /// An app's key does not let in somebody who left, from whom an admin took the app, or who waits for a yes there
+    /// or had a no. Nor does it invite anybody new where new people wait for a yes.
     TheirAdminDecides,
     /// An app's key takes what was given by name, and nothing that comes through a group.
     AccessThroughGroup,

@@ -1625,6 +1625,8 @@ fn about_a_person(
             "/api/v1/organizations/{organization}/apps/{app}/saml/people",
             &json!({ "person": person, "id_there": "guess-7" }),
         ),
+        // No key reaches it, and nobody but an owner, who is told the same of everybody who has not left.
+        ("delete", "/people/{person}/name") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")

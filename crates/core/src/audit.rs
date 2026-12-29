@@ -310,6 +310,12 @@ pub enum Event {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
+    /// The name and the address of somebody who had left were taken out of what the organization keeps.
+    NameRemoved {
+        member: Named<MembershipId>,
+        /// What apps call them stayed. Which names those are is not said.
+        stays: bool,
+    },
 
     GroupAdded {
         group: Mention<GroupId>,
@@ -1079,7 +1085,10 @@ impl Event {
             | Self::SignUpTurnedOff { .. }
             // 42e
             | Self::CustomerMakingTurnedOff { .. } => true,
-            Self::SessionStarted { .. }
+
+            // It takes no way in: they left long ago.
+            Self::NameRemoved { .. }
+            | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
             | Self::PasskeyAdded
@@ -1187,6 +1196,7 @@ impl Event {
         "leave_date_set",
         "leave_date_taken_back",
         "leave_date_held",
+        "name_removed",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1623,6 +1633,13 @@ mod tests {
                     at: OffsetDateTime::UNIX_EPOCH,
                 },
                 json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::NameRemoved {
+                    member: member.clone(),
+                    stays: true,
+                },
+                json!({ "kind": "name_removed", "member": robin, "stays": true }),
             ),
             (
                 Event::GroupAdded {

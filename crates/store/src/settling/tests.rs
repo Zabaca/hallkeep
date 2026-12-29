@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use hallkeep_core::provisioning::{
-    Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, Stopped, Ways,
+    AccountThere, Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, StillUsed,
+    Stopped, Ways,
 };
 use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Organizations, Ref, Whose,
@@ -37,7 +38,7 @@ impl Setup {
     async fn new() -> Self {
         let fixture = Fixture::create().await;
         let sql = "SET session_replication_role = replica;
-            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs;
+            DELETE FROM provisioning; DELETE FROM app_accounts; DELETE FROM jobs; DELETE FROM told_addresses;
             UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
                 WHERE e.person_id = m.person_id AND m.ended_at IS NULL";
         fixture.database.run(sql).await;
@@ -947,8 +948,14 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
     let is_used = async |own: MembershipId, others: &[MembershipId], account: &[&str]| {
         let account: Vec<_> = account.iter().map(|one| (*one).to_owned()).collect();
         let store = setup.store();
-        let is = store.is_still_used(a.organization, a.app, own, others, &account);
-        is.await.unwrap()
+        let account = AccountThere {
+            id: None,
+            addresses: &account,
+        };
+        let is = store.still_used(a.organization, a.app, own, others, &account);
+        let is = is.await.unwrap();
+        assert_ne!(is, StillUsed::Unsure);
+        is == StillUsed::Yes
     };
     const KIM: &str = "Shared@Example.com";
     assert!(!is_used(robin, &[kim], &[KIM]).await);
@@ -978,70 +985,198 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
     run(&made_for(true)).await;
     assert!(is_used(robin, &[], &[KIM]).await);
     run(&made_for(false)).await;
-    // What let them in tells it, and once that has ended the last time that they opened it does.
-    let (at, kim_there, person) = (
-        b.organization,
-        b.shared.membership,
-        b.shared.person.as_uuid(),
+    // The app was told it, whichever organization they came through, and whatever they show since.
+    let (at, kim_there) = (b.organization, b.shared.membership);
+    let person = b.shared.person.as_uuid();
+    let told = |through: OrganizationId, member: MembershipId, app: AppId, address: &str| {
+        format!(
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{through}', '{member}', '{person}', '{app}', told_address('{app}', '{address}'))"
+        )
+    };
+    run(&told(at, kim_there, b.app, "shared@example.com")).await;
+    assert!(
+        !is_used(robin, &[], &[KIM]).await,
+        "another app was told it"
     );
-    run(&format!(
-        "INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
-        VALUES (gen_random_uuid(), '{at}', '{}', '{kim_there}', '{person}', gen_random_uuid())",
-        a.app
-    ))
-    .await;
-    assert!(is_used(robin, &[], &[KIM]).await);
-    run("DELETE FROM admissions").await;
-    assert!(!is_used(robin, &[], &[KIM]).await);
-    run(&format!(
-        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
-        VALUES ('{at}', '{kim_there}', '{}', now(), 'wiki', 'Wiki')",
-        a.app
-    ))
-    .await;
-    assert!(is_used(robin, &[], &["kim", KIM]).await);
+    // Whoever reads the table does not see that both know one address.
+    let alike = format!(
+        "SELECT told_address('{}', '{KIM}') = told_address('{}', '{KIM}')",
+        a.app, b.app
+    );
+    assert_eq!(setup.fixture.database.value(alike).await, "false");
+    for (through, member) in [(at, kim_there), (a.organization, kim)] {
+        run(&told(through, member, a.app, "shared@example.com")).await;
+        assert!(is_used(robin, &[], &["kim", KIM]).await);
+        run(&format!(
+            "DELETE FROM told_addresses WHERE organization_id = '{through}' AND app_id = '{}'",
+            a.app
+        ))
+        .await;
+        assert!(!is_used(robin, &[], &[KIM]).await);
+    }
+    run(&told(at, kim_there, a.app, "shared@example.com")).await;
     assert!(is_used(robin, &[kim], &[]).await);
     assert!(!is_used(robin, &[], &["kim", "somebody@example.com", ""]).await);
     // It is theirs by right. Whether they are to have it is another question.
     assert!(!is_used(kim, &[], &[KIM]).await);
-    // The other organization shows another one, or put this one there itself, or they have not shown it.
-    for (from, to) in [
-        (
-            "memberships SET address = 'k@example.com'",
-            "memberships SET address = 'Shared@Example.com'",
-        ),
-        (
-            "memberships SET address_said = false",
-            "memberships SET address_said = true",
-        ),
-        (
-            "person_emails SET verified_at = NULL",
-            "person_emails SET verified_at = now()",
-        ),
-    ] {
-        let whose = if from.starts_with("memberships") {
-            format!("id = '{kim_there}'")
-        } else {
-            format!("person_id = '{person}'")
-        };
-        run(&format!("UPDATE {from} WHERE {whose}")).await;
-        assert!(!is_used(robin, &[], &[KIM]).await, "{from}");
-        run(&format!("UPDATE {to} WHERE {whose}")).await;
-        assert!(is_used(robin, &[], &[KIM]).await, "{to}");
-    }
-    // They have another address, which is shown there. The app knows that one, and of the first it was told nothing.
     run(&format!(
-        "INSERT INTO person_emails (id, person_id, address, verified_at)
-        VALUES (gen_random_uuid(), '{person}', 'other@example.com', now());
-        UPDATE memberships SET address = 'other@example.com' WHERE id = '{kim_there}'"
+        "UPDATE memberships SET address = 'later@example.com', address_said = false WHERE id = '{kim_there}';
+        DELETE FROM person_emails WHERE person_id = '{person}';
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', 'later@example.com', now());
+        DELETE FROM admissions; DELETE FROM last_opened"
     ))
     .await;
-    assert!(!is_used(robin, &[], &[KIM]).await);
-    assert!(is_used(robin, &[], &["other@example.com"]).await);
-    // Shown there and never proven, beside one that is.
-    run("UPDATE person_emails SET verified_at = NULL WHERE address_key = 'other@example.com'")
+    assert!(is_used(robin, &[], &[KIM]).await);
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    // Of a customer that was made for the app its owner knows what is shown there: said, and shown to be theirs.
+    run("DELETE FROM told_addresses").await;
+    run(&made_for(true)).await;
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    run(&format!(
+        "UPDATE memberships SET address_said = true WHERE id = '{kim_there}'"
+    ))
+    .await;
+    assert!(is_used(robin, &[], &["later@example.com"]).await);
+    // Not another one that is theirs, which is not shown there.
+    let also = |address: &str| {
+        format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', '{address}', now())"
+        )
+    };
+    run(&also("also@example.com")).await;
+    assert!(!is_used(robin, &[], &["also@example.com"]).await);
+    run("UPDATE person_emails SET verified_at = NULL").await;
+    assert!(!is_used(robin, &[], &["later@example.com"]).await);
+    // Beside another one of theirs that is shown to be theirs, and that this organization does not have.
+    run(&also("other@example.com")).await;
+    assert!(!is_used(robin, &[], &["other@example.com"]).await);
+    assert!(!is_used(robin, &[], &["later@example.com", "other@example.com"]).await);
+}
+
+/// Refusal R40. An address goes from one person to the next, and the app was told it of both. The account is the later one's
+/// where Hallkeep had it made for them, and the address was theirs from before that on without a break. Else nobody can tell
+/// whose it is. Any other address that the app was told of the earlier one still says that it is theirs.
+#[tokio::test]
+async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_account_is() {
+    use StillUsed::{No, Unsure, Yes};
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let (robin, kim) = (&a.member, &b.shared);
+    let opened = setup
+        .fixture
+        .open_app(a.app, a.organization, b.organization);
+    opened.await;
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let told = |address: &str| {
+        let (app, there, person) = (a.app, b.organization, kim.person.as_uuid());
+        format!(
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{there}', '{}', '{person}', '{app}', told_address('{app}', '{address}'));",
+            kim.membership
+        )
+    };
+    let was_robins = "member-a@example.com";
+    let is_used = async |id: Option<&str>, addresses: &[&str]| {
+        let addresses: Vec<_> = addresses.iter().map(|one| (*one).to_owned()).collect();
+        let account = AccountThere {
+            id,
+            addresses: &addresses,
+        };
+        let store = setup.store();
+        let is = store.still_used(a.organization, a.app, robin.membership, &[], &account);
+        is.await.unwrap()
+    };
+    run(told("kim@example.com") + &told(was_robins)).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    run(format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+        b.organization, a.app, kim.membership
+    ))
+    .await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    assert_eq!(is_used(None, &[was_robins]).await, Unsure);
+    let both = [was_robins, "kim@example.com"];
+    assert_eq!(is_used(Some("7"), &both).await, Yes);
+
+    // One that was made for them, for as long as it is that one.
+    run(format!(
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.app, robin.membership
+    ))
+    .await;
+    let keep = async |found| {
+        let was = setup.read(robin.membership).await;
+        assert!(setup.keep(&was, found).await);
+    };
+    keep(Found::Made("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    assert_eq!(is_used(Some("8"), &[was_robins]).await, Unsure);
+    keep(Found::There("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    keep(Found::Gone).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    keep(Found::There("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+
+    // Not while it was somebody else's in between, or became Robin's after it was made.
+    keep(Found::Made("7")).await;
+    let shown = async |at: &str| {
+        run(format!(
+            "UPDATE person_emails SET verified_at = {at} WHERE person_id = '{}'",
+            robin.person.as_uuid()
+        ))
         .await;
-    assert!(!is_used(robin, &[], &[KIM, "other@example.com"]).await);
+    };
+    shown("NULL").await;
+    shown("clock_timestamp()").await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    keep(Found::Made("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, No);
+    // Nor when it was somebody else's here in between, or another one was theirs.
+    let kims = a.shared.membership;
+    run(format!(
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id) VALUES ('{}', '{}', '{kims}')",
+        a.organization, a.app
+    ))
+    .await;
+    let taken = async |by, from| {
+        let was = setup.read(by).await;
+        let found = Found::HandedOver("7", &[], None, from);
+        assert!(setup.keep(&was, found).await);
+    };
+    run(format!("DELETE FROM access WHERE app_id = '{}'", a.app)).await;
+    taken(kims, robin.membership).await;
+    taken(robin.membership, kims).await;
+    run(format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+        b.organization, a.app, kim.membership
+    ))
+    .await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+    keep(Found::Made("7")).await;
+    keep(Found::There("8")).await;
+    keep(Found::There("7")).await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+
+    // Nor by somebody's word alone.
+    keep(Found::Made("7")).await;
+    let was = setup.read(robin.membership).await;
+    let store = setup.store();
+    let kept = store.keep_account(a.organization, a.app, &was.with, &was.known);
+    kept.await.unwrap();
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+
+    // Nobody has shown that it is Robin's by now.
+    shown("NULL").await;
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Yes);
 }
 
 /// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
@@ -1081,8 +1216,12 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
     let by_address = async || {
         let address = ["shared@example.com".to_owned()];
         let store = setup.store();
-        let is = store.is_still_used(a.organization, a.app, robin, &[], &address);
-        is.await.unwrap()
+        let account = AccountThere {
+            id: None,
+            addresses: &address,
+        };
+        let is = store.still_used(a.organization, a.app, robin, &[], &account);
+        is.await.unwrap() == StillUsed::Yes
     };
     for (owner, app, member) in there {
         let connected = async |address: &str| {
@@ -1100,13 +1239,21 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         ))
         .await;
         assert!(stays().await);
-        assert!(!by_address().await, "they have never opened it");
+        assert!(!by_address().await, "it was told nothing yet");
+        let kims = a.shared.person.as_uuid();
         run(format!(
-            "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
-                VALUES ('{owner}', '{member}', '{app}', now(), 'second', 'Second')"
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+                VALUES ('{owner}', '{member}', '{kims}', '{app}', told_address('{app}', 'shared@example.com'))"
         ))
         .await;
         assert_eq!(by_address().await, owner == a.organization);
+        // Also once they have taken it out, which only what the app was told still says.
+        let shows = |address: &str| {
+            format!("UPDATE person_emails SET address = '{address}' WHERE person_id = '{kims}'")
+        };
+        run(shows("later@example.com")).await;
+        assert_eq!(by_address().await, owner == a.organization);
+        run(shows("shared@example.com")).await;
         for (address, is_one) in [
             ("https://APP.example.com:443/scim/v2/", true),
             ("https://app.example.com/scim", false),
@@ -1158,4 +1305,70 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         run(format!("DELETE FROM access WHERE app_id = '{app}'")).await;
         assert!(!stays().await);
     }
+}
+
+/// Refusal R40. Apps were told addresses before that was written down: whoever opened one has told it what they show.
+#[tokio::test]
+async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let database = &setup.fixture.database;
+    let migration = include_str!("../../migrations/0076_which_address_an_app_was_told.sql");
+    let (_, fills) = migration
+        .split_once("-- What was told before this.")
+        .unwrap();
+    let fills = format!("DELETE FROM told_addresses; --{fills}");
+    let (kim, app) = (&b.shared, a.app);
+    let is_told = async |address: &str| {
+        let found = format!(
+            "SELECT count(*) FROM told_addresses WHERE membership_id = '{}' AND app_id = '{app}'
+                AND address = told_address('{app}', '{address}')",
+            kim.membership
+        );
+        database.value(found).await == "1"
+    };
+    let run = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        database.run(sql).await;
+        database.run(fills.clone()).await;
+    };
+    let ids = format!(
+        "DELETE FROM app_person_ids; INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        VALUES ('{}', '{app}', '{}', 'Old@example.com')",
+        a.organization,
+        kim.person.as_uuid()
+    );
+    run(&format!(
+        "DELETE FROM admissions; DELETE FROM last_opened; {ids}"
+    ))
+    .await;
+    assert!(!is_told("shared@example.com").await, "they never opened it");
+    assert!(!is_told("old@example.com").await);
+    let opened = format!(
+        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        VALUES ('{}', '{}', '{app}', now(), 'wiki', 'Wiki')",
+        b.organization, kim.membership
+    );
+    run(&opened).await;
+    assert!(is_told("shared@example.com").await);
+    assert!(is_told("old@example.com").await);
+    let of_kim = format!("WHERE person_id = '{}'", kim.person.as_uuid());
+    run(&format!(
+        "UPDATE memberships SET address_said = false {of_kim}"
+    ))
+    .await;
+    assert!(!is_told("shared@example.com").await, "an admin wrote it");
+    run(&format!(
+        "UPDATE memberships SET address_said = true {of_kim}; UPDATE person_emails SET verified_at = NULL {of_kim}"
+    ))
+    .await;
+    assert!(
+        !is_told("shared@example.com").await,
+        "it is not shown to be theirs"
+    );
+    assert!(is_told("old@example.com").await);
+    // The walls stand again.
+    let open = "SELECT count(*) FROM pg_class WHERE relnamespace = 'hallkeep'::regnamespace AND relrowsecurity
+        AND NOT relforcerowsecurity";
+    assert_eq!(database.value(open).await, "0");
 }

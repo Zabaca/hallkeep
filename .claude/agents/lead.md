@@ -24,7 +24,7 @@ These commits go straight to `main`. They name no person, company or host. A hol
 
 ## A wave
 
-1. Check the disk (`df -h /`): keep 80 GiB clear. When a slice is merged or a review ends, its worktree and `target` go in the same step; about six `target` folders stand at once. Never clear another project's files.
+1. Check the disk (`df -h /`): keep 80 GiB clear. When a slice is merged or a review ends, its worktree and `target` go in the same step, once `lsof +D <worktree>/target` or `pgrep -fl <worktree>/` shows nothing running there; about six `target` folders stand at once. Never clear another project's files.
 2. Land the contract on `main`: migrations, shared types, the route table, new dependencies. One builder does it, alone.
 3. Send up to four builders on tickets that own different files. Each ticket names the files it owns.
 4. Each builder opens a pull request. When it reports, send a reviewer who has not seen the builder's reasoning. Sign-in, keys, organization walls and SAML get two reviewers, who do not see each other's findings.
@@ -56,6 +56,7 @@ Measured on 2026-12-27 over 54 merged pull requests, before the checks had tiers
 
 - **A pull request does one thing and stays under about 1,500 lines** without tests and made files. A larger ticket is cut before it begins, so that each part can go to `main` alone.
 - **A cleared pull request goes in at once.** Nothing is added to it: what turns up is a new one.
+- **What is cleared goes in by one run at a time (the owner, 2026-12-29).** While one runs, whatever is cleared waits; when it ends, all that wait are joined one on the other, the last is pushed with all of them in it, and the checks run once, for that one. Green: all are in. Red: none goes in until the cause is found, and the one it comes from leaves the row, so that the others go on. Nobody waits for what is not cleared yet.
 - **`main` is joined once,** when the review has cleared it and it is next, not each time that `main` moves.
 - **Green is about the `main` of the moment when the run began.** When a migration, an index or a statement in `store` went into `main` since then, and the pull request has one too, run the store's tests on the two together before the merge (`gh run rerun <id>` does not: it takes the same join again; `main` joined into the branch does). On 2026-12-27 two that were each green (67 and 25b) made signing in slow together: the index of the one led the statement of the other through everybody's roles. The same holds for a test that reads the whole source (`forms.rs`, `dependencies.rs`) and for the fixtures of `approvals.rs`. **And the joint test counts only for the `main` it ran on:** when another piece has gone in since, run it again, or `main` is red as on that evening (120 and 113).
 
