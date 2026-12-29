@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::known::{ROBIN, press, sent_by};
+use crate::known::{ROBIN, press, send, sent_by};
 use crate::support::{Browser, Page};
 use crate::{HERE, Place, THERE};
 
@@ -166,5 +166,43 @@ async fn whoever_is_signed_in_agrees_in_the_same_way() {
 
     press(&mut place.owner, &again, |_| true).await.onward();
     let kept = format!("northwind-dental notes {ROBIN} {NEWER} true");
+    assert_eq!(place.value(AGREED).await, kept);
+}
+
+/// Where each makes their own organization, the app's organization keeps it, not the one that is made: the terms are
+/// its own.
+#[tokio::test]
+async fn the_apps_organization_keeps_it_where_each_makes_their_own() {
+    let mut place = Place::with_robin().await;
+    let open = format!(
+        "UPDATE sign_ups SET own = true;
+        INSERT INTO looks (organization_id, app_id, terms_address)
+            SELECT organization_id, id, '{TERMS}' FROM apps"
+    );
+    place.run(&open).await;
+    let mut there = place.server.browser();
+    let name = place.to_the_name(&mut there, "kim@example.com", 0).await;
+    let page = there.get(&name).await;
+    assert!(page.body.contains(SAID), "{}", page.body);
+    let sent = [
+        ("name", "Kim"),
+        ("into", "own"),
+        ("organization", "Hillside Garage"),
+        ("terms", TERMS),
+        ("privacy", ""),
+    ];
+    there.fill_in(&name, &sent).await.onward();
+
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    assert!(page.body.contains(SAID), "{}", page.body);
+    let join = "/sign-up/as-i-am/join";
+    let mut fields = sent_by(&page, join);
+    fields.push(("organization".to_owned(), "Bayside Garage".to_owned()));
+    send(&mut place.owner, join, &fields).await.onward();
+    let kept = format!(
+        "northwind-dental notes kim@example.com {TERMS} true; \
+        northwind-dental notes {ROBIN} {TERMS} true"
+    );
     assert_eq!(place.value(AGREED).await, kept);
 }

@@ -1,12 +1,12 @@
 //! Open sign-up: which apps take people, what digits that came back are good for, and the switch (refusal R57).
 //! Who gets in is decided in [`crate::customers`], under the lock of the organization that they go into.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, Look, MaySignUp, Mention,
-    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpFailure, SignUpRules,
-    SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, Look, MaySignUp,
+    Mention, NewCustomer, Offered, OrganizationId, Permission, PersonId, Ref, ShownCode,
+    SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUps, TakesPeople, WantsInto,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -19,7 +19,7 @@ use crate::customers::ByAddress;
 use crate::error::Result;
 use crate::invitations::Holder;
 use crate::manage::mention;
-use crate::scope::{InOrganization, System, Tx};
+use crate::scope::{Anywhere, InOrganization, System, Tx};
 use crate::tokens::Ended;
 
 /// So long digits that were right say that somebody reads the mail there: whoever is new says what they are called
@@ -37,7 +37,7 @@ impl SignUps for Store {
         &self,
         person: PersonId,
         app: AppId,
-        into: OrganizationId,
+        into: Option<OrganizationId>,
     ) -> Result<AsWhoTheyAre> {
         self.system(System::FindApp, |mut tx| async move {
             let owner = "SELECT organization_id FROM apps WHERE id = $1";
@@ -49,6 +49,9 @@ impl SignUps for Store {
             if tx.place_of(person).await?.is_some() {
                 return Ok((tx.anywhere(), AsWhoTheyAre::GoesByOwner));
             }
+            let Some(into) = into else {
+                return Ok((tx.anywhere(), AsWhoTheyAre::MaySignUp));
+            };
             let mut tx = tx.in_organization(into).await?;
             let stands = match tx.place_of(person).await? {
                 Some((_, None)) => AsWhoTheyAre::BelongsThere,
@@ -56,6 +59,25 @@ impl SignUps for Store {
                 None => AsWhoTheyAre::MaySignUp,
             };
             Ok((tx.anywhere(), stands))
+        })
+        .await
+    }
+
+    async fn invited_elsewhere(
+        &self,
+        by: &FullySignedIn,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Offered> {
+        let person = by.person();
+        self.as_person(person, |mut own| async move {
+            if !own.counts_as_theirs(address).await? {
+                return Ok((own.anywhere(), Offered::default()));
+            }
+            let tx = own.anywhere();
+            tx.invited_to_customers(app, address, Some(person), now)
+                .await
         })
         .await
     }
@@ -100,7 +122,12 @@ impl SignUps for Store {
         .await
     }
 
-    async fn may_sign_up(&self, code: ShownCode, now: OffsetDateTime) -> Result<MaySignUp> {
+    async fn may_sign_up(
+        &self,
+        code: ShownCode,
+        wants: WantsInto,
+        now: OffsetDateTime,
+    ) -> Result<MaySignUp> {
         self.system(System::SignIn, |mut tx| async move {
             let shown: Option<(Uuid, String)> = sqlx::query_as(
                 "SELECT app_id, address::text FROM email_codes
@@ -120,23 +147,18 @@ impl SignUps for Store {
             let Some((takes, rules)) = found.remove(&app) else {
                 return Ok((finding.anywhere(), MaySignUp::NotOpen));
             };
-            let there = finding.in_organization(takes.into).await?;
-            let (there, brought) = there.brought_by(&address, now).await?;
+            let Some((id, _)) = takes.into.there() else {
+                let tx = finding.anywhere();
+                return tx.may_make_own(takes, &rules, address, wants, now).await;
+            };
+            let there = finding.in_organization(id).await?;
+            let (mut there, brought) = there.brought_by(&address, None, now).await?;
             let may = match brought {
-                ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
-                ByAddress::Nobody => MaySignUp::Yes {
-                    address,
-                    takes: Box::new(takes),
-                    invited: None,
-                    waits: rules.waits,
-                },
+                ByAddress::Nobody => uninvited(takes, &rules, address),
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
                     takes: Box::new(takes),
-                    invited: Some(InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    }),
+                    invited: Some(there.invited_there(&used).await?),
                     waits: false,
                 },
                 ByAddress::Known | ByAddress::WasThere => MaySignUp::NotWithThis,
@@ -256,40 +278,122 @@ impl Store {
 }
 
 impl Tx<System> {
-    /// Only in [`System::FindApp`]. Those of these that are on and take people into one organization, by their ids.
-    /// No page is there yet for where each makes their own, so it is as if that were off.
+    /// Only in [`System::FindApp`]. Those of these that are on, by their ids.
     async fn apps_that_take_people(
         &mut self,
         apps: &[Uuid],
     ) -> Result<HashMap<Uuid, (TakesPeople, SignUpRules)>> {
         let rows = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.owner_title::text, o.served_title::text,
-                s.into_organization_id, s.domains, s.waits, s.own
+                s.organization_id, s.into_organization_id, s.domains, s.waits, s.own
             FROM sign_ups s
             JOIN apps a ON a.id = s.app_id AND a.disabled_at IS NULL
-            JOIN app_organizations o ON o.app_id = s.app_id
+            LEFT JOIN app_organizations o ON o.app_id = s.app_id
                 AND o.served_organization_id = s.into_organization_id AND o.made_for_app
-            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL AND NOT s.own
-                AND NOT EXISTS (SELECT FROM organization_ends e
-                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
+            WHERE s.app_id = ANY($1) AND s.on_since IS NOT NULL
+                AND (s.own OR o.app_id IS NOT NULL AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL))",
         )
         .bind(apps)
         .fetch_all(self.connection())
         .await?;
-        let read = |row| -> Result<_> {
+        // One where each makes their own need not be open to any organization yet that says whose it is. Where that
+        // has ended there is no answer, and nobody signs up.
+        let mut owners = BTreeSet::new();
+        for row in &rows {
+            if row.try_get("own")? {
+                owners.insert(row.try_get("organization_id")?);
+            }
+        }
+        let title =
+            |id| format!("SELECT id, title::text AS title FROM organizations WHERE id = '{id}'");
+        let mut titles = HashMap::<Uuid, String>::new();
+        for row in self.of_each_organization(&owners, title).await? {
+            titles.insert(row.try_get("id")?, name_in(&row, "title")?);
+        }
+        let read = |row: &PgRow| -> Result<_> {
             let rules = rules_in(row)?;
+            let (owner_title, into) = if rules.own {
+                let owner: Uuid = row.try_get("organization_id")?;
+                let Some(title) = titles.get(&owner) else {
+                    return Ok(None);
+                };
+                (title.clone(), GoesInto::TheirOwn)
+            } else {
+                let id = OrganizationId::from_uuid(row.try_get("into_organization_id")?);
+                let title = name_in(row, "served_title")?;
+                (
+                    name_in(row, "owner_title")?,
+                    GoesInto::OneForAll { id, title },
+                )
+            };
             let takes = TakesPeople {
                 app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
-                owner_title: name_in(row, "owner_title")?,
-                into: OrganizationId::from_uuid(row.try_get("into_organization_id")?),
-                into_title: name_in(row, "served_title")?,
+                owner_title,
+                into,
                 is_for_some: !rules.domains.is_empty(),
                 waits: rules.waits_for_a_yes(),
                 look: Look::default(),
             };
-            Ok((takes.app.id.as_uuid(), (takes, rules)))
+            Ok(Some((takes.app.id.as_uuid(), (takes, rules))))
         };
-        rows.iter().map(read).collect()
+        rows.iter()
+            .filter_map(|row| read(row).transpose())
+            .collect()
+    }
+}
+
+impl Tx<Anywhere> {
+    /// What whoever has shown the address may do, of an app where each makes their own.
+    async fn may_make_own(
+        self,
+        takes: TakesPeople,
+        rules: &SignUpRules,
+        address: String,
+        wants: WantsInto,
+        now: OffsetDateTime,
+    ) -> Result<(Self, MaySignUp)> {
+        let finding = self.enter(System::FindPerson).await?;
+        let (finding, holder) = finding.holder(&address).await?;
+        let tx = finding.anywhere();
+        if holder == Holder::Stays {
+            return Ok((tx, MaySignUp::NotWithThis));
+        }
+        if wants == WantsInto::TheirOwn {
+            return Ok((tx, uninvited(takes, rules, address)));
+        }
+        let app = takes.app.id;
+        let (tx, offered) = tx.invited_to_customers(app, &address, None, now).await?;
+        let may = match offered.chosen(wants) {
+            Some(one) => MaySignUp::Yes {
+                address,
+                takes: Box::new(TakesPeople {
+                    into: one.into(),
+                    ..takes
+                }),
+                invited: Some(one.there.clone()),
+                waits: false,
+            },
+            None if offered.all.is_empty() => uninvited(takes, rules, address),
+            None => MaySignUp::Choose {
+                takes: Box::new(takes),
+                offered,
+            },
+        };
+        Ok((tx, may))
+    }
+}
+
+/// For whoever goes where the app has all go who are not invited.
+fn uninvited(takes: TakesPeople, rules: &SignUpRules, address: String) -> MaySignUp {
+    if !rules.takes(&address) {
+        return MaySignUp::WrongDomain;
+    }
+    MaySignUp::Yes {
+        address,
+        takes: Box::new(takes),
+        invited: None,
+        waits: rules.waits_for_a_yes(),
     }
 }
 
@@ -537,7 +641,11 @@ mod tests {
         }
 
         async fn may(&self, code: ShownCode) -> MaySignUp {
-            self.fixture.store.may_sign_up(code, now()).await.unwrap()
+            self.fixture
+                .store
+                .may_sign_up(code, WantsInto::Unsaid, now())
+                .await
+                .unwrap()
         }
 
         async fn signs_up(&self, code: ShownCode) -> SignedUp {
@@ -645,7 +753,7 @@ mod tests {
 
         let yes = open.may(code).await;
         assert!(
-            matches!(&yes, MaySignUp::Yes { takes, invited: None, .. } if takes.into == open.into),
+            matches!(&yes, MaySignUp::Yes { takes, invited: None, .. } if takes.into.there().is_some_and(|(id, _)| id == open.into)),
             "{yes:?}"
         );
         assert_eq!(open.signs_up(code).await, SignedUp::Joined(open.into));
@@ -1028,7 +1136,7 @@ mod tests {
         let into = on.into.clone().unwrap();
         assert_eq!((into.id, &into.title), (new.id, &new.title));
         let takes = store.takes_people(a.app).await.unwrap().unwrap();
-        assert_eq!((takes.into, takes.into_title), (new.id, new.title.clone()));
+        assert_eq!(takes.into.there(), Some((new.id, new.title.as_str())));
         assert_eq!(takes.app, on.app);
         // Nothing more comes of it while it is on, and it goes on with the same one.
         let organizations = "SELECT count(*) FROM organizations";

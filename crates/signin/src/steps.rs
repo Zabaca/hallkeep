@@ -18,6 +18,7 @@ use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyRegistration};
 
 use crate::problem::Problem;
 use crate::sign_in::Asked;
+use crate::sign_up::SentPlace;
 use crate::site::Here;
 use crate::{App, Storage};
 
@@ -81,6 +82,9 @@ pub enum Step {
         person: Uuid,
         name: String,
         parts: NameParts,
+        /// Where they come into, as the page said it.
+        #[serde(default)]
+        place: SentPlace,
         /// Of someone who signs in here already, as are the next two: whether an invitation is open to them, and what
         /// stays with them.
         address: String,

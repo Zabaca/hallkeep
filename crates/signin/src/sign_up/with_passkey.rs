@@ -15,7 +15,7 @@ use crate::site::Part;
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, SaysNew, SentAgreed, TERMS_MOVED};
+use super::{CHANGED, IS_KNOWN, SaysNew, SentAgreed, SentPlace, TERMS_MOVED};
 
 #[derive(Deserialize)]
 pub struct Fields {
@@ -29,6 +29,8 @@ pub struct Fields {
     family_name: String,
     #[serde(flatten)]
     agreed: SentAgreed,
+    #[serde(flatten)]
+    place: SentPlace,
 }
 
 pub async fn start<S: Storage>(
@@ -37,15 +39,24 @@ pub async fn start<S: Storage>(
     Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     // Before their device makes one that would be for nothing.
-    let page = app.may_go_on(&here, id).await?;
+    let place = fields.place;
+    let asked = Asked {
+        request: fields.request,
+        ..Asked::default()
+    };
+    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = page.map_err(|_| Problem::from(&CHANGED))?;
+    let to = place.to_go_to(&page.takes.into)?;
     let name = typed_title(&fields.name);
     let (typed, parts) = Typed::read(&fields.given_name, &fields.family_name);
-    let (Ok(name), Some(parts)) = (&name, parts) else {
-        let wrong = name.err().map(|message| WrongField {
-            name: "name",
+    let (Ok(name), Some(parts), Ok(_)) = (&name, parts, &to) else {
+        let wrong = |name, message: &'static str| WrongField {
+            name,
             message: message.into(),
-        });
-        let all = wrong.into_iter().chain(typed.faults());
+        };
+        let name = name.err().map(|message| wrong("name", message));
+        let title = to.err().map(|message| wrong("organization", message));
+        let all = name.into_iter().chain(title).chain(typed.faults());
         return Err(Problem::Fields(all.collect()));
     };
     let agreed = fields.agreed.read(&page.takes);
@@ -55,11 +66,12 @@ pub async fn start<S: Storage>(
     let (options, state) = passkeys.ask_new(person, name, Vec::new())?;
     let step = Step::SignUp {
         state,
-        request: fields.request,
+        request: asked.request,
         code: Some(id),
         person: person.as_uuid(),
         name: name.clone(),
         parts,
+        place,
         address: String::new(),
         is_invited: false,
         keeps: Keeps::default(),
@@ -73,7 +85,6 @@ pub async fn finish<S: Storage>(
     Part(id): Part<Uuid>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let page = app.may_go_on(&here, id).await?;
     let Step::SignUp {
         state,
         request,
@@ -82,6 +93,7 @@ pub async fn finish<S: Storage>(
         name,
         parts,
         agreed,
+        place,
         ..
     } = app.step(&here, answer.step).await?
     else {
@@ -90,6 +102,14 @@ pub async fn finish<S: Storage>(
     if code != Some(id) {
         return Err(Problem::StepOver);
     }
+    let asked = Asked {
+        request,
+        ..Asked::default()
+    };
+    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = page.map_err(|_| Problem::from(&CHANGED))?;
+    let to = place.to_go_to(&page.takes.into)?;
+    let to = to.map_err(|_| Problem::StepOver)?;
     let passkeys = &here.site.passkeys;
     let title = "First passkey".to_owned();
     let passkey = app
@@ -102,6 +122,7 @@ pub async fn finish<S: Storage>(
     let by = JustShown::with(SignedInBy::Passkey, version, &passkey.credential_id);
     let new = SaysNew {
         person,
+        to,
         name,
         parts,
         passkey: Some(passkey),
@@ -110,9 +131,5 @@ pub async fn finish<S: Storage>(
     app.signs_up_as_new(&here, id, &page, new).await?;
     let session = here.start_session(&app, person, by).await?;
     let session = session.map_err(|_| Problem::from(&IS_KNOWN))?;
-    let asked = Asked {
-        request,
-        ..Asked::default()
-    };
     Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
 }
