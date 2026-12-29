@@ -69,6 +69,16 @@ impl From<ProvisioningFailure> for Problem {
                 "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already, or the connection or who can open the app has changed.",
                 "Have the app's accounts read again, look at what would be done, and say yes to that.",
             ),
+            ProvisioningFailure::QuestionOld => Self::new(
+                Code::QuestionOutdated,
+                "At least one of these App accounts has changed since it was read, needs no answer any more, or can only be put right in the app. Nothing was agreed to.",
+                "Read again who waits, and say yes to what is asked now.",
+            ),
+            ProvisioningFailure::OneByOne => Self::new(
+                Code::AnsweredOneByOne,
+                "Up to 100 App accounts take one yes, when the same is asked about each and none has to do with somebody else here. Nothing was agreed to.",
+                "Say yes to each by itself, or to those that are alike.",
+            ),
         }
     }
 }
