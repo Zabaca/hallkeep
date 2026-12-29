@@ -325,3 +325,71 @@ pictures(async ({ look }) => {
   await look("settings-signin", "/settings?open=setting.signin");
   await look("settings-mail", "/settings?open=setting.mail");
 });
+
+test("two admins at how long a sign-in lasts undo nothing of each other's", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const now = () => ask<{ longest_hours: number; idle_minutes: number }>(page, hallkeep, "GET", "/rules");
+  const theirs = (rules: object) => ask(page, hallkeep, "PATCH", "/rules", rules);
+  await page.goto(`${home}/settings?open=setting.lasting`);
+  const longest = page.getByRole("textbox", { name: "Sign in again after at most" });
+  const unit = page.getByLabel("Unit of the longest time");
+  const save = page.getByRole("button", { name: "Save" });
+  await expect(longest).toHaveValue("7");
+  await expect(unit).toHaveValue("days");
+
+  // Theirs is 7 too, and of hours: a number and its unit are one thing, and 14 days would undo it unseen.
+  await longest.fill("14");
+  await theirs({ longest_hours: 7 });
+  await save.click();
+  await expect(beside(page)).toContainText("Someone changed this while you were at it");
+  await expect(beside(page)).toContainText("7 hours");
+  expect((await now()).longest_hours).toBe(7);
+  await page.getByRole("button", { name: "Use theirs" }).click();
+  await expect(longest).toHaveValue("7");
+  await expect(unit).toHaveValue("hours");
+
+  // Another setting of the two: both stay.
+  await longest.fill("9");
+  await theirs({ idle_minutes: 45 });
+  await save.click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(await now()).toMatchObject({ longest_hours: 9, idle_minutes: 45 });
+
+  // Kept against theirs, it is what stands there, with its unit.
+  await longest.fill("3");
+  await unit.selectOption("days");
+  await theirs({ longest_hours: 12 });
+  await save.click();
+  await page.getByRole("button", { name: "Keep mine" }).click();
+  await save.click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(await now()).toMatchObject({ longest_hours: 72, idle_minutes: 45 });
+});
+
+test("days of the log that are more here and fewer by now ask for the tick", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const kept = async () => (await ask<{ audit_kept_days: number }>(page, hallkeep, "GET", "")).audit_kept_days;
+  await page.goto(`${home}/settings?open=setting.log`);
+  const days = page.getByRole("textbox", { name: "Days that an entry is kept" });
+  const save = page.getByRole("button", { name: "Save" });
+  await expect(days).toHaveValue("365");
+  await days.fill("500");
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await ask(page, hallkeep, "PATCH", "", { audit_kept_days: 1000 });
+  await save.click();
+  await expect(beside(page)).toContainText("Someone changed this while you were at it");
+  expect(await kept()).toBe(1000);
+  await page.getByRole("button", { name: "Keep mine" }).click();
+  await expect(page.getByRole("checkbox", { name: /older than 500 days/ })).not.toBeChecked();
+  await save.click();
+  await expect(beside(page)).toContainText("Tick the box first");
+  expect(await kept()).toBe(1000);
+});
