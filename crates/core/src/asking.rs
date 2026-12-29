@@ -182,6 +182,8 @@ pub struct Asker {
     /// Whether somebody else who belongs here now has a name that reads the same: capitals, marks on letters,
     /// letters of another alphabet that are drawn alike and what nobody sees make no other one of it.
     pub name_is_shared: bool,
+    /// They signed up from outside by themselves, and nobody has let them into any app here.
+    pub is_stranger: bool,
 }
 
 impl Asker {
@@ -210,6 +212,8 @@ pub struct AccessRequest {
 pub struct AccessRequestFilter {
     pub app: Option<AppId>,
     pub person: Option<MembershipId>,
+    /// What stands after the @ of their address, in small letters. One who sends in many does not hide the others.
+    pub domain: Option<String>,
 }
 
 /// What an admin answers.

@@ -98,7 +98,8 @@ const TABLES: &[(&str, &[&str])] = &[
     ("keys", ITS_OWN),
     ("memberships", ITS_OWN),
     ("agents", ITS_OWN),
-    ("sign_ups", &["organization_id", "into_organization_id"]),
+    // Of the app that people signed up to. Where they went into this one, it goes on without it.
+    ("sign_ups", ITS_OWN),
     (
         "app_organizations",
         &["organization_id", "served_organization_id"],

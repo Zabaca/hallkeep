@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION};
 use crate::{KIM, NOT_OPEN, OPS, Place, THERE, request_of};
 
-const ROBIN: &str = "robin@example.com";
+pub const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
 const ELSE: &str = "You cannot sign up with this address";
 /// Before the names of all that they belong to.
@@ -19,7 +19,7 @@ const WHOM: &str = "asks the admins of ";
 const LINE: &str = "It is for <bdi>Notes</bdi>, an app of <bdi>Northwind Dental</bdi>.</p>";
 
 /// What a page sends with the button of this form, without what somebody fills in.
-fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
+pub fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
     let mark = format!("action=\"{ISSUER}{action}\"");
     let (_, form) = page
         .body
@@ -49,7 +49,7 @@ fn boxes(page: &Page) -> Vec<(String, String)> {
     .collect()
 }
 
-async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) -> Page {
+pub async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) -> Page {
     let mut url = reqwest::Url::parse(ISSUER).unwrap();
     url.query_pairs_mut().extend_pairs(fields);
     browser
