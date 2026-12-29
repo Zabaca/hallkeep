@@ -106,6 +106,15 @@ impl Place {
                 at = at.replace(part, &self.server.database.value(last).await);
             }
         }
+        if at.contains("{customer}") {
+            let last = format!(
+                "SELECT served_organization_id::text FROM app_organizations
+                WHERE organization_id = '{}' AND made_for_app ORDER BY created_at DESC LIMIT 1",
+                a.organization
+            );
+            let last = format!("SELECT coalesce(({last}), 'no customer')");
+            at = at.replace("{customer}", &self.server.database.value(last).await);
+        }
         at = at
             .replace("{organization}", "org-a")
             .replace("{person}", &a.shared.membership.to_string())
@@ -1262,9 +1271,9 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
         DELETE FROM saml_person_ids; DELETE FROM saml_names;
         DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
-            (SELECT id FROM organizations WHERE title LIKE 'Customers of %');
-        DELETE FROM organizations WHERE title LIKE 'Customers of %';
-        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+            (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
+        DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
+        DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
         DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1443,7 +1452,7 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             // A colour that is tried on the preview of a sign-in page: `#1a7f64`.
             (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
-            (.., "address") => vec!["guess@example.com"],
+            (.., "address" | "their_id") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
             // What an app calls itself, compared with the apps here alone: an id that is somebody's address
             // finds the app that calls itself so, whoever's the address is.
@@ -1525,6 +1534,18 @@ fn about_a_person(
             &role,
         ),
         ("post", "/plans") => vec![(None, plan)],
+        // The owner of a new customer is written to, and whether the address is somebody's is not said.
+        ("post", "/apps/{app}/customers") => ["guess@example.com", "new@example.com"]
+            .map(|owner| (None, json!({ "title": "Lakeside Bakery", "owner": owner })))
+            .into(),
+        // The app's own id for a customer is any text, also an address.
+        ("patch", "/apps/{app}/customers/{customer}") => vec![(
+            Some((
+                "/api/v1/organizations/{organization}/apps/{app}/customers",
+                json!({ "title": "Lakeside Bakery", "owner": "guess@example.com" }),
+            )),
+            json!({ "their_id": "guess@example.com" }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }

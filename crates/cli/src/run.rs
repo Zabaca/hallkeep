@@ -17,8 +17,8 @@ use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
-    approvals, asking, config_files, explain, front_check, import, look, mcp, organization, people,
-    saml, sign_up,
+    approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
+    organization, people, saml, sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -305,6 +305,7 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
         }
         AppCommand::OpenedTo { app } => organization::opened_to(server, app).await,
         AppCommand::Close { app, to } => organization::close(server, app, to).await,
+        AppCommand::Customers { command } => customers::run(server, command).await,
         AppCommand::FromOthers => organization::from_others(server).await,
         AppCommand::GiveUp { id } => organization::give_up(server, id).await,
         AppCommand::Remove {

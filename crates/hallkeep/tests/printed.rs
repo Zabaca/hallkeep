@@ -85,6 +85,8 @@ crates/cli/src/problem.rs: --if-version {version}{after}
 crates/cli/src/problem.rs: hallkeep agent show {agent}
 crates/cli/src/problem.rs: hallkeep app change {app}
 crates/cli/src/problem.rs: hallkeep app close {app}
+crates/cli/src/problem.rs: hallkeep app customers list {app}
+crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app new-secret {app}
 crates/cli/src/problem.rs: hallkeep app opened-to {app}
 crates/cli/src/problem.rs: hallkeep app sign-up {app}
