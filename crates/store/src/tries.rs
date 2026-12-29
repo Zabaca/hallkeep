@@ -556,8 +556,9 @@ impl Store {
     /// Waits for what has become of it. What was under way when it came can take as long as a lost
     /// database is waited for, and then it may take that long itself, but nobody waits for ever.
     async fn is_told<T>(&self, told: oneshot::Receiver<Result<T>>) -> Result<T> {
+        let since = Instant::now();
         let told = timeout(self.patience.saturating_mul(2), told).await;
-        told.map_err(|_| Error::Unavailable)?
+        told.map_err(|_| self.gives_up(since))?
             .map_err(|_| Error::Busy)?
     }
 
@@ -684,7 +685,7 @@ impl Store {
             });
             return noted.await;
         };
-        self.in_organization(organization, |mut tx: Tx<InOrganization>| async move {
+        self.in_one_that_may_have_ended(organization, |mut tx: Tx<InOrganization>| async move {
             let app = match tx.app_here(&Ref::Id(app)).await {
                 Ok(app) => Some(app.name),
                 // It can have been removed since.

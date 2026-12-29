@@ -287,9 +287,9 @@ async fn one_address_for_two_people_stops_those_two_alone() {
     // Also when neither has an account yet.
     for there in [vec![], vec![account("ROBIN@example.com", "Robin Vega")]] {
         let (steps, whole) = steps(&there, &people, &Ways::default()).await;
-        let of = |person: &Person| Step::Unclear(Unclear::SeveralPeople(vec![person.id.into()]));
-        assert_eq!(steps[0], of(&other));
-        assert_eq!(steps[1], of(&robin));
+        let at = (!there.is_empty()).then_some("there-1");
+        assert_eq!(whose(&steps[0]), ("several", vec![other.id.into()], at));
+        assert_eq!(whose(&steps[1]), ("several", vec![robin.id.into()], at));
         assert!(matches!(steps[2], Step::Make(_)));
         assert!(whole.not_known.is_empty());
     }
@@ -302,14 +302,9 @@ async fn one_address_for_two_people_stops_those_two_alone() {
     let there = [account(ROBIN, "Robin Vega")];
     for people in [[robin.clone(), kim.clone()], [robin.clone(), left(&kim)]] {
         let (steps, _) = steps(&there, &people, &Ways::default()).await;
-        assert_eq!(
-            steps[0],
-            Step::Unclear(Unclear::SeveralPeople(vec![kim.id.into()]))
-        );
-        assert_eq!(
-            steps[1],
-            Step::Unclear(Unclear::SeveralPeople(vec![robin.id.into()]))
-        );
+        let at = Some("there-1");
+        assert_eq!(whose(&steps[0]), ("several", vec![kim.id.into()], at));
+        assert_eq!(whose(&steps[1]), ("several", vec![robin.id.into()], at));
     }
 }
 
@@ -326,10 +321,8 @@ async fn an_account_that_is_somebody_elses_is_not_taken_over() {
             &Ways::default(),
         )
         .await;
-        assert_eq!(
-            steps[0],
-            Step::Unclear(Unclear::SomebodyElses(kim.id.into()))
-        );
+        let kims = ("another", vec![kim.id.into()], Some("there-1"));
+        assert_eq!(whose(&steps[0]), kims);
         assert!(matches!(
             steps[1],
             Step::Change {
@@ -806,7 +799,9 @@ async fn both_ways_of_looking_name_whoever_has_as_much_to_do_with_an_account() {
             peer.put_there(ours.clone()).await;
         }
         let at = peer.put_there(another.clone()).await;
-        let several = |who| Some(Step::Unclear(Unclear::SeveralPeople(vec![who])));
+        // Of two accounts none is said to be the one.
+        let there = (!has_ours).then_some(at.as_str());
+        let several = |who| Some(("several", vec![who], there));
         for (other, expected) in [
             // It has an address of theirs too.
             (kims(member, Some(KIM), None), several(member)),
@@ -833,7 +828,7 @@ async fn both_ways_of_looking_name_whoever_has_as_much_to_do_with_an_account() {
             let alone = app.look_up(&peer, &robin, &everybody, NOW).await.unwrap();
             assert_eq!(shown.steps[0].1, alone, "{case}");
             if let Some(expected) = expected {
-                assert_eq!(alone, expected, "{case}");
+                assert_eq!(whose(&alone), expected, "{case}");
                 // The print is of whom it names.
                 let without = app.preview(people, &nobody(), &listing).unwrap();
                 assert_ne!(shown.print, without.print, "{case}");
@@ -855,7 +850,7 @@ async fn both_ways_of_looking_name_whoever_has_as_much_to_do_with_an_account() {
         app.read_on(&peer, &mut listing, NOW).await.unwrap();
         let shown = app.preview(std::slice::from_ref(&robin), &everybody, &listing);
         let alone = app.look_up(&peer, &robin, &everybody, NOW).await.unwrap();
-        assert_eq!(alone, Step::Unclear(Unclear::SomebodyElses(member)));
+        assert_eq!(whose(&alone), ("another", vec![member], Some(at.as_str())));
         assert_eq!(shown.unwrap().steps[0].1, alone);
     }
 }
@@ -981,20 +976,20 @@ async fn an_id_that_is_not_the_made_accounts_is_not_kept() {
 async fn one_account_is_not_two_peoples() {
     let peer = StandIn::new(LIKE_SLACK);
     let emails = json!({ "emails": [{ "value": ROBIN, "primary": true }, { "value": KIM }] });
-    peer.put_there(with(account(ROBIN, "Robin Vega"), emails))
-        .await;
+    let there = with(account(ROBIN, "Robin Vega"), emails);
+    let at = peer.put_there(there).await;
     let app = app(&peer, &as_slack(), Closing::Deactivate);
     let people = [has(ROBIN, "Robin Vega"), has(KIM, "Kim Roy")];
     let steps = preview(&app, &peer, &people).await.steps;
     for ((person, other), (_, step)) in people.iter().zip(people.iter().rev()).zip(steps) {
-        let both = Step::Unclear(Unclear::SeveralPeople(vec![other.id.into()]));
-        assert_eq!(step, both);
+        let both = ("several", vec![other.id.into()], Some(at.as_str()));
+        assert_eq!(whose(&step), both);
         assert_eq!(take(&app, &peer, person, &step).await, Err(Fault::Unclear));
         // Alone, it takes whoever has one of the addresses that lead to it.
         let alone = app.look_up(&peer, person, &nobody(), NOW).await.unwrap();
         let addresses = alone.account().unwrap().leads_from();
         assert_eq!(addresses.into_iter().collect::<Vec<_>>(), [KIM, ROBIN]);
-        assert_eq!(app.beside(person, &alone, &here(&people)), both);
+        assert_eq!(app.beside(person, &alone, &here(&people)), step);
         assert_eq!(app.beside(person, &alone, &here(&[])), alone);
     }
     assert_eq!(peer.writes(), 0);
@@ -1009,11 +1004,8 @@ async fn a_step_for_one_alone_is_held_against_the_others() {
     let same = has("ROBIN@example.com", "Robin Roy");
     let kim = has(KIM, "Kim Roy");
     let make = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
-    let several = Step::Unclear(Unclear::SeveralPeople(vec![same.id.into()]));
-    assert_eq!(
-        app.beside(&robin, &make, &here(std::slice::from_ref(&same))),
-        several
-    );
+    let several = app.beside(&robin, &make, &here(std::slice::from_ref(&same)));
+    assert_eq!(whose(&several), ("several", vec![same.id.into()], None));
     assert_eq!(
         app.beside(&robin, &make, &here(&[kim.clone(), robin.clone()])),
         make
@@ -1021,9 +1013,10 @@ async fn a_step_for_one_alone_is_held_against_the_others() {
     let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
     let change = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     let mut owner = kim.clone();
-    owner.account = Some(there.try_into().unwrap());
-    let theirs = Step::Unclear(Unclear::SomebodyElses(kim.id.into()));
-    assert_eq!(app.beside(&robin, &change, &here(&[owner])), theirs);
+    owner.account = Some(there.clone().try_into().unwrap());
+    let theirs = app.beside(&robin, &change, &here(&[owner]));
+    let kims = ("another", vec![kim.id.into()], Some(there.as_str()));
+    assert_eq!(whose(&theirs), kims);
     assert_eq!(
         app.beside(&robin, &Step::Nothing, &here(&[same])),
         Step::Nothing

@@ -3,11 +3,12 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AN_OWNER_CAN_SAY_SO, AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange, GetIn, Given,
-    GroupId, KeyLowered, MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing,
-    NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter,
-    OrganizationFailure, OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId,
-    RulesChange, RulesFault, RulesNow, Served, Settings, SettingsChange, Thing, Touches,
+    AN_OWNER_CAN_SAY_SO, AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange,
+    EndedOrganization, GetIn, Given, GroupId, KeyLowered, MOST_APP_ROLES, Made, Member,
+    MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
+    OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
+    Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served,
+    Settings, SettingsChange, Thing, Touches,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -121,6 +122,17 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
         .more("Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile.")
         .takes::<RulesToChange>()
         .versioned(),
+        Route::inside(
+            Method::POST,
+            "/end",
+            "end_organization",
+            "Ends the organization: nobody gets into it any more, and its apps are turned off.",
+            Permission::ChangeOrganization,
+            Shape::of::<EndedShown>(),
+            end,
+        )
+        .more("Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards.")
+        .takes::<OrganizationToEnd>(),
     ]
 }
 
@@ -406,6 +418,47 @@ pub struct OrganizationToChange {
     /// this. A person does, with a sign-in from the last 15 minutes.
     #[schema(nullable = false)]
     agents_need_approval: Option<bool>,
+}
+
+/// What to end.
+#[derive(ToSchema)]
+#[schema(example = json!({ "name": "northwind" }))]
+#[allow(dead_code, reason = "it describes what `end` reads")]
+pub struct OrganizationToEnd {
+    /// The short name of the organization once more, so that nobody ends another one by mistake.
+    #[schema(max_length = 63)]
+    name: String,
+}
+
+/// An organization that has ended.
+#[derive(Serialize, ToSchema)]
+#[schema(as = EndedOrganization)]
+pub struct EndedShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "northwind")]
+    name: String,
+    #[schema(example = "Northwind Dental")]
+    title: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    ended_at: OffsetDateTime,
+    /// Until when whoever runs Hallkeep can bring it back. What it had is removed after that.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-02-09T09:30:00Z")]
+    kept_until: OffsetDateTime,
+}
+
+impl From<EndedOrganization> for EndedShown {
+    fn from(ended: EndedOrganization) -> Self {
+        Self {
+            kept_until: ended.kept_until(),
+            id: ended.organization.id.as_uuid(),
+            name: ended.organization.name,
+            title: ended.organization.title,
+            ended_at: ended.ended_at,
+        }
+    }
 }
 
 /// A way to sign in.
@@ -1062,6 +1115,14 @@ fn rules_change<S>(call: &mut Call<S>) -> Result<RulesChange, Problem> {
     body.done(Some(change))
 }
 
+async fn end<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let name = body.need("name", "\"northwind\"", |value| Ok(text(value)?.to_owned()));
+    let name = body.done(name)?;
+    let ended = call.storage.end_organization(&call.by, &name);
+    Ok(Answer::of(&EndedShown::from(ended.await.map_err(failed)?)))
+}
+
 async fn weigh_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let change = rules_change(&mut call)?;
     let touches = call
@@ -1459,6 +1520,23 @@ impl From<OrganizationFailure> for Problem {
                 Code::LogShortenedByOwner,
                 "With fewer days, what is older is removed from the audit log for good, so only an owner may set them. Nothing was changed.",
                 "Leave the days as they are or give more, or ask an owner of the organization to do it.",
+            ),
+            OrganizationFailure::EndedByOwner => Self::new(
+                Code::EndedByOwner,
+                "Only an owner of the organization ends it, signed in, and no key. Nothing was changed.",
+                "Ask an owner of the organization to do it. Whoever runs Hallkeep can too, with \"hallkeep end-organization\".",
+            ),
+            OrganizationFailure::EndsAnother => Fault::new(
+                "name",
+                Code::NotItsName,
+                "This is not the short name of the organization that would end. Nothing was changed.",
+                "Look at which organization this is. If it is the right one, send its short name. \"GET /api/v1/me\" shows it.",
+            )
+            .as_problem(),
+            OrganizationFailure::Ended => Self::new(
+                Code::OrganizationEnded,
+                "The organization has ended, and nothing was changed.",
+                "Ask whoever runs Hallkeep, who can bring it back for 30 days after its end.",
             ),
             OrganizationFailure::RulesFirst => Self::new(
                 Code::RulesFirst,

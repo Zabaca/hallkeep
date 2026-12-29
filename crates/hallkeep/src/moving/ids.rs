@@ -114,7 +114,11 @@ impl<'a> Ids<'a> {
         });
         let without: BTreeMap<&str, WhyNoId> =
             without.map(|(who, why)| (who.as_str(), *why)).collect();
-        let who: BTreeSet<&str> = ids.keys().chain(without.keys()).copied().collect();
+        let mut who: BTreeSet<&str> = ids.keys().chain(without.keys()).copied().collect();
+        // Where the page had no id to read, those that are kept from before are there all the same.
+        if matches!(tried, Some(Tried::None(_))) {
+            who.extend(has.keys());
+        }
         let (new, none, mut why_not, is_here) = match tried {
             Some(Tried::NotHere) => (0, None, BTreeMap::new(), false),
             Some(Tried::None(none)) => (0, Some(none), BTreeMap::new(), true),

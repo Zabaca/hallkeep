@@ -112,6 +112,13 @@ static TOO_MUCH_TO_SAY: Told = Told {
     detail: "You are in so many groups that it would be more than an app takes. An admin of your organization can have the app told of fewer. Give them the number on this page.",
 };
 
+static MANY_SIGN_IN: Told = Told {
+    status: StatusCode::SERVICE_UNAVAILABLE,
+    code: "many_sign_in",
+    title: "Many people are signing in at this moment",
+    detail: "So the app was not opened for you yet. Nothing is wrong with your sign-in. Open the app again in a moment.",
+};
+
 impl Problem {
     fn told_as(told: &'static Told, reference: impl Into<Option<String>>) -> Self {
         Self::Told {
@@ -136,6 +143,10 @@ impl Problem {
 
     pub fn app_knows_someone_else(reference: String) -> Self {
         Self::told_as(&KNOWS_SOMEONE_ELSE, reference)
+    }
+
+    pub fn many_sign_in() -> Self {
+        Self::told_as(&MANY_SIGN_IN, None)
     }
 
     pub fn app_told_too_much(reference: String) -> Self {

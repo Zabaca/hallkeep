@@ -35,9 +35,9 @@ CREATE TRIGGER permanent BEFORE UPDATE ON app_person_ids FOR EACH ROW
             IS DISTINCT FROM
             (NEW.organization_id, NEW.app_id, NEW.person_id, NEW.called, NEW.tells_name, NEW.created_at))
     EXECUTE FUNCTION refuse('what an app calls somebody never changes');
--- Upkeep takes away those of an app that is gone.
+-- Upkeep takes away those of an app that is gone, and they go with an organization that is removed.
 CREATE TRIGGER told_stays BEFORE DELETE ON app_person_ids FOR EACH ROW
-    WHEN (OLD.told_at IS NOT NULL AND scope_purpose() IS DISTINCT FROM 'upkeep')
+    WHEN (OLD.told_at IS NOT NULL AND coalesce(scope_purpose(), '') NOT IN ('upkeep', 'removal'))
     EXECUTE FUNCTION refuse('an app was told this id, and keeps what somebody has under it');
 CREATE POLICY organization_removes ON app_person_ids FOR DELETE
     USING (organization_id = scope_organization());

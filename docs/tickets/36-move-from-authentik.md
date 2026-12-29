@@ -600,6 +600,7 @@ After it: the whole suite, the page in the browser, and "Done when" against 2026
 - *An app that knows people by their sign-in name counts as one that is told it,* also when it gets no `preferred_username`.
 - *Any id that no app was told is put right,* not only one that is made of the sign-in name: also one that is made of an address. The page says for each app for how many, and of whom it stays. It goes by the same rule as the store (`who_waits_in_vain`, in the core). The command says of whoever is still known by another id whether the next yes helps.
 - *Two who have each other's names or ids are put right at once.* Whoever waits for somebody who stays as they are waits in vain, and so does whoever waits for them (`who_waits_in_vain`). A name that is let go of can go to somebody new by the same yes.
+- *An id that an app was told goes only with the app or with the organization.* Upkeep takes it away once the app is removed, and it goes with everything else 30 days after an organization ended. The test of that removal has such ids now: without this the organization could never have been removed.
 - *The unique name is looked at as the statement ends* (`DEFERRABLE`). Postgres then takes no `ON CONFLICT` without a target on that table, and nothing but a helper of the tests had one.
 - *The log has it* (`brought_name_changed`), for each person and without the names.
 

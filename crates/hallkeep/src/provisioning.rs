@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::provisioning::{
-    Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle,
+    Everybody, Found, OwnConnection, Provisioning, Settled, ShouldBe, State, Stopped, ToSettle, Who,
 };
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
@@ -188,18 +188,58 @@ fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> boo
     waits && !leaving::is_said(step, said)
 }
 
+/// Whose an account is no more, when that is what somebody has said yes to, and the account.
+fn handed_over(step: &Step) -> Option<(MembershipId, &AppAccount)> {
+    let (who, account) = match step {
+        Step::Unclear(Unclear::SomebodyElses { who, account }) => (who, account),
+        Step::Unclear(Unclear::SeveralPeople { who, account }) => match who.as_slice() {
+            [only] => (only, account.as_ref()?),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match who {
+        Who::Member(id) => Some((*id, account)),
+        Who::Invited(_) => None,
+    }
+}
+
 /// The same person, as if the account that somebody was asked about for them had been theirs, or was agreed to be. It
 /// is theirs by nothing but that, so whatever is found by it waits for a person, and says what was read then.
-fn asked_about(person: &Person, before: Option<&Waits>, among: &Everybody) -> Option<Person> {
+fn asked_about(
+    person: &Person,
+    before: Option<&Waits>,
+    is_free: impl Fn(&AccountId) -> bool,
+) -> Option<Person> {
     let account = before?.account()?;
     // By now it can be said whose it is.
-    let is_nobodys = leaving::is_nobodys(&account.id, among);
+    let is_nobodys = is_free(&account.id);
     let is_new = person.account.is_none() && person.should != Should::HaveNone && is_nobodys;
     is_new.then(|| Person {
         account: Some(account.id.clone()),
         known_as: Vec::new(),
         ..person.clone()
     })
+}
+
+/// Whether nothing is there that is known to be theirs, or has their address, though they should have an account. Then the
+/// one that somebody was asked about for them comes first ([`asked_about`]): a second one beside it is nothing that
+/// anybody said yes to.
+fn has_none(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::Make(_) | Step::Unclear(Unclear::NoFullName | Unclear::LeftOut)
+    )
+}
+
+/// Whether there still is something to ask about that account. It can say itself by now whose it is, or be gone.
+fn is_still_asked(step: &Step) -> bool {
+    match step {
+        Step::Unclear(Unclear::SomebodyElses { .. } | Unclear::NoFullName | Unclear::LeftOut) => {
+            false
+        }
+        step => step.account().is_some() || matches!(step, Step::Unclear(_)),
+    }
 }
 
 /// Why nothing more is asked of the whole app. None for what can be about one person.
@@ -537,21 +577,12 @@ impl<S: Sends> Accounts<'_, S> {
         if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
             found = Step::Nothing;
         }
-        let is_none = matches!(
-            found,
-            Step::Make(_) | Step::Unclear(Unclear::NoFullName | Unclear::LeftOut)
-        );
-        // Another address leads to it no more. A second account beside it is nothing that anybody said yes to.
-        if is_none && let Some(asked) = asked_about(&person, before, &among) {
+        // Another address leads to it no more.
+        if has_none(&found)
+            && let Some(asked) = asked_about(&person, before, is_free)
+        {
             let there = app.look_up(self.sends, &asked, &among, now()).await?;
-            let is_open_question = match &there {
-                // It says itself by now whose it is, or is gone.
-                Step::Unclear(
-                    Unclear::SomebodyElses(_) | Unclear::NoFullName | Unclear::LeftOut,
-                ) => false,
-                there => there.account().is_some() || matches!(there, Step::Unclear(_)),
-            };
-            if is_open_question {
+            if is_still_asked(&there) {
                 (found, person) = (there, asked);
             }
         }
@@ -577,6 +608,30 @@ impl<S: Sends> Accounts<'_, S> {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);
         }
+        // Everybody as they are now, and the account as it was read, are asked about in there.
+        if let (Some(Step::Unclear(Unclear::AnotherId(seen))), Step::Unclear(Unclear::AnotherId(_))) =
+            (agreed, &found)
+            && person.should != Should::HaveNone
+        {
+            let everybody = everybody(Instant::now()).await?;
+            let taken = self
+                .take_over(&app, to, &person, seen, &everybody, None)
+                .await?;
+            return settled(Some(&taken), None);
+        }
+        if let Some((from, seen)) = agreed.and_then(handed_over)
+            && person.should != Should::HaveNone
+        {
+            let everybody = everybody(Instant::now()).await?;
+            if everybody.have_one_address(person.id.into(), from.into()) {
+                return Err(Stop::NotAsAgreed);
+            }
+            let everybody = everybody.without(from.into());
+            let taken = self
+                .take_over(&app, to, &person, seen, &everybody, Some(from))
+                .await?;
+            return settled(Some(&taken), None);
+        }
         // Somebody can have come, or taken an address, while the app was asked.
         let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
         let agreed = agreed.filter(|_| is_waiting(&found));
@@ -584,6 +639,12 @@ impl<S: Sends> Accounts<'_, S> {
             found
         } else {
             let everybody = everybody(Instant::now()).await?;
+            if everybody.gives_away(person.id) {
+                return Err(NotDone::doubt(
+                    "Somebody has said that this account is another person's now. It is left as it is until that is done.",
+                )
+                .into());
+            }
             let agreed = agreed.filter(|yes| app.is_agreed(&person, yes, &found, &everybody));
             agreed
                 .cloned()
@@ -649,6 +710,54 @@ impl<S: Sends> Accounts<'_, S> {
             return Err(Stop::Again);
         }
         settled(taken.account.as_ref(), None)
+    }
+
+    /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
+    /// somebody has said yes to it.
+    async fn take_over(
+        &self,
+        app: &App,
+        to: &ToSettle,
+        person: &Person,
+        seen: &AppAccount,
+        everybody: &Everybody,
+        from: Option<MembershipId>,
+    ) -> Result<AppAccount, Stop> {
+        let tells = match &person.should {
+            Should::Have(profile) => Some(profile.address.as_str()),
+            Should::HaveNone => None,
+        };
+        let sends = AsRead {
+            accounts: self,
+            to,
+            tells,
+            stopped: OnceLock::new(),
+        };
+        let taken = match from {
+            Some(_) => app.hand_over(&sends, person, seen, everybody, now()).await,
+            None => app.take_over(&sends, person, seen, everybody, now()).await,
+        };
+        if let Some(stopped) = sends.stopped.into_inner() {
+            return Err(stopped);
+        }
+        let taken = match taken {
+            Err(Fault::Different) => return Err(Stop::NotAsAgreed),
+            taken => taken?,
+        };
+        let theirs = person.after_a_yes_to(seen);
+        let id = taken.id.as_str();
+        let stays = app.ways().external_ids == ExternalIds::KeptAsMade;
+        let other = theirs.other_id.as_deref().filter(|_| stays);
+        let found = match (from, other) {
+            (Some(from), other) => Found::HandedOver(id, &theirs.known_as, other, from),
+            (None, Some(other)) => Found::AgreedWith(id, &theirs.known_as, other),
+            (None, None) => Found::Agreed(id, &theirs.known_as),
+        };
+        let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+        if !kept.map_err(NotDone::silence)? {
+            return Err(Stop::Again);
+        }
+        Ok(taken)
     }
 
     /// For somebody who should have none, and of whom none was found that is open. When one was to be made and

@@ -147,6 +147,8 @@ export const kinds: Record<string, Kind> = {
   session_ended: told("A session ended"),
   passkey_added: told("A passkey was added"),
   organization_made: told("An organization was made", "customer"),
+  organization_ended: told("The organization was ended"),
+  organization_brought_back: told("The organization was brought back"),
   signed_up: told("Someone signed up to an app", "joined"),
   recovery_link_made: told("A recovery link was made"),
   app_request_refused: told("An app asked wrongly"),
@@ -203,4 +205,8 @@ export const kinds: Record<string, Kind> = {
   saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
   saml_id_shared: told("An app can be taken for another", "same id address account"),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
+  account_answered: told(
+    "Someone's account in an app got a yes",
+    "provisioning scim whose taken over closed deleted",
+  ),
 };

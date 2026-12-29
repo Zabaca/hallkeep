@@ -241,4 +241,4 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 
 Each of the containers above is connected by its template alone, by a script that uses only what the page says. An agent adds one through MCP by name.
 
-**From 35c:** a template cannot say that an app needs a first and a last name (`needs_full_name`), since nothing ties an app to its template. The picker sets it when the app is made.
+**From 35c:** what a template says of a first and a last name (`needs_full_name`) is set when the app is made. An app keeps its template's name since 0069 ([35c](35c-first-and-last-name.md#an-app-keeps-its-templates-name-0069)).

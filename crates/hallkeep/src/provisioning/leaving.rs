@@ -90,7 +90,7 @@ pub fn asked(
 pub fn is_open(step: &Step) -> bool {
     !matches!(
         step,
-        Step::Nothing | Step::Unclear(Unclear::SomebodyElses(_))
+        Step::Nothing | Step::Unclear(Unclear::SomebodyElses { .. })
     )
 }
 

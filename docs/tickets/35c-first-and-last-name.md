@@ -35,7 +35,7 @@ Built on 2026-12-27, migration 0036.
 
 **Decided**
 
-- A template cannot set `needs_full_name` by itself: nothing links an app to its template yet. The picker (35) sets it from the template's `required`. No template marks a name attribute as missing, so no template changed.
+- A template sets `needs_full_name` when the app is added (35), from what it marks `required`. No template marks a name attribute as missing, so no template changed. That nothing linked an app to its template is closed (0069): see below.
 - "Have access" is given directly or through a group, with the membership not ended, whether or not the app is on. Lacking either name counts.
 - A change of the two is a change of the person as a change of their name is: version, who and when, and the log. No agent needs a yes for it that it would not need for the name.
 - A file sets only what it says: a person or a field that is left out stays. It is told as set by the file when changed by hand.
@@ -51,3 +51,11 @@ Built on 2026-12-27, migration 0036.
 - Whoever signs in here already and joins another organization may give the two there, though the name is not asked on that page.
 
 **Measured:** the console's kit is 143.9 KB of 150, unchanged. Who lacks a name, with 20,000 people who have access: about 110 ms in a debug build, also before Postgres has counted the tables. Asked as one statement it took over a second there and was cut off, so the program puts the two lists together.
+
+## An app keeps its template's name (0069)
+
+An app that is added from a template keeps the template's name, however it is added: by the API, `hallkeep app add`, the agents' tool, the console or a file. The API gives it as `template`, and `hallkeep app show` says it. An app that was written out has none, and so has every app that was there before.
+
+**It is told and never decides.** No check, no access and no setting of a connection hangs on it. A template that changes later changes no app, and one that is taken away leaves its name behind, so whoever reads it has to be ready for a name that no template has.
+
+**An export says it in a comment** and sets no `template`: a file that names a template needs its blanks, which are not kept, and lets the template fill in what is left out, where an export writes every setting. So a file means the same when it is applied, and an app that such a file makes elsewhere has no template's name. A file that names a template for an app that is there gives it none.
