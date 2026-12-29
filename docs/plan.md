@@ -74,7 +74,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | merged 101a6c7 |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | doing |
 | 42 | Customer organizations | 40 | doing |
-| 43 | Look for each organization and app | 40 | doing |
+| 43 | Look for each organization and app | 40 | merged 91bbfd9 |
 | 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
 | 45b | Reading a customer's signed answer, the crate alone, ahead of 45 | 45a | merged d7b7d40 |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | doing |
