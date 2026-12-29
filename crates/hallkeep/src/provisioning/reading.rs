@@ -31,6 +31,7 @@ fn told(one: &ToRead) -> Option<Person> {
         (Side::Have, None) => return None,
         (Side::Have, Some(address)) => Should::Have(Profile {
             address: address.clone(),
+            user_name: one.name_there.clone(),
             name: one.name.clone(),
             given_name: one.given_name.clone(),
             family_name: one.family_name.clone(),

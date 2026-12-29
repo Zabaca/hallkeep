@@ -500,7 +500,7 @@ impl App {
         json!({
             "schemas": [USER],
             "externalId": person.id.as_uuid().to_string(),
-            "userName": profile.address,
+            "userName": profile.called(),
             "name": name,
             "displayName": profile.name,
             "emails": [work(&profile.address)],

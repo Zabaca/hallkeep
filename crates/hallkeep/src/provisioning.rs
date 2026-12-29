@@ -283,6 +283,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
         given_name,
         family_name,
         address,
+        name_there,
         ..
     } = match is {
         ShouldBe::Have(profile) => profile.clone(),
@@ -290,6 +291,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
     };
     Some(Should::Have(Profile {
         address: address?,
+        user_name: name_there,
         name,
         given_name,
         family_name,
@@ -704,9 +706,7 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(step.account(), Some(waits));
         }
         let tells = match (&step, &person.should) {
-            (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => {
-                Some(profile.address.as_str())
-            }
+            (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => Some(profile),
             _ => None,
         };
         // Of whoever can open the app, the account is theirs, unless it takes a yes to say so.
@@ -856,7 +856,7 @@ impl<S: Sends> Accounts<'_, S> {
         from: Option<MembershipId>,
     ) -> Result<AppAccount, Stop> {
         let tells = match &person.should {
-            Should::Have(profile) => Some(profile.address.as_str()),
+            Should::Have(profile) => Some(profile),
             Should::HaveNone => None,
         };
         // Whose it is until now, and whose id of ours is in it.
@@ -943,6 +943,7 @@ impl<S: Sends> Accounts<'_, S> {
         let looked_for = Person {
             should: Should::Have(Profile {
                 address: address.clone(),
+                user_name: None,
                 name: String::new(),
                 given_name: None,
                 family_name: None,
@@ -1011,8 +1012,8 @@ fn beside(step: &Step) -> Vec<MembershipId> {
 struct AsRead<'a, S> {
     accounts: &'a Accounts<'a, S>,
     to: &'a ToSettle,
-    /// The address that it is told.
-    tells: Option<&'a str>,
+    /// Who it is told that they are.
+    tells: Option<&'a Profile>,
     /// The account that nobody else may still use.
     touches: Option<Touched>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
@@ -1037,9 +1038,12 @@ impl<S: Sends> AsRead<'_, S> {
         {
             return Err(Stop::NotAsAgreed);
         }
-        if let Some(address) = self.tells {
+        if let Some(profile) = self.tells {
             let makes = method == Method::Post;
-            let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);
+            // The address last, since whatever is looked for later is looked for by that.
+            let names = profile.user_name.iter().chain([&profile.address]);
+            let names: Vec<_> = names.map(String::as_str).collect();
+            let noted = store.note_told(owner, app, &self.to.with, member, &names, makes);
             noted.await.map_err(NotDone::silence)?;
         }
         if method == Method::Delete {

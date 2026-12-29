@@ -28,10 +28,11 @@ pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
-    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
+    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
+    ToRead, UnderWay,
 };
 pub use settling::{Found, MADE_LATE, Settled, ShouldBe, Side, ToSettle};
-pub use setup::{AppSetup, Untried};
+pub use setup::{AccountTold, AppSetup, Differs, Puzzle, StepTold, StrangeTold, Untried};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,21 +545,21 @@ pub trait Provisioning: Storage {
         members: &[MembershipId],
     ) -> impl Future<Output = Result<Vec<KnownAccount>, Self::Error>> + Send;
 
-    /// Notes an address before the app is told it for this person. Afterwards would be too late: the app can
-    /// have it, and the program be stopped before it wrote that down.
+    /// Notes the names and the address by which the app is about to be told of this person, the address last. Afterwards
+    /// would be too late: the app can have them, and the program be stopped before it wrote that down.
     ///
     /// `is_unsure` says that an account is about to be made. If nobody hears whether it was, the app can still make it
     /// when nobody waits for it any more, so that has to be known as well.
     ///
     /// When the app is at another place by now than it was `found_with`, nothing is noted, and it is
     /// [`ProvisioningFailure::NotConnected`]. So it is with [`Provisioning::keep_account`].
-    fn note_address_told(
+    fn note_told(
         &self,
         owner: OrganizationId,
         app: AppId,
         found_with: &OwnConnection,
         member: MembershipId,
-        address: &str,
+        names: &[&str],
         is_unsure: bool,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 

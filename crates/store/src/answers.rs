@@ -23,6 +23,30 @@ use crate::manage::each;
 use crate::scope::{InOrganization, Tx};
 use crate::settling::waits_about;
 
+/// Everybody here whom this part of some JSON names, by their name.
+macro_rules! named_in {
+    ($path:literal) => {
+        concat!(
+            "(SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
+        WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
+            FROM jsonb_path_query(",
+            $path,
+            ") one))"
+        )
+    };
+}
+pub(crate) use named_in;
+
+/// The same as they are read.
+pub(crate) fn named(row: &PgRow, column: &str) -> Result<Vec<Named<MembershipId>>> {
+    let Json(all): Json<Vec<(Uuid, Called)>> = row.try_get(column)?;
+    let named = |(id, Called(name))| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    };
+    Ok(all.into_iter().map(named).collect())
+}
+
 /// The account in the step at this place of `waits`, as `Step::asks_about` of the crate `scim` finds it.
 macro_rules! account_of {
     ($step:literal) => {
@@ -65,9 +89,9 @@ macro_rules! question {
     o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
     coalesce(seen ->> 'should' = 'have_none', false) AS is_out,
     o.id AS had_id, o.name::text AS had_by,
-    (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
-        WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
-            FROM jsonb_path_query(waits, '$.**.strange[*].of[*].member') one)) AS beside,
+    ",
+            named_in!("waits, '$.**.strange[*].of[*].member'"),
+            " AS beside,
     nullif(coalesce(",
             account_of!("step"),
             ", ",
@@ -142,20 +166,15 @@ fn question(row: &PgRow) -> Result<Question> {
     let read = read.try_into().map_err(|_| Error::Refused {
         state: "read".to_owned(),
     })?;
-    let named = |(id, name)| Named {
-        id: MembershipId::from_uuid(id),
-        name,
-    };
     let had: Option<Uuid> = row.try_get("had_id")?;
-    let Json(beside): Json<Vec<(Uuid, Called)>> = row.try_get("beside")?;
     Ok(Question {
         answer: answer.and_then(YesTo::from_word),
         is_alone: row.try_get("is_alone")?,
-        had_by: had.zip(if_name_in(row, "had_by")?).map(named),
-        beside: beside
-            .into_iter()
-            .map(|(id, Called(name))| named((id, name)))
-            .collect(),
+        had_by: had.zip(if_name_in(row, "had_by")?).map(|(id, name)| Named {
+            id: MembershipId::from_uuid(id),
+            name,
+        }),
+        beside: named(row, "beside")?,
         read: Read(read),
     })
 }

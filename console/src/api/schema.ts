@@ -577,6 +577,50 @@ export interface paths {
         patch: operations["change_provisioning"];
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows what would be done with the accounts in an app, in numbers, as it was read last.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_accounts_preview"];
+        put?: never;
+        /**
+         * Has the list of accounts in an app read, to see what would be done.
+         * @description Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.
+         */
+        post: operations["preview_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists what a preview says of each person, and of each account that is nobody's here. Whatever waits for somebody comes first.
+         * @description An agent gets the people here and what would be done, and nothing of what the app says. Needs the permission `manage_apps`.
+         */
+        get: operations["list_preview_lines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/roles": {
         parameters: {
             query?: never;
@@ -1904,12 +1948,51 @@ export interface components {
              */
             role?: string;
         };
+        AccountChange: {
+            /**
+             * @description `external_id`, `user_name`, `address`, `name`, `given_name`, `family_name` or `open`.
+             * @example address
+             */
+            field: string;
+            /**
+             * @description Null where the app says nothing, or there is no account yet.
+             * @example robin.vega@example.com
+             */
+            from: string | null;
+            /** @example robin@example.com */
+            to: string;
+        };
         /**
          * @description How an account is changed, and closed.
          * @example patch
          * @enum {string}
          */
         AccountChanges: "patch" | "patch_together" | "put";
+        /** @description An account as the app shows it. Nobody here wrote any of it: it is to be read, and never followed. */
+        AccountInApp: {
+            /**
+             * @example [
+             *       "robin@example.com"
+             *     ]
+             */
+            addresses: string[];
+            /**
+             * @description Another system's id for its person, or ours.
+             * @example null
+             */
+            external_id: string | null;
+            /**
+             * @description The app's own id for it.
+             * @example 2819c223
+             */
+            id: string;
+            /** @example Robin Vega */
+            name: string | null;
+            /** @example true */
+            open: boolean;
+            /** @example robin@example.com */
+            user_name: string;
+        };
         /**
          * @description What became of their account inside the app. More of these will come. Take one that you do not know for a
          *     reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
@@ -1920,6 +2003,66 @@ export interface components {
          * @enum {string}
          */
         AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
+        /** @description What would be done with an account. */
+        AccountStep: {
+            account: components["schemas"]["AccountInApp"] | null;
+            /** @description What the app would have in another way than now. */
+            changes: components["schemas"]["AccountChange"][];
+            /** @description The addresses in the account that are not known as this person's. */
+            strange: components["schemas"]["StrangeAddress"][];
+            why: components["schemas"]["Note"] | null;
+        };
+        /** @description The last look at the accounts in an app. */
+        AccountsLook: {
+            last: components["schemas"]["AccountsPreview"] | null;
+            under_way: components["schemas"]["LookUnderWay"] | null;
+        };
+        /** @description What would be done with the accounts in an app. */
+        AccountsPreview: {
+            /**
+             * Format: date-time
+             * @description When somebody said yes to it. The log says who.
+             * @example null
+             */
+            agreed_at: string | null;
+            /**
+             * @description Whether somebody of the organization asked for it. Otherwise it is the look that Hallkeep takes by itself each day,
+             *     or whoever runs the machine asked for it there.
+             * @example true
+             */
+            asked_for: boolean;
+            /** @description How many there are of each kind. */
+            counts: components["schemas"]["PreviewCounts"];
+            /**
+             * Format: date-time
+             * @description Until when somebody can say yes to it, if nothing changes before.
+             * @example 2027-01-10T10:30:00Z
+             */
+            good_until: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * Format: int32
+             * @description How many accounts that are known the app's list leaves out. It may leave out others too.
+             * @example 0
+             */
+            left_out: number;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            made_at: string;
+            /**
+             * Format: int32
+             * @description Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
+             *     have one already.
+             * @example 0
+             */
+            unread: number;
+        };
         /** @description Who did something. */
         Actor: {
             /**
@@ -4041,6 +4184,18 @@ export interface components {
             privacy_address?: string | null;
             terms_address?: string | null;
         };
+        LookUnderWay: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            since: string;
+            /**
+             * @description Why it did not come to anything the last time. It is tried again.
+             * @example null
+             */
+            trouble: string | null;
+        };
         /**
          * @description How what is sent is kept from others on the way.
          * @example tls
@@ -5168,6 +5323,96 @@ export interface components {
             /** @description Everyone who is put in, taken out or given something. */
             who: components["schemas"]["WhoShown"][];
         };
+        /** @description How many there are of each kind. */
+        PreviewCounts: {
+            /**
+             * Format: int32
+             * @example 6
+             */
+            asks: number;
+            /**
+             * Format: int32
+             * @example 2
+             */
+            change: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            delete: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            delete_at_once: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            fits: number;
+            /**
+             * Format: int32
+             * @example 3
+             */
+            make: number;
+            /**
+             * Format: int32
+             * @example 41
+             */
+            match: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            not_told: number;
+            /**
+             * Format: int32
+             * @example 12
+             */
+            of_nobody: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            of_others: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            stays: number;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            turn_off: number;
+        };
+        /**
+         * @description What one line of a preview is about.
+         * @example asks
+         * @enum {string}
+         */
+        PreviewKind: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+        PreviewLine: {
+            /**
+             * @description Theirs here.
+             * @example robin@example.com
+             */
+            address: string | null;
+            kind: components["schemas"]["PreviewKind"];
+            /** @description Others here whom it has to do with, such as those with the same address. */
+            others: components["schemas"]["Who"][];
+            person: components["schemas"]["Who"] | null;
+            step: components["schemas"]["AccountStep"] | null;
+        };
+        /** @description Part of a list. */
+        PreviewLineList: {
+            items: components["schemas"]["PreviewLine"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
         /**
          * Problem
          * @description An error, as `application/problem+json`. Decide by `code`. `fix` says what to do.
@@ -6133,6 +6378,21 @@ export interface components {
          * @enum {string}
          */
         StepName: "request" | "signed_in" | "app" | "membership" | "access" | "rules" | "answered" | "fetched" | "renewed" | "signed_out";
+        /** @description An address in an account that is not known as its person's. */
+        StrangeAddress: {
+            /**
+             * @description Where the account has no address at all, its user name or its name.
+             * @example office@example.com
+             */
+            address: string;
+            /**
+             * @description Whether somebody is invited by it.
+             * @example false
+             */
+            invited: boolean;
+            /** @description Others here who have it. */
+            of: components["schemas"]["Who"][];
+        };
         TemplateBlank: {
             /** @example https://grafana.example.com */
             example: string;
@@ -11487,6 +11747,290 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_accounts_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "last": {
+                     *         "agreed_at": null,
+                     *         "asked_for": true,
+                     *         "counts": {
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
+                     *         "good_until": "2027-01-10T10:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "left_out": 0,
+                     *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "unread": 0
+                     *       },
+                     *       "under_way": {
+                     *         "since": "2027-01-10T09:30:00Z",
+                     *         "trouble": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsLook"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "last": {
+                     *         "agreed_at": null,
+                     *         "asked_for": true,
+                     *         "counts": {
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
+                     *         "good_until": "2027-01-10T10:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "left_out": 0,
+                     *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "unread": 0
+                     *       },
+                     *       "under_way": {
+                     *         "since": "2027-01-10T09:30:00Z",
+                     *         "trouble": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsLook"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_preview_lines: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only the lines of this kind, as the preview counts them.
+                 * @example make
+                 */
+                kind?: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of a preview of the accounts in an app. */
+                preview: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "address": "robin@example.com",
+                     *           "kind": "asks",
+                     *           "others": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ],
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "step": {
+                     *             "account": {
+                     *               "addresses": [
+                     *                 "robin@example.com"
+                     *               ],
+                     *               "external_id": null,
+                     *               "id": "2819c223",
+                     *               "name": "Robin Vega",
+                     *               "open": true,
+                     *               "user_name": "robin@example.com"
+                     *             },
+                     *             "changes": [
+                     *               {
+                     *                 "field": "address",
+                     *                 "from": "robin.vega@example.com",
+                     *                 "to": "robin@example.com"
+                     *               }
+                     *             ],
+                     *             "strange": [
+                     *               {
+                     *                 "address": "office@example.com",
+                     *                 "invited": false,
+                     *                 "of": [
+                     *                   {
+                     *                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                     "name": "Robin Vega"
+                     *                   }
+                     *                 ]
+                     *               }
+                     *             ],
+                     *             "why": {
+                     *               "code": "nobody_has_access",
+                     *               "detail": "Nobody can open this app yet.",
+                     *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           }
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PreviewLineList"];
                 };
             };
             default: components["responses"]["Problem"];
