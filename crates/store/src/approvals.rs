@@ -2466,4 +2466,4 @@ impl Approvals for Store {
 pub(crate) use tests::{asked_for, every_change, to_ask, waits};
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

@@ -692,7 +692,7 @@ mod tests {
     /// agents work. What was asked and answered has their address.
     #[tokio::test]
     async fn the_asking_of_an_agent_to_invite_them_loses_their_address() {
-        use hallkeep_core::{Accepted, Approvals, Failure, Invitations, Yes};
+        use hallkeep_core::{Accepted, ApprovalId, Approvals, Failure, Invitations, ToAsk, Yes};
 
         use crate::invitations::tests::{new, person};
         let fixture = Fixture::create().await;
@@ -713,7 +713,13 @@ mod tests {
             Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
             other => panic!("{other:?}"),
         };
-        let to_ask = crate::approvals::tests::to_ask(asked.clone());
+        let to_ask = ToAsk {
+            id: ApprovalId::new(),
+            asked: asked.clone(),
+            request: b"sealed".to_vec(),
+            request_hash: [1; 32],
+            link_hash: None,
+        };
         let approval = store.ask(&robot, &to_ask, now()).await.unwrap();
         let yes = Yes {
             approval: approval.id,
