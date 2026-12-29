@@ -372,6 +372,34 @@ impl Authentik {
         assert!(set.unwrap().status().is_success());
     }
 
+    /// Turns off that people write their own details, as docs/moving asks for, and waits until all of its
+    /// processes have it.
+    #[allow(dead_code, reason = "only the move needs it")]
+    pub async fn nobody_writes_their_own(&self) {
+        let off = ["change_email", "change_username", "change_name"];
+        let off = off.map(|what| (format!("default_user_{what}"), json!(false)));
+        let off = Value::Object(off.clone().into_iter().collect());
+        self.change("admin/settings/", off.clone()).await;
+        let mut agreed = 0;
+        for _ in 0..180 {
+            let answers = join_all((0..8).map(|_| self.get("admin/settings/"))).await;
+            let has = |answer: &Value| {
+                let mut set = off.as_object().unwrap().iter();
+                set.all(|(name, value)| answer[name] == *value)
+            };
+            agreed = if answers.iter().all(has) {
+                agreed + 1
+            } else {
+                0
+            };
+            if agreed == 30 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("the setting does not hold after three minutes");
+    }
+
     /// Waits until it says so of somebody and an app. After a setting changed, one of its processes still
     /// answers by the old one for some seconds while another has the new one, so all have to agree a while.
     pub async fn settles_on(&self, says: bool, app: &str, person: i64) {
@@ -456,6 +484,12 @@ impl Authentik {
     pub async fn rename(&self, person: i64, name: &str) {
         let path = format!("core/users/{person}/");
         self.change(&path, json!({ "name": name })).await;
+    }
+
+    #[allow(dead_code, reason = "only the move needs it")]
+    pub async fn change_address(&self, person: i64, address: &str) {
+        let path = format!("core/users/{person}/");
+        self.change(&path, json!({ "email": address })).await;
     }
 
     /// Signs somebody in and sends in the page of their own settings with another name. Or an admin does it, by

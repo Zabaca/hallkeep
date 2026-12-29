@@ -168,6 +168,62 @@ pub fn web_address(sent: &str) -> Read<String> {
     address(sent, false)
 }
 
+/// The one colour of a look, as it is kept: `#rrggbb`.
+pub fn colour(sent: &str) -> Read<String> {
+    match hallkeep_look::colour::accent_for(sent) {
+        Ok(shades) => Ok(shades.accent.to_string()),
+        Err(why) => wrong(why.to_string(), "Give a colour such as \"#1a7f64\"."),
+    }
+}
+
+/// An address that a page of the way in links to. It is kept exactly as it is sent, and whoever is asked
+/// to agree to it reads it as it is.
+pub fn link_address(sent: &str) -> Read<String> {
+    const WHOLE: &str = "Give the whole address, such as \"https://example.com/terms\".";
+    if sent.len() > ADDRESS_LENGTH {
+        return wrong(
+            format!("This is longer than {ADDRESS_LENGTH} characters."),
+            "Give a shorter address.",
+        );
+    }
+    let Some(after) = sent.strip_prefix("https://") else {
+        return wrong("This does not begin with https://.", WHOLE);
+    };
+    // A browser and a server can read each of these in another way than it looks.
+    if !sent.bytes().all(|byte| byte.is_ascii_graphic()) || sent.contains('\\') {
+        return wrong(
+            "This has a space, a backslash or a character in it that an address cannot have.",
+            "Write it as the browser's address bar gives it when it is copied, such as %20 for a space.",
+        );
+    }
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return wrong(
+            "There is a name or a password in this address, which every visitor of the page would be shown.",
+            "Leave out what is before the @.",
+        );
+    }
+    let (false, Ok(url)) = (authority.is_empty(), Url::parse(sent)) else {
+        return wrong("This is not a whole address.", WHOLE);
+    };
+    // Whoever agrees to a link reads it as it is written, so a browser has to read it the same: not
+    // "%2e" for a dot, and no capital i that looks like an l.
+    let written = match authority.split_inclusive(']').next() {
+        Some(bracketed) if bracketed.ends_with(']') => bracketed,
+        _ => authority.split(':').next().unwrap_or_default(),
+    };
+    let read = url.host_str().unwrap_or_default();
+    if written != read {
+        return wrong(
+            format!(
+                "A browser reads the host of this as \"{read}\", which is not how it is written."
+            ),
+            "Write the host as a browser reads it, so that whoever agrees to the link sees where it leads.",
+        );
+    }
+    Ok(sent.to_owned())
+}
+
 /// An address at an app that Hallkeep may send people to. It is kept exactly as it is sent. `public` is
 /// whether the app cannot keep a secret.
 pub fn address(sent: &str, public: bool) -> Read<String> {

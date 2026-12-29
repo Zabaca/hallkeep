@@ -57,7 +57,7 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - *How to sign in* is said by the rules of now, which can be others than those that somebody was held against. How they signed in before is held against these by the decision's own function, and where it is not known to be enough, what counts now is named and nothing is said to be set up right.
 - *The address of a front check* counts as one that the app has, and is never offered for the list, where it is refused (15b). When a front check is gone or has moved to another host, a page that was left open still sends its old address. That is told as what it is, with where the app is now.
 - *An app that was removed and added again* is told as that, by the name.
-- *A test sign-in is for the app's own organization.* Everyone else gets one answer, whether there is such an app or not.
+- *A test sign-in is for the app's own organization.* Everyone else gets one answer, whether there is such an app or not. What it says is of the organization that they would come through, which it names (32f).
 
 **Changed outside this ticket's files**
 

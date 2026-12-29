@@ -58,6 +58,14 @@ pub struct Attribute<'a> {
     pub values: Vec<&'a str>,
 }
 
+impl Attribute<'_> {
+    /// The values as the answer has them. With none, the attribute is left out.
+    pub fn told(&self) -> Vec<String> {
+        let values = self.values.iter().map(|value| text::cleaned(value));
+        values.filter(|value| !value.is_empty()).collect()
+    }
+}
+
 /// What a class of ways to sign in is called that says nothing.
 pub const UNSPECIFIED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified";
 
@@ -194,18 +202,18 @@ impl Answer<'_> {
         }
         let mut names = HashSet::new();
         let mut attributes = Vec::new();
-        for Attribute { name, values } in &self.attributes {
+        for attribute in &self.attributes {
+            let name = attribute.name;
             if !text::is_name(name) {
                 return Err(Refusal::UnfitAttribute);
             }
             // An app would take the first or the last, and nobody knows which.
-            if !names.insert(*name) {
+            if !names.insert(name) {
                 return Err(Refusal::AttributeTwice);
             }
-            let mut values: Vec<_> = values.iter().map(|value| text::cleaned(value)).collect();
-            values.retain(|value| !value.is_empty());
+            let values = attribute.told();
             if !values.is_empty() {
-                attributes.push(((*name).to_owned(), values));
+                attributes.push((name.to_owned(), values));
             }
         }
         let id = written(&self.ids.answer);

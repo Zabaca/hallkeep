@@ -3423,3 +3423,18 @@ async fn whoever_is_due_is_ended_while_it_runs_and_before_it_answers_after_a_sto
         );
     }
 }
+
+/// The page of the apps of somebody who belongs to two organizations is the look of neither.
+#[tokio::test]
+async fn my_apps_of_somebody_in_two_have_no_look() {
+    let place = Place::new().await;
+    let both = place.server.database.value("SELECT person_id FROM memberships WHERE ended_at IS NULL GROUP BY person_id HAVING count(DISTINCT organization_id) = 2 LIMIT 1").await;
+    let both: uuid::Uuid = both.parse().unwrap();
+    let mut browser = place.signed_in(PersonId::from_uuid(both)).await;
+    let page = browser.get("/apps").await;
+    assert_eq!(page.status, 200);
+    assert!(!page.body.contains("/look/"), "{}", page.body);
+    let mut one = place.signed_in(place.a.admin.person).await;
+    let page = one.get("/apps").await;
+    assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
+}

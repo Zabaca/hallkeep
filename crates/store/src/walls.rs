@@ -66,6 +66,7 @@ last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
 leaving_dates     | siud |      |      |      | jobs s
 log_to_read       | s    |      |      |      | upkeep s
+looks             | siud | s    |      |      |
 mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
@@ -86,6 +87,7 @@ passwords         |      | siud | siud |      | upkeep s
 pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
+pictures          | siud |      |      |      |
 plans             | siud |      |      |      |
 provisioning      | siud |      |      |      |
 provisioning_previews | siud |      |      |      |

@@ -622,6 +622,16 @@ pub const COVERED: &[(&str, &str)] = &[
 /// without is a whole route.
 pub const LEFT_OUT: &[(&str, &str)] = &[
     (
+        "change_look",
+        "A file does not say yet how the sign-in pages look.",
+    ),
+    ("change_app_look", "As for the organization's."),
+    (
+        "add_app.saml",
+        "A file does not say yet how an app uses SAML. An export names each app that does.",
+    ),
+    ("change_app.saml", "As for adding one."),
+    (
         "add_saml_key",
         "What it signs with is a secret that nobody is shown, so no file has it.",
     ),

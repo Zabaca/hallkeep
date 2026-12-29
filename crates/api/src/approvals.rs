@@ -164,6 +164,8 @@ pub enum RiskShown {
     /// Someone gets another address, or a recovery is started for them.
     ChangesWayIn,
     ChangesMail,
+    /// What the pages of the way in show is set anew: they link to another address.
+    ChangesSignInPage,
     ChangesApproval,
     /// A date on which somebody leaves is set, moved or taken back.
     ChangesLeaving,
@@ -192,6 +194,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesAppAccounts => Self::ChangesAppAccounts,
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
+            Risk::ChangesSignInPage => Self::ChangesSignInPage,
             Risk::ChangesApproval => Self::ChangesApproval,
             Risk::ChangesLeaving => Self::ChangesLeaving,
             Risk::EndsOrganization => Self::EndsOrganization,

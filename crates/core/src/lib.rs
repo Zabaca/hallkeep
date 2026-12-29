@@ -108,6 +108,7 @@ mod invitations;
 mod jobs;
 mod json;
 mod leave_dates;
+mod look;
 mod mail;
 mod manage;
 pub mod marks;
@@ -139,8 +140,8 @@ mod waiting;
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
-    ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
-    decide_inside_each, decide_trying, decide_while_there, judge_opening,
+    ThereRows, Tried, TriedThrough, decide_access, decide_again, decide_fully_signed_in,
+    decide_inside, decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
     Actor, Answered, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Gravest,
@@ -186,6 +187,7 @@ pub use invitations::*;
 pub use jobs::*;
 pub use json::json_takes;
 pub use leave_dates::*;
+pub use look::*;
 pub use mail::*;
 pub use marks::{by_others, without_marks};
 pub use means::*;

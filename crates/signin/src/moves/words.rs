@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use hallkeep_core::{
-    AppComes, ComesIn, FirstDay, HereAlready, IdsOf, MoveList, OwnerWaits, PersonComes, Rules,
-    WhyLetter, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, KeptOtherwise, MoveList,
+    OwnerWaits, PersonComes, Rules, WhyLetter, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -54,6 +54,15 @@ impl Line {
                 .as_ref()
                 .unwrap_or(&person.address)
                 .clone(),
+            more,
+            at: None,
+        }
+    }
+
+    fn of_before(one: &CameBefore, more: Vec<String>) -> Self {
+        Self {
+            name: one.name.clone(),
+            address: one.address.clone(),
             more,
             at: None,
         }
@@ -815,6 +824,9 @@ fn why_no_id(why: WhyNoId) -> &'static str {
         WhyNoId::CameWithAnotherLogin => {
             "it is told what they sign in as, and they were copied before with another sign-in name, which stays"
         }
+        WhyNoId::KeptForAnother => {
+            "what it knows them by was copied for somebody else, before it was theirs"
+        }
     }
 }
 
@@ -883,6 +895,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 ..Line::default()
             });
         }
+        items.extend(kept_otherwise(app));
         items.extend(without(list, app));
         items.extend(nobody_knows(list, app));
         if matches!(app.ids, IdsOf::Nobody(WhyNoIds::Proxy | WhyNoIds::Saml)) {
@@ -985,10 +998,11 @@ fn in_their_apps(list: &MoveList) -> Chapter {
     let all = good.into_iter().map(Item::open);
     Chapter {
         title: "What they find in their apps",
-        says: vec!["This yes switches no app and lets nobody into one. No app can be switched yet: what follows is how it will be once the new login has the names and numbers by which the apps know people.".to_owned()],
+        says: vec!["This yes switches no app and lets nobody into one. It settles which person's things each of them finds in an app, from the day on which that app is switched.".to_owned()],
         items: all
             .chain(items)
             .chain(others)
+            .chain(logins_of_the_gone(list))
             .chain(logins)
             .chain(wrote)
             .chain(not_in_it)
@@ -1012,13 +1026,28 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
             ..Line::of(one)
         })
     });
-    let item = item("logins-here", sorted(names.collect()), |count| {
-        who(
-            count,
-            "was copied with another sign-in name",
-            "were copied with another sign-in name",
-        )
-    })?;
+    let behind = list.came_before.iter().filter_map(|one| {
+        let login = one.login.as_ref()?;
+        let both = format!(
+            "is {} here, and {login} at the old login by now",
+            one.login_here
+        );
+        Some(Line::of_before(
+            one,
+            vec![both, "stays behind this time".to_owned()],
+        ))
+    });
+    let item = item(
+        "logins-here",
+        sorted(names.chain(behind).collect()),
+        |count| {
+            who(
+                count,
+                "was copied with another sign-in name",
+                "were copied with another sign-in name",
+            )
+        },
+    )?;
     let apps = titles(&told);
     Some(
         item.then(format!(
@@ -1032,12 +1061,82 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
     )
 }
 
+/// Those who came before and are there no more, with what an app is told of them all the same.
+fn logins_of_the_gone(list: &MoveList) -> Option<Item> {
+    let told: Vec<_> = list.told_logins().map(|app| app.title.as_str()).collect();
+    if told.is_empty() {
+        return None;
+    }
+    let gone = list.came_before.iter().filter(|one| one.login.is_none());
+    let names = gone.map(|one| Line::of_before(one, vec![format!("is {} here", one.login_here)]));
+    let item = item("logins-gone", sorted(names.collect()), |count| {
+        format!(
+            "{} copied before, and the old login has switched them off or does not have them any more",
+            who(count, "was", "were")
+        )
+    })?;
+    let apps = titles(&told);
+    Some(
+        item.then("If they have left, have them removed here too, on their page.")
+            .then(format!(
+                "If they still work with you, look at the sign-in name beside theirs: it stays, and {apps} can know people by it. If it is another person's, do not switch {apps}: they could find that person's things."
+            ))
+            .mark(Mark::BeforeSwitch),
+    )
+}
+
 /// Whether an app may find another person's things for somebody, by the id that it has of them or by what it is told
 /// that they sign in as.
 fn is_in_doubt(list: &MoveList, app: &AppComes) -> bool {
     let ids = list.ids_of(app);
     let mut wrote = list.changed.logins.iter();
-    !app.nobody_knows.is_empty() || app.tells_login && wrote.any(|id| ids.contains_key(&**id))
+    !app.nobody_knows.is_empty()
+        || !app.kept_otherwise.is_empty()
+        || app.tells_login && wrote.any(|id| ids.contains_key(&**id))
+}
+
+/// Those of whom an earlier yes copied something else than the old login tells the app today. This one changes none
+/// of it.
+fn kept_otherwise(app: &AppComes) -> impl Iterator<Item = Item> {
+    let title = &app.title;
+    let (wrong, open): (Vec<_>, Vec<_>) = app.kept_otherwise.iter().partition(|one| one.is_wrong());
+    let lines = |of: Vec<&KeptOtherwise>| {
+        let lines = of.into_iter().map(|one| {
+            let now = one.now_of.as_ref();
+            Line {
+                name: one.name.clone(),
+                address: one.address.clone(),
+                more: now
+                    .map(|now| format!("has what is {now}'s by now"))
+                    .into_iter()
+                    .collect(),
+                ..Line::default()
+            }
+        });
+        sorted(lines.collect())
+    };
+    let wrong = item(&format!("kept-{}", app.app), lines(wrong), |count| {
+        format!(
+            "What was copied for {title} is not right any more for {}",
+            people(count)
+        )
+    });
+    let wrong = wrong.map(|item| {
+        item.then("An earlier yes copied what the app knows them by, and it was changed at the old login since. Through the new login they could find another person's things in it, or none.")
+            .then(format!("This yes does not change that. {title} must not be switched until it is put right. Tell whoever runs the move."))
+    });
+    let open = item(&format!("kept-open-{}", app.app), lines(open), |count| {
+        format!(
+            "Nobody can tell whether what was copied for {title} is still right for {}",
+            people(count)
+        )
+    });
+    let open = open.map(|item| {
+        item.then("An earlier yes copied what the app knows them by. What the old login tells it today could not be read.")
+            .then(format!("Before {title} is switched, whoever runs the move has to look in the app itself."))
+    });
+    let both = wrong.into_iter().chain(open);
+    both.map(|item| item.open().mark(Mark::BeforeSwitch))
 }
 
 /// Those whom an app would not know again, when it knows others.

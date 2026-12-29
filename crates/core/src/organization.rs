@@ -10,8 +10,8 @@ use time::{Duration, OffsetDateTime};
 use crate::manage::Setter;
 use crate::{
     AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
-    MembershipId, Mention, Method, Missing, NEED_APPROVAL, Named, OfferId, Once, OrganizationId,
-    Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
+    MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once, OrganizationId, Page,
+    Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -225,6 +225,15 @@ pub struct Opening<W> {
     pub grants: Vec<Given>,
 }
 
+/// Somebody, as one app knows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownAt {
+    pub id: MembershipId,
+    pub name: String,
+    /// The app knew them before it came here, by an id that is kept.
+    pub known_before: bool,
+}
+
 /// Which of them to tell of. What is None leaves nothing out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpeningFilter {
@@ -413,7 +422,7 @@ pub trait Organizations: Storage {
         filter: &OpeningFilter,
         page: Page<MembershipId>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Listed<Opening<Named<MembershipId>>>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Listed<Opening<KnownAt>>, Self::Error>> + Send;
 
     /// Whether a person can open each app that there is for the organization.
     fn what_opens(

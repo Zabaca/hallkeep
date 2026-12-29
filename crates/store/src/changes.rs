@@ -228,6 +228,7 @@ const SHARES: [Share; 20] = [
     |walk| Box::pin(crate::previews::every_change(walk)),
     |walk| Box::pin(crate::answers::every_change(walk)),
     |walk| Box::pin(crate::customers::every_change(walk)),
+    |walk| Box::pin(crate::looks::every_change(walk)),
     |walk| Box::pin(crate::ending::every_change(walk)),
     |walk| Box::pin(crate::sign_ups::every_change(walk)),
     |walk| Box::pin(crate::leave_dates::every_change(walk)),

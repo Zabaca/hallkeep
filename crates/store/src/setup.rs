@@ -1401,8 +1401,8 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                // 0067 came with it. What came to main after it, from 0070 on, cannot have run before it.
-                migrate_only(|one| ![50, 67].contains(&one) && one < 70, &url).await;
+                // 0067 came with it, and 0054 and 0071 after it.
+                migrate_only(|one| ![50, 54, 67, 71].contains(&one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
                     CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
