@@ -479,3 +479,14 @@ On every one of OpenID Connect and the two made ready: what it is called and the
 - An agent waits for a yes: it takes away a way in.
 
 **Removing a login that has people.** It is off first, as now. It may then be removed with people connected: each account stays written down without its login (the table does that already), so whoever was ended is known again. The page says before the yes how many lose this way in, how many have no other, and how many agents it let in go on and can no longer be found by it, with the ticks to end those first.
+
+## Result of part 4b
+
+Built as written above, with these points.
+
+- **The account is removed at `DELETE /people/{person}/outside-accounts/{account}`**, listed beside it with `GET`, and on the command line as `hallkeep outside-login accounts` and `remove-account`. The rows go by a policy of their own (0089), which holds only while the organization asks in that person's scope, so no sign-in and nobody's own page can delete one.
+- **Whoever had signed in by it as that person is signed out:** their sessions that hold a proof by that login are ended, not only the proof.
+- **A login that goes with people on it** waits for a yes when an agent asks, and the question says how many lose this way in. The log says it as before, without counts.
+- **A login that is off offers its agents with ticks**, so they can be ended before it is removed (`turn-off` with `end_agents`, which an off one takes already).
+
+Left as rows: nobody can look up which person holds an account at another server, so an admin looks on the person's page; keys and agents made in a session that came by a wrong account go on, and only the log shows them.
