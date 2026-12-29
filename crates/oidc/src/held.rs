@@ -8,13 +8,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use hallkeep_core::{
-    AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, PersonId, RequestFault, decide_again,
+    AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, Granted, PersonId, RequestFault,
+    decide_again,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_visits::Failed;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
+use crate::claims::through;
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Wrong};
 use crate::{App, Pages, Storage};
@@ -124,18 +126,19 @@ impl<S: Storage, P: Pages> App<S, P> {
             .map_err(Failed::stored::<S>)?
             .and_then(|known| known.profile.subject);
         let now = OffsetDateTime::now_utc();
-        if row.expires_at <= now
-            || !self
-                .still_opens(caller, row.of.person, row.app_session)
-                .await?
-        {
+        if row.expires_at <= now {
             return Ok(None);
         }
+        let opens = self.still_opens(caller, row.of.person, row.app_session);
+        let Some(granted) = opens.await? else {
+            return Ok(None);
+        };
         Ok(Some(json!({
             "active": true,
             "client_id": caller.client_id,
             "sub": subject,
             "sid": row.of.sid,
+            "organization": through(granted.tells()),
             "scope": row.scopes.join(" "),
             "exp": row.expires_at.unix_timestamp(),
         })))
@@ -150,12 +153,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(held) = held.filter(|held| held.app.app.id == caller.app.id) else {
             return Ok(None);
         };
-        if !self
-            .still_opens(caller, held.person, held.app_session)
-            .await?
-        {
+        let opens = self.still_opens(caller, held.person, held.app_session);
+        let Some(granted) = opens.await? else {
             return Ok(None);
-        }
+        };
         let access = held.access;
         Ok(Some(json!({
             "active": true,
@@ -164,6 +165,8 @@ impl<S: Storage, P: Pages> App<S, P> {
             "aud": caller.client_id,
             "sub": access.sub,
             "sid": access.sid,
+            // From the decision and not from the token, which can be one from before tokens said it.
+            "organization": through(granted.tells()),
             "scope": access.scope,
             "iat": access.iat,
             "exp": access.exp,
@@ -176,10 +179,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         caller: &ConnectedApp,
         person: PersonId,
         app_session: AppSessionId,
-    ) -> Result<bool, Failed> {
+    ) -> Result<Option<Granted>, Failed> {
         let now = OffsetDateTime::now_utc();
         let decided = decide_again(&self.storage, person, app_session, now).await;
         let decided = decided.map_err(Failed::stored::<S>)?;
-        Ok(decided.is_ok_and(|granted| granted.app().id == caller.app.id))
+        let granted = decided.ok();
+        Ok(granted.filter(|granted| granted.app().id == caller.app.id))
     }
 }

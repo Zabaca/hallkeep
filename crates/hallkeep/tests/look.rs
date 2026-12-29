@@ -269,7 +269,11 @@ async fn a_file_sets_a_look_and_an_agents_waits_as_it_does_by_hand() {
 
     let text = format!(
         "[organization.look]\ncolour = \"#1A7F64\"\nline = \"Welcome back.\"\nhelp_address = \"{HELP}\"\n\
-         [apps.wiki.look]\nterms_address = \"{TERMS}\"\n"
+         [apps.wiki.look]\nterms_address = \"{TERMS}\"\n\
+         [apps.pay]\ntitle = \"Pay\"\n\
+         [apps.pay.saml]\nid = \"https://pay.example.com/sp\"\n\
+         addresses = [{{ address = \"https://pay.example.com/acs\" }}]\n\
+         [apps.pay.look]\nline = \"Pay what is due.\"\n"
     );
     let plan = owner.post(&plans, &file(&text)).await;
     assert_eq!(plan.status, 200, "{}", plan.body);
@@ -280,6 +284,9 @@ async fn a_file_sets_a_look_and_an_agents_waits_as_it_does_by_hand() {
     assert_eq!(is["set"]["terms_address"], TERMS);
     assert_eq!(is["shown"]["line"], "Welcome back.");
     assert_eq!(is["shown"]["colour"], "#1a7f64");
+    // An app that uses SAML has a look as any other.
+    let is = owner.get(&format!("{here}/apps/pay/look")).await.json();
+    assert_eq!(is["set"]["line"], "Pay what is due.");
     // Once done, the same file asks for nothing.
     let again = owner.post(&plans, &file(&text)).await;
     assert_eq!(again.json()["changes"], json!([]), "{}", again.body);
@@ -288,6 +295,8 @@ async fn a_file_sets_a_look_and_an_agents_waits_as_it_does_by_hand() {
         "[organization.look]",
         "line = \\\"Welcome back.\\\"",
         "[apps.wiki.look]",
+        "[apps.pay.look]",
+        "line = \\\"Pay what is due.\\\"",
     ] {
         assert!(export.body.contains(part), "{part}: {}", export.body);
     }
@@ -325,6 +334,29 @@ async fn a_file_sets_a_look_and_an_agents_waits_as_it_does_by_hand() {
     let id = plan["id"].as_str().unwrap();
     let (status, said) = asks(format!("{plans}/{id}/apply"), json!({})).await;
     assert_eq!(status, 200, "{said}");
+}
+
+/// The look alone makes the organization the file's, so that no other file sets it behind its back.
+#[tokio::test]
+async fn a_second_file_cannot_set_the_look_that_a_first_one_sets() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let plans = "/api/v1/organizations/northwind-dental/plans";
+    let look = |file: &str, line: &str| {
+        let text = format!("[organization.look]\nline = \"{line}\"\n");
+        json!({ "file": file, "text": text })
+    };
+
+    let plan = owner.post(plans, &look("a.toml", "Of the first.")).await;
+    assert_eq!(plan.status, 200, "{}", plan.body);
+    let id = plan.json()["id"].as_str().unwrap().to_owned();
+    let applied = owner.post(&format!("{plans}/{id}/apply"), &json!({})).await;
+    assert_eq!(applied.status, 200, "{}", applied.body);
+
+    let refused = owner.post(plans, &look("b.toml", "Of the second.")).await;
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    let code = &refused.json()["faults"][0]["code"];
+    assert_eq!(code, "set_by_another_file", "{}", refused.body);
 }
 
 #[tokio::test]

@@ -56,6 +56,10 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
             r#"{ "member": { "id": "{id}", "name": "Robin Vega" } }"#,
         ),
         (
+            "brought_name_changed",
+            r#"{ "member": { "id": "{id}", "name": "Robin Vega" } }"#,
+        ),
+        (
             "app_person_id_kept",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "member": { "id": "{id}", "name": "Robin Vega" } }"#,

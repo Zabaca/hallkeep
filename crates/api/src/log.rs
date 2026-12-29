@@ -1188,6 +1188,10 @@ pub fn did(event: &Event) -> String {
             "ended the password that came with {} from another login server, since nobody used it in time",
             member.name
         ),
+        Event::BroughtNameChanged { member } => format!(
+            "changed the sign-in name that came with {} from another login server to the one that they have there by now",
+            member.name
+        ),
         Event::AppPersonIdKept { app, member } => format!(
             "kept who {} is in the app {}, as another login server had it",
             member.name, app.title

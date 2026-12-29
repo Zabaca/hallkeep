@@ -316,6 +316,7 @@ fn what_does_not_go_with_saml_is_told_where_it_stands() {
         "needs_full_name",
         "roles",
         "access",
+        "look",
         "saml",
         // What a template is by decides it, and is told at "template" when it does not fit.
         "template",

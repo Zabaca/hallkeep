@@ -72,7 +72,7 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       await expect(page.locator(".line")).toHaveText(
         `This is the sign-in at ${host}. It is for ${title}, an app of ${organization}.`,
       );
-      await expect(page.locator(".says blockquote")).toHaveText(words);
+      await expect(page.locator(".quoted blockquote")).toHaveText(words);
       await shot(page, `line-${at}`);
       const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
       // With the longest titles and the longest line at once it is one short scroll.

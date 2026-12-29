@@ -219,5 +219,5 @@ Each can go to `main` alone. A second language is not in it.
 
 **Built.** `values::look_line`; the column was 0054's, so no migration. A file's look is a step of a plan of its own, `ChangeLook`, after the apps are added, which writes the same entry as by hand and is judged by it. A change by hand of an organization or app that a file sets now says so for its look too.
 
-**Looked at** at 360 x 740. A title of more than 40 characters is not said again beside the line: it says "The organization says". With ordinary titles, the longest line and three links the passkey button begins at about 570 of 740. With titles of 200 characters and the longest line at once it begins at about 740 to 760: one short scroll (`app.spec` holds both).
+**Looked at** at 360 x 740. Whose words they are is always said by name, cut to one line on the screen where the title is long: a page can have no other line that names anybody, as the one that asks about signing out. With ordinary titles, the longest line and three links the passkey button begins at about 550 of 740. With titles of 200 characters and the longest line of words at once it begins at about 720 to 740, and with a line all in capitals at about 790 to 810: one short scroll (`app.spec` holds the first two).
 
