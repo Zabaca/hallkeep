@@ -387,6 +387,12 @@ pub struct Details {
     /// left, and whose id was in it.
     #[schema(nullable = false)]
     had_by: Option<Who>,
+    /// Which account the app was told to delete: SHA-256 over the app's own id for it.
+    #[schema(nullable = false)]
+    account: Option<String>,
+    /// Whether somebody said yes to deleting this one, and not only to how the app is looked after.
+    #[schema(nullable = false)]
+    agreed: Option<bool>,
     /// Others here who had one of the addresses that were in the account.
     #[schema(nullable = false)]
     beside: Option<Vec<Who>>,
@@ -892,7 +898,10 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
     let each = counts.iter().map(|(kind, many)| {
         let (one, more) = match kind {
             Kind::Make => ("is made", "are made"),
-            Kind::Match => ("is there and becomes theirs", "are there and become theirs"),
+            Kind::Match => (
+                "is there and becomes theirs, opened again if it is closed",
+                "are there and become theirs, opened again if they are closed",
+            ),
             Kind::Change => ("is changed", "are changed"),
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
@@ -1253,6 +1262,23 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountDeletionSent {
+            app: one,
+            member,
+            agreed,
+            ..
+        } => {
+            let since = if *agreed {
+                ", as somebody had said yes to"
+            } else {
+                ", who can open it no more"
+            };
+            format!(
+                "told {} to delete the account of {}{since}",
+                app(one),
+                member.name
+            )
+        }
         Event::AccountAnswered {
             app: one,
             member,

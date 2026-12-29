@@ -689,6 +689,17 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         beside: Vec<Named<MembershipId>>,
     },
+    /// An app is told to delete the account of somebody who should have none. It is written down right before, since what
+    /// was asked for may be done though no answer came.
+    AccountDeletionSent {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        /// SHA-256 over the app's own id for it. An agent reads this log too, and gets no text of an app that nobody here
+        /// wrote.
+        account: String,
+        /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
+        agreed: bool,
+    },
 
     // 44
     /// It is turned off, and brings in nobody.
@@ -988,6 +999,7 @@ impl Event {
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
+            | Self::AccountDeletionSent { .. }
             // 44. Nobody came in by it yet.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1097,6 +1109,7 @@ impl Event {
         "saml_id_shared",
         "accounts_agreed",
         "account_answered",
+        "account_deletion_sent",
         // 40
         "signed_up",
         // 43
@@ -2014,6 +2027,18 @@ mod tests {
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
                     "had_by": robin, "beside": [robin],
+                }),
+            ),
+            (
+                Event::AccountDeletionSent {
+                    app: app.clone(),
+                    member: member.clone(),
+                    account: "7902699b".to_owned(),
+                    agreed: false,
+                },
+                json!({
+                    "kind": "account_deletion_sent", "app": wiki, "member": robin, "account": "7902699b",
+                    "agreed": false,
                 }),
             ),
             // 40

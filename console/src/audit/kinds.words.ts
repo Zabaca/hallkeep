@@ -210,6 +210,10 @@ export const kinds: Record<string, Kind> = {
     "Someone's account in an app got a yes",
     "provisioning scim whose taken over closed deleted",
   ),
+  account_deletion_sent: told(
+    "An app was told to delete an account",
+    "provisioning scim left removed",
+  ),
   outside_login_added: told("An outside login was added", "google github openid"),
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),
