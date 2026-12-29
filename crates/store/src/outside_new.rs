@@ -299,7 +299,7 @@ impl Tx<InOrganization> {
     /// Where an app signs people up into this organization, whoever comes by a login of it meets that app's domains too.
     async fn takes_domain_of(&mut self, address: &str) -> Result<bool> {
         let rows =
-            sqlx::query("SELECT domains, waits FROM sign_ups WHERE into_organization_id = $1")
+            sqlx::query("SELECT domains, waits, own FROM sign_ups WHERE into_organization_id = $1")
                 .bind(self.organization())
                 .fetch_all(self.connection())
                 .await?;

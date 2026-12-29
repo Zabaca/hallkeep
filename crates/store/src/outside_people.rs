@@ -64,7 +64,8 @@ impl Store {
                 format!(
                     "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, o.title::text AS place
                     FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
-                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL AND NOT l.by_saml
+                    ORDER BY l.id"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();

@@ -772,12 +772,8 @@ mod tests {
     fn set_up(kind: OutsideKind) -> (OutsideLoginSettings, Login) {
         let now = OffsetDateTime::now_utc();
         let back = Url::parse("https://login.example.com/outside/back").unwrap();
-        let used = Login::new(
-            Kind::of(&kind, None).unwrap(),
-            "us",
-            Secret::new("secret"),
-            back,
-        );
+        let of = Kind::of(&kind, None).unwrap();
+        let used = Login::new(of, "us", Secret::new("secret"), back);
         let settings = OutsideLoginSettings::new(OutsideLoginId::new(), kind, now);
         (settings, used.unwrap())
     }

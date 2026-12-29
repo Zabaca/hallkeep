@@ -472,14 +472,14 @@ pub enum OutsideLoginFailure {
     /// GitHub signs nothing that could be asked for, Google only whose accounts it is, and whoever has SAML has a
     /// server of their own.
     CannotNarrow,
+    /// It would be called as Google or GitHub is, and leads somewhere else.
+    NameOfAnother,
     /// Only a server that speaks SAML has certificates here, and it alone has no client ID and no secret.
     OfAnotherKind,
     /// What a server calls itself was said once. Another one has other people, so it is another login.
     AnotherServer,
     /// Another login of the organization leads to this server by SAML already.
     SameServer,
-    /// It would be called as Google or GitHub is, and leads somewhere else.
-    NameOfAnother,
     /// People come in by it, so it is turned off before anything but its title changes.
     IsOn,
     /// Somebody is connected by it, or an agent that it let in goes on.

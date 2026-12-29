@@ -218,7 +218,9 @@ impl<S: Storage> App<S> {
         let own: Vec<Proven> = own.map(|proof| proof.proven).collect();
         let asking = self.asking(session, asked, request).await?;
         let wants = |row: &&RulesRow| {
-            asking.iter().any(|(of, _)| *of == row.organization)
+            // Where something of their own would do as well, that is what the page has for them.
+            let mut asking = asking.iter().filter(|(of, _)| *of == row.organization);
+            asking.any(|(of, missing)| self.next(session, &means, *of, missing).is_none())
                 && matches!(
                     row.rules.take(row.organization, &own),
                     Err(Missing::Method(some)) if some.contains(&Method::OutsideLogin)

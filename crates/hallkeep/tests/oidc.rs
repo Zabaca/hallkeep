@@ -1911,6 +1911,34 @@ async fn an_app_asks_again_where_only_the_outside_login_is_taken() {
     assert!(page.body.contains("/outside/go/"), "{}", page.body);
 }
 
+/// The other way round: what they have stays on the page wherever it does as well.
+#[tokio::test]
+async fn what_somebody_has_is_not_hidden_behind_an_outside_login() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server.comes_by_an_outside_login().await;
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let sign_in = sign_in.onward();
+    // They came by a code, which another organization here takes.
+    let by_code = r#"SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = now();
+        INSERT INTO passwords (person_id, hash) SELECT id, 'none' FROM people;
+        UPDATE organizations SET rules =
+            '{"methods": ["passkey", "password", "outside_login"], "second_step": false}';
+        DELETE FROM session_proofs;
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+            SELECT gen_random_uuid(), id, person_id, 'email_code', now() FROM sessions"#;
+    server.database.run(by_code).await;
+    let away = sign_in.replace("/sign-in?", "/no-access?");
+    let away = browser.get(&away).await.body;
+    assert!(away.contains("Use your passkey"), "{away}");
+    // That button leads here.
+    let page = browser.get(&sign_in).await.body;
+    assert!(!page.contains("also asks for the login of"), "{page}");
+    assert!(page.contains("data-passkey"), "{page}");
+}
+
 /// Refusal R60: the button of an outside login stands in place of what somebody has only where that login alone lets
 /// them in, and it is then the one of the organization that they come through.
 #[tokio::test]

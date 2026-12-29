@@ -98,6 +98,14 @@ const WAITS_FOR_MOST: Told = Told {
     detail: "Somebody has to say yes before this app opens to you, and nobody can wait for more than ten answers. You have not signed up. Open the app again when one has come, or when its 30 days are over.",
 };
 
+/// Who makes organizations of their own by signing up.
+const MADE_MOST: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "sign_up_made_most",
+    title: "You have made ten organizations already",
+    detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need removed.",
+};
+
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/sign-up", get(ask::<S>).post(asked::<S>))
@@ -373,6 +381,7 @@ impl<S: Storage> App<S> {
             // Whoever is new has just shown it, and waits for nothing.
             SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
             SignedUp::WaitsForMost => &WAITS_FOR_MOST,
+            SignedUp::MadeMost => &MADE_MOST,
         }))
     }
 }

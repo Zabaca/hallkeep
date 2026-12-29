@@ -7,12 +7,13 @@ use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event,
     FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo, INVITATION_LASTS, Invitation,
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
-    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
-    ProofRow, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through,
-    ToJoin, highest, may_invite, still_invites, within_makers,
+    InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_OF_ONE_OWN_CUSTOMER,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
+    NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
+    NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfApp, OfLink, Once, Opens,
+    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, RoleId, Rules,
+    SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite,
+    still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -27,7 +28,7 @@ use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
-use crate::scope::{AsPerson, InOrganization, Joining, Mode, System, Tx};
+use crate::scope::{Anywhere, AsPerson, InOrganization, Joining, Mode, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;
 
@@ -121,15 +122,16 @@ impl Invitations for Store {
                 groups: &groups,
                 with_app: None,
             };
-            tx.make_invitation(
-                id,
-                (by.actor(), by.through()),
-                &to,
-                &new.link,
-                self.letters_a_day,
-                now,
-            )
-            .await?;
+            let mut tx = tx
+                .make_invitation(
+                    id,
+                    (by.actor(), by.through()),
+                    &to,
+                    &new.link,
+                    self.letters_a_day,
+                    now,
+                )
+                .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, Made::Now(made)))
         })
@@ -157,15 +159,16 @@ impl Invitations for Store {
                 with_app,
             };
             let id = InvitationId::new();
-            tx.make_invitation(
-                id,
-                (by.actor(), by.through()),
-                &to,
-                link,
-                self.letters_a_day,
-                now,
-            )
-            .await?;
+            let mut tx = tx
+                .make_invitation(
+                    id,
+                    (by.actor(), by.through()),
+                    &to,
+                    link,
+                    self.letters_a_day,
+                    now,
+                )
+                .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, made, Ended::no_access()))
         })
@@ -901,14 +904,14 @@ impl Tx<InOrganization> {
     /// Makes one, unless its address belongs to somebody here or is invited already. Of anybody who is
     /// not here it asks nothing.
     pub(crate) async fn make_invitation(
-        &mut self,
+        mut self,
         id: InvitationId,
         (by, through): (Actor, Through),
         to: &To<'_>,
         link: &NewLink,
         letters_a_day: i64,
         now: OffsetDateTime,
-    ) -> Result<()> {
+    ) -> Result<Self> {
         let is_operator = through == Through::Machine;
         self.may_be_invited(to.address, now).await?;
         let by_mail = link
@@ -919,7 +922,7 @@ impl Tx<InOrganization> {
         let counted = by_mail || (link.letter.is_some() && !self.has_own_login().await?);
         if !is_operator {
             let letters_a_day = counted.then_some(letters_a_day);
-            self.within_limits(to.address, letters_a_day, now).await?;
+            self = self.within_limits(to.address, letters_a_day, now).await?;
         }
         let (membership, agent) = match by {
             Actor::Person(id) => (Some(id.as_uuid()), None),
@@ -984,7 +987,8 @@ impl Tx<InOrganization> {
         if let Some(name) = to.name {
             self.watched.saw_named(name);
         }
-        self.record(by, &event).await
+        self.record(by, &event).await?;
+        Ok(self)
     }
 
     /// Looks only at what the organization itself wrote down.
@@ -1038,11 +1042,11 @@ impl Tx<InOrganization> {
 
     /// `letters_a_day` is None for one that brings no letter which is counted.
     async fn within_limits(
-        &mut self,
+        mut self,
         address: &str,
         letters_a_day: Option<i64>,
         now: OffsetDateTime,
-    ) -> Result<()> {
+    ) -> Result<Self> {
         let open: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM invitations WHERE organization_id = $1
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2",
@@ -1055,7 +1059,7 @@ impl Tx<InOrganization> {
             return Err(InvitationFailure::TooManyOpen.into());
         }
         let Some(letters_a_day) = letters_a_day else {
-            return Ok(());
+            return Ok(self);
         };
         let (all, to_one) = self.letters_sent(address, now).await?;
         if to_one >= LETTERS_TO_ONE_IN_A_DAY {
@@ -1064,7 +1068,41 @@ impl Tx<InOrganization> {
         if all >= letters_a_day {
             return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
         }
-        Ok(())
+        self.within_limits_of_own(all, now).await
+    }
+
+    /// One letter more, after `invited` to people here within a day, where this organization came of somebody who
+    /// signed up. The letters to the owners of its own customers are its own as well, so a second app is no way to
+    /// write to more people.
+    async fn within_limits_of_own(mut self, invited: i64, now: OffsetDateTime) -> Result<Self> {
+        let Some(app) = self.counts_for().await? else {
+            return Ok(self);
+        };
+        let all = invited + self.customers_made(now).await?;
+        if all >= LETTERS_OF_ONE_OWN_CUSTOMER {
+            let most = InvitationFailure::TooManyLettersOfOwn(LETTERS_OF_ONE_OWN_CUSTOMER);
+            return Err(most.into());
+        }
+        let here = OrganizationId::from_uuid(self.organization());
+        let (tx, next) = self.counts_with_all_own(app, all, now).await?;
+        if let Some(next) = next {
+            return Err(InvitationFailure::TooManyLettersOfAll(next - now).into());
+        }
+        tx.in_organization(here).await
+    }
+
+    /// The same for the letter to the owner of a customer that is made here.
+    pub(crate) async fn may_write_to_an_owner(mut self, now: OffsetDateTime) -> Result<Self> {
+        let (invited, _) = self.letters_sent("", now).await?;
+        self.within_limits_of_own(invited, now).await
+    }
+
+    /// The app whose customers the letters of this organization are counted with, where somebody has made it by signing
+    /// up, or where it is a customer of one that came of that. Nobody else has looked at it.
+    pub(crate) async fn counts_for(&mut self) -> Result<Option<Uuid>> {
+        let app = "SELECT counts_for FROM customers_by_sign_up WHERE organization_id = $1";
+        let app = sqlx::query_scalar(app).bind(self.organization());
+        Ok(app.fetch_optional(self.connection()).await?)
     }
 
     /// Whether one more recovery can be started for somebody who belongs here. How many letters went out
@@ -1131,11 +1169,11 @@ impl Tx<InOrganization> {
     /// Whether the letter of an invitation can go out once more, when it may have arrived. Nobody else is
     /// invited here until this is saved. What is no invitation's, or is not counted, has no such limit.
     pub(crate) async fn has_room_for_copy(
-        &mut self,
+        mut self,
         letter: JobId,
         letters_a_day: i64,
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<(Tx<Anywhere>, bool)> {
         self.hold_still().await?;
         let address: Option<String> = sqlx::query_scalar(
             "SELECT address::text FROM invitations
@@ -1146,10 +1184,21 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         let Some(address) = address else {
-            return Ok(true);
+            return Ok((self.anywhere(), true));
         };
         let (all, to_one) = self.letters_sent(&address, now).await?;
-        Ok(to_one < LETTERS_TO_ONE_IN_A_DAY && all < letters_a_day)
+        if to_one >= LETTERS_TO_ONE_IN_A_DAY || all >= letters_a_day {
+            return Ok((self.anywhere(), false));
+        }
+        let Some(app) = self.counts_for().await? else {
+            return Ok((self.anywhere(), true));
+        };
+        let all = all + self.customers_made(now).await?;
+        if all >= LETTERS_OF_ONE_OWN_CUSTOMER {
+            return Ok((self.anywhere(), false));
+        }
+        let (tx, next) = self.counts_with_all_own(app, all, now).await?;
+        Ok((tx, next.is_none()))
     }
 
     /// No other change is made in the organization until this one is saved.
@@ -2979,6 +3028,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_address_is_invited_once_and_only_so_many_are() {
         let fixture = Fixture::create().await;
+        fixture.was_made_by_no_sign_up().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
         let made = invite(store, &by, &new("robin@example.com", hash(1))).await;
@@ -3409,8 +3459,7 @@ pub(crate) mod tests {
         let has_room = async |limit| {
             let sent = store.in_organization(a.organization, async |mut tx| {
                 let (sent, _) = tx.letters_sent("lee@example.com", start).await?;
-                let has = tx.has_room_for_copy(job.id, sent + limit, start).await?;
-                Ok((tx.anywhere(), has))
+                tx.has_room_for_copy(job.id, sent + limit, start).await
             });
             sent.await.unwrap()
         };

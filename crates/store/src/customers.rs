@@ -4,10 +4,10 @@
 use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, Approval, Customer, CustomerOpening, CustomerRow,
     Customers, Entry, Event, Failure, FullySignedIn, HadBy, Holder, InvitationFailure,
-    InvitationId, InvitedThere, InvitedTo, KeyId, Listed, Made, MembershipId, Mention, Named,
-    NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId,
-    Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp,
-    WhoSignsUp, waits_for_most,
+    InvitationId, InvitedThere, InvitedTo, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
+    Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref,
+    Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through,
+    ToSignUp, WhoSignsUp, waits_for_most,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -20,6 +20,10 @@ use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{Anywhere, AsPerson, InOrganization, Maker, System, Tx};
 use crate::sign_ups::rules_in;
+use crate::tries::hash_of_address;
+
+/// Of so many customers of an app that somebody has left it is asked whether they had it there, the last first.
+const MOST_LEFT: usize = 20;
 
 /// What an address that was shown brings in an organization.
 pub(crate) enum ByAddress {
@@ -237,7 +241,7 @@ impl Customers for Store {
                             }
                         }
                     }
-                    let waits = app.rules.waits && invited.is_none();
+                    let waits = app.rules.waits_for_a_yes() && invited.is_none();
                     let invited = invited.map(|used| InvitedThere {
                         role: used.role,
                         name: used.name,
@@ -266,6 +270,23 @@ impl Customers for Store {
                     let mut own = tx.as_person(person).await?;
                     let rules = Rules::of_new_customer();
                     let joins = own.joins_by(rules, Some(by), address).await?;
+                    // As above: which domains it names, and how many were made with an address, is said only of one
+                    // that is theirs.
+                    let theirs = joins.is_theirs.then_some(address);
+                    let (tx, made_most) = own.made_most(person, theirs, app.app.id).await?;
+                    if made_most {
+                        return Ok((tx.anywhere(), Err(SignedUp::MadeMost)));
+                    }
+                    own = tx.as_person(person).await?;
+                    if joins.is_theirs {
+                        let tx = own.in_organization(app.owner).await?;
+                        let (tx, why_not) =
+                            tx.keeps_out(&app, person, address, browser, now).await?;
+                        if let Some(why_not) = why_not {
+                            return Ok((tx.anywhere(), Err(why_not)));
+                        }
+                        own = tx.as_person(person).await?;
+                    }
                     let asked = ToSignUp {
                         joins,
                         invited: None,
@@ -307,6 +328,7 @@ impl Customers for Store {
                     let Some(app) = app else {
                         return Ok((tx.anywhere(), SignedUp::NotOpen));
                     };
+                    let (tx, had_app) = tx.had_app_before(&new.who, &app).await?;
                     let (tx, customer, owner) = tx
                         .new_customer(OrganizationId::new(), &app, title, None)
                         .await?;
@@ -314,10 +336,15 @@ impl Customers for Store {
                     if !matches!(came, SignedUp::Joined(_)) {
                         return Ok((tx.give_up(), came));
                     }
+                    let (tx, is_one_more) = tx.notes_who_made_it(&new.who, &app).await?;
+                    if !is_one_more {
+                        return Ok((tx.give_up(), SignedUp::MadeMost));
+                    }
                     let mut tx = tx.in_organization(app.owner).await?;
                     let event = Event::OrganizationMade {
                         organization: customer,
                         for_app: Some(app.app),
+                        had_app,
                         their_id: None,
                         had_by: None,
                     };
@@ -370,6 +397,28 @@ impl Tx<InOrganization> {
 }
 
 impl<S> Tx<S> {
+    /// Whether they have made as many customers of this app by signing up as one person does, or somebody with this
+    /// address has, which has to be shown to be theirs. One that has ended counts until it is removed, or whoever ends
+    /// each would make as many as they like.
+    async fn made_most(
+        self,
+        person: PersonId,
+        address: Option<&str>,
+        app: AppId,
+    ) -> Result<(Tx<System>, bool)> {
+        let mut tx = self.enter(System::SignIn).await?;
+        let made: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM customers_by_sign_up
+            WHERE app_id = $1 AND (person_id = $2 OR address_hash = $3)",
+        )
+        .bind(app.as_uuid())
+        .bind(person.as_uuid())
+        .bind(address.map(|address| hash_of_address(app, address).to_vec()))
+        .fetch_one(tx.connection())
+        .await?;
+        Ok((tx, made >= MOST_OWN_CUSTOMERS))
+    }
+
     /// Makes an organization with its roles and opens this app to it, as one that was made for the app. The two are
     /// written in one scope, which sees no organization that was there before.
     async fn new_customer(
@@ -416,6 +465,7 @@ impl<S> Tx<S> {
         let event = Event::OrganizationMade {
             organization: customer.clone(),
             for_app: Some(app.app.clone()),
+            had_app: false,
             their_id: None,
             had_by: None,
         };
@@ -432,7 +482,8 @@ fn short_name_of(id: OrganizationId) -> String {
 }
 
 impl Tx<System> {
-    /// Only in [`System::FindApp`]. None when it is off or not there.
+    /// Only in [`System::FindApp`]. None when it is off or not there, or when whoever signs up to it makes no
+    /// organization of their own. That stays so until this is saved.
     async fn app_for_customers(mut self, app: AppId) -> Result<(Tx<Anywhere>, Option<ForApp>)> {
         let row = sqlx::query(
             "SELECT id, name::text, title::text, organization_id FROM apps
@@ -446,13 +497,103 @@ impl Tx<System> {
         };
         let owner = OrganizationId::from_uuid(row.try_get("organization_id")?);
         let mut tx = self.in_organization(owner).await?;
+        tx.signs_up_to(app).await?;
+        let rules = sqlx::query(
+            "SELECT domains, waits, own FROM sign_ups
+            WHERE organization_id = $1 AND app_id = $2 AND on_since IS NOT NULL AND own",
+        )
+        .bind(tx.organization())
+        .bind(app.as_uuid())
+        .fetch_optional(tx.connection())
+        .await?;
+        let Some(rules) = rules else {
+            return Ok((tx.anywhere(), None));
+        };
         let app = ForApp {
             app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             owner,
             owner_title: tx.settings(None).await?.organization.title,
-            rules: SignUpRules::default(),
+            rules: rules_in(&rules)?,
         };
         Ok((tx.anywhere(), Some(app)))
+    }
+}
+
+impl Tx<Anywhere> {
+    /// Whether whoever signs up had this app at a customer of it that they belong to no more, whether they were ended
+    /// there or left. It keeps nobody out: whoever keeps the app is told, since it knows them by the same id as before.
+    /// Whoever only belonged there is not known to the app.
+    async fn had_app_before(self, who: &WhoSignsUp<'_>, app: &ForApp) -> Result<(Self, bool)> {
+        let (tx, person) = match who {
+            WhoSignsUp::Known { by, .. } => (self, Some(by.person())),
+            WhoSignsUp::New { shown, .. } => {
+                let mut signing_in = self.enter(System::SignIn).await?;
+                let address: Option<String> = sqlx::query_scalar(
+                    "SELECT address::text FROM email_codes WHERE id = $1 AND browser_hash = $2",
+                )
+                .bind(shown.id)
+                .bind(shown.browser.as_slice())
+                .fetch_optional(signing_in.connection())
+                .await?;
+                let finding = signing_in.enter(System::FindPerson).await?;
+                let (finding, holder) = match address {
+                    Some(address) => finding.holder(&address).await?,
+                    None => (finding, AddressOf::Nobody),
+                };
+                let left = match holder {
+                    AddressOf::Left(person) => Some(person),
+                    AddressOf::Stays | AddressOf::Nobody => None,
+                };
+                (finding.anywhere(), left)
+            }
+        };
+        let Some(person) = person else {
+            return Ok((tx, false));
+        };
+        let mut own = tx.as_person(person).await?;
+        let left: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+            "SELECT m.organization_id, m.id, EXISTS (SELECT FROM last_chosen l
+                    WHERE l.person_id = $1 AND l.app_id = $2 AND l.chosen = m.organization_id)
+            FROM memberships m WHERE m.person_id = $1 AND m.ended_at IS NOT NULL
+            ORDER BY m.ended_at DESC",
+        )
+        .bind(own.person())
+        .bind(app.app.id.as_uuid())
+        .fetch_all(own.connection())
+        .await?;
+        let mut tx = own.in_organization(app.owner).await?;
+        let customers: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT o.served_organization_id FROM app_organizations o
+            WHERE o.organization_id = $1 AND o.app_id = $2 AND o.made_for_app
+                AND o.served_organization_id = ANY($3)",
+        )
+        .bind(tx.organization())
+        .bind(app.app.id.as_uuid())
+        .bind(left.iter().map(|one| one.0).collect::<Vec<_>>())
+        .fetch_all(tx.connection())
+        .await?;
+        let of_the_app = left.into_iter().filter(|one| customers.contains(&one.0));
+        for (there, member, came_through) in of_the_app.take(MOST_LEFT) {
+            if came_through {
+                return Ok((tx.anywhere(), true));
+            }
+            tx = tx.in_organization(OrganizationId::from_uuid(there)).await?;
+            // What was given to them outlasts their membership.
+            let had = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = $2
+                    AND (a.membership_id = $3 OR EXISTS (SELECT FROM group_members g
+                        WHERE g.organization_id = $1 AND g.group_id = a.group_id AND g.membership_id = $3)))",
+            )
+            .bind(tx.organization())
+            .bind(app.app.id.as_uuid())
+            .bind(member)
+            .fetch_one(tx.connection())
+            .await?;
+            if had {
+                return Ok((tx.anywhere(), true));
+            }
+        }
+        Ok((tx.anywhere(), false))
     }
 }
 
@@ -611,7 +752,9 @@ impl Tx<InOrganization> {
         };
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
+            tx = tx.may_write_to_an_owner(now).await?;
         }
+        let counts_for = tx.counts_for().await?;
         // What is done over there is not done to this organization: nobody becomes an owner here. That the app
         // is opened to them is, and for that an agent waits for a person's word.
         let (word, watched) = (
@@ -634,9 +777,13 @@ impl Tx<InOrganization> {
         let invitation = InvitationId::new();
         // Nobody there has invited them, and it stands by itself. Of its letters none is counted yet.
         let maker = (Actor::System, Through::Machine);
-        there
+        there = there
             .make_invitation(invitation, maker, &to, &new.link, letters_a_day, now)
             .await?;
+        // After its first letter, which is one of this organization's.
+        if let Some(app) = counts_for {
+            there.counts_from_now_on(app, None).await?;
+        }
         let mut tx = there.in_organization(app.owner).await?;
         (tx.word, tx.watched) = (word, watched);
         let had_by = match &new.their_id {
@@ -647,6 +794,7 @@ impl Tx<InOrganization> {
         let event = Event::OrganizationMade {
             organization: customer,
             for_app: Some(app.app),
+            had_app: false,
             their_id: new.their_id.clone(),
             had_by,
         };
@@ -677,7 +825,15 @@ impl Tx<InOrganization> {
         letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let made: i64 = sqlx::query_scalar(
+        if self.customers_made(now).await? >= letters_a_day {
+            return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
+        }
+        Ok(())
+    }
+
+    /// How many customers were made here within a day, each of which is one letter or a link in its place.
+    pub(crate) async fn customers_made(&mut self, now: OffsetDateTime) -> Result<i64> {
+        let made = sqlx::query_scalar(
             "SELECT count(*) FROM audit_log WHERE organization_id = $1
                 AND kind = 'organization_made' AND actor <> 'system' AND at > $2",
         )
@@ -685,10 +841,7 @@ impl Tx<InOrganization> {
         .bind(now - Duration::DAY)
         .fetch_one(self.connection())
         .await?;
-        if made >= letters_a_day {
-            return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
-        }
-        Ok(())
+        Ok(made)
     }
 
     /// The customers of an app of this organization, in the order of their ids: all, or the one with this id,
@@ -742,10 +895,10 @@ impl Tx<InOrganization> {
     async fn app_that_takes_people(&mut self, app: AppId) -> Result<Option<ForApp>> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.organization_id, o.owner_title::text,
-                s.domains, s.waits
+                s.domains, s.waits, s.own
             FROM app_organizations o JOIN apps a ON a.id = o.app_id
             JOIN sign_ups s ON s.app_id = o.app_id AND s.into_organization_id = $1
-                AND s.on_since IS NOT NULL
+                AND s.on_since IS NOT NULL AND NOT s.own
             WHERE o.served_organization_id = $1 AND o.app_id = $2 AND o.made_for_app
                 AND a.disabled_at IS NULL",
         )
@@ -801,7 +954,7 @@ impl Tx<InOrganization> {
                 return Ok((tx, Some(SignedUp::WrongDomain)));
             }
         }
-        if app.rules.waits {
+        if app.rules.waits_for_a_yes() {
             let mut own = tx.as_person(person).await?;
             let mut all = own.asked_for().await?;
             tx = own.in_organization(here).await?;
@@ -997,7 +1150,7 @@ impl Tx<InOrganization> {
             Some(used) => tx.use_up(used, member.clone(), now).await?,
             None => None,
         };
-        if app.rules.waits && invited.is_none() {
+        if app.rules.waits_for_a_yes() && invited.is_none() {
             let person = match &new.who {
                 WhoSignsUp::New { person, .. } => *person,
                 WhoSignsUp::Known { by, .. } => by.person(),
@@ -1032,6 +1185,56 @@ impl Tx<InOrganization> {
         )
         .bind(self.organization())
         .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Writes down that whoever signed up has made this one for the app, unless they have made as many as anybody
+    /// can. They are held since they joined, so of two at once the second sees the first. Whoever comes as somebody new
+    /// has the address alone, which no two have at once.
+    async fn notes_who_made_it(
+        mut self,
+        who: &WhoSignsUp<'_>,
+        app: &ForApp,
+    ) -> Result<(Tx<Anywhere>, bool)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let person = match who {
+            WhoSignsUp::New { person, .. } => *person,
+            WhoSignsUp::Known { by, .. } => by.person(),
+        };
+        let address = "SELECT address::text FROM memberships WHERE organization_id = $1";
+        let address = sqlx::query_scalar(address).bind(self.organization());
+        let address: String = address.fetch_one(self.connection()).await?;
+        let (tx, made_most) = self.made_most(person, Some(&address), app.app.id).await?;
+        if made_most {
+            return Ok((tx.anywhere(), false));
+        }
+        let mut owner = tx.in_organization(app.owner).await?;
+        let counts_for = owner.counts_for().await?;
+        let counts_for = counts_for.unwrap_or(app.app.id.as_uuid());
+        let mut tx = owner.in_organization(here).await?;
+        let by = (app.app.id, person, address.as_str());
+        tx.counts_from_now_on(counts_for, Some(by)).await?;
+        Ok((tx.anywhere(), true))
+    }
+
+    /// From here on the letters of this organization are counted with those of all customers of this app that came of
+    /// somebody who signed up. With the app, the person and the address where it is one of these itself.
+    async fn counts_from_now_on(
+        &mut self,
+        counts_for: Uuid,
+        by: Option<(AppId, PersonId, &str)>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO customers_by_sign_up (organization_id, counts_for, app_id, person_id, address_hash)
+            VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(self.organization())
+        .bind(counts_for)
+        .bind(by.map(|(app, ..)| app.as_uuid()))
+        .bind(by.map(|(_, person, _)| person.as_uuid()))
+        .bind(by.map(|(app, _, address)| hash_of_address(app, address).to_vec()))
         .execute(self.connection())
         .await?;
         Ok(())
@@ -1279,12 +1482,25 @@ pub(crate) mod tests {
             SELECT organization_id, app_id, served_organization_id, now() FROM app_organizations
             WHERE served_organization_id = '{customer}' AND made_for_app
             ON CONFLICT (organization_id, app_id)
-                DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now()"
+                DO UPDATE SET into_organization_id = excluded.into_organization_id, on_since = now(), own = false"
         );
         fixture.database.run(sql).await;
     }
 
-    fn another() -> SignsUpTo {
+    /// Has this app take whoever signs up to where they want to go.
+    pub async fn opens_to(fixture: &Fixture, app: AppId, to: &SignsUpTo) {
+        if let SignsUpTo::Customer(id) = to {
+            return takes(fixture, *id).await;
+        }
+        let sql = format!(
+            "INSERT INTO sign_ups (organization_id, app_id, on_since, own)
+            SELECT organization_id, id, now(), true FROM apps WHERE id = '{app}'
+            ON CONFLICT (organization_id, app_id) DO UPDATE SET on_since = now(), own = true"
+        );
+        fixture.database.run(sql).await;
+    }
+
+    pub fn another() -> SignsUpTo {
         SignsUpTo::New("Hillside Garage".to_owned())
     }
 
@@ -1300,6 +1516,7 @@ pub(crate) mod tests {
             "membership_roles",
             "access",
             "invitations",
+            "customers_by_sign_up",
             "jobs",
             "sessions",
             "audit_log",
@@ -1833,7 +2050,8 @@ pub(crate) mod tests {
             someone.person.as_uuid()
         );
         fixture.database.run(more).await;
-        for to in [&to, &another()] {
+        for to in [&another(), &to] {
+            opens_to(&fixture, a.app, to).await;
             let before = all(&fixture).await;
             // It is somebody's.
             let is_known = SignedUp::Not(Accepted::IsKnown);
@@ -1877,6 +2095,7 @@ pub(crate) mod tests {
             someone.session.as_uuid()
         );
         fixture.database.run(out).await;
+        opens_to(&fixture, a.app, &another()).await;
         let before = all(&fixture).await;
         let gone = known(store, a.app, &another(), &theirs, address).await;
         assert_eq!(gone, Ok(SignedUp::Not(Accepted::SignedOut)));
@@ -1945,7 +2164,8 @@ pub(crate) mod tests {
                 member.person.as_uuid()
             );
             let address = fixture.database.value(address).await;
-            for to in [SignsUpTo::Customer(id), another()] {
+            for to in [another(), SignsUpTo::Customer(id)] {
+                opens_to(&fixture, a.app, &to).await;
                 let now_there = all(&fixture).await;
                 let asked = store.asked_at_sign_up(&theirs, a.app, &to, &address, BROWSER, now());
                 let asked = asked.await.unwrap().err();
@@ -2019,9 +2239,11 @@ pub(crate) mod tests {
         assert_eq!(named("nobody@example.com").await, not_theirs);
 
         // Nor by a customer of their own, which makes them somebody new.
+        opens_to(&fixture, a.app, &another()).await;
         let SignedUp::Joined(own) = stranger(store, a.app, &another(), address).await else {
             panic!("they signed up for one of their own");
         };
+        opens_to(&fixture, a.app, &to).await;
         let person = "SELECT person_id FROM person_emails
             WHERE address = 'robin@example.com' AND verified_at IS NOT NULL";
         let person = PersonId::from_uuid(value(person.to_owned()).await.parse().unwrap());
@@ -2176,7 +2398,8 @@ pub(crate) mod tests {
         let there = made(store, &by, a.app, 1).await;
         takes(&fixture, there).await;
         let there = SignsUpTo::Customer(there);
-        let new = another();
+        let (new, second) = (another(), second_app(&fixture, a).await);
+        opens_to(&fixture, second, &new).await;
         for (round, address) in ["robin@example.com", "kim@example.com", "sam@example.com"]
             .into_iter()
             .enumerate()
@@ -2185,8 +2408,8 @@ pub(crate) mod tests {
             let before: usize = fixture.database.value(before).await.parse().unwrap();
             let all = tokio::join!(
                 stranger(store, a.app, &there, address),
-                stranger(store, a.app, &new, address),
-                stranger(store, a.app, &new, address),
+                stranger(store, second, &new, address),
+                stranger(store, second, &new, address),
                 stranger(store, a.app, &there, address),
             );
             let all = [all.0, all.1, all.2, all.3];
@@ -2213,6 +2436,7 @@ pub(crate) mod tests {
     async fn whoever_signs_up_for_a_new_customer_owns_it() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        opens_to(&fixture, a.app, &another()).await;
         let done = stranger(store, a.app, &another(), "robin@example.com").await;
         let SignedUp::Joined(first) = done else {
             panic!("{done:?}")
@@ -2491,6 +2715,7 @@ pub(crate) mod tests {
         let by = inside(&few, a, &a.admin).await;
         let make = async |new: NewCustomer| few.make_customer(&by, &new, None, now()).await;
         // One that signed up by itself was not written to.
+        opens_to(&fixture, a.app, &another()).await;
         let done = stranger(&few, a.app, &another(), "robin@example.com").await;
         assert!(matches!(done, SignedUp::Joined(_)));
         make(by_letter(customer(a.app, 1))).await.unwrap();
@@ -2517,7 +2742,7 @@ pub(crate) mod tests {
         fixture.database.run(sql).await;
     }
 
-    async fn second_app(fixture: &Fixture, side: &Side) -> AppId {
+    pub async fn second_app(fixture: &Fixture, side: &Side) -> AppId {
         let id = AppId::new();
         let sql = format!(
             "INSERT INTO apps (id, organization_id, issuer_id, name, title)
