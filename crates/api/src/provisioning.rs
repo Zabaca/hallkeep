@@ -1618,7 +1618,8 @@ impl From<ProvisioningFailure> for Problem {
             ProvisioningFailure::ClosesOthers(many) => Self::new(
                 Code::QuestionOutdated,
                 format!(
-                    "By now this closes up to {many} App accounts that wait, and that is not the number that was sent. Nothing was said."
+                    "By now this closes up to {many} App {} that wait, and that is not the number that was sent. Nothing was said.",
+                    if many == 1 { "account" } else { "accounts" }
                 ),
                 "Read the connection again, look who waits, and send the number that it has under \"closed_when_said\" now.",
             ),

@@ -54,8 +54,12 @@ POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes 
         "remove_provisioning If-Match",
         "say_whose_workspace If-Match",
     ],
-    // What an app is connected with anew is a preview no more.
-    last: &["change_provisioning", "remove_provisioning"],
+    // What was shown before it is said whose the workspace is, or an app is connected anew, is a preview no more.
+    last: &[
+        "say_whose_workspace",
+        "change_provisioning",
+        "remove_provisioning",
+    ],
     left: &[
         "app_not_found",
         "preview_outdated",

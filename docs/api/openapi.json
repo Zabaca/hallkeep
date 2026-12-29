@@ -8378,6 +8378,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "closed_when_said": {
+            "description": "How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.",
+            "example": 4,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "connection": {
             "oneOf": [
               {
@@ -8410,6 +8417,11 @@
             },
             "type": "array"
           },
+          "own_workspace": {
+            "description": "Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is\nasked about the account of whoever loses the app, and it is not deleted.",
+            "example": false,
+            "type": "boolean"
+          },
           "state": {
             "$ref": "#/components/schemas/ProvisioningState"
           },
@@ -8434,6 +8446,8 @@
           "known",
           "waiting",
           "being_done",
+          "own_workspace",
+          "closed_when_said",
           "deletions_in_a_day",
           "version",
           "notes"
@@ -10685,6 +10699,29 @@
         },
         "required": [
           "people"
+        ],
+        "type": "object"
+      },
+      "WhoseWorkspace": {
+        "description": "Whose the workspace at an app is.",
+        "example": {
+          "closes": 4,
+          "own": true
+        },
+        "properties": {
+          "closes": {
+            "description": "With `true`: what the connection has under `closed_when_said`, as you have read it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "own": {
+            "description": "True when nobody outside the organization uses it, and false to take that back.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "own"
         ],
         "type": "object"
       },
@@ -17261,6 +17298,7 @@
                     "title": "Staff"
                   },
                   "being_done": 0,
+                  "closed_when_said": 4,
                   "connection": {
                     "address": "https://app.example.com/scim/v2",
                     "closing": "deactivate",
@@ -17285,6 +17323,7 @@
                       "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                     }
                   ],
+                  "own_workspace": false,
                   "state": "on",
                   "version": 2,
                   "waiting": 6
@@ -17414,6 +17453,7 @@
                     "title": "Staff"
                   },
                   "being_done": 0,
+                  "closed_when_said": 4,
                   "connection": {
                     "address": "https://app.example.com/scim/v2",
                     "closing": "deactivate",
@@ -17438,6 +17478,7 @@
                       "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                     }
                   ],
+                  "own_workspace": false,
                   "state": "on",
                   "version": 2,
                   "waiting": 6
@@ -17524,6 +17565,7 @@
                     "title": "Staff"
                   },
                   "being_done": 0,
+                  "closed_when_said": 4,
                   "connection": {
                     "address": "https://app.example.com/scim/v2",
                     "closing": "deactivate",
@@ -17548,6 +17590,7 @@
                       "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                     }
                   ],
+                  "own_workspace": false,
                   "state": "on",
                   "version": 2,
                   "waiting": 6
@@ -18437,6 +18480,187 @@
           }
         },
         "summary": "Says yes to the accounts of some people, each as it was read."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/workspace": {
+      "post": {
+        "description": "Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.",
+        "operationId": "say_whose_workspace",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "closes": 4,
+                "own": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WhoseWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "being_done": 0,
+                  "closed_when_said": 4,
+                  "connection": {
+                    "address": "https://app.example.com/scim/v2",
+                    "closing": "deactivate",
+                    "puts_right": false,
+                    "ways": {
+                      "changes": "patch",
+                      "closed_holds_address": true,
+                      "external_ids": "kept",
+                      "finds_by_address": "standard",
+                      "finds_by_external_id": true,
+                      "groups": true,
+                      "keeps_user_name": true,
+                      "plain_json": false
+                    }
+                  },
+                  "deletions_in_a_day": 8,
+                  "known": 41,
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "own_workspace": false,
+                  "state": "on",
+                  "version": 2,
+                  "waiting": 6
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Provisioning"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says that nobody outside the organization uses the workspace at the app, or takes that back."
       }
     },
     "/api/v1/organizations/{organization}/apps/{app}/roles": {

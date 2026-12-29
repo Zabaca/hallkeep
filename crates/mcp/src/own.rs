@@ -171,6 +171,7 @@ const WORDS: &[&str] = &[
     "client_id",
     "close",
     "closed",
+    "closed_when_said",
     "code_challenge",
     "code_challenge_method",
     "code_expired",

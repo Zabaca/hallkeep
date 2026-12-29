@@ -564,7 +564,8 @@ impl Tx<InOrganization> {
             waits_only_for_whose!(),
             " ORDER BY membership_id FOR NO KEY UPDATE)
             UPDATE app_accounts SET wanted = wanted + 1
-            WHERE organization_id = $1 AND app_id = $2 AND membership_id IN (SELECT membership_id FROM these)",
+            WHERE organization_id = $1 AND app_id = $2 AND (SELECT count(*) FROM these) > 0 AND ",
+            waits_only_for_whose!()
         ))
         .bind(self.organization())
         .bind(app.as_uuid())

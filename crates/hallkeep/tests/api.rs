@@ -1640,6 +1640,10 @@ async fn the_description_is_true() {
                 parts::provisioning::EVERYBODY.replace("{organization}", &ids["organization"]);
             api.fixture.database.run(sql).await;
         }
+        // Nobody waits for that.
+        if route.id == "say_whose_workspace" {
+            right.body = Some(json!({ "own": true, "closes": 0 }));
+        }
         // A yes is to the question that was read.
         if route.id == "agree_to_accounts" {
             let list = right.path.trim_end_matches("/yes");
@@ -5502,6 +5506,99 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     }
 }
 
+/// Refusals R26 and R40. Whoever says whose the workspace at an app is has read how many accounts that closes, and what
+/// becomes of others who use it. An agent's word on it waits for a person, who reads the same.
+#[tokio::test]
+async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let run = async |sql: String| api.fixture.database.run(sql).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let say = format!("{path}/workspace");
+    let sentence = "Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.";
+    let note = async || {
+        let is = api.get(&path, &person).await.good();
+        let note = is["notes"].as_array().unwrap().iter();
+        let note = note.clone().find(|one| one["code"] == "workspace_not_said");
+        (
+            is["own_workspace"].clone(),
+            is["closed_when_said"].clone(),
+            note.cloned(),
+        )
+    };
+    let close = json!({ "step": { "close": {
+        "account": { "id": "robin", "user_name": "robin", "addresses": [], "is_open": true },
+        "by": "external_id", "strange": [], "how": "deactivate"
+    } } });
+    run(format!(
+        "UPDATE app_accounts SET waits = '{close}', waits_since = now(), seen_at = now(),
+            seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{}'",
+        a.member.membership
+    ))
+    .await;
+    let (own, closes, not_said) = note().await;
+    assert_eq!((own, closes), (json!(false), json!(1)));
+    let not_said = not_said.unwrap();
+    assert!(
+        not_said["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("One account waits for that."),
+        "{not_said}"
+    );
+    assert!(
+        not_said["fix"].as_str().unwrap().contains(sentence),
+        "{not_said}"
+    );
+    assert!(
+        not_said["fix"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("POST {say}")),
+        "{not_said}"
+    );
+
+    for (body, status, says) in [
+        (json!({ "own": true }), 422, "closes"),
+        (json!({ "own": true, "closes": -1 }), 422, "closes"),
+        (
+            json!({ "own": true, "closes": 0 }),
+            409,
+            "up to 1 App account",
+        ),
+        (json!({ "closes": 1 }), 422, "own"),
+    ] {
+        let refused = api.post(&say, body.clone(), &person).await;
+        assert_eq!(refused.status, status, "{body} {}", refused.text);
+        assert!(refused.text.contains(says), "{body} {}", refused.text);
+    }
+    let body = json!({ "own": true, "closes": 1 });
+    let waits = api.post(&say, body.clone(), &agent).await;
+    assert_eq!(waits.status, 202, "{}", waits.text);
+    assert!(waits.text.contains(sentence), "{}", waits.text);
+    assert!(
+        waits
+            .text
+            .contains("1 account that waits for that is closed by it."),
+        "{}",
+        waits.text
+    );
+    assert_eq!(note().await.0, false);
+
+    let said = api.post(&say, body, &person).await.good();
+    assert_eq!(
+        (&said["own_workspace"], &said["closed_when_said"]),
+        (&json!(true), &json!(0))
+    );
+    assert_eq!(note().await.2, None);
+    let back = api
+        .post(&say, json!({ "own": false }), &person)
+        .await
+        .good();
+    assert_eq!(back["own_workspace"], false);
+}
+
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
 /// look, and is offered no yes that is not taken. An agent gets who it is about, and nothing that an app says.
 #[tokio::test]
@@ -5572,7 +5669,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
             json!({ "step": close }),
             "have_none",
             json!("turn_off"),
-            Value::Null,
+            json!("may_still_be_used"),
             Value::Null,
         ),
         (
@@ -5601,6 +5698,18 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
             assert!(!fix.to_lowercase().contains("yes"), "{fix}");
         }
     }
+    // Once it is said whose the workspace is, nothing else is to be looked at. And nothing is deleted before that.
+    run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
+    run(format!(
+        "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
+        json!({ "step": close })
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(
+        (&one["answer"], &one["step"]["why"]),
+        (&json!("turn_off"), &Value::Null)
+    );
     // Somebody works with the account that is to be deleted, and is asked whether it is theirs.
     let deletes = json!({ "step": { "close": { "account": account, "by": "account", "strange": [], "how": "delete" } } });
     run(format!(
@@ -5989,7 +6098,8 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     let first = version(&made);
     let made = made.good();
     assert_eq!(made["state"], "setting_up");
-    assert_eq!(codes(&made["notes"]), ["provisioning_not_agreed"]);
+    let still = ["provisioning_not_agreed", "workspace_not_said"];
+    assert_eq!(codes(&made["notes"]), still);
     let connection = &made["connection"];
     assert_eq!(
         (&connection["address"], &connection["closing"]),
