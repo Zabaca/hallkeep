@@ -1832,6 +1832,21 @@
         ],
         "type": "object"
       },
+      "AreKnownAgain": {
+        "properties": {
+          "people": {
+            "description": "In the order in which they were sent.",
+            "items": {
+              "$ref": "#/components/schemas/IsKnownAgain"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
       "Asker": {
         "description": "Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.",
         "properties": {
@@ -4223,6 +4238,25 @@
         "example": "open",
         "type": "string"
       },
+      "IsKnownAgain": {
+        "properties": {
+          "known": {
+            "description": "`same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none\nis kept yet. `told_already`: the app was told another through this organization already, and that stays.\n`somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent\nalone: `from_there`, they came from there, or `only_here`, they did not.",
+            "example": "same",
+            "type": "string"
+          },
+          "person": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "known"
+        ],
+        "type": "object"
+      },
       "Key": {
         "description": "A key, without the secret itself.",
         "properties": {
@@ -6380,6 +6414,11 @@
           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
         },
         "properties": {
+          "at_other_accounts": {
+            "description": "What becomes of the id where somebody else has it at another account of the service, which is an app here with\nthe same id: `kept`, and both have it, each at their own, or `given_up`, and they have it there no more. An\nanswer that refuses it for this names them. If the two are one account, two who keep it are one person there.",
+            "pattern": "^(kept|given_up)$",
+            "type": "string"
+          },
           "id_there": {
             "description": "The one by which the app knows them already.",
             "maxLength": 256,
@@ -7855,7 +7894,7 @@
             "type": "array"
           },
           "people_who_would_wait": {
-            "description": "So many people have a name that somebody else has at one of those, and could sign in to neither until\nsomebody says whose it is. It goes by what people are called in this organization. What they are called in\nanother is not known here, and a note says so where one of these apps is or was open to one.",
+            "description": "So many people have a name that somebody else has at an app with the same id or address, and could sign in to\nneither until somebody says whose it is, also with \"another_account\" where the address is the same. It goes by what people are called in this organization. What they are called in\nanother is not known here, and a note says so where one of these apps is or was open to one.",
             "example": 0,
             "format": "int32",
             "minimum": 0,
@@ -8232,7 +8271,7 @@
             "type": "array"
           },
           "another_account": {
-            "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address.",
+            "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address or\nid. A name that somebody has at the other one takes a role that reaches them here too, and at one address it is\none person's.",
             "type": "boolean"
           },
           "answers_anyway": {
@@ -9006,6 +9045,65 @@
         "required": [
           "error",
           "detail"
+        ],
+        "type": "object"
+      },
+      "ToldThere": {
+        "description": "What the other login server tells the app of people today.",
+        "example": {
+          "people": [
+            {
+              "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+              "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+              "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+              "sign_in_name": "robin"
+            }
+          ]
+        },
+        "properties": {
+          "people": {
+            "description": "Up to 100 people. Ask again for more.",
+            "items": {
+              "$ref": "#/components/schemas/ToldThereOf"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
+      "ToldThereOf": {
+        "properties": {
+          "id": {
+            "description": "The id by which the app knows them there (`sub`). It goes with `person_there`.",
+            "example": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "person": {
+            "description": "Their id, from \"people\".",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "person_there": {
+            "description": "The id that the other login server itself has for whoever has their address there. Of an authentik it is the\n`uuid`. Without this and `id` it is only said whether they came from there.",
+            "example": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "sign_in_name": {
+            "description": "The sign-in name that the app is told there (`preferred_username`), if it is told one.",
+            "example": "robin",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "person"
         ],
         "type": "object"
       },
@@ -15188,6 +15286,145 @@
         "summary": "Lists the people with whether each can open an app, through which access, and why not."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/people/known-again": {
+      "post": {
+        "description": "Ask it before you switch an app from that login server to Hallkeep. \"hallkeep import authentik check\" does, for each who can open the app. What is kept is not told, only whether it is the same. Whoever opened the app through another organization alone gets the same answer as if they had not, because who belongs to that one is not told here. So where the app is open to others too, ask them, or look in the app. Needs the permission `manage_apps`.",
+        "operationId": "are_known_again",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "people": [
+                  {
+                    "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+                    "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+                    "sign_in_name": "robin"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ToldThere"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "people": [
+                    {
+                      "known": "same",
+                      "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AreKnownAgain"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says whether an app would know people again who come from here, by what another login server tells it of them. Nothing is changed."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/provisioning": {
       "delete": {
         "description": "It closes nobody's account. Each stays as it is in the app, also when its person leaves, until the app is connected again or somebody closes it there. The answer says how many those are. Needs the permission `manage_apps`.",
@@ -16483,7 +16720,7 @@
         "summary": "Lists the people who were given an id of their own at an app with SAML."
       },
       "post": {
-        "description": "Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\". Needs the permission `manage_apps`.",
+        "description": "Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\". Where somebody has it at another account of the service, \"at_other_accounts\" says whether they keep it. Needs the permission `manage_apps`.",
         "operationId": "set_saml_person_id",
         "parameters": [
           {

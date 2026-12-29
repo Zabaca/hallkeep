@@ -5,13 +5,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, EndedOrganization, Event,
-    Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAt, Listed,
-    MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method, NewAppRole,
-    OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter,
-    OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page, Permission,
-    PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
-    Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening, would_let_in,
+    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, AskedAgain, EndedOrganization,
+    Event, Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAgain,
+    KnownAt, Listed, MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method,
+    NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
+    OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
+    Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
+    Served, Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening,
+    would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -25,7 +26,8 @@ use crate::apps::read_here;
 use crate::called::{if_name_in, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::manage::{
-    Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, rows_of,
+    Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, of_oidc,
+    rows_of,
 };
 use crate::people::{Looked, is_called};
 use crate::scope::{InOrganization, Tx};
@@ -258,6 +260,21 @@ impl Organizations for Store {
         self.read(by, |mut tx| async move {
             let app = tx.app_here(app).await?.name;
             Ok((tx, app))
+        })
+        .await
+    }
+
+    async fn known_again(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        asked: &[AskedAgain],
+    ) -> Result<Vec<KnownAgain>> {
+        self.read_one_moment(by, |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            tx.key_is_for(by, app).await?;
+            of_oidc(&tx.app(&Ref::Id(app)).await?)?;
+            tx.known_again(app, asked).await
         })
         .await
     }

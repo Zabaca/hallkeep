@@ -51,10 +51,12 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
       # A fork can have a branch of the same name, and what it uploads is not ours.
+      # Until 29 December 2026 it was named `mutants-state`. That one is left alone: a test that got no connection to
+      # the database had counted as one that notices the mutant.
       - name: What the last night left
         run: |
           mkdir -p target/night/state
-          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutants-state&per_page=100" --jq '
+          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutants-judged&per_page=100" --jq '
             [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.GITHUB_REF_NAME
               and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .id // empty')"
           if [ -n "$last" ]; then
@@ -85,20 +87,7 @@ jobs:
       matrix:
         machine: ${{ fromJSON(needs.plan.outputs.machines) }}
     env:
-      HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
       MACHINE: ${{ matrix.machine }}
-    services:
-      postgres:
-        # The version in scripts/test-postgres.
-        image: postgres:18.7-alpine
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ['127.0.0.1:5432:5432']
-        options: >-
-          --tmpfs /var/lib/postgresql
-          --health-cmd "pg_isready --host 127.0.0.1"
-          --health-interval 2s
-          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,6 +99,8 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.154
       - run: gh run download "$GITHUB_RUN_ID" --name mutants-plan --dir target/night
+      # The database is that of scripts/test-postgres. One that GitHub starts takes 100 connections, which all tests
+      # together run out of, and then nothing is judged here.
       - run: scripts/mutants-night share "$MACHINE" "$MACHINES"
         env:
           MACHINES: ${{ strategy.job-total }}
@@ -144,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: mutants-state
+          name: mutants-judged
           path: target/night/state
           # The longest there is. Without one, everything since the beginning is judged again.
           retention-days: 90

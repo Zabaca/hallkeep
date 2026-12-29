@@ -15,9 +15,28 @@ function asked(target: string): string {
   return pathname.startsWith("/") ? `${pathname}${search}` : "/";
 }
 
+/** The body, of which nothing is read before somebody asks for it here: an app that has a parser of its own
+ * gets all of it. */
+function bodyOf(incoming: IncomingMessage): ReadableStream<Uint8Array> {
+  let from: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(to) {
+        from ??= (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>).getReader();
+        const { done, value } = await from.read();
+        if (done) to.close();
+        else to.enqueue(value);
+      },
+      cancel: (why) => from?.cancel(why),
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 /**
  * The request as the library reads it. The address is the app's own `url`, and not what the request
- * says of itself. Read the body nowhere before this: Hallkeep tells of a sign-out in one.
+ * says of itself. Read the body nowhere before `handle`: Hallkeep tells of a sign-out
+ * in one.
  */
 export function toRequest(incoming: IncomingMessage, url: string): Request {
   const headers = new Headers();
@@ -33,7 +52,7 @@ export function toRequest(incoming: IncomingMessage, url: string): Request {
   return new Request(`${new URL(url).origin}${asked(incoming.url ?? "/")}`, {
     method,
     headers,
-    ...(hasBody ? { body: Readable.toWeb(incoming) as unknown as ReadableStream, duplex: "half" } : {}),
+    ...(hasBody ? { body: bodyOf(incoming), duplex: "half" } : {}),
   } as RequestInit);
 }
 

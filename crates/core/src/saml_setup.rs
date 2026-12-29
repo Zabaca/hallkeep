@@ -83,16 +83,26 @@ pub struct SamlMetadata {
     pub names: Vec<SamlNameAsked>,
 }
 
-/// What becomes of those whom two apps with one id know, when one of the two gets another address.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What becomes of those whom two apps know that come to be one place, by an id or an address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlMove {
     /// Of so many apps it was said that they are another account than this one, and no longer is.
     pub apps: u32,
-    /// So many people have a name that somebody else has at another of these apps.
+    /// So many people have a name that somebody else has at another app of the same place, and wait until somebody
+    /// says whose it is, also where it is said again that the two are two accounts.
     pub people: u32,
     /// One of them is open to another organization, or people came from one to both. What somebody is called
     /// there is not known here, so none of that is counted, and there can be some.
     pub of_others: bool,
+    /// The first few of those who wait, by their names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub who: Vec<String>,
+    /// The other apps where the name is somebody's, by their titles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<String>,
+    /// One of those has an address of this one. There a name is one person's, whatever is said of the two.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_address: bool,
 }
 
 /// What a change of how an app is connected brings with it, for whoever changes it to read before and after.

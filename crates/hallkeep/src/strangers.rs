@@ -1339,6 +1339,7 @@ impl Everything {
         let outside = crate::server::Outside {
             outgoing: crate::outgoing::outgoing(""),
             post: std::sync::Arc::new(Post),
+            domains: hallkeep_sign_up::Domains::default(),
         };
         let routes = router(
             opened.store(),

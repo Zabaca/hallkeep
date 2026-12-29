@@ -26,6 +26,7 @@ The first start builds Hallkeep, which takes minutes. Northwind Dental makes Not
 | **The role is looked at where something is done,** also when the button is not drawn | `at` |
 | **What cannot be undone asks Hallkeep at once.** Otherwise a role that was taken away counts for up to five minutes more | removing a note, in `at` |
 | **An API goes by the access token alone.** An organization in the address is only held against it. `check` asks nobody; `who` asks Hallkeep for the roles | `api` in `app.ts` |
+| **A page that is seen again asks who is there.** `no-store` alone does not keep the button Back from showing it after signing out in Hallkeep | [`back.js`](back.js), [`pages.ts`](pages.ts) |
 | **What an organization calls itself is shown as text,** and nobody is known by it | [`pages.ts`](pages.ts) |
 
 One page is made with React, [`search.tsx`](search.tsx): it is covered when you come back to it after going over in another tab. All the others are made on the server.
