@@ -136,6 +136,11 @@ async fn comes_invited(all: &All, browser: &Browser, link: &str, subject: &str) 
         "{}",
         page.body
     );
+    goes_invited(all, browser, link, subject).await
+}
+
+async fn goes_invited(all: &All, browser: &Browser, link: &str, subject: &str) -> (String, Page) {
+    let by = format!("{link}/by/{}", all.login.id);
     all.theirs.is(subject, "whoever@elsewhere.example");
     let out = all.asks(browser, &by, None).await;
     let token = link.rsplit('/').next().unwrap();
@@ -452,6 +457,46 @@ async fn an_invitation_brings_in_whoever_comes_by_the_login() {
         assert_ne!(used.status, 200, "{}", used.body);
     }
     assert_eq!(noted(&all, "joined_by_outside_login").await, "0");
+}
+
+/// Whoever is known and has an invitation signs in once, and is not sent round to where somebody new joins.
+#[tokio::test]
+async fn whoever_is_known_and_invited_joins_as_who_they_are() {
+    let all = start().await;
+    let member = &all.fixture.b.member;
+    let address = format!(
+        "SELECT address FROM person_emails WHERE person_id = '{}' AND verified_at IS NOT NULL LIMIT 1",
+        member.person.as_uuid()
+    );
+    let address = all.fixture.database.value(address).await;
+    let link = invited(&all, &address, true).await;
+    let browser = stranger();
+    // The page behind the link has them sign in. They were nobody yet when they opened it.
+    let (at, page) = goes_invited(&all, &browser, &link, "theirs").await;
+    let page = joins(&all, &browser, location(&page)).await;
+    assert_eq!(page.status, 409, "{}", page.body);
+    assert!(page.body.contains("You are here already"));
+    let form = format!("form={}", field(&page.body, "form"));
+    let sign_in = format!("{at}/sign-in");
+    let sent = all.asks(&browser, &sign_in, Some(form)).await;
+    let request = location(&sent).split_once("request=").unwrap().1;
+    let signed_in = Browser {
+        session: all.signed_in(member.session).await.session,
+        ..browser
+    };
+    let back = format!("{at}?request={request}");
+    let page = all.asks(&signed_in, &back, None).await;
+    let to = location(&page);
+    assert!(
+        to.starts_with(&format!("{ISSUER}/invitation?request=")),
+        "{to}"
+    );
+    let mut page = all.asks(&signed_in, to, None).await;
+    if page.status == 303 {
+        page = all.asks(&signed_in, location(&page), None).await;
+    }
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("Join Organization a"), "{}", page.body);
 }
 
 /// Refusal R60: an invitation counts at its own organization's login, once, and not after it was taken back.

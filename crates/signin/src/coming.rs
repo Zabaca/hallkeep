@@ -582,13 +582,17 @@ async fn account<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<String>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let is = waiting(&app, here, &id).await?;
-    // Whoever opened a link and went there from its page has said that they are new.
-    if let Some(to) = new::invited_way(&app, &is).await? {
-        return Ok(Redirect::to(&to).into_response());
-    }
     let fresh = who_is_fresh(&app, &is.here).await?;
+    // Whoever opened a link and went there from its page has said that they are new, until they come back from a
+    // sign-in: that names the request by which they do.
+    let has_signed_in = fresh.is_ok() && Asked::of(asked).request.is_some();
+    let invited = new::invited_way(&app, &is).await?;
+    if let Some(to) = invited.as_ref().filter(|_| !has_signed_in) {
+        return Ok(Redirect::to(to).into_response());
+    }
     let (frame, at) = (Frame::of(&is.here), is.here.link(&is.path()));
     let login = is.way.login.settings.title.clone();
     let place = is.way.place.clone();
@@ -610,6 +614,15 @@ async fn account<S: Storage>(
     let means = app.storage.own_means(session.person).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let mut belongs_to = means.belongs_to.iter();
+    let belongs = belongs_to.any(|row| row.organization == is.way.organization);
+    if !belongs && invited.is_some() {
+        // The invitation is theirs to take as who they are.
+        let going = &is.came.going;
+        let there = is.here.as_browser(going.browser);
+        let there = there.as_ref().unwrap_or(&is.here);
+        let onward = app.goes_to(there, &going.asked).await?;
+        return Ok(Redirect::to(&onward.to).into_response());
+    }
     show(&ConnectPage {
         frame,
         at,
@@ -618,7 +631,7 @@ async fn account<S: Storage>(
         called: is.came.called,
         name_there: is.came.name,
         is_unverified: is.came.is_unverified,
-        belongs: belongs_to.any(|row| row.organization == is.way.organization),
+        belongs,
         name: means.name,
         session: session.id.as_uuid().to_string(),
     })
