@@ -257,6 +257,12 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         had_by: Option<HadBy>,
     },
+    /// In the log of the app's organization: its key invited somebody to a customer. Whom is in the customer's log
+    /// alone, and the letters of a day are counted by these (ticket 42).
+    CustomerInvited {
+        app: Mention<AppId>,
+        customer: Mention<OrganizationId>,
+    },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
         owner: Named<MembershipId>,
@@ -353,6 +359,9 @@ pub enum Event {
         /// The role in the app that came with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
     AccessTaken {
         app: Mention<AppId>,
@@ -360,6 +369,9 @@ pub enum Event {
         /// The role in the app that came with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
 
     AgentAdded {
@@ -488,6 +500,9 @@ pub enum Event {
         /// The agent that invited was handed the link.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -1098,6 +1113,7 @@ impl Event {
             | Self::SignUpTurnedOn { .. }
             | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1305,6 +1321,7 @@ impl Event {
         "sign_up_turned_off",
         // 42
         "customer_changed",
+        "customer_invited",
     ];
 }
 
@@ -1718,6 +1735,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: None,
+                    by_app: None,
                 },
                 json!({ "kind": "access_given", "app": wiki, "to": { "group": staff } }),
             ),
@@ -1726,6 +1744,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: Some("editor".to_owned()),
+                    by_app: None,
                 },
                 json!({ "kind": "access_given", "app": wiki, "to": { "group": staff }, "role": "editor" }),
             ),
@@ -1734,6 +1753,7 @@ mod tests {
                     app: app.clone(),
                     from: Holder::Person(member.clone()),
                     role: None,
+                    by_app: None,
                 },
                 json!({ "kind": "access_taken", "app": wiki, "from": { "person": robin } }),
             ),
@@ -1871,6 +1891,7 @@ mod tests {
                     groups: vec![group.clone()],
                     by_hand: true,
                     handed: true,
+                    by_app: None,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
 "role": "member", "groups": [staff], "by_hand": true, "handed": true }),
@@ -2492,6 +2513,13 @@ mod tests {
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
                     "was": "shop-3",
                 }),
+            ),
+            (
+                Event::CustomerInvited {
+                    app: app.clone(),
+                    customer: organization(),
+                },
+                json!({ "kind": "customer_invited", "app": wiki, "customer": northwind }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
