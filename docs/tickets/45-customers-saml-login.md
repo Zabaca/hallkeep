@@ -118,6 +118,27 @@ Built 2026-12-29: `Login::begin`, `outside::Ours` and `outside::Theirs` in `crat
 
 **Tried:** the public metadata of Entra ID, SSOCircle and MockSAML, read whole; they are not in the repository. The new target `saml_their_metadata` for nine minutes on a Mac, 11 million runs from those three and one of ours: nothing found. No server was asked to take our request or our metadata: that is 45f's.
 
+## Result of 45d, set up by the API
+
+Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, changed and removed by the API, and it stays off. Nobody can go there with it, not to try it either: the page of a try says so until 45e.
+
+| What 45e and 45g have to know | |
+|---|---|
+| Our side | `outside_saml_id` and `outside_saml_answers_at` in `core`. The metadata is at the id itself, without a sign-in and without a look into the database. It says the same of a login that does not exist |
+| Their side | `OutsideKind::Saml(TheirSaml)`. The issuer can come later, once, and is one login's in the organization. `POST .../outside-logins/metadata` reads a file or a link and saves nothing |
+| Certificates | A list of up to ten in `saml.certificates`, all that there are to be; one that is there is named by its fingerprint and stays as it was added. Each row has the hash of its public key (`key_hash`), and two with one key are a note on the login |
+| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is 45g's list |
+| The version | Goes up with every certificate that comes or goes, so a switch that names the version it was shown is refused when one did in between. The edition stays, so nobody is signed out |
+| 0078 has for the walk | `saml_seen`, and three kinds of row in `outside_begun`: `saml_try`, `saml_sign_in`, and `saml_answer`, one for each of the others. No `state` finds them. Nothing writes them yet |
+
+**Decided here**
+
+- **While the login is on, or somebody is connected by it, the certificates and the address are changed by nobody,** owners included. 45g opens that to an owner by means from just now.
+- **A change holds the login's row**, for every kind of outside login, as the switch does.
+- **A title is asked for.** The server has no name yet when our side is made, and "SAML" on a button tells nobody anything.
+- **The address where people sign in goes through the rule for links** (`link_address`), so a host that a browser reads in another way than it is written is refused. An address of numbers that says what it is stands, since a server inside a company can have one. Its host stands by itself in the answers of the API, in the log and in what somebody says yes to.
+- **The log keeps the address and the fingerprints** with each change, since they are all that is left of a login that was removed.
+
 ## On paper (2026-12-29), agreed
 
 Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.
@@ -203,6 +224,14 @@ Why an owner: whoever has the key to a certificate comes in as anybody who is co
 
 **One that was there before anybody was connected** would get past that: an admin adds a certificate of their own while nobody is, an owner turns the login on and connects, and the admin comes in as the owner. So "an owner alone" does not wait for the first who connects, it begins with the switch. And **whoever turns it on is shown every certificate and the address of the sign-in page, each with who set it and when,** and which of them changed since it was last on. The console shows it before the button, and the API gives it with what it answers. The owner's word is for that list and no other: the request to turn it on names what was shown, and is refused with the new list when anything of it changed in between. When it is turned off again and nobody is connected, an admin may change them as before, since the next switch shows all of it anew.
 
+**What the readers of 45c found in this, each with its test in the part that builds it:**
+
+1. **The list says which certificate is the server's** (45g). A name and a date do not show that one is false. So the owner tries the login on that same page, by themselves, and a certificate that did not sign that try is taken out, or kept only by a tick of its own beside it. Nothing is ticked beforehand, and an admin's try does not count for it. One that is an authority's (`CA:TRUE`) says so: a file can bring it beside the server's own, and whoever holds the authority's key would come in too.
+2. **One key can be in two certificates** (45d the store, 45g the page), since a server can make its certificate anew with the key that it had. Taking one away because somebody else may have its key takes every one with that key, and adding one says that its key is there already. They are compared by the public key.
+3. **Two at once** (45d). Whoever adds or changes a certificate or the address holds the login's row, as the switch does. Tried in both orders: the owner's switch is refused with the new list, or the adding is refused.
+4. **Who set it** (45g, 45h) is a name and an address, "you" for whoever reads it, and earlier names as approvals show them. For an agent, on whose word it did it.
+5. **An agent can ask to turn it on** (45g). Then the list stands on the page of the yes, and the yes counts for that list.
+
 **Adding one** ends nobody's sign-in and leaves the login on. That it was tried is gone all the same, since the next one to turn it on has to try it. **Nobody can try the new one before their server uses it,** and the page says that.
 
 **Taking one away asks why, with no answer chosen:**
@@ -234,7 +263,7 @@ Lines are guesses, tests included. Each can go to `main` alone.
 
 **R68, as I would write it:** Somebody who comes in by a SAML answer that this browser did not ask for: with no cookie or another browser's, by the address with the random value alone or a second time, by an assertion that counted before, or by one that nobody asked for; an answer that waits when the login, its certificates or its edition are not what they were; rubbish that ends a sign-in, sets a cookie, is written down or keeps others from signing in; somebody taken for another because two servers, or two ways of one server, have the same id; a SAML login that is turned on before it may be.
 
-**R69:** A certificate, or the address of the sign-in page, of a login that is on or that somebody is connected by, changed by anybody but an owner by means of their own from just now, or by an agent without a yes; a login turned on by somebody who was not shown every certificate and the address, with who set each and when, or that is no longer as it was shown; one that is taken away and still counts, in a session too when somebody else may have its key; a login that is on and has none; nobody told before one ends.
+**R69:** A certificate, or the address of the sign-in page, of a login that is on or that somebody is connected by, changed by anybody but an owner by means of their own from just now, or by an agent without a yes; a login turned on, or a yes to it said, by somebody who was not shown every certificate and the address, with who set each and when, or that is no longer as it was shown; one that is taken away and still counts, in a session too when somebody else may have its key, or by another certificate with that key; a login that is on and has none; nobody told before one ends.
 
 **0078 has:** the kind and its columns, with checks that no kind has another's; `outside_certificates` (with who added each, and when) and `saml_seen` with their walls, who set the address of the sign-in page and when, when the login was last turned on, both policies for removal and their lines in `TABLES`; two kinds of row in `outside_begun`; the fourth part of the key of `outside_people`; the trigger.
 

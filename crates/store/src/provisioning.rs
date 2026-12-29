@@ -228,13 +228,13 @@ impl Provisioning for Store {
         .await
     }
 
-    async fn note_address_told(
+    async fn note_told(
         &self,
         owner: OrganizationId,
         app: AppId,
         found_with: &OwnConnection,
         member: MembershipId,
-        address: &str,
+        names: &[&str],
         is_unsure: bool,
     ) -> Result<()> {
         self.in_organization(owner, |mut tx| async move {
@@ -242,7 +242,7 @@ impl Provisioning for Store {
             sqlx::query(
                 "INSERT INTO app_accounts AS k
                     (organization_id, app_id, membership_id, known_as, unsure_since)
-                VALUES ($1, $2, $3, ARRAY[$4], CASE WHEN $5 THEN clock_timestamp() END)
+                VALUES ($1, $2, $3, last_names($4), CASE WHEN $5 THEN clock_timestamp() END)
                 ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                     known_as = last_names(k.known_as || excluded.known_as),
                     unsure_since = coalesce(excluded.unsure_since, k.unsure_since)",
@@ -250,7 +250,7 @@ impl Provisioning for Store {
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(member.as_uuid())
-            .bind(address)
+            .bind(names)
             .bind(is_unsure)
             .execute(tx.connection())
             .await?;
@@ -299,6 +299,17 @@ impl Provisioning for Store {
     }
 }
 
+/// Whom the app `$2` of the organization `$1` hears by another name than their address, as [`Tx::profile`] gives it.
+macro_rules! names_there {
+    () => {
+        "names AS MATERIALIZED (
+            SELECT k.membership_id, k.name_there FROM app_person_ids i
+            JOIN known_elsewhere k ON k.organization_id = $1 AND k.person_id = i.person_id
+            WHERE i.organization_id = $1 AND i.app_id = $2 AND i.tells_name)"
+    };
+}
+pub(crate) use names_there;
+
 impl EverybodyStorage for Store {
     async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
         self.in_organization(owner, |mut tx| async move {
@@ -307,9 +318,12 @@ impl EverybodyStorage for Store {
             // that is said to keep no ids they always do, since nothing else tells that one of ours is in an account.
             // Whose an account was when the app was connected before counts too.
             // An invitation to the address of a member is nobody beside them.
-            let rows = sqlx::query(
-                "SELECT m.id, false AS is_invited,
+            let rows = sqlx::query(concat!(
+                "WITH ",
+                names_there!(),
+                " SELECT m.id, false AS is_invited,
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
+                    CASE WHEN m.ended_at IS NULL THEN n.name_there END AS called,
                     k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
                     coalesce(h.ids, '{}') AS had,
                     -- As `handed_over` of the program reads it.
@@ -319,6 +333,7 @@ impl EverybodyStorage for Store {
                 FROM memberships m
                 LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
                     AND k.app_id = $2 AND k.membership_id = m.id
+                LEFT JOIN names n ON n.membership_id = m.id
                 LEFT JOIN (SELECT membership_id, array_agg(account_id) AS ids FROM accounts_once_known
                     WHERE organization_id = $1 AND app_id = $2 GROUP BY membership_id) h
                     ON h.membership_id = m.id
@@ -327,13 +342,13 @@ impl EverybodyStorage for Store {
                     OR EXISTS (SELECT FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2
                         AND c.ways ->> 'external_ids' = 'not_kept'))
                 UNION ALL
-                SELECT i.id, true, i.address::text, NULL, '{}', NULL, '{}', NULL FROM invitations i
+                SELECT i.id, true, i.address::text, NULL, NULL, '{}', NULL, '{}', NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
                     AND i.expires_at > now()
                     AND NOT EXISTS (SELECT FROM memberships m
                         WHERE m.organization_id = $1 AND m.ended_at IS NULL
-                            AND m.address_key = i.address_key)",
-            )
+                            AND m.address_key = i.address_key)"
+            ))
             .bind(tx.organization())
             .bind(app.as_uuid())
             .fetch_all(tx.connection())
@@ -347,6 +362,7 @@ impl EverybodyStorage for Store {
                         Who::Member(MembershipId::from_uuid(id))
                     },
                     address: row.try_get("address")?,
+                    called: row.try_get("called")?,
                     account: row.try_get("account_id")?,
                     known_as: row.try_get("known_as")?,
                     other_id: row.try_get("other_id")?,
@@ -867,8 +883,7 @@ mod tests {
         connected.unwrap();
         let at = found(store, a).await;
         let robin = a.member.membership;
-        let told =
-            store.note_address_told(a.organization, a.app, &at, robin, "a@example.com", false);
+        let told = store.note_told(a.organization, a.app, &at, robin, &["a@example.com"], false);
         told.await.unwrap();
         let waits = store.remove_provisioning(&by, &app, None).await;
         let waits = waits.map(|was| was.known);
@@ -1163,6 +1178,32 @@ mod tests {
         assert!(matches!(invited[..], [Who::Invited(_)]));
         assert_eq!(format!("{everybody:?}"), "Everybody(4)");
 
+        // The name that the app hears at sign-in, where it hears one, and nobody's once they have left.
+        assert_eq!(who(everybody.with_name("member there")), []);
+        let tells = "SET session_replication_role = replica;
+            UPDATE app_person_ids SET tells_name = true";
+        fixture.database.run(tells).await;
+        let named = async || {
+            let everybody = Everybody::read(store, own, app).await.unwrap();
+            who(everybody.with_name("member there"))
+        };
+        assert_eq!(named().await, [Who::Member(member)]);
+        let ended = format!(
+            "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            member.as_uuid()
+        );
+        fixture
+            .database
+            .run(&format!("SET session_replication_role = replica; {ended}"))
+            .await;
+        assert!(
+            rows(own, app)
+                .await
+                .iter()
+                .any(|one| one.who == Who::Member(member))
+        );
+        assert_eq!(named().await, []);
+
         // Nobody of another organization, and nothing of another one's app.
         let theirs = rows(b.organization, b.app).await;
         assert!(theirs.iter().all(|one| one.account.is_none()));
@@ -1322,7 +1363,7 @@ mod tests {
         let none = || refused(ProvisioningFailure::NotConnected);
         let late = async |at: &OwnConnection| {
             assert_eq!(store.keep_account(own, app, at, &kims).await, none());
-            let told = store.note_address_told(own, app, at, kim, "kim@example.com", false);
+            let told = store.note_told(own, app, at, kim, &["kim@example.com"], false);
             assert_eq!(told.await, none().map(drop));
             assert_eq!(count().await, "0 0");
         };
@@ -1346,7 +1387,7 @@ mod tests {
         let by = admin(&fixture, a).await;
         let (own, app, robin) = (a.organization, a.app, a.member.membership);
         let none = store
-            .note_address_told(own, app, &gone(), robin, "a", false)
+            .note_told(own, app, &gone(), robin, &["a"], false)
             .await;
         assert_eq!(none, refused(ProvisioningFailure::NotConnected));
         store
@@ -1357,7 +1398,7 @@ mod tests {
         let other = open(&fixture.database.url()).await;
         for address in ["old@example.com", "new@example.com", "old@example.com"] {
             store
-                .note_address_told(own, app, &at, robin, address, false)
+                .note_told(own, app, &at, robin, &[address], false)
                 .await
                 .unwrap();
         }
@@ -1434,6 +1475,7 @@ mod tests {
         for refused in [
             one.and(other),
             connect(late, "https://WIKI.example.com:443/scim/").await,
+            connect(late, "https://wiki.example.com.//%73cim").await,
         ] {
             let Err(Error::Management(Failure::Provisioning(ProvisioningFailure::SamePlace(at)))) =
                 refused

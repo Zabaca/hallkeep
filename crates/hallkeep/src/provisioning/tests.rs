@@ -19,6 +19,7 @@ mod answers;
 mod app;
 mod deletions;
 mod leaving;
+mod names;
 mod stays;
 mod yes;
 
