@@ -1,7 +1,7 @@
 // The pages of Notes, as text. What people wrote, and what an organization calls itself, is always shown as
 // text: `html` escapes whatever is put into it, and only what it made itself goes in as it is.
 
-import type { Session } from "@hallkeep/js";
+import type { ForBrowser, Session } from "@hallkeep/js";
 import type { Note } from "./notes.ts";
 
 class Html {
@@ -28,7 +28,8 @@ header p { margin: 0; flex: 1 1 14rem; }
 header form { margin: 0; }
 h1 { font-size: 1.6rem; line-height: 1.25; margin: 1.5rem 0 .5rem; }
 small, .soft { color: var(--soft); font-size: .9rem; }
-textarea { display: block; width: 100%; min-height: 5rem; margin: .25rem 0 .5rem; padding: .5rem; font: inherit; color: inherit; background: transparent; border: 1px solid var(--soft); border-radius: .4rem; }
+textarea { min-height: 5rem; }
+textarea, input { display: block; width: 100%; margin: .25rem 0 .5rem; padding: .5rem; font: inherit; color: inherit; background: transparent; border: 1px solid var(--soft); border-radius: .4rem; }
 button, .button { font: inherit; padding: .45rem .8rem; border: 1px solid var(--soft); border-radius: .4rem; background: transparent; color: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
 .go { background: var(--go); border-color: var(--go); color: light-dark(#fff, #10231d); }
 :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
@@ -52,7 +53,7 @@ export function page(issuer: string, title: string, body: Html, status = 200): R
       "content-type": "text/html; charset=utf-8",
       // It is somebody's at one customer, so nothing on the way keeps it for the next who asks.
       "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_IS}'; form-action 'self' ${new URL(issuer).origin}; base-uri 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_IS}'; script-src 'self'; connect-src 'self'; form-action 'self' ${new URL(issuer).origin}; base-uri 'none'; frame-ancestors 'none'`,
       "referrer-policy": "same-origin",
     },
   });
@@ -69,7 +70,7 @@ interface Shown {
   notes: readonly Note[];
   /** How many there are, by Notes' own API. */
   counted: number;
-  paths: { notes: string; change: string; signOut: string };
+  paths: { notes: string; search: string; change: string; signOut: string };
   /** What was wrong with the note that was sent, and what was typed. */
   wrong?: string | undefined;
   typed?: string;
@@ -89,7 +90,22 @@ export function board({ session, notes, counted, paths, wrong, typed = "" }: Sho
 ${wrong && html`<p role="alert">${wrong} Nothing was kept.</p>`}
 ${mayWrite && html`<form method="post" action="${paths.notes}"><label for="text">A new note</label><textarea id="text" name="text" required maxlength="1000">${typed}</textarea><button class="go">Keep it</button></form>`}
 ${notes.length === 0 ? html`<p class="soft">There are no notes here yet.</p>` : html`<ul>${notes.map(one)}</ul>`}
-<p class="soft">Notes has an API too, and it counts ${counted} here.</p></main>`;
+<p class="soft">Notes has an API too, and it counts ${counted} here. <a href="${paths.search}">Search them</a></p></main>`;
+}
+
+/** What `search.tsx` is given. */
+export interface Searched {
+  from: ForBrowser<"editor">;
+  notes: { id: string; text: string; by: string }[];
+  back: string;
+}
+
+/** The page that React fills. What it is given stands in it as text that no browser runs. */
+export function search(from: ForBrowser<"editor">, notes: readonly Note[], back: string): Html {
+  const given: Searched = { from, notes: notes.map(({ id, text, by }) => ({ id, text, by: by.name })), back };
+  // `</script>` in a note would end it.
+  const text = new Html(JSON.stringify(given).replaceAll("<", "\\u003c"));
+  return html`<div id="page"></div><script type="application/json" id="given">${text}</script><script type="module" src="/search.js"></script>`;
 }
 
 export function told(title: string, words: string, back: string): Html {

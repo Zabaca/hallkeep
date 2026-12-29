@@ -155,3 +155,15 @@ Two readers: one tried to mix customers up, with an app written by the README al
 **Added after it, with a Hallkeep that struggles:** the test takes a role away while Hallkeep gives new tokens and does not say who somebody is. Nothing is removed, no page has the old role, and once Hallkeep is well the page has no form. This found that Notes told whoever had lost it altogether that they read; they are asked to sign in now.
 
 **Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
+
+## Result of 46b-3 (2026-12-29)
+
+**`@hallkeep/js/react`:** `HallkeepProvider`, `useSession`, `SignIn`, `SwitchOrganization` and `SignOut`, and on the server `hallkeep.forBrowser(session)` with the route `/auth/me`, which answers the same. One page of Notes uses them: it searches the notes in the browser.
+
+- **`forBrowser` takes each part by its name,** so a token does not go along, not even one that somebody put into the session by hand.
+- **Coming back to a tab asks who is there** (focus, the tab being seen again, the browser's way back). Somebody else, or the same person at another organization, covers the page. Of the same person it is only hidden, so what they typed is there again; of anybody else nothing is left in the page.
+- **When the app does not answer, the page stays.** That says nothing about who is there, and the server refuses what is wrong.
+- **A role that the app does not name is an error** in the page too.
+- React is an optional peer, so an app without it installs nothing more. A test holds that nothing of the server gets into a page.
+
+**Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, Page, TestInfo } from "@playwright/test";
 import { Device } from "../device.ts";
-import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
+import { expect, type Hallkeep, listen, setUp, test } from "../hallkeep.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const folder = `${root}examples/app`;
@@ -195,7 +195,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     // The API goes by the token's organization, and by the role that Hallkeep says now.
     const api = async (method: string, path: string, token: string) => {
       const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-      const body = method === "POST" ? JSON.stringify({ text: "By the API" }) : null;
+      const body = method === "POST" ? JSON.stringify({ text: "By the API </script>" }) : null;
       return (await fetch(`${notes.url}/api${path}`, { method, headers, body })).status;
     };
     const names = await hallkeep.database`SELECT id, name FROM organizations`;
@@ -226,6 +226,40 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     expect(await api("POST", lakeside, baker)).toBe(403);
     await expect(ana.locator("li")).toHaveCount(2);
 
+    // The page with React is of one customer. When somebody comes back to it after going over in another tab,
+    // it is covered, and what they typed is there again once they are back.
+    const complaints: string[] = [];
+    const tab = await ana.context().newPage();
+    listen(tab, complaints);
+    const comesBack = () => tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const goesTo = async (title: string) => {
+      await ana.goto(notes.url);
+      await ana.getByRole("button", { name: "Change organization" }).click();
+      await ana.getByRole("link", { name: `Open it in ${title}` }).click();
+      await expect(ana.getByRole("heading", { name: `Notes of ${title}` })).toBeVisible();
+    };
+    await tab.goto(`${notes.url}${lakeside}`);
+    await tab.getByRole("link", { name: "Search them" }).click();
+    await tab.getByLabel("Words in a note").fill("OVEN");
+    await expect(tab.getByRole("status")).toHaveText("1 note");
+    await expect(tab.getByText("The oven is <b>off</b> on Friday")).toBeVisible();
+    await expect(tab.getByRole("link", { name: "Back to the notes" })).toBeVisible();
+    await goesTo("Harbor Books");
+    await comesBack();
+    await expect(tab.getByRole("alert")).toContainText("You are at Harbor Books. This page is of Lakeside Bakery.");
+    await expect(tab.getByText("The oven is")).toBeHidden();
+    // What is under the cover is not told of the other customer.
+    await expect(tab.locator("h1")).toHaveText("Search the notes of Lakeside Bakery");
+    await goesTo("Lakeside Bakery");
+    await comesBack();
+    await expect(tab.getByRole("alert")).toHaveCount(0);
+    await expect(tab.getByText("The oven is")).toBeVisible();
+    await expect(tab.getByLabel("Words in a note")).toHaveValue("OVEN");
+    await goesTo("Harbor Books");
+    await comesBack();
+    await tab.getByRole("button", { name: "Go back to Lakeside Bakery" }).click();
+    await expect(tab.getByRole("heading", { name: "Search the notes of Lakeside Bakery" })).toBeVisible();
+
     // Theo loses his while Hallkeep struggles: nothing is done, no page has the old role, and once it is well
     // again he reads.
     await theo.goto(`${notes.url}${harbor}`);
@@ -254,6 +288,11 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
         return ana.getByRole("link", { name: "Sign in" }).count();
       })
       .toBe(1);
+    // And nothing is left of the page that she had open.
+    await comesBack();
+    await expect(tab.getByRole("alert")).toContainText("You are signed out.");
+    await expect(tab.getByText("The oven is")).toHaveCount(0);
+    expect(complaints).toEqual([]);
     // And Theo out of Hallkeep, by signing out in Notes.
     await theo.goto(notes.url);
     await theo.getByRole("button", { name: "Sign out" }).click();

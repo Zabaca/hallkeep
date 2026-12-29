@@ -6,6 +6,7 @@
 
 import { base64url, jwtVerify } from "jose";
 import * as oidc from "openid-client";
+import { type ForBrowser, forBrowser } from "./browser.ts";
 import { appAddress, returnPath, settingPath } from "./address.ts";
 import { type At, keysAreAway, tokenCheck, type TokenCheck, tokenWho, type TokenWho } from "./check.ts";
 import { cookiesOf, setCookie } from "./cookies.ts";
@@ -69,6 +70,9 @@ export interface Hallkeep<Role extends string = string> {
   /** The same, asking Hallkeep now: before what cannot be undone, and not for every request. Each call uses
    * up a refresh token, and several at one moment from several copies of the app can sign somebody out. */
   refresh(request: Request, at?: At): Promise<Session<Role> | null>;
+  /** What a page may be told of a session, as plain data: for the provider of `@hallkeep/js/react`, or for a
+   * script of your own. The route `/auth/me` answers the same. */
+  forBrowser(session: Session<Role> | null): ForBrowser<Role>;
   /** Where a link to sign in leads. `returnTo` is a path of this app. */
   signInPath(returnTo?: string, options?: SignInOptions): string;
   /** Where a link to sign up leads, for an app that takes people who are new. */
@@ -542,6 +546,18 @@ export function createHallkeep<const Role extends string = never>(options: Optio
     return new Response(null, { status: 200, headers: { "cache-control": "no-store" } });
   }
 
+  const tells = (session: Session<Role> | null) => forBrowser(base, options.roles ?? [], session);
+
+  /** Who is there, for a page that somebody comes back to. Scripts of other sites cannot read it. */
+  async function me(request: Request): Promise<Response> {
+    try {
+      return Response.json(tells(await noting(log, () => here(request))), { headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      if (error instanceof HallkeepError) return error.response();
+      throw error;
+    }
+  }
+
   /** The page that `request` was for, to go back to: of a link to sign in the one that it leads to, and of
    * a form none, since what it sent is not sent again. */
   function wanted(request: Request): string {
@@ -593,6 +609,7 @@ export function createHallkeep<const Role extends string = never>(options: Optio
 
     async function answer(): Promise<Response | null> {
       if (route === "sign-in" || route === "sign-up") return get ? await signIn(request, url, route === "sign-up") : method("GET");
+      if (route === "me") return get ? await me(request) : method("GET");
       if (route === "switch") return post ? await change(request) : method("POST");
       if (route === "callback") return get ? await callback(request, url) : method("GET");
       if (route === "sign-out") return post ? await signOut(request) : method("POST");
@@ -616,6 +633,7 @@ export function createHallkeep<const Role extends string = never>(options: Optio
     handle,
     session: (request, at) => noting(log, () => here(request, at)),
     refresh: (request, at) => noting(log, () => here(request, at, true)),
+    forBrowser: tells,
     signInPath,
     signUpPath: (returnTo, options) => leads("sign-up", returnTo, options),
     switchPath: `${base}/switch`,
