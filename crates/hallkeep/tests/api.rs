@@ -1536,7 +1536,9 @@ async fn the_description_is_true() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" => &api.console(a.admin.person).await,
+            "let_people_sign_up" | "make_customer" | "let_app_make_customers" => {
+                &api.console(a.admin.person).await
+            }
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

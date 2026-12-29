@@ -180,6 +180,8 @@ const WORDS: &[&str] = &[
     "customer_app_off",
     "customer_changed",
     "customer_invited",
+    "customer_making_turned_off",
+    "customer_making_turned_on",
     "customer_not_found",
     "cut",
     "database_busy",

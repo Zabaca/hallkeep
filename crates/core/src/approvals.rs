@@ -250,7 +250,8 @@ impl Event {
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
-            | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
+            | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -328,6 +329,7 @@ impl Event {
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
             | Self::SignUpTurnedOff { .. }
+            | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
                 was: None,
                 had_by: None,
@@ -444,17 +446,20 @@ impl Event {
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
-    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on. Or
+    /// an app gets a new organization with an owner of its choosing, which only its own key, and only once a person
+    /// has let it, does at once: the store says when.
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
             Self::CustomerChanged { was, had_by, .. } => was.is_some() || had_by.is_some(),
-            Self::OrganizationMade { had_by, .. } => had_by.is_some(),
+            Self::OrganizationMade { for_app, .. } => for_app.is_some(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
-            | Self::SignUpTurnedOn { .. } => true,
+            | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. } => true,
             _ => false,
         }
     }
@@ -704,6 +709,8 @@ impl Event {
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::CustomerMakingTurnedOn { app }
+            | Self::CustomerMakingTurnedOff { app }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),

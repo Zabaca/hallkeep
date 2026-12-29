@@ -44,6 +44,7 @@ audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
+customer_letters  | siud |      |      |      |
 departure_apps    | si   |      |      |      |
 departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu

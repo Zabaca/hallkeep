@@ -203,3 +203,15 @@ What differs from the paper, or it did not say:
 - An invitation by the key for somebody who belongs there already adds the role to what they have.
 - Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
 - The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.
+
+## Result: 42e (2026-12-29)
+
+- **The switch** is `apps.makes_customers`, off (migration 0058). `GET`, `POST` and `DELETE /apps/{app}/customer-making`, and `hallkeep app customers on|off`. A person turns it on who signed in just now; an agent waits for such a person. Anyone who manages the app turns it off.
+- **Every agent that makes a customer waits,** also where its organization lets its agents do without. The one exception is judged where every change is weighed (`Tx::makes_its_own_customer`): a key that is good for named apps and names this one, the switch on, nothing else risky in the change, and no id that another customer had. The app's row is held meanwhile, so that turning the switch off waits.
+- **Five letters a day to one address** about an app's customers, from the organization of the app, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, which keeps a hash of the address for a day). Signing up neither counts nor is stopped: the person has shown the address, and it has limits of its own.
+
+**Not done, and weak.**
+
+- The console has no switch on the app's page yet.
+- No test turns the switch off while the app's key is making a customer.
+- With an address at its five, a key still tells whether it belongs at a customer already, since nothing is written to whoever does. The limit of the organization has had the same since 42d.

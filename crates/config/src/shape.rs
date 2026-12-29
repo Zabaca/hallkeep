@@ -696,6 +696,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
     ),
     (
+        "let_app_make_customers",
+        "A file does not say yet whether an app's own key makes its customers (ticket 42).",
+    ),
+    ("stop_app_making_customers", "As for letting it."),
+    (
         "change_customer",
         "As for making one: it is the app that keeps what it calls them.",
     ),

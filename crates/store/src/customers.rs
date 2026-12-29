@@ -3,11 +3,12 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Approval, Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Entry, Event,
-    Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure, InvitationId,
-    InvitedThere, InvitedTo, InvitesToApp, KeyId, Listed, Made, MembershipId, Mention, Named,
-    NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId,
-    Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp,
+    Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
+    Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
+    InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
+    Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page,
+    Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing,
+    Through, ToSignUp, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -19,6 +20,7 @@ use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp};
 use crate::manage::{id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{Anywhere, AsPerson, InOrganization, Maker, System, Tx};
+use crate::tokens::Ended;
 
 /// What an address that was shown brings in an organization.
 pub(crate) enum ByAddress {
@@ -219,6 +221,46 @@ impl Customers for Store {
             Ok((tx, found))
         })
         .await
+    }
+
+    async fn customer_making(&self, by: &Acting, app: &Ref<AppId>) -> Result<CustomerMaking> {
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?;
+            let is = tx.customer_making_of(app).await?;
+            Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn set_customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        on: bool,
+    ) -> Result<CustomerMaking> {
+        if on {
+            self.change(by, Permission::ManageApps, |mut tx, _| async move {
+                let app = tx.own_app(app).await?;
+                if tx.writes_customer_making(app.id, true).await? {
+                    let event = Event::CustomerMakingTurnedOn { app: app.clone() };
+                    tx.record(by.actor(), &event).await?;
+                }
+                let is = tx.customer_making_of(app).await?;
+                Ok((tx, is))
+            })
+            .await
+        } else {
+            self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+                let app = tx.own_app(app).await?;
+                if tx.writes_customer_making(app.id, false).await? {
+                    let event = Event::CustomerMakingTurnedOff { app: app.clone() };
+                    tx.record(by.actor(), &event).await?;
+                }
+                let is = tx.customer_making_of(app).await?;
+                Ok((tx, is, Ended::no_access()))
+            })
+            .await
+        }
     }
 
     async fn set_their_id(
@@ -656,6 +698,7 @@ impl Tx<InOrganization> {
         };
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
+            tx.writes_to_for_a_customer(&new.owner, now).await?;
         }
         // What is done over there is not done to this organization: nobody becomes an owner here. That the app
         // is opened to them is, and for that an agent waits for a person's word.
@@ -716,6 +759,31 @@ impl Tx<InOrganization> {
         Ok((tx, invitation))
     }
 
+    async fn customer_making_of(&mut self, app: Mention<AppId>) -> Result<CustomerMaking> {
+        let on = sqlx::query_scalar(
+            "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(CustomerMaking { app, on })
+    }
+
+    /// Whether that changed anything.
+    async fn writes_customer_making(&mut self, app: AppId, on: bool) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE apps SET makes_customers = $3
+            WHERE organization_id = $1 AND id = $2 AND makes_customers <> $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(on)
+        .execute(self.connection())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Each customer counts its own letters and begins at none. So whoever makes one after the other would write to
     /// as many people as they like, through the mail server of the installation. Those that signed up by themselves
     /// do not count. The invitations that the app's keys send at its customers do.
@@ -735,6 +803,44 @@ impl Tx<InOrganization> {
         if made >= letters_a_day {
             return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
         }
+        Ok(())
+    }
+
+    /// Each customer counts what it writes to one address and begins at none. So the organization of the app counts
+    /// what goes there about any of them: to the owner of a new one, or to whoever a key of the app invites.
+    pub(crate) async fn writes_to_for_a_customer(
+        &mut self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        // One at a time, or many at once would each find room.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('customer letters of ' || $1::uuid::text, 0))",
+        )
+        .bind(self.organization())
+        .execute(self.connection())
+        .await?;
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM customer_letters WHERE organization_id = $1
+                AND address = sha256(convert_to(lower($2 COLLATE \"C\"), 'UTF8')) AND at > $3",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .bind(now - Duration::DAY)
+        .fetch_one(self.connection())
+        .await?;
+        if sent >= LETTERS_TO_ONE_IN_A_DAY {
+            return Err(InvitationFailure::TooManyLettersToOneForApps.into());
+        }
+        sqlx::query(
+            "INSERT INTO customer_letters (organization_id, address, at)
+            VALUES ($1, sha256(convert_to(lower($2 COLLATE \"C\"), 'UTF8')), $3)",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 
@@ -1042,6 +1148,13 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let app = Ref::Id(side.app);
     let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None, None);
     walk.did("set_their_id", done.await).await;
+    for (on, name) in [
+        (true, "set_customer_making on"),
+        (false, "set_customer_making off"),
+    ] {
+        let done = store.set_customer_making(walk.by, &app, on).await;
+        walk.did(name, done.map(drop)).await;
+    }
 
     // Somebody who belongs to neither signs up to an app of the other one, which this one was made for.
     let elsewhere = uuid::Uuid::from_u128(41);
@@ -2261,6 +2374,27 @@ pub(crate) mod tests {
             .replace("{a}", &a.organization.to_string())
             .replace("{c}", &first.to_string());
         assert_eq!(fixture.database.value(strangers).await, "0");
+    }
+
+    #[tokio::test]
+    async fn what_was_written_to_an_address_is_kept_for_a_day() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        // The upkeep goes by the database's time, so the row does too.
+        let row = format!(
+            "DELETE FROM customer_letters;
+            INSERT INTO customer_letters (organization_id, address, at)
+            VALUES ('{}', sha256('a'::bytea), now() - interval '23 hours')",
+            a.organization.as_uuid()
+        );
+        fixture.database.run(&row).await;
+        let all = "SELECT count(*) FROM customer_letters";
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(all).await, "1");
+        let aged = "UPDATE customer_letters SET at = now() - interval '25 hours'";
+        fixture.database.run(aged).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(all).await, "0");
     }
 
     #[tokio::test]

@@ -736,6 +736,9 @@ impl Tx<InOrganization> {
         }
         match who {
             Who::Agent { asks: false, .. } if !did.events.iter().any(Event::always_waits) => Ok(()),
+            Who::Agent { apps, .. } if self.makes_its_own_customer(&did, apps.as_ref()).await? => {
+                Ok(())
+            }
             Who::Agent { .. } => {
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())
@@ -755,6 +758,42 @@ impl Tx<InOrganization> {
                 Err(ApprovalFailure::SignInAgain.into())
             }
         }
+    }
+
+    /// Whether this is an app's own key making a customer of that app, and nothing else that is risky, where a
+    /// person has let the app do that without asking. Never under an id that another customer had.
+    async fn makes_its_own_customer(
+        &mut self,
+        did: &Did,
+        apps: Option<&BTreeSet<AppId>>,
+    ) -> Result<bool> {
+        let Some(named) = apps else {
+            return Ok(false);
+        };
+        let mut made = None;
+        for event in &did.events {
+            match event {
+                Event::OrganizationMade {
+                    for_app: Some(app),
+                    had_by: None,
+                    ..
+                } if made.is_none() => made = Some(app.id),
+                other if other.risk().is_none() => {}
+                _ => return Ok(false),
+            }
+        }
+        let Some(app) = made.filter(|app| named.contains(app)) else {
+            return Ok(false);
+        };
+        // Held until this is done, so that turning it off waits for it, or it sees that it is off.
+        let on = sqlx::query_scalar(
+            "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(on)
     }
 
     /// Whether a person reads all that this does before it is done, or did.

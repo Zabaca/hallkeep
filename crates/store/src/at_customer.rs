@@ -343,6 +343,7 @@ impl Tx<InOrganization> {
         let customer = hallkeep_core::OrganizationId::from_uuid(tx.organization());
         let mut owner = tx.in_organization(by.owner()).await?;
         owner.may_write_for_app(letters_a_day, now).await?;
+        owner.writes_to_for_a_customer(&new.address, now).await?;
         let title: Mention<hallkeep_core::OrganizationId> = owner.customer_named(by).await?;
         owner.word.key = Some(by.key());
         let invited = Event::CustomerInvited {

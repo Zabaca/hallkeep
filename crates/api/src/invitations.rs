@@ -811,6 +811,14 @@ impl From<InvitationFailure> for Problem {
                     "Go on tomorrow, pass the link on yourself with \"hand_me_the_link\": true, or name a mail server of your own with a login, which has no such limit. Whoever runs Hallkeep can allow more with HALLKEEP_MAIL_LETTERS_A_DAY.",
                 )
             },
+            InvitationFailure::TooManyLettersToOneForApps => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("This address was written to {LETTERS_TO_ONE_IN_A_DAY} times within a day about customers of this organization's apps. Nothing was changed."),
+                    "Go on tomorrow, and ask them to look where unwanted mail goes meanwhile.",
+                )
+            },
             InvitationFailure::TooManyLettersToOne => Self {
                 retry_after: Some(60 * 60),
                 ..Self::new(

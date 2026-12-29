@@ -243,6 +243,13 @@ pub struct NewCustomer {
     pub had_by: Option<OrganizationId>,
 }
 
+/// Whether an app's own key makes customers of it without asking anybody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomerMaking {
+    pub app: Mention<AppId>,
+    pub on: bool,
+}
+
 /// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
 /// written down nowhere with the event: what somebody had removed is not kept under another name.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -450,6 +457,23 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         &self,
         by: &Acting,
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
+
+    /// Whether the app's own key makes customers of it without asking anybody. For whoever may read in the
+    /// organization that the app belongs to.
+    fn customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
+
+    /// Lets it, which a person does who signed in just now, or an agent once such a person says yes. Stopping it
+    /// is for whoever manages the app, agents too, and changes nothing at the customers that are there.
+    fn set_customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        on: bool,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
 
     /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
     /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which

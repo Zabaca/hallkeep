@@ -2541,7 +2541,7 @@ async fn a_printed_command_has_only_plain_words_in_it() {
 #[tokio::test]
 async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let mut server = Server::start().await;
-    server.set_up().await;
+    let (_, mut passkey) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     let add = "app add wiki --title Wiki --redirect https://wiki.example.com/callback";
     owner.types(add).good();
@@ -2555,7 +2555,22 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     server.mail = Some(9);
     server.start_again();
     let owner = Someone::with(&server.base, &owner.set[1].1);
-    let said = owner.types(make).good();
+    // An agent waits for a person there, also where it waits for nothing else.
+    let waits = owner.types(make);
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    // But for the app's own key, once a person has let it.
+    let asked = owner.types("app customers on wiki");
+    assert_eq!(asked.exit, 9, "{}", asked.out);
+    let page = support::link_in(&asked.out).unwrap();
+    let mut browser = server.browser();
+    browser.sign_in("/sign-in", &mut passkey).await;
+    let shown = browser.get(&page).await;
+    let seen = support::field(&shown.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", shown.form_token());
+    assert_eq!(browser.submit(&page, yes).await.status, 303);
+    let made = owner.types("key create wiki-server --role admin --app wiki");
+    let app = Someone::with(&server.base, &key_in(&made.good()));
+    let said = app.types(make).good();
     assert!(said.contains("Lakeside is made, with the id "), "{said}");
     assert!(!said.contains("/invitation/"), "{said}");
     owner.types(make).bad(6, "their_id_taken");
@@ -2573,6 +2588,10 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let said = owner.types("app customers list wiki --their-id shop-7");
     assert!(said.good().contains(&id));
     assert!(owner.types(list).good().contains(&id));
+    let off = owner.types("app customers off wiki").good();
+    assert!(off.contains("Every agent asks a person"), "{off}");
+    let add = "app customers add wiki --title Harbour --owner kim@example.com";
+    assert_eq!(app.types(add).exit, 9);
 }
 
 #[tokio::test]

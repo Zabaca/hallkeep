@@ -919,11 +919,11 @@ mod tests {
         crate::customers::tests::key(store, &by, Role::Admin, None, 11).await;
         let agent = decide_key(store, [11; 32], now()).await.unwrap().unwrap();
         let app = Ref::Id(a.app);
-        // As it is with an organization that is made by hand: nobody is asked here.
-        store
+        // An organization that is made by hand for the app waits as well (ticket 42e).
+        let by_hand = store
             .make_customer(&agent, &customer(a.app, 5), None, now())
-            .await
-            .unwrap();
+            .await;
+        assert!(waits(by_hand).risks.contains(&Risk::OpensToOthers));
         let new = customer(a.app, 1);
         let count = async || {
             let all = "SELECT (SELECT count(*) FROM organizations) || ' '

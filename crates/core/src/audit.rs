@@ -205,6 +205,14 @@ pub enum Event {
     SignUpTurnedOff {
         app: Mention<AppId>,
     },
+    /// From then on a key that names the app makes a customer of it without asking anybody.
+    CustomerMakingTurnedOn {
+        app: Mention<AppId>,
+    },
+    /// Every agent asks a person again before it makes a customer of the app.
+    CustomerMakingTurnedOff {
+        app: Mention<AppId>,
+    },
     /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
     CustomerChanged {
         app: Mention<AppId>,
@@ -964,7 +972,9 @@ impl Event {
             // 12
             | Self::RecoveryStopped { .. }
             // 41
-            | Self::SignUpTurnedOff { .. } => true,
+            | Self::SignUpTurnedOff { .. }
+            // 42e
+            | Self::CustomerMakingTurnedOff { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -977,6 +987,7 @@ impl Event {
             | Self::SignedUp { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::CustomerChanged { .. }
             | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
@@ -1168,6 +1179,8 @@ impl Event {
         // 42
         "customer_changed",
         "customer_invited",
+        "customer_making_turned_on",
+        "customer_making_turned_off",
     ];
 }
 
@@ -2222,6 +2235,14 @@ mod tests {
                     customer: organization(),
                 },
                 json!({ "kind": "customer_invited", "app": wiki, "customer": northwind }),
+            ),
+            (
+                Event::CustomerMakingTurnedOn { app: app.clone() },
+                json!({ "kind": "customer_making_turned_on", "app": wiki }),
+            ),
+            (
+                Event::CustomerMakingTurnedOff { app: app.clone() },
+                json!({ "kind": "customer_making_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
