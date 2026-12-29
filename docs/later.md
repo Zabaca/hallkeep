@@ -543,3 +543,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving in: whoever is locked or turned off in an authentik stays behind and is named | 36d-4: bring them turned off until an admin says so; a mark on the membership that every place reads which asks who gets in | 36 |
 | Moving in: apps with SAML are left behind | A ticket of its own; 32 has what they need | 36 |
 | An outside account that was taken off somebody, and is another one's, cannot be connected by them, and an admin can do nothing about it. **With part 4 of 44** | Part 4: an admin gives it free | PR 221 |
+| Read, not tried: our nginx file sets no `proxy_buffer_size`, so all headers of our answer have 4 or 8 KB; somebody in many groups, with a long title of the organization, could get an error in place of the app | Try 50 groups and a title of 200 letters behind nginx; set the size in the file, or say the limit | PR 230 |
