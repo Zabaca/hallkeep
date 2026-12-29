@@ -423,14 +423,18 @@ fn three_settings(moving: &Moving) -> Option<String> {
         };
         let stands = templates::stands(oidc);
         let at = |which| settings(&stands, which);
-        let secret = if connection.public {
+        // Without PKCE it needs a secret here, also when it has none there.
+        let secret = if connection.public && !oidc.is_without_pkce() {
             "none, it uses PKCE".to_owned()
         } else {
             at(Which::Secret)
         };
         // The file has it as every new app: PKCE is needed. That is not loosened by a name alone.
         let pkce = match named.get(id) {
-            Some(name) if oidc.is_without_pkce() && !connection.public => format!(
+            Some(name) if oidc.is_without_pkce() && connection.public => format!(
+                "\n    It has no secret there and cannot use PKCE, and Hallkeep lets no app in without either. Write public = false into app-{name}.toml before you apply it. Once the app is here, and before you switch it, make its secret, and let it do without PKCE: hallkeep app new-secret {name}, and hallkeep app change {name} --pkce false"
+            ),
+            Some(name) if oidc.is_without_pkce() => format!(
                 "\n    It cannot use PKCE, which Hallkeep asks of every new app. Once the app is here, and before you switch it: hallkeep app change {name} --pkce false"
             ),
             _ => String::new(),

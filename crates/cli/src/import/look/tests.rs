@@ -206,6 +206,7 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         ("proxmox", by_oidc("Machines", true)),
         ("onepassword", by_oidc("1Password", true)),
         ("git", by_oidc("Gitea", false)),
+        ("git-public", by_oidc("Portainer", true)),
         ("intranet", by_oidc("Start here", false)),
         // It asks nobody by OpenID Connect, so it has none of the three.
         ("forgejo", app("Forgejo", &[1])),
@@ -225,6 +226,7 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         "\n    issuer: issuer-url (Issuer)\n    client id: client-id\n    secret: none, it uses PKCE",
         "\n  onepassword: 1Password by its name. It cannot move as it is. ",
         "\n    secret: Client Secret\n    It cannot use PKCE, which Hallkeep asks of every new app. Once the app is here, and before you switch it: hallkeep app change git --pkce false\n",
+        "\n    secret: Client secret\n    It has no secret there and cannot use PKCE, and Hallkeep lets no app in without either. Write public = false into app-git-public.toml before you apply it. Once the app is here, and before you switch it, make its secret, and let it do without PKCE: hallkeep app new-secret git-public, and hallkeep app change git-public --pkce false\n",
         "\n  intranet: no template of ours has this name.",
     ] {
         assert!(said.contains(part), "{part}\n{said}");
@@ -245,7 +247,7 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         json!({ "setting": "auth_url", "which": "issuer", "value": "Authorization address", "optional": false })
     );
     assert!(of("onepassword")["cannot"].is_string());
-    assert_eq!(said.matches("--pkce false").count(), 1, "{said}");
+    assert_eq!(said.matches("--pkce false").count(), 2, "{said}");
     assert_eq!(
         (&of("git")["without_pkce"], &numbers["without_pkce"]),
         (&json!(true), &json!(false))
