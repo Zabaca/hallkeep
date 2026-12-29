@@ -99,3 +99,38 @@ Signing in and being asked which customer; the notes of one and never the other'
 - **An access token and the answer about a token (introspection) have `"organization": { "id": "..." }`,** and neither the roles nor what the organization is called, which can change (ADR 0007). So `check` in the library can give the organization, and `who` is for roles.
 - **A token from before has none.** Hallkeep itself never reads it there, so such a token goes on working, at a copy of either version. The answer about it names the organization all the same, since that comes from the decision.
 - **The OpenID Foundation's suite** finds nothing new: 84 modules, all as `conformance/expected.json` says, which did not change. It looks at which claims the ID token and userinfo have, and not into the access token.
+
+## Result of 46b-1 (2026-12-29)
+
+**The library knows customers.** `session.organization`, `session.roles` and `session.hasRole`, `session(request, { organization })`, going over to another organization, signing up, and in an API `check` with the organization and `who` with the roles as they are now. The comment on `sub` says that it is the same at every organization, and the README begins its part on customers with that.
+
+**Decided while building**
+
+- **The organization is asked for in `session` itself,** and the answer to another one is an error and not null: null would send somebody to sign in who is signed in. `problem(error, request)` makes the page, with the button to go over.
+- **Going over is `POST /auth/switch`,** held as signing out is. Where they are now stays until they are back, and then that sign-in is given back to Hallkeep.
+- **A link that names an organization** signs in whoever is not signed in, and shows somebody who is at another one the page with the button.
+- **The app names its roles** (`roles: ["editor"]`), which makes a wrong one an error in the types and when it runs. One that Hallkeep tells and the app does not name is left out without a word: it may be newer than the app.
+- **The access token cannot be seen when a session is copied,** so it does not end up in a page by mistake.
+- **`check` asks nobody and `who` asks userinfo.** A token that names no organization is refused, so the library needs a Hallkeep with the change above.
+
+**What the reading of 46a left** is done: 503 when the keys cannot be read, so that Hallkeep tells of the sign-out again; a path to come back to of 2,000 letters at most; a secret with fewer than 16 different bytes, a `path` or `afterSignOut` that is no path of the app and a store without `delete` are refused at the start; a store that is behind is told of at the sign-in and at a refresh, as far as one process can see it; faults of the settings go to the log and not to the visitor; and what somebody had to guess in the README.
+
+**Found on the way:** a refresh wrote back a token that was used up when another process of the app had refreshed meanwhile, between the token and userinfo. Half a minute later that would have signed the person out. It keeps what the other one wrote.
+
+**Weak**
+
+- An app that names no organization in its addresses gets no help from this: `session(request)` alone says who is there now.
+- A store can be behind only for other copies of the app, as Workers KV is. One process does not see that.
+- Whoever goes over loses what they typed in the form that was turned away, but for the browser's way back.
+
+### The reading of 46b-1 (2026-12-29)
+
+Two readers: one tried to mix customers up, with an app written by the README alone; the other looked at refreshes, the store and what fails.
+
+- **A role that was taken away went on while userinfo failed,** five minutes at a time: the new token was kept with the old roles before Hallkeep had said who they are now. It is kept as half known, and until the other half is there every request asks, and nobody gets the old roles.
+- **A used token was still put back,** at the first of the two writes, when another process had gone on meanwhile. Both writes look first, and so does a second try after a lost answer.
+- **`{ organization: undefined }` turned the guard off without a word.** It is an error now, in `session`, `refresh`, `check` and `who`.
+- **A path to come back to** is measured as it is kept: 2,000 backslashes made a cookie that browsers drop.
+- The page for somebody at another organization says where its button leads. The README says that a thing is looked for by its id and the organization's together, that a page's script needs the organization in its addresses too, and how an app keeps a sister host out of its own forms.
+
+**Left open, decided by the lead:** a question that reaches Hallkeep late, after another process has gone on twice, ends the sign-in, since the store has no lock. The README says to call `refresh` before what cannot be undone and not for every request.

@@ -12,6 +12,7 @@ use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{text, wrong};
+use crate::leave_dates::LeaveDateShown;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name, search};
 use crate::rules;
@@ -108,6 +109,9 @@ pub struct Person {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
+    /// The date on which they are to leave. Null for almost everybody.
+    #[schema(required = true)]
+    leaving: Option<LeaveDateShown>,
     /// When their name and address were taken out of all that the organization keeps, which an owner can ask for
     /// once they have been gone 30 days. Null until then, and again if they come back.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -172,6 +176,7 @@ impl From<Member> for Person {
                 .collect(),
             joined_at: member.created_at,
             ended_at: member.ended_at,
+            leaving: member.leaving.map(LeaveDateShown::from),
             name_removed_at: member.name_removed_at,
             changed: member.changed.map(|changed| PersonLastChanged {
                 at: changed.at,

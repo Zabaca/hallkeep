@@ -32,7 +32,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             end_membership,
         )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        .more("As a member of it they are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
         Route::inside(
             Method::GET,
             "/people/{person}/departure",
@@ -138,6 +138,10 @@ pub struct DepartureShown {
     /// What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.
     /// In a report from before Hallkeep kept these there are none.
     requests: Vec<RequestLeftShown>,
+    /// The date that was set, when Hallkeep ended them by it: `at` says when it did. Null otherwise.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    due: Option<OffsetDateTime>,
     /// Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
     #[schema(example = false)]
     stops_your_key: bool,
@@ -206,8 +210,8 @@ pub struct AppLeftShown {
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-08T09:30:00Z")]
     last_opened_at: Option<OffsetDateTime>,
     sign_ins: SignInsShown,
-    /// Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
-    /// whatever `sign_ins` says. Null when `unread` has `sign_ins`.
+    /// Whether a proxy asks Hallkeep about each request to the app. Then it turns away the sign-ins that ended at
+    /// the next request, whatever `sign_ins` says. Null when `unread` has `sign_ins`.
     #[schema(required = true, example = false)]
     front_check: Option<bool>,
     /// What becomes of their account inside the app.
@@ -268,7 +272,10 @@ impl From<SignInsLeft> for SignInsShown {
 }
 
 /// What became of their account inside the app. More of these will come. Take one that you do not know for a
-/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" for each.
+/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
+/// "by_hand": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app
+/// through another organization too, it is the same account: ask them before you remove it. "customer": they are
+/// a customer of the app as well, and have it as that, so leave the account that they have there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(example = "by_hand")]
@@ -368,6 +375,8 @@ pub enum PartShown {
     Invitations,
     /// Whom every file names: see `files_unknown`.
     Files,
+    /// Which of the apps they are a customer of as well. No `account` says "customer" then.
+    Customers,
 }
 
 impl From<Part> for PartShown {
@@ -380,6 +389,7 @@ impl From<Part> for PartShown {
             Part::Requests => Self::Requests,
             Part::Invitations => Self::Invitations,
             Part::Files => Self::Files,
+            Part::Customers => Self::Customers,
         }
     }
 }
@@ -433,6 +443,7 @@ impl DepartureShown {
             at,
             tokens_until: at.map(|at| at + TOKEN_LASTS),
             kept_until: left.as_ref().and_then(|left| left.kept_until),
+            due: left.as_ref().and_then(|left| left.due),
             by: left.map(|left| left.by.into()),
             roles: departure.roles.into_iter().map(RoleShown::from).collect(),
             groups: groups

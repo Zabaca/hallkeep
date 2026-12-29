@@ -236,7 +236,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use hallkeep_core::{
         Acting, Departures, Invitations, Management, MemberChange, MembershipId,
-        OrganizationFailure,
+        OrganizationFailure, Organizations,
     };
     use sqlx::AssertSqlSafe;
     use time::OffsetDateTime;
@@ -374,7 +374,22 @@ mod tests {
             address = ADDRESSES[0],
         );
         fixture.database.run(written).await;
-        store.end_membership(&by, who, now()).await.unwrap();
+        // A date of leaving that they set themselves, and one that they set for somebody else.
+        let dated = format!(
+            "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, actor_name, details)
+            SELECT gen_random_uuid(), '{org}', now() - interval '1 hour', 'leave_date_set', 'person', '{who}',
+                '{name}', jsonb_build_object('member', jsonb_build_object('id', about, 'name', called),
+                    'set_by', jsonb_build_object('kind', 'person', 'id', '{who}', 'name', '{name}'))
+            FROM (VALUES ('{who}', '{name}'), ('{other}', 'Robin')) AS one (about, called)",
+            org = a.organization,
+            other = a.admin.membership,
+            name = NAMES[1],
+        );
+        fixture.database.run(dated).await;
+        // They leave by themselves, so the report names them as whoever ended it too.
+        store.give_role(&by, who, Role::Admin).await.unwrap();
+        let own = inside(store, a, &a.member).await;
+        store.end_membership(&own, who, now()).await.unwrap();
         gone_for(&fixture, who, 31).await;
         // The account that the fixture has for them is closed by hand, say, and its connection removed.
         fixture
@@ -413,13 +428,18 @@ mod tests {
         assert_eq!(what_apps_call_them(&fixture).await, called);
         assert_eq!(rows_of(&fixture, "audit_log", &other).await, there);
         let left = still_say(&fixture).await;
-        // What they did for others says their name, and that alone.
-        let kept: Vec<_> = left
-            .iter()
-            .filter(|row| !row.contains("group_member_added"))
-            .collect();
+        // What they did for others says their name, and that alone: a member put into a group, and the date on
+        // which another was to leave. The entry about their own date says it nowhere.
+        let for_others =
+            |row: &&String| row.contains("group_member_added") || row.contains("\"\"Robin\"\"");
+        let kept: Vec<_> = left.iter().filter(|row| !for_others(row)).collect();
         assert_eq!(kept, Vec::<&String>::new(), "{left:#?}");
-        assert_eq!(left.len(), 1, "{left:#?}");
+        assert!(
+            left.iter().any(|row| row.contains("leave_date_set")),
+            "{left:#?}"
+        );
+        let mine = "SELECT count(*) FROM audit_log WHERE kind = 'leave_date_set' AND details::text LIKE '%Zyx%'";
+        assert_eq!(fixture.database.value(mine).await, "1");
         let person = store.person(&by, who).await.unwrap();
         assert_eq!(
             (person.name.as_str(), person.address.as_str()),

@@ -29,24 +29,25 @@ CREATE POLICY forgetting_changes ON departures FOR UPDATE
 
 -- What an entry or a report says, without what somebody is called: their name wherever it stands with one of
 -- their ids, and their address wherever it stands alone. What stands there for an address has to be one, as the
--- columns want, at a domain that there never is. `set_by` and `by` say who did something for another,
--- and stay.
-CREATE FUNCTION without_their_name(said jsonb, ids text[], addresses text[]) RETURNS jsonb
+-- columns want, at a domain that there never is. `set_by` and `by` say who did something: they stay where
+-- it was done for another, and go with the rest where the entry or the report is their own.
+CREATE FUNCTION without_their_name(said jsonb, ids text[], addresses text[], own boolean) RETURNS jsonb
     LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE
     becomes jsonb;
 BEGIN
     CASE jsonb_typeof(said)
         WHEN 'object' THEN
-            SELECT coalesce(jsonb_object_agg(key, CASE WHEN key IN ('set_by', 'by') THEN value
-                    ELSE hallkeep.without_their_name(value, ids, addresses) END), '{}')
+            SELECT coalesce(jsonb_object_agg(key, CASE WHEN key IN ('set_by', 'by') AND NOT own THEN value
+                    ELSE hallkeep.without_their_name(value, ids, addresses, own) END), '{}')
                 INTO becomes FROM jsonb_each(said);
             IF said ->> 'id' = ANY (ids) AND said ? 'name' THEN
                 becomes := jsonb_set(becomes, '{name}', '"somebody who left"');
             END IF;
             RETURN becomes;
         WHEN 'array' THEN
-            SELECT coalesce(jsonb_agg(hallkeep.without_their_name(value, ids, addresses) ORDER BY place), '[]')
+            SELECT coalesce(jsonb_agg(hallkeep.without_their_name(value, ids, addresses, own) ORDER BY place),
+                    '[]')
                 INTO becomes FROM jsonb_array_elements(said) WITH ORDINALITY AS one (value, place);
             RETURN becomes;
         WHEN 'string' THEN
@@ -113,7 +114,8 @@ BEGIN
     ), without AS (
         SELECT id, CASE WHEN is_their_own AND actor_name IS NOT NULL THEN 'somebody who left'
                 ELSE actor_name END AS actor_name,
-            without_their_name(details, ids, addresses) AS details,
+            without_their_name(details, ids, addresses,
+                details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text) AS details,
             -- What a change of them says in text, and what an app calls them.
             names_them AND details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text AS is_of_them
         FROM theirs
@@ -133,7 +135,7 @@ BEGIN
     WHERE e.organization_id = organization AND e.id = b.id
         AND (e.actor_name IS DISTINCT FROM b.actor_name OR e.details IS DISTINCT FROM b.details);
 
-    UPDATE departures d SET report = without_their_name(d.report, ids, addresses)
+    UPDATE departures d SET report = without_their_name(d.report, ids, addresses, d.membership_id = membership)
     WHERE d.organization_id = organization
         AND (d.membership_id = membership OR strpos(d.report::text, membership::text) > 0
             OR d.at <= gone.last_ended_at AND EXISTS (SELECT FROM unnest(addresses) AS a (address)
