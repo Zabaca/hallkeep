@@ -466,3 +466,16 @@ Cut in two. **4a:** the command; in the console the list, one login, setting up,
 On every one of OpenID Connect and the two made ready: what it is called and the claim that everybody must have are under Advanced, and a value that was set over the API is shown there and sent only when somebody changes it. Another client ID says before it is saved that nobody new comes in unless "everybody who comes" is said again.
 
 **The command:** `hallkeep outside-login` `list`, `show`, `add`, `set`, `turn-on`, `turn-off`, `let-in`, `remove`. The secret is read from a file or from standard input, never from the command line.
+
+## Part 4b, an account that was somebody else's, and removing a login with people: before the code
+
+**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off.
+
+**An account that was somebody else's.** The person's page gets "Accounts at outside logins", for whoever may change the organization: each by the login's name, since when, and whether the person has taken it off. Those taken off are shown too, since that is where a wrong one can hide: the row stays, and nobody else can connect the account.
+
+- **"It was not theirs"** removes the row. The account belongs to nobody, and whoever it is connects it, signed in by their own means. What the login proved in their sessions ends, so whoever is signed in by it alone is asked to sign in again. Keys and agents that were made then go on; the page says so and leads to the log.
+- **An owner's account is taken off by an owner.** Nobody does it to their own here: that is `/ways-in`.
+- **Only somebody who belongs here.** Of whoever has ended the row stays, or they would come back as somebody new.
+- An agent waits for a yes: it takes away a way in.
+
+**Removing a login that has people.** It is off first, as now. It may then be removed with people connected: each account stays written down without its login (the table does that already), so whoever was ended is known again. The page says before the yes how many lose this way in, how many have no other, and how many agents it let in go on and can no longer be found by it, with the ticks to end those first.
