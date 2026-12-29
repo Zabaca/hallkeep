@@ -647,6 +647,7 @@ impl Store {
                     let rules = inside.rules(None).await?.rules;
                     let was_here = inside.who_left(&used.address).await?.is_some();
                     let app = inside.brought_app(&link).await?;
+                    let (inside, customer_of) = inside.customer_of_what().await?;
                     let mut finding = inside.enter(System::FindPerson).await?;
                     let mut holder = Holder::Nobody;
                     if used.by_mail {
@@ -664,6 +665,7 @@ impl Store {
                         takes: rules.methods,
                         expires_at,
                         app,
+                        customer_of,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));
                     tx = finding.anywhere();

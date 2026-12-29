@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, AppId, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId,
+    Word,
 };
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::QueryScalar;
@@ -134,6 +135,9 @@ pub enum System {
     FindKey,
     /// An invitation by its link.
     FindInvitation,
+    /// Whose customer an organization is: the titles of one organization and of one app, and nothing else. See
+    /// [`Maker`].
+    Maker,
     /// What a browser is in the middle of, before it is known who is there.
     SignIn,
     /// The issuer's signing keys, and the check values of the key ring.
@@ -160,6 +164,7 @@ impl System {
         Self::FindToken,
         Self::FindKey,
         Self::FindInvitation,
+        Self::Maker,
         Self::SignIn,
         Self::Signing,
         Self::Jobs,
@@ -180,6 +185,7 @@ impl System {
             | Self::FindToken
             | Self::FindKey
             | Self::FindInvitation
+            | Self::Maker
             | Self::SignIn
             | Self::Tries => true,
             Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep | Self::Removal => false,
@@ -194,7 +200,8 @@ impl System {
             | Self::FindSession
             | Self::FindToken
             | Self::FindKey
-            | Self::FindInvitation => true,
+            | Self::FindInvitation
+            | Self::Maker => true,
             Self::Operator
             | Self::NewCustomer
             | Self::FindApp
@@ -219,6 +226,7 @@ impl System {
             Self::FindToken => "find_token",
             Self::FindKey => "find_key",
             Self::FindInvitation => "find_invitation",
+            Self::Maker => "maker",
             Self::SignIn => "sign_in",
             Self::Signing => "signing",
             Self::Jobs => "jobs",
@@ -253,6 +261,8 @@ pub(crate) struct Settings {
     pub organization: Option<Uuid>,
     pub person: Option<Uuid>,
     pub system: Option<System>,
+    /// The organization and the app that [`System::Maker`] reads.
+    pub maker: Option<(Uuid, Uuid)>,
     /// Whether nobody gets into the organization once it has ended (refusal R53).
     pub refuses_ended: bool,
 }
@@ -273,11 +283,14 @@ impl Settings {
             Some(System::Tries) => "; SET LOCAL synchronous_commit = off",
             _ => "",
         };
+        let (maker, made_for) = self.maker.unzip();
         format!(
-            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'{saved}",
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'; SET LOCAL hallkeep.maker = '{}'; SET LOCAL hallkeep.made_for = '{}'{saved}",
             uuid(self.organization),
             uuid(self.person),
             self.system.map(System::name).unwrap_or_default(),
+            uuid(maker),
+            uuid(made_for),
         )
     }
 
@@ -287,6 +300,21 @@ impl Settings {
         match self.organization.filter(|_| self.refuses_ended) {
             Some(id) => format!("{sql}; SELECT hallkeep.refuse_ended_organization('{id}')"),
             None => sql,
+        }
+    }
+}
+
+/// The organization and the app that another organization was made for, as its customer. Who may read that
+/// organization reads what these two are called, and nothing else of them.
+#[derive(Clone, Copy, Debug)]
+pub struct Maker(pub OrganizationId, pub AppId);
+
+impl From<Maker> for Settings {
+    fn from(scope: Maker) -> Self {
+        Self {
+            system: Some(System::Maker),
+            maker: Some((scope.0.as_uuid(), scope.1.as_uuid())),
+            ..Self::default()
         }
     }
 }
@@ -316,6 +344,7 @@ impl From<Joining> for Settings {
             organization: Some(scope.0.as_uuid()),
             person: Some(scope.1.as_uuid()),
             system: None,
+            maker: None,
             refuses_ended: true,
         }
     }

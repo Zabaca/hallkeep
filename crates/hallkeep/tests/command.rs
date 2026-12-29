@@ -2487,9 +2487,14 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let found = found.json();
     let id = found["items"][0]["id"].as_str().unwrap().to_owned();
     let change = format!("app customers change wiki {id}");
-    let said = owner.types(&format!("{change} --their-id shop-8")).good();
-    assert!(said.contains("The app calls Lakeside shop-8."), "{said}");
-    let said = owner.types(&format!("{change} --no-their-id")).good();
-    assert!(said.contains("The app calls Lakeside nothing."), "{said}");
+    // What is there is moved only by whoever says which it is, and with a key only once a person says yes.
+    let moved = format!("{change} --their-id shop-8");
+    owner.types(&moved).bad(6, "their_id_is_another");
+    for one in [moved, format!("{change} --no-their-id")] {
+        let waits = owner.types(&format!("{one} --in-place-of shop-7"));
+        assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    }
+    let said = owner.types("app customers list wiki --their-id shop-7");
+    assert!(said.good().contains(&id));
     assert!(owner.types(list).good().contains(&id));
 }

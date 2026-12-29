@@ -270,6 +270,7 @@ impl Store {
             let event = Event::OrganizationMade {
                 organization: organization.clone(),
                 for_app: None,
+                their_id: None,
             };
             tx.record(by.actor(), &event).await?;
             let to = To {

@@ -963,15 +963,22 @@ pub fn did(event: &Event) -> String {
         Event::OrganizationMade {
             organization,
             for_app: None,
+            ..
         } => format!("made the organization {}", organization.title),
         Event::OrganizationMade {
             organization,
             for_app: Some(one),
-        } => format!(
-            "made the organization {} as a customer of {}",
-            organization.title,
-            app(one)
-        ),
+            their_id,
+        } => {
+            let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
+                format!(", which calls it {}", quoted(theirs))
+            });
+            format!(
+                "made the organization {} as a customer of {}{theirs}",
+                organization.title,
+                app(one)
+            )
+        }
         Event::OrganizationEnded { organization } => {
             format!("ended the organization {}", organization.title)
         }
@@ -1329,19 +1336,27 @@ pub fn did(event: &Event) -> String {
             app: one,
             customer,
             their_id,
-        } => match their_id {
-            Some(theirs) => format!(
-                "wrote down that {} calls the customer {} {}",
-                app(one),
-                customer.title,
-                quoted(theirs)
-            ),
-            None => format!(
-                "took off the id that {} had for the customer {}",
-                app(one),
-                customer.title
-            ),
-        },
+            was,
+        } => {
+            let was = was.as_ref().map(|was| quoted(was));
+            match their_id {
+                Some(theirs) => {
+                    let before = was.map_or_else(String::new, |was| format!(", in place of {was}"));
+                    format!(
+                        "wrote down that {} calls the customer {} {}{before}",
+                        app(one),
+                        customer.title,
+                        quoted(theirs)
+                    )
+                }
+                None => format!(
+                    "took off the id {} that {} had for the customer {}",
+                    was.unwrap_or_default(),
+                    app(one),
+                    customer.title
+                ),
+            }
+        }
         Event::AppOfferAnswered {
             app: one,
             by,

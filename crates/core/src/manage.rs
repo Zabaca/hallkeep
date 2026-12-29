@@ -569,6 +569,10 @@ pub enum Failure {
     NameTaken,
     /// Another customer of the app has this `their_id`.
     TheirIdTaken,
+    /// The customer's `their_id` is not the one that the change says it takes the place of.
+    TheirIdIsAnother,
+    /// The app is turned off, so nobody could open what would be made for it.
+    CustomerAppOff,
     AlreadyInGroup,
     AlreadyHasAccess,
     NotInGroup,

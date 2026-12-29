@@ -144,6 +144,8 @@ codes! {
     // 42
     CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
+    TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -700,6 +702,18 @@ impl From<Failure> for Problem {
                 "\"GET /api/v1/organizations/{organization}/apps/{app}/customers?their_id=...\" shows which one. Give another, or take it from that one first.",
             )
             .as_problem(),
+            Failure::TheirIdIsAnother => Fault::new(
+                "in_place_of",
+                Code::TheirIdIsAnother,
+                "The app calls this customer something else than \"in_place_of\" says. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
+            )
+            .as_problem(),
+            Failure::CustomerAppOff => Self::new(
+                Code::CustomerAppOff,
+                "The app is turned off, so nobody could open it. Nothing was changed.",
+                "An admin of the app's organization turns it on, with \"enabled\": true.",
+            ),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
                 "The person is in the group already. Nothing was changed.",

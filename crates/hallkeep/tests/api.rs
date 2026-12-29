@@ -1226,7 +1226,7 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
 fn whatever_can_be_changed_has_a_version_and_a_change_can_be_tied_to_it() {
     let all = table::<Store>();
     let mut changes = 0;
-    // One field that only the app's side writes, of which the last word counts.
+    // It says which id it takes the place of, so that of two at once the second takes nothing of the first.
     let versioned = |route: &&Route<Store>| route.id != "change_customer";
     let changing = all.iter().filter(|route| route.method == Method::PATCH);
     for change in changing.filter(versioned) {

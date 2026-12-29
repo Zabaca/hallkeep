@@ -67,6 +67,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerShown>(),
             change,
         )
+        .more("The first one is written at once. To change one that is there, or to take it off, say in \"in_place_of\" which it is now, so that of two who change it at once the second does not take the first's. An agent waits for a person's word on that, whatever else it may do without one: the app finds its customer by this id, and with it all that it keeps of them.")
         .takes::<CustomerToChange>(),
     ]
 }
@@ -138,6 +139,9 @@ pub struct CustomerToChange {
     /// What the app calls it from now on. Null takes it off.
     #[schema(required = true, max_length = 200)]
     their_id: Option<String>,
+    /// What the app calls it until now. Left out, or null, when it has none.
+    #[schema(max_length = 200)]
+    in_place_of: Option<String>,
 }
 
 fn app<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
@@ -169,13 +173,15 @@ pub(crate) async fn letter_to_owner<S: Storage>(
     call: &Call<S>,
     of: OrganizationId,
     title: &str,
+    app_title: &str,
     owner: &str,
 ) -> Result<NewLink, Problem> {
     let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
     let address = format!("{}/invitation/{}", call.issuer, token.expose());
     let who = call.storage.whoami(&call.by).await.map_err(failed)?;
     let until = call.now + INVITATION_LASTS;
-    let mail = write(call, owner, &who.name, title, address, until);
+    let customer_of = Some((who.organization.title.as_str(), app_title));
+    let mail = write(call, owner, &who.name, title, customer_of, address, until);
     let job = letter(&call.ring, Whose::Organization(of), None, &mail);
     let letter = Letter {
         job: job.map_err(Problem::failed)?,
@@ -195,11 +201,13 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let owner = body.need("owner", "\"robin@example.com\"", rules::mail_address);
     let their_id = body.may("their_id", rules::outside_id);
     let (title, owner) = body.done(title.zip(owner))?;
-    let app = call.storage.app(&call.by, &app).await.map_err(failed)?.id;
+    let app = call.storage.app(&call.by, &app).await.map_err(failed)?;
+    let (app, app_title) = (app.id, app.title);
 
     let id = OrganizationId::from_uuid(call.new_id.or(OrganizationId::new().as_uuid()));
     let (link, shown) = if call.post.has_server() {
-        (letter_to_owner(&call, id, &title, &owner).await?, None)
+        let link = letter_to_owner(&call, id, &title, &app_title, &owner).await?;
+        (link, None)
     } else if matches!(call.by.actor(), Actor::Agent(_)) {
         return Err(Problem::new(
             Code::NoMailServer,
@@ -277,10 +285,15 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     body.has_to_be_there("their_id", "\"shop-7\", or null");
     let their_id = body.may_end("their_id", rules::outside_id);
+    let in_place_of = body.may_end("in_place_of", rules::outside_id).flatten();
     let their_id = body.done(their_id)?;
-    let done = call
-        .storage
-        .set_their_id(&call.by, &app, id, their_id.as_deref());
+    let done = call.storage.set_their_id(
+        &call.by,
+        &app,
+        id,
+        their_id.as_deref(),
+        in_place_of.as_deref(),
+    );
     Ok(Answer::of(&CustomerShown::from(
         done.await.map_err(failed)?,
     )))

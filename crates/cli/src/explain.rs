@@ -472,6 +472,7 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
             "title" => "--title",
             "owner" => "--owner",
             "their_id" => "--their-id",
+            "in_place_of" => "--in-place-of",
             "enabled" => "--enabled",
             "oidc.redirect_addresses" => "--redirect",
             "oidc.logout_addresses" => "--logout",

@@ -177,6 +177,9 @@ pub enum Event {
         /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
+        /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -206,6 +209,9 @@ pub enum Event {
         /// None when it has none any more.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         their_id: Option<String>,
+        /// The one that it had before. None when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -1197,6 +1203,7 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: None,
+                    their_id: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1204,8 +1211,12 @@ mod tests {
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: Some(app.clone()),
+                    their_id: Some("shop-7".to_owned()),
                 },
-                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
+                json!({
+                    "kind": "organization_made", "organization": northwind, "for_app": wiki,
+                    "their_id": "shop-7",
+                }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -1968,9 +1979,11 @@ mod tests {
                     app: app.clone(),
                     customer: organization(),
                     their_id: Some("shop-7".to_owned()),
+                    was: Some("shop-3".to_owned()),
                 },
                 json!({
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
+                    "was": "shop-3",
                 }),
             ),
         ] {

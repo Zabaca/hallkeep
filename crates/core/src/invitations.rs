@@ -240,9 +240,12 @@ pub struct Invited {
     /// The app that they have by joining, when the invitation brings one. They read who then sees that they
     /// use it, before they join.
     pub app: Option<InvitedTo>,
+    /// The app that the organization was made for, when it is a customer of one. A customer can call itself like
+    /// any other organization, so whoever is invited reads whose it is.
+    pub customer_of: Option<InvitedTo>,
 }
 
-/// An app that an invitation brings.
+/// An app, and whose it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvitedTo {
     pub title: String,
@@ -784,6 +787,7 @@ mod tests {
                     has_left: false,
                     was_here: false,
                     app: None,
+                    customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
                     expires_at: DAY,
