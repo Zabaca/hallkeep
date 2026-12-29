@@ -141,10 +141,13 @@ function odd() {
     id_here: "desk@example.com",
     id_there: there,
     now_of,
+    told: true,
+    put_right: false,
   });
   nextcloud.kept_otherwise = [
     kept("Omar Diallo", 9, "omar@example.com", "Bartholomew Featherstonehaugh-Wellington"),
     kept("Rosa Marin", 50, null, null),
+    { ...kept("Priya Raman", 4, "priya@example.com", null), told: false, put_right: true },
   ];
   return all;
 }

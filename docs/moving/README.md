@@ -146,7 +146,7 @@ It passes over whoever has come, and asks authentik again what it tells each app
 | It says | What it means |
 |---|---|
 | **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
-| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise it cannot be put right here yet, and the app stays with authentik |
+| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise make a new page, with the same command without `--move`: its yes puts right whatever the app was not told yet. What it was told stays, and then the app stays with authentik, or you join the two in the app |
 | **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |
 | **Not here yet** | Its file was not applied. Apply it, and give the command again |
 | **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |

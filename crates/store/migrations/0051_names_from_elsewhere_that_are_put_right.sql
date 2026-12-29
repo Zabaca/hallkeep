@@ -1,7 +1,7 @@
 -- What somebody signed in as elsewhere, and what an app calls them, can be put right for as long as no app was told
 -- it of them (ticket 36d-2c). From then on the app keeps their things under it, and nothing here changes that.
 
--- When the app was first told of them, by a sign-in or by an account in it. The sign-in goes an hour after it is
+-- When the app was first told of them, by a sign-in or by an account in it. The sign-in goes a day after it is
 -- over and the log goes in its time, but what the app was told stays with it.
 ALTER TABLE app_person_ids ADD COLUMN told_at timestamptz;
 DROP TRIGGER permanent ON app_person_ids;
