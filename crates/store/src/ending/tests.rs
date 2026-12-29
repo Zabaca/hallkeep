@@ -959,13 +959,16 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     // With two organizations, a sign-in for no app looks as neither.
     assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
     end(&fixture, a).await;
-    assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
+    // The last line of a page still says whose the app is: without it, a page of the app would stand
+    // under the name of whoever else is here.
+    let ended = fixture.store.of_app(a.app).await.unwrap().unwrap();
+    assert_eq!((ended.owner, ended.look), (before.owner, Look::default()));
     // Its picture is not given out, to whoever knows its name too.
     let given = fixture.store.picture(a.organization, &picture.hash).await;
     assert_eq!(given.unwrap(), None);
     let asked = fixture.store.clone().apps_shown(vec![a.app, b.app]).await;
     let asked = asked.unwrap();
-    assert!(!asked.contains_key(&a.app), "{asked:?}");
+    assert_eq!(asked[&a.app].look, Look::default(), "{asked:?}");
     assert!(asked.contains_key(&b.app), "{asked:?}");
     // With one left, the look of no app is that one's.
     let only = fixture.store.only_look().await.unwrap();
