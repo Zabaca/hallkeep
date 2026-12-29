@@ -65,6 +65,15 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **On paper** a time has its date, and whoever did something is named: paper is read on another day and by somebody else.
 - **A report that could not be written is not ticked:** there is nothing to keep a tick at.
 
+### 34d, several at once (no migration)
+
+- **All or none.** `POST /departures` ends a list and `PUT /leaving` gives it one date, as one change: each is judged after those before it, so the last owner stays. Where one is refused nothing is done and each such is named at its place in the list. At most 50, and each ends with its own entry and report.
+- **Whoever sends a list is not among others in it** (decided while building): an end that takes one's own membership asks for no fresh sign-in, and in a list that would let the others go without one. Alone it is leaving, as it was. A date for oneself among others is set, since it asks as any date does.
+- **One yes** for an agent, for the whole list, where anybody in it needs one.
+- At the command line `hallkeep person end a@ b@` or `--from FILE`, in the tool `person_leaves` with `people`, and in the console "Several are leaving" under People: tick or paste, one page says what ends for each, then all of them or none.
+- Fifty are ended in about a second on one machine with its database beside it.
+- **Not built:** ticking in the People list itself; the list to tick stands on the page of its own.
+
 ### 34e, the names (migration 0073)
 
 `GET` and `DELETE /people/{person}/name`, `hallkeep remove-name` for whoever runs Hallkeep, and in the console a section on the page of somebody who left. No tool and no key: an owner who is there.

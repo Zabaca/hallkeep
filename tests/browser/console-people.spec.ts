@@ -646,6 +646,56 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
   await expect(page.getByText("You saved the link.")).toBeFocused();
 });
 
+test("several leave at once, or none does", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people`);
+  await page.getByRole("button", { name: "Several are leaving" }).click();
+  const leaf = beside(page);
+  await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("Several are leaving");
+  // Whoever does it is not among those to tick.
+  await expect(leaf.getByRole("checkbox", { name: /Robin Vega/ })).toHaveCount(0);
+  await leaf.getByRole("checkbox", { name: /Ana Duarte/ }).check();
+  const paste = leaf.getByLabel("Or paste addresses");
+  await paste.fill("jonas.weber@example.com, nobody@example.com");
+  await leaf.getByRole("button", { name: "See what ends" }).click();
+  await expect(leaf).toContainText("Nobody who is here has: nobody@example.com.");
+  await shown(page, "several-who");
+
+  // One's own address is named, and nothing is done with anyone.
+  await paste.fill("jonas.weber@example.com\nrobin@example.com");
+  await leaf.getByRole("button", { name: "See what ends" }).click();
+  await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("1 cannot be ended");
+  await expect(leaf).toContainText("You leave by yourself, not in a list of others.");
+  await shown(page, "several-refused");
+  await leaf.getByRole("button", { name: "Leave them out" }).click();
+
+  await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("What ends when these 2 leave");
+  await expect(leaf).toContainText("Ends at once: their membership, 3 apps, 2 groups");
+  await shown(page, "several-asked");
+  await leaf.getByRole("button", { name: "Yes, end 2 memberships" }).click();
+  await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("2 people are out");
+  await expect(leaf.getByRole("heading", { level: 1 })).toBeFocused();
+  await shown(page, "several-out");
+  const list = page.getByRole("list", { name: "People", exact: true });
+  await expect(list).not.toContainText("Ana Duarte");
+  await leaf.getByRole("button", { name: "Open Ana Duarte's report" }).click();
+  await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("Ana Duarte is out");
+  await expect(leaf).toContainText("Left to do by hand");
+
+  // On one date, for those who are still here.
+  await page.goto(`${home}/people?open=several-leaving`);
+  await leaf.getByRole("checkbox", { name: /Mina Okafor/ }).check();
+  await leaf.getByRole("checkbox", { name: /Tomas Lind/ }).check();
+  await expect(leaf).toContainText("2 people ticked: Mina Okafor and Tomas Lind.");
+  await leaf.getByRole("button", { name: "See what ends" }).click();
+  await leaf.getByRole("radio", { name: "On a date" }).check();
+  await leaf.getByLabel("Date", { exact: true }).fill("2027-06-30");
+  await leaf.getByRole("button", { name: "Set the date for 2 people" }).click();
+  await expect(leaf.getByRole("heading", { level: 1 })).toContainText("2 people leave on 30 June");
+  await leaf.getByRole("button", { name: "Open Mina Okafor" }).click();
+  await expect(leaf).toContainText("30 June");
+});
+
 test("the report says all that Hallkeep does, also what it could not read or do", async ({
   hallkeep,
   device: _,
