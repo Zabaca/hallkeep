@@ -468,7 +468,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 47] = [
+const SIDES: [(&str, Side); 48] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -525,6 +525,7 @@ const SIDES: [(&str, Side); 47] = [
     ("saml_requests", Side::Again),
     // The organization that people went into stays, with all of them.
     ("sign_ups", Side::Again),
+    ("told_addresses", Side::Stay),
 ];
 
 /// Refusal R26. A new table that says something of an app is red here until it is said on which side it is.

@@ -1297,6 +1297,46 @@ async fn an_app_that_is_only_told_the_address_opens_without_it() {
     assert_eq!(told.name(), answer.name());
 }
 
+/// Refusal R40. An address goes to an app by SAML as what it calls them by, or beside it. Either way it is written down that
+/// it was told, and where neither is so, nothing is.
+#[tokio::test]
+async fn an_address_is_kept_as_told_when_an_answer_has_it() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let beside = |connection: &mut SamlConnection| {
+        connection.attributes = vec![SamlAttribute {
+            name: "mail".to_owned(),
+            from: SamlSource::Address,
+        }];
+    };
+    server.database.run(IS_THEIRS).await;
+    let kept = "SELECT concat_ws(' ', count(*), max(CASE address WHEN told_address(app_id, 'robin@example.com') THEN 'theirs'
+        WHEN told_address(app_id, 'old@example.com') THEN 'old' ELSE 'another' END)) FROM told_addresses";
+    let own_id = connect(&server, "Own", |_| {}).await;
+    let told = connect(&server, "Notes", beside).await;
+    let by_name = connect(&server, "Wiki", by_address).await;
+    let before = connect(&server, "Memos", |_| {}).await;
+    // It called them by an address that they had then, and goes on doing so.
+    let called = "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT organization_id, id, (SELECT id FROM people), 'Old@example.com' FROM apps WHERE name = 'memos'";
+    server.database.run(called).await;
+    for (app, name, expected) in [
+        (&own_id, None, "0"),
+        (&told, None, "1 theirs"),
+        (&by_name, Some("robin@example.com"), "1 theirs"),
+        (&before, Some("Old@example.com"), "1 old"),
+    ] {
+        for _ in 0..2 {
+            let answer = app.answer(&browser.get(&app.asking("", "")).await);
+            if let Some(name) = name {
+                assert_eq!(answer.name(), name);
+            }
+        }
+        assert_eq!(server.database.value(kept).await, expected);
+        server.database.run("DELETE FROM told_addresses").await;
+    }
+}
+
 /// Refusal R35. The app knows somebody else by this address, so an admin says first whose it is.
 #[tokio::test]
 async fn nobody_is_let_in_as_somebody_whom_the_app_knew_before() {

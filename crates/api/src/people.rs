@@ -114,6 +114,11 @@ pub struct Person {
     /// The date on which they are to leave. Null for almost everybody.
     #[schema(required = true)]
     leaving: Option<LeaveDateShown>,
+    /// When their name and address were taken out of all that the organization keeps, which an owner can ask for
+    /// once they have been gone 30 days. Null until then, and again if they come back.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    name_removed_at: Option<OffsetDateTime>,
     /// The last change of the name or the address, and who made it. Null while they are as they were when
     /// the person first joined. For whoever left and came back it says who invited them back. An address says who somebody is only as far as you trust whoever wrote it.
     #[schema(required = true)]
@@ -184,6 +189,7 @@ impl From<Member> for Person {
             joined_at: member.created_at,
             ended_at: member.ended_at,
             leaving: member.leaving.map(LeaveDateShown::from),
+            name_removed_at: member.name_removed_at,
             changed: member.changed.map(|changed| PersonLastChanged {
                 at: changed.at,
                 by: changed.by.into(),

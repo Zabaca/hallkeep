@@ -13,7 +13,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::claims::tell;
+use crate::claims::{addresses_in, tell};
 use crate::parameters::Parameters;
 use crate::problem::AppProblem;
 use crate::{App, Pages, Storage};
@@ -121,6 +121,7 @@ pub struct Held {
     pub profile: Profile,
     /// Whether userinfo was asked before with a token of the same sign-in. None when nobody looked.
     asked_userinfo: Option<bool>,
+    untold: Vec<String>,
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
@@ -149,6 +150,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             app_session: found.app_session,
             profile: found.profile,
             asked_userinfo: found.asked_userinfo,
+            untold: found.untold,
         }))
     }
 
@@ -161,6 +163,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             app_session,
             profile,
             asked_userinfo,
+            untold,
         } = held.ok_or_else(wrong_token)?;
         let storage = &self.asked_by(&app).storage;
         if asked_userinfo == Some(false)
@@ -168,6 +171,19 @@ impl<S: Storage, P: Pages> App<S, P> {
         {
             // Only an explanation needs it, so the app gets its answer all the same.
             tracing::warn!(%error, "it was not noted that an app asked userinfo");
+        }
+
+        let told = addresses_in(&access.userinfo_claims, &profile);
+        let told: Vec<_> = told.filter(|one| untold.contains(one)).collect();
+        if !told.is_empty()
+            && let Err(error) = storage.addresses_told(person, app_session, &told).await
+        {
+            // Nobody is kept out of an app for it. It is written down when the app asks again.
+            tracing::warn!(
+                code = "address_told_not_noted",
+                %error,
+                "it was not written down which address an app is told"
+            );
         }
 
         // From here on nothing is read: see the crate's documentation.

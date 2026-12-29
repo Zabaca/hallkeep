@@ -2963,9 +2963,16 @@ async fn the_password_page_and_something_is_new_look_as_the_app_too() {
             WHERE id = '{id}'"
         ))
         .await;
-    let page = server.browser().get(&format!("{link}/password")).await;
+    let mut kim = server.browser();
+    let by_password = format!("{link}/password");
+    let page = kim.get(&by_password).await;
     assert_eq!(page.status, 200, "{}", page.body);
     as_the_app(&page);
+    // The same page again, with what is wrong on it.
+    let short = [("name", "Kim Aziz"), ("password", "short")];
+    let wrong = kim.send_in(&by_password, &page.form_token(), &short).await;
+    assert!(wrong.body.contains("class=\"wrong\""), "{}", wrong.body);
+    as_the_app(&wrong);
 
     let harbour = json!({ "title": "Harbour Books", "owner": SAM });
     assert_eq!(owner.post(&customers, &harbour).await.status, 201);
@@ -2991,6 +2998,60 @@ async fn the_password_page_and_something_is_new_look_as_the_app_too() {
         again.body
     );
     as_the_app(&again);
+    // What stops working when they keep nothing of it.
+    let stops = press(&mut sam, &link, &again, &sent_along(&again)).await;
+    assert!(stops.body.contains("This stops working"), "{}", stops.body);
+    as_the_app(&stops);
+}
+
+/// Ticket 43: the letter of an invitation has the title and the colour that its page has, its organization's or
+/// its app's, and its subject says where the sign-in is beside the title.
+#[tokio::test]
+async fn the_letter_of_an_invitation_looks_as_its_page_does() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let letter = async |letters| {
+        link_in_letter(&mail, letters).await;
+        mail.letters().pop().unwrap().text
+    };
+
+    // With no look there is the title, and no colour.
+    let invitations = format!("{HERE}/invitations");
+    let kim = json!({ "address": "kim@example.com" });
+    assert_eq!(owner.post(&invitations, &kim).await.status, 201);
+    let plain = letter(1).await;
+    for part in [
+        "Subject: Join Northwind Dental at login.example.com\r\n",
+        "<bdi>Northwind Dental</bdi></p>",
+        "This is the sign-in at login.example.com.",
+    ] {
+        assert!(plain.contains(part), "{part}: {plain}");
+    }
+
+    let look = json!({ "colour": "#1a7f64" });
+    let said = owner.patch(&format!("{HERE}/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let sam = json!({ "address": SAM });
+    assert_eq!(owner.post(&invitations, &sam).await.status, 201);
+    let ours = letter(2).await;
+    assert!(ours.contains("background:#1a7f64;color:#"), "{ours}");
+
+    // The one that brings an app is in the app's colour, under its owner's title.
+    let look = json!({ "colour": "#990000" });
+    let said = owner.patch(&format!("{HERE}/apps/wiki/look"), &look).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": "lee@example.com" });
+    let customers = format!("{HERE}/apps/wiki/customers");
+    assert_eq!(owner.post(&customers, &lakeside).await.status, 201);
+    let theirs = letter(3).await;
+    assert!(theirs.contains("background:#990000;color:#"), "{theirs}");
+    assert!(
+        theirs.contains("<bdi>Northwind Dental</bdi></p>"),
+        "{theirs}"
+    );
+    assert!(!theirs.contains("#1a7f64"), "{theirs}");
 }
 
 /// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that

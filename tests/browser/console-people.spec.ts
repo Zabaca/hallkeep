@@ -962,3 +962,45 @@ test("a person's page does not tell which addresses they have elsewhere", async 
   expect(await opened({ without: [] })).toBe(notSaid);
   expect(await opened({ without: ["email"] })).toBe(notSaid);
 });
+
+test("an owner takes out the name of somebody who left long ago, and reads what that keeps first", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte") as string;
+  await ask(page, hallkeep, "DELETE", `/people/${ana}`);
+  await page.goto(`${home}/people?open=person.${ana}`);
+  await expect(beside(page)).toContainText("can be taken out from");
+  await expect(beside(page).getByRole("button", { name: /Take out the name/ })).toHaveCount(0);
+
+  // As if they had left a month ago, and had been moved here from another server.
+  await hallkeep.database.begin(async (sql) => {
+    await sql`SET LOCAL session_replication_role = replica`;
+    await sql`UPDATE memberships SET ended_at = now() - interval '31 days',
+      last_ended_at = now() - interval '31 days' WHERE id = ${ana}`;
+    await sql`INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+        name_there, was_made)
+      SELECT organization_id, id, person_id, 'authentik', 'ana-1', 'ana', false
+      FROM memberships WHERE id = ${ana}`;
+  });
+  await page.reload();
+  await beside(page).getByRole("button", { name: "Take out the name of Ana Duarte" }).click();
+  await expect(beside(page)).toContainText("This cannot be taken back.");
+  await expect(beside(page)).toContainText("The server that they were moved from knew them as ana.");
+  await expect(beside(page)).toContainText("somebody new with such a name would come into their account");
+  await shown(page, "name-out-question");
+
+  await beside(page).getByRole("button", { name: "Yes, take out the name of Ana Duarte" }).click();
+  await expect(beside(page)).toContainText("Their name and address were taken out today at");
+  await expect(beside(page)).toContainText("Somebody who left");
+  await expect(beside(page)).not.toContainText("Ana Duarte");
+  await expect(beside(page)).not.toContainText("removed@invalid");
+  await expect(beside(page).getByRole("button", { name: "Invite them again" })).toHaveCount(0);
+  await shown(page, "name-out-done");
+
+  await page.getByRole("checkbox", { name: /left/ }).check();
+  await expect(page.getByRole("main")).toContainText("somebody who left");
+  await expect(page.getByRole("main")).not.toContainText("removed@invalid");
+});

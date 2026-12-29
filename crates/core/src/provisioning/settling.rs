@@ -101,11 +101,31 @@ pub struct Settled {
     pub waits: Option<String>,
 }
 
+/// An account as the app shows it, of which it is asked whether somebody still uses it.
+#[derive(Clone, Copy)]
+pub struct AccountThere<'a> {
+    /// None where it is not known which one it is.
+    pub id: Option<&'a str>,
+    /// Every address in it, and its user name.
+    pub addresses: &'a [String],
+}
+
+/// Whether somebody still uses an account in an app without this organization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StillUsed {
+    No,
+    /// It cannot be told. The app was told an address in it of somebody who had that address before the one whose it is to
+    /// be, or was, and it was not made for this one while the address was theirs. Our id in it says nothing: a yes writes
+    /// that into any account. A person may turn it off. Nobody deletes it.
+    Unsure,
+    Yes,
+}
+
 /// How an account was found to be somebody's, by whoever asks nobody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found<'a> {
-    /// The app made it for them just now, under this id. An app can give an id out again, so whoever had it before
-    /// has none any more.
+    /// The app made it for them just now, under this id, and says so. An app can give an id out again, so whoever had it
+    /// before has none any more.
     Made(&'a str),
     /// It was there. When it is known as somebody else's, it stays theirs.
     There(&'a str),

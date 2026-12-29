@@ -116,15 +116,21 @@ export default function People() {
     // Two of the same name are told apart by their address, also where the line shows the name alone.
     const names = persons.map((one) => one.name);
     const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+    // Where their name is taken out, what stands for their address says nothing.
+    const address = (one: Person) => (one.name_removed_at === null ? one.address : undefined);
     return persons.map((person) => ({
       id: thingId("person", person.id),
       kind: "person",
-      name: twice.has(person.name) ? `${person.name}, ${person.address}` : person.name,
+      name: [person.name, twice.has(person.name) ? address(person) : undefined]
+        .filter((part) => part !== undefined)
+        .join(", "),
       meta: [
-        person.address,
+        address(person),
         ...person.groups.map((group) => group.title),
         ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
-      ].join(" · "),
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · "),
       state: stateOfPerson(person),
       gone: person.ended_at !== null,
     }));

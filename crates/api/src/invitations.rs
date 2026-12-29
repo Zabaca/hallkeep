@@ -6,7 +6,7 @@ use hallkeep_core::{
     InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
     LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId, Named,
     NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS, Permission, Role, Sending, Thing,
-    Through, Whose, could_be_a_link, day_and_time,
+    Through, Whose, could_be_a_link, cut_title, day_and_time,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
 use serde::Serialize;
@@ -573,6 +573,9 @@ async fn link<S: Storage>(
     })
 }
 
+/// So many characters of a title in a subject leave the address after it in sight.
+const IN_A_SUBJECT: usize = 60;
+
 /// `name` is what whoever invites is called, and `title` where to.
 pub fn write<S>(
     call: &Call<S>,
@@ -613,15 +616,20 @@ pub fn write<S>(
     };
     let title = title.unwrap_or("an organization");
     let until_when = day_and_time(until);
+    // Where the sign-in is, which no title can be: it stands last in the letter and beside the title in the
+    // subject, and a long title is cut there so that it is still read.
+    let at = call.issuer.split_once("://");
+    let at = at.map_or(&*call.issuer, |(_, host)| host);
     Mail {
         to: to.to_owned(),
-        subject: format!("Join {title}"),
+        subject: format!("Join {} at {at}", cut_title(title, IN_A_SUBJECT)),
         text: format!(
-            "{invites}\n\nThe link below works once, until {until_when}. Whoever has it can join in your place, so do not pass it on.\n\nIf you do not know what this is about, you need not do anything."
+            "{invites}\n\nThe link below works once, until {until_when}. Whoever has it can join in your place, so do not pass it on.\n\nIf you do not know what this is about, you need not do anything.\n\nThis is the sign-in at {at}."
         ),
         code: None,
         link: Some((format!("Join {title}"), address)),
         good_until: Some(until),
+        look: None,
     }
 }
 

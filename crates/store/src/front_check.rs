@@ -668,6 +668,7 @@ impl Tx<AsPerson> {
         .await?;
         let through = through.map(OrganizationId::from_uuid);
         let app = AppId::from_uuid(row.try_get("app_id")?);
+        let profile = self.profile(owner, Some(app), through).await?;
         Ok(FrontSession {
             person,
             app,
@@ -675,7 +676,8 @@ impl Tx<AsPerson> {
             host: row.try_get("host")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
-            profile: self.profile(owner, Some(app), through).await?,
+            untold: self.untold(app, through, &profile).await?,
+            profile,
         })
     }
 }
