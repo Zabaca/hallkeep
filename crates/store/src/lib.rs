@@ -77,6 +77,7 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Vouched};

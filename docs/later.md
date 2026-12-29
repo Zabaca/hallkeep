@@ -26,7 +26,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A move from authentik gets no file when one single list in it names some 40,000 people, since it would pass the 1 MiB that a plan reads | That list has to become a group in authentik first. The refusal says so | 36b, PR 127 |
 | Apps with SAML, LDAP and proxies were not opened through authentik's own pages in the comparison with it, only OpenID Connect | A difference there would be found by whoever moves | 36a |
 | `kım` and `kim` count as two people's names at an app with SAML, but are one in an app that compares in capitals | In all of Unicode the only such letter. An admin who gives both can meet it | PR 116 |
-| An app with SAML that knows people by an attribute, not by the name, gets nothing from an id that was taken over from elsewhere | They are new there. The page of 32g should say it | PR 116 |
 | "Going on to …" stays in the browser after an app with its own kind of address (`com.example.app:`) was opened, and its button, pressed late, says "This sign-in is over" | Reads wrong, and opening the app again helps. With a web app it is met only when that is slow | PR 118 |
 | The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
 | The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
@@ -454,3 +453,19 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Two customers of an app with one title are told apart in the list by id alone where they have no `their_id` | Say when each was made, in the console's list (42f) | PR 214 |
 | Making customers: twelve in a row with one owner's address send twelve letters there | 42e's limit of 5, which does not come after the switch | PR 214 |
 | Making customers: no test notices when `CustomerChanged` is no longer in the list of what is about an app; a key for named apps is then refused more, not less | A case | PR 214 |
+| Provisioning, deletions: when the program stops between turning an account off and writing that down, it stays closed and is never asked about | The nightly look finds it; ask then | PR 215 |
+| Provisioning, deletions: an account closed by hand in the app before the yes is carried out is not deleted, and the question is gone | Say so in the log | PR 215 |
+| Provisioning, deletions: one refused without a question has an empty `answer`, so nobody can answer it; and a 409 to a deletion is explained as a taken address | With 33g | PR 215 |
+| `docs/refusals.md`, R59: it says "a look on a page that decides about Hallkeep itself", and names neither the test for the signed-out page nor the one for links that an agent changes | Name both; with 43d | PR 201 |
+| The pages for signing up take no look (colour, links for terms and privacy), and their last line does not say whose app it is | With 41's part 7, what was agreed to, or 43d | PR 201 |
+| The test `with_few_letters_at_once` can be red on a machine under heavy load: its mail server takes 1.5 s, and a letter under way for two beats of a second counts as late, our own wait for the database included. No new fault: the head of `beat.rs` says that 2 or 3 at once and a server slower than two seconds tell | 1,000 ms in the test in place of 1,500: tried, and still red with the fault it was written for | hk-b17 |
+| Closing an app to a customer while its owner joins is a deadlock in Postgres: the join holds the invitation and wants the opening, the closing the other way round (`use_up`, `close`). It is tried again and ends right, up to 2.2 s later with the join slowed by hand | Lock the opening before the invitation | PR 214 |
+| Removing an app with 10,000 customers took 7.5 and 8.9 s, of which about 0.8 s is 0057's foreign key; main alone was not measured | Measure in stage 6 | PR 214 |
+| A role that an invitation brings and that is removed meanwhile: the invitation still gives the app, without a role, while `access` goes with its role. No route writes such a role yet | Decide with 42d | PR 214 |
+| Offering an app to an organization again answers the same, whether or not that organization has ended meanwhile | Weigh it against R53, with 42f | PR 178 |
+| Where people can sign up to an app: somebody whose own company gave them the app, and does not take their outside login for it, reads "You do not have access to Notes" and no longer that it asks for another way to sign in. The button leads the right way | Say both, with 44's part 2 | PR 210 |
+| `vouch` prints the organizations of whom it takes an address from, and not whether they are an only owner there, which the README tells the operator to look at | Say the role | PR 216 |
+| The page of an app with SAML: "Nobody of Northwind Dental has been sent to Wiki" is not true to the letter for a member who came through another organization | "through Northwind Dental" in place of "of": true, and it tells nothing | PR 213 |
+| Outside logins: no test holds that GitHub's first answer is let go before the addresses are asked for | With 44's part 2 | PR 205 |
+| Outside logins: "Lie 20." in `crates/outside/tests/all/lies.rs` stands over the wrong test; it belongs to `an_answer_has_an_end` | With 44's part 2 | PR 205 |
+| Outside logins: when a login is removed while its server is being looked up, its secret still goes to that server once, the one that it was meant for | Borne | PR 205 |
