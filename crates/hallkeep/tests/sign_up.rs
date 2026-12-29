@@ -8,6 +8,8 @@
 mod fakes;
 #[path = "sign_up/known.rs"]
 mod known;
+#[path = "sign_up/set.rs"]
+mod set;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;
