@@ -27,7 +27,7 @@
 {% block answer %}
 {% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
 {% call sign_in(true) %}{% endcall %}
-{% else if self.asks_who() %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then.{% endif %}</p>
+{% else if self.asks_who() %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then.{% endif %}{% if sends_mail %}{% if let Some(way) = outside.first() %} If that was only ever with {{ way.button.title }}, have a code sent to this address.{% endif %}{% endif %}</p>
 {% call sign_in(true) %}{% endcall %}
 <p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I am new here, or cannot sign in that way any more</a></p>
 {% else %}{% if self.was_somebody() %}<p class="big">No app here will know you from before.</p>

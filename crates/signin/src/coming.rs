@@ -526,7 +526,7 @@ fn belongs_no_more(
     NotInPage {
         frame: Frame::of(here),
         title: format!("You do not belong to {place} any more"),
-        detail: "If that is wrong, ask an admin there to invite you. Then sign in as you did before you left, and join."
+        detail: "If that is wrong, ask an admin there to invite you. Then sign in with a passkey, a password or a code sent to your email address, and join. This account alone does not bring you back."
             .to_owned(),
         reference,
         again: None,
