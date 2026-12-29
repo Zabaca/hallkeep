@@ -5,6 +5,7 @@
 mod common;
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
@@ -15,9 +16,10 @@ use aws_lc_rs::signature::{
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{KEY, OTHER};
-use hallkeep_saml::outside::{Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
+use hallkeep_core::OutsideLoginId;
+use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
 use hallkeep_saml::{Certificate, NewKey};
-use serde_json::Value;
+use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
@@ -60,6 +62,7 @@ fn judge(of: &str, case: &Value, given: &Value) {
     let given = |name: &str| case.get(name).unwrap_or(&given[name]).as_str().unwrap();
     let certificate = String::from_utf8(file(of, given("certificate"))).unwrap();
     let login = Login::new(SetUp {
+        id: *LOGIN,
         them: given("them"),
         certificates: vec![Certificate::from_text(&certificate).unwrap()],
         us: given("us"),
@@ -70,7 +73,7 @@ fn judge(of: &str, case: &Value, given: &Value) {
     let now = OffsetDateTime::parse(given("at"), &Rfc3339).unwrap();
     let posted = STANDARD.encode(file(of, &format!("{}.xml", case["name"].as_str().unwrap())));
     let said = Returned::read(&posted, &login.unwrap(), now);
-    let said = said.and_then(|returned| returned.of(given("asked")));
+    let said = said.and_then(|returned| returned.of(&waits(given("asked"))));
     let reads = case.get("says").map_or_else(
         || case.get("or_reads").or(case.get("takes")),
         |_| None::<&Value>,
@@ -423,8 +426,20 @@ fn posted(document: &str) -> String {
 /// In the first minute after 10 o'clock.
 const NOW: OffsetDateTime = common::NOW.saturating_add(Duration::seconds(30));
 
+static LOGIN: LazyLock<OutsideLoginId> = LazyLock::new(OutsideLoginId::new);
+
+/// The sign-in that was sent off with this request, as it was kept.
+fn waits(request: &str) -> Begun {
+    waits_at(*LOGIN, request)
+}
+
+fn waits_at(login: OutsideLoginId, request: &str) -> Begun {
+    serde_json::from_value(json!({ "login": login, "request": request })).unwrap()
+}
+
 fn set_up() -> SetUp<'static> {
     SetUp {
+        id: *LOGIN,
         them: THEM,
         certificates: vec![KEY.certificate.clone()],
         us: US,
@@ -435,7 +450,7 @@ fn set_up() -> SetUp<'static> {
 }
 
 fn read_at(posted: &str, now: OffsetDateTime) -> Result<Said, Fault> {
-    Returned::read(posted, &Login::new(set_up()).unwrap(), now)?.of("_a1")
+    Returned::read(posted, &Login::new(set_up()).unwrap(), now)?.of(&waits("_a1"))
 }
 
 fn read(posted: &str) -> Result<Said, Fault> {
@@ -453,8 +468,11 @@ fn at(text: &str) -> OffsetDateTime {
 #[test]
 fn what_is_signed_is_all_that_comes_out() {
     let said = read(&robin().posted()).unwrap();
-    assert_eq!((said.who().issuer(), said.who().name()), (THEM, "robin"));
-    assert_eq!(said.came_back_to(), BACK_TO);
+    let who = said.who();
+    assert_eq!(
+        (who.login(), who.issuer(), who.name()),
+        (*LOGIN, THEM, "robin")
+    );
     assert_eq!((said.assertion(), said.asked()), ("_assertion-1", "_a1"));
     let claims = said.claims();
     assert_eq!(
@@ -478,11 +496,48 @@ fn an_answer_to_another_request_says_nothing_of_whom_it_speaks() {
     for other in ["_a2", "", "_A1", "_a1 "] {
         let returned = Returned::read(&robin().posted(), &login, NOW).unwrap();
         assert_eq!(
-            returned.of(other).err(),
+            returned.of(&waits(other)).err(),
             Some(Fault::AnotherRequest),
             "{other:?}"
         );
     }
+}
+
+/// An admin types the entity ID, and chooses the certificate that vouches for it.
+#[test]
+fn one_name_at_two_logins_with_one_entity_id_is_two_people() {
+    let id = OutsideLoginId::new();
+    let other = Login::new(SetUp { id, ..set_up() }).unwrap();
+    let returned = || Returned::read(&robin().posted(), &other, NOW).unwrap();
+    let there = returned().of(&waits_at(id, "_a1")).unwrap();
+    let here = read(&robin().posted()).unwrap();
+    assert_eq!(there.who().name(), here.who().name());
+    assert_eq!(there.who().issuer(), here.who().issuer());
+    assert!(there.who() != here.who());
+    // Nor does the sign-in of one login wait for an answer at the other.
+    assert_eq!(
+        returned().of(&waits("_a1")).err(),
+        Some(Fault::AnotherRequest)
+    );
+}
+
+#[test]
+fn a_sign_in_that_begins_is_kept_whole_and_each_has_a_request_of_its_own() {
+    let login = Login::new(set_up()).unwrap();
+    let [one, two] = [login.begin().unwrap(), login.begin().unwrap()];
+    assert_ne!(one.request(), two.request());
+    let text = serde_json::to_string(&one).unwrap();
+    let kept: Begun = serde_json::from_str(&text).unwrap();
+    assert_eq!(kept.request(), one.request());
+    // The other server gives it back as it is, and it is one that we take.
+    let asked: &'static str = one.request().to_owned().leak();
+    let answer =
+        Assertion { asked, ..robin() }.signed((RSA, &|over| rsa(&KEY, &RSA_PKCS1_SHA256, over)));
+    let answer = around(&answer).replacen(r#" InResponseTo="_a1""#, "", 1);
+    let answer = posted(&answer);
+    let returned = || Returned::read(&answer, &login, NOW).unwrap();
+    assert!(returned().of(&kept).is_ok());
+    assert_eq!(returned().of(&two).err(), Some(Fault::AnotherRequest));
 }
 
 #[test]
@@ -645,12 +700,11 @@ fn a_refusal_for_a_time_says_by_how_much_it_is_off() {
     // An end in a hundred years does not keep an old one good, and need not be remembered.
     let mut forever = robin();
     forever.until = "2126-12-27T10:00:00Z";
-    let said = read(&forever.posted()).unwrap();
-    assert_eq!(said.remember_until(), start + minutes(6));
-    assert!(read_at(&forever.posted(), said.remember_until()).is_ok());
-    let after = said.remember_until() + Duration::seconds(1);
-    let by = minutes(1) + Duration::seconds(1);
-    assert_eq!(read_at(&forever.posted(), after).err(), too_old(by));
+    let until = read(&forever.posted()).unwrap().remember_until();
+    assert_eq!(until, start + minutes(6) + Duration::SECOND);
+    assert!(read_at(&forever.posted(), until - Duration::MILLISECOND).is_ok());
+    let by = minutes(1) + Duration::SECOND;
+    assert_eq!(read_at(&forever.posted(), until).err(), too_old(by));
     // Signed in there in an hour, and a session that is over.
     let mut odd = robin();
     odd.statement = r#" AuthnInstant="2026-12-27T11:00:30Z""#;
@@ -665,9 +719,29 @@ fn the_same_answer_is_taken_again_so_whoever_uses_this_has_to_remember_it() {
     let posted = robin().posted();
     let [one, two] = [read(&posted).unwrap(), read(&posted).unwrap()];
     assert_eq!(one.assertion(), two.assertion());
-    let until = one.remember_until();
-    assert_eq!(until, at("2026-12-27T10:05:00Z"));
-    assert!(read_at(&posted, until).is_err());
+    // It is remembered for as long as it is taken, also when it ends within a second.
+    for (ends, until, last) in [
+        (
+            "2026-12-27T10:04:00Z",
+            "2026-12-27T10:05:01Z",
+            "2026-12-27T10:04:59.999Z",
+        ),
+        (
+            "2026-12-27T10:04:00.5Z",
+            "2026-12-27T10:05:01.5Z",
+            "2026-12-27T10:05:00.999Z",
+        ),
+    ] {
+        let posted = Assertion {
+            until: ends,
+            ..robin()
+        }
+        .posted();
+        assert_eq!(read(&posted).unwrap().remember_until(), at(until));
+        assert!(read_at(&posted, at(last)).is_ok(), "{ends}");
+        let after = at(last) + Duration::MILLISECOND;
+        assert!(read_at(&posted, after).is_err(), "{ends}");
+    }
 }
 
 #[test]
@@ -736,7 +810,7 @@ fn a_signature_by_an_elliptic_curve_is_taken() {
     .unwrap();
     let said = Returned::read(&answer, &login, NOW)
         .unwrap()
-        .of("_a1")
+        .of(&waits("_a1"))
         .unwrap();
     assert_eq!(said.who().name(), "robin");
     assert_eq!(read(&answer).err(), Some(Fault::NotSigned));
@@ -753,7 +827,10 @@ fn of_two_certificates_either_counts_and_it_is_told_which() {
         .unwrap();
         for key in [&*KEY, &*OTHER] {
             let returned = Returned::read(&robin().posted_by(key), &login, NOW).unwrap();
-            assert_eq!(returned.of("_a1").unwrap().certificate(), &key.certificate);
+            assert_eq!(
+                returned.of(&waits("_a1")).unwrap().certificate(),
+                &key.certificate
+            );
         }
     }
 }
@@ -771,6 +848,7 @@ fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
     let text = String::from_utf8(file(SENT, given("certificate"))).unwrap();
     let theirs = Certificate::from_text(&text).unwrap();
     let login = Login::new(SetUp {
+        id: *LOGIN,
         them: given("them"),
         certificates: vec![KEY.certificate.clone(), theirs.clone()],
         us: given("us"),
@@ -780,7 +858,7 @@ fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
     });
     let answer = file(SENT, "simplesamlphp-mail.xml");
     let returned = Returned::read(&STANDARD.encode(answer), &login.unwrap(), at(given("at")));
-    let said = returned.unwrap().of(given("asked")).unwrap();
+    let said = returned.unwrap().of(&waits(given("asked"))).unwrap();
     assert_eq!(said.certificate(), &theirs);
     assert_eq!(
         said.claims().address.as_ref().unwrap().as_they_say(),

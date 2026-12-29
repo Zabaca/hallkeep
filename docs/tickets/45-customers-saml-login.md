@@ -50,12 +50,20 @@ Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. It
 
 | | |
 |---|---|
-| Which request | `Returned::read` takes the posted text and checks all but one thing. `asked()` then names the request, read from the signed part, so a stranger's rubbish never reaches the database. `of(request)` gives the `Said` |
+| Which request | `Returned::read` takes the posted text and checks all but one thing. `asked()` then names the request, read from the signed part, so a stranger's rubbish never reaches the database. `of(&begun)` gives the `Said`, and takes only the sign-in that was kept: `Login::begin` makes a `Begun`, with the id for the request, and nothing else does but reading a kept one |
 | Keeping it for the 303 | Nothing but a checked answer makes a `Said`, so it cannot be stored. Keep the posted text sealed and read it again with the time at which it came |
-| Once | The login and `Said::assertion` until and with `Said::remember_until`: six minutes after it was issued at most, whatever end the answer gives itself |
-| The login | Our id and our address are different for each login. `Said::came_back_to` tells two organizations apart that use one server |
+| Once | The login and `Said::assertion` until `Said::remember_until`: six minutes and a second after it was issued at most, whatever end the answer gives itself |
+| The login | Our id and our address are different for each login. `Said::who` names the login, so two organizations that use one server never share a person |
 | A certificate past its last day | It goes on counting. SAML uses one only to carry a key, and what counts is whether an admin still trusts that. `Certificate::ends` is for the warning long before, and beside the switch stand the words "Sign-ins go on after this day. Remove the certificate when the other server has a new one" |
 | The page for an admin | Say that a NameID which is an email address goes to somebody else with the address |
+
+**Conditions, from its two readers**
+
+- **Somebody is known by the login as well,** never by the issuer and the name alone. The issuer is a text that an admin types beside a certificate of their choice.
+- **Whoever changes the issuer or a certificate of a login** can sign in as everybody who is connected through it, so that needs a role that reaches all of them.
+- **A limit on how many answers are read at once.** A hundred of the worst together took 1.2 to 1.5 seconds and 327 to 622 MiB.
+- **The database compares names letter for letter,** as the crate does.
+- **The format of a name is not given out,** so `robin` as an email address and `robin` as a persistent name are one person.
 
 **Decided here**
 
@@ -83,6 +91,8 @@ Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. It
 "certificate" and "signature" are one refusal of ours: telling them apart would ask the certificate in the message.
 
 **A reader tried it with 312 answers of their own,** made and signed by three scripts of theirs, and with four million that a program put together at random from 20 honest ones. Of those 510,688 were taken, and nothing came out of any that was not signed.
+
+**Signatures that name prefixes are taken** (`InclusiveNamespaces`, as OpenSAML and Shibboleth write them): at the reference, at the list of what is signed, at both, for a prefix that is declared outside of the assertion, and for the default namespace. `xmlsec1` takes the five that were made for it. No server in `tests/saml/sent` writes one, so none of a real server is there. The one of the reader's that was refused was made wrong, and `xmlsec1` refuses it too: its list named the default namespace, and its digest was over the text without it.
 
 **Not taken, and honest servers that it meets:** one that signs over the inclusive form of XML, which the refusal names, and an answer in which any attribute holds XML in place of text, such as Shibboleth's `eduPersonTargetedID`. The library reads no such value. The refusal says to leave it out.
 

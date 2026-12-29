@@ -5,10 +5,10 @@ use std::fmt;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::one_line;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::library::{Name, Read, TRANSIENT, is_address_format};
-use crate::outside::{Claimed, Claims, Fault, LONGEST_CLAIM, Login, Outsider, Said, look};
+use crate::outside::{Begun, Claimed, Claims, Fault, LONGEST_CLAIM, Login, Outsider, Said, look};
 use crate::request::is_id;
 use crate::{CLOCKS_APART, COUNTS_FOR, Certificate, text};
 
@@ -49,9 +49,17 @@ impl Returned {
         &self.said.asked
     }
 
-    /// Whom it speaks of, when `waits` is the request that it answers.
-    pub fn of(self, waits: &str) -> Result<Said, Fault> {
-        if self.said.asked == waits {
+    /// Whom it speaks of, when `waits` is the sign-in that it answers.
+    ///
+    /// ```compile_fail,E0308
+    /// use hallkeep_saml::outside::{Fault, Returned, Said};
+    /// fn without_a_sign_in_that_waits(returned: Returned) -> Result<Said, Fault> {
+    ///     let asked = returned.asked().to_owned();
+    ///     returned.of(&asked)
+    /// }
+    /// ```
+    pub fn of(self, waits: &Begun) -> Result<Said, Fault> {
+        if self.said.asked == waits.request && self.said.who.login == waits.login {
             Ok(self.said)
         } else {
             Err(Fault::AnotherRequest)
@@ -94,17 +102,18 @@ fn said(read: Read, asked: String, login: &Login) -> Result<Said, Fault> {
         address: address.and_then(claimed),
         name: called.and_then(claimed),
     };
-    // It is refused for its age from then on, whatever end it gives itself.
+    // It is refused for its age after that, whatever end it gives itself.
     let too_old = read.issued.saturating_add(COUNTS_FOR + CLOCKS_APART);
     Ok(Said {
         claims,
         who: Outsider {
+            login: login.id,
             issuer: login.them.clone(),
             name: name.value,
         },
-        came_back_to: login.back_to.clone(),
         assertion: read.id,
-        remember_until: read.until.min(too_old),
+        // The library compares whole seconds, so it takes one until the second is over.
+        remember_until: read.until.min(too_old).saturating_add(Duration::SECOND),
         asked,
         signed_in_at: read.signed_in_at,
         session_ends: read.session_ends,

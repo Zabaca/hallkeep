@@ -8,14 +8,15 @@
 //! 2. [`Returned::read`] takes what the browser posted. Signature, times, issuer, audience and address are
 //!    checked by then, and the name is fit to know somebody by. It gives out one thing, the request that the
 //!    signed part says it answers ([`Returned::asked`]), to look for the sign-in that waits.
-//! 3. [`Returned::of`] holds it against that sign-in, and [`Said`] is what is left. There is no other way to a
-//!    [`Said`].
+//! 3. [`Returned::of`] holds it against that sign-in, the [`Begun`] that was kept, and [`Said`] is what is left.
+//!    There is no other way to a [`Said`].
 //!
 //! ```text
 //! Login::new(SetUp { .. })                       what an admin typed
+//! login.begin()                                  a sign-in to keep, and to send the browser off with
 //! Returned::read(posted, &login, now)            a stranger's rubbish ends here, before the database is asked
 //! returned.asked()                               finds the sign-in that this login began and that still waits
-//! returned.of(request)                           who it is
+//! returned.of(&begun)                            who it is
 //! ```
 //!
 //! # Where the values come from
@@ -33,11 +34,15 @@
 //!   the request that its cookie names. A missing cookie refuses. To keep the posted text and to read it again is
 //!   the way to keep it, since nothing else makes a [`Said`].
 //! - **A refused answer ends nothing.** Anybody can post one.
-//! - Somebody is known again by [`Said::who`] at this login. What is [`Claimed`] links nobody to anybody.
+//! - **Only so many are read at once.** Anybody can post the longest one, and a hundred of the worst together took
+//!   1.2 to 1.5 seconds and 327 to 622 MiB. Nothing here limits that.
+//! - Somebody is known again by all of [`Said::who`], the login included, and letter for letter in the database
+//!   too. What is [`Claimed`] links nobody to anybody.
 //! - A certificate goes on counting after its last day, as the certificates of apps do: SAML uses one only to
 //!   carry a key, and what counts is whether an admin still trusts that key. So the admin is warned in time,
 //!   by [`Certificate::ends`](crate::Certificate::ends), and nobody is locked out on that day.
 
+mod begun;
 mod fault;
 mod login;
 mod look;
@@ -46,6 +51,7 @@ mod said;
 #[cfg(test)]
 mod tests;
 
+pub use begun::Begun;
 pub use fault::{Fault, Whose};
 pub use login::{Login, SetUp};
 pub use returned::{LONGEST_POSTED, Returned};

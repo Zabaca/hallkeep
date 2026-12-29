@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use hallkeep_core::OutsideLoginId;
 use time::OffsetDateTime;
 
 use crate::Certificate;
@@ -9,17 +10,26 @@ use crate::Certificate;
 /// The most characters that are kept of what they claim, as many as an address can have.
 pub const LONGEST_CLAIM: usize = 320;
 
-/// Who somebody is at such a login: the server's entity ID and its name for them. **This and nothing else is what
-/// somebody is known again by.** Both are compared letter for letter.
+/// Who somebody is at one login: the login, the server's entity ID and its name for them. **All three are what
+/// somebody is known again by, and nothing else is.** They are compared letter for letter.
+///
+/// The entity ID alone says little: it is a text that an admin typed, beside a certificate of their choice. Whoever
+/// sets up a second login with the same one can have it say any name, so nobody is ever looked for without the login.
 ///
 /// Only a checked answer makes one.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Outsider {
+    pub(super) login: OutsideLoginId,
     pub(super) issuer: String,
     pub(super) name: String,
 }
 
 impl Outsider {
+    /// The login that they came through, and so whose organization it was.
+    pub fn login(&self) -> OutsideLoginId {
+        self.login
+    }
+
     pub fn issuer(&self) -> &str {
         &self.issuer
     }
@@ -83,7 +93,6 @@ pub struct Claims {
 #[derive(Clone)]
 pub struct Said {
     pub(super) who: Outsider,
-    pub(super) came_back_to: String,
     pub(super) assertion: String,
     pub(super) remember_until: OffsetDateTime,
     pub(super) asked: String,
@@ -99,19 +108,12 @@ impl Said {
         &self.who
     }
 
-    /// Our address of the login that they came through, which no other login has. Two organizations can have a
-    /// login at one server, and then somebody is the same [`Outsider`] in both: this tells whose login it was.
-    pub fn came_back_to(&self) -> &str {
-        &self.came_back_to
-    }
-
     /// The id of the assertion, which counts once at this login.
     pub fn assertion(&self) -> &str {
         &self.assertion
     }
 
-    /// Until when, and at that second still, the same answer would be taken again. Never more than a few minutes
-    /// away.
+    /// From then on the same answer is refused for its age. Never more than a few minutes away.
     pub fn remember_until(&self) -> OffsetDateTime {
         self.remember_until
     }

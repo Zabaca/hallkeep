@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use hallkeep_core::OutsideLoginId;
 use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -39,6 +40,7 @@ fn cases() -> Vec<Case> {
         let document = std::fs::read(folder.join(format!("{name}.xml"))).unwrap();
         let pem = std::fs::read_to_string(folder.join(given("certificate"))).unwrap();
         let login = Login::new(SetUp {
+            id: OutsideLoginId::new(),
             them: &given("them"),
             certificates: vec![Certificate::from_text(&pem).unwrap()],
             us: &given("us"),

@@ -5,9 +5,10 @@ use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use hallkeep_core::OutsideLoginId;
 use time::{Duration, OffsetDateTime};
 
-use crate::outside::{Fault, Login, Returned, SetUp};
+use crate::outside::{Begun, Fault, Login, Returned, SetUp};
 use crate::{Address, App, AppMetadata, Asked, Certificate, NewKey, Refusal, Requests, Sent};
 
 const AT: &str = "https://login.example.com/saml";
@@ -119,6 +120,8 @@ pub fn metadata(sent: &str) {
     }
 }
 
+static LOGIN_ID: LazyLock<OutsideLoginId> = LazyLock::new(OutsideLoginId::new);
+
 /// The login that the answers of `tests/saml/hostile` are for. The private keys were thrown away.
 static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
     let pems = [
@@ -126,6 +129,7 @@ static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
         include_str!("../../../tests/saml/hostile/answers/northwind-after.pem"),
     ];
     Login::new(SetUp {
+        id: *LOGIN_ID,
         them: "https://sso.northwind.example/metadata",
         certificates: pems.into_iter().flat_map(Certificate::from_text).collect(),
         us: "https://login.example.com/outside/7/metadata",
@@ -152,11 +156,15 @@ pub fn answer(sent: &str) -> bool {
     let login = LOGIN.as_ref();
     assert!(login.is_ok());
     let now = OffsetDateTime::from_unix_timestamp(THEN).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let waits = Begun {
+        login: *LOGIN_ID,
+        request: "_asked-1".to_owned(),
+    };
     let read = |posted: &str| {
         let returned = Returned::read(posted, login.ok()?, now).ok()?;
         // The other one that a key signed an answer to.
         assert!(["_asked-1", "_asked-2"].contains(&returned.asked()));
-        returned.of("_asked-1").ok()
+        returned.of(&waits).ok()
     };
     let mut anybody = false;
     for posted in [sent, &STANDARD.encode(sent)] {

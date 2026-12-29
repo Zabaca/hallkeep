@@ -1,12 +1,15 @@
 //! A login as an admin set it up.
 
 use crate::app::MOST_CERTIFICATES;
+use hallkeep_core::OutsideLoginId;
+
 use crate::outside::Fault;
 use crate::{Certificate, library, text};
 
 /// What an admin typed, and what is ours for this login.
 #[derive(Clone, Debug)]
 pub struct SetUp<'a> {
+    pub id: OutsideLoginId,
     /// The other server's entity ID.
     pub them: &'a str,
     /// Those that the other server signs with: several while it goes over to a new one. No other is ever
@@ -25,6 +28,7 @@ pub struct SetUp<'a> {
 /// A login that is fit to be used. To make one takes longer than to read an answer with it, so it can be kept.
 #[derive(Clone)]
 pub struct Login {
+    pub(super) id: OutsideLoginId,
     pub(super) them: String,
     pub(super) us: String,
     pub(super) back_to: String,
@@ -36,6 +40,7 @@ pub struct Login {
 impl Login {
     pub fn new(set_up: SetUp<'_>) -> Result<Self, Fault> {
         let SetUp {
+            id,
             them,
             certificates,
             us,
@@ -64,6 +69,7 @@ impl Login {
         }
         let certificates = certificates.iter().map(|one| one.inner().clone()).collect();
         Ok(Self {
+            id,
             reader: library::Reader::new(them, us, back_to, certificates)?,
             them: them.to_owned(),
             us: us.to_owned(),
