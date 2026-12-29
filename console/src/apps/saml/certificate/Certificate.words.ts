@@ -37,7 +37,7 @@ export const words = {
   begunAlone: "The new certificate is made. No app used the old one.",
 
   how: (n: number, all: number, more: boolean) =>
-    `${n} of ${more ? `more than ${all}` : all} ${all === 1 && !more ? "app uses" : "apps use"} the new certificate`,
+    `${n} of ${more ? `more than ${all}` : all} ${all === 1 && !more ? "app" : "apps"} ${n === 1 || (all === 1 && !more) ? "uses" : "use"} the new certificate`,
   all: (n: number, more: boolean) =>
     n === 0
       ? "No app uses the old certificate"
@@ -85,16 +85,17 @@ export const words = {
   /** Said first, since ending the key here does not stop it. */
   theft: (n: number, more: boolean) =>
     `With it they can sign in to ${n === 1 && !more ? "this app" : "these apps"} as anybody, until the old certificate is out of the app. Only you can take it out, in ${n === 1 && !more ? "the app itself" : "each app"}:`,
-  know: (n: number, more: boolean) =>
-    `I know that nobody gets in to ${n === 1 && !more ? "this app until it has" : `these ${more ? "" : `${n} `}until each has`} the new one`,
-  knowNote: "Whoever is in an app already stays in.",
+  /** `one` is what it is called, when it is one alone. */
+  know: (n: number, more: boolean, one: string | undefined) =>
+    `I know that nobody gets in to ${one === undefined ? `these ${more ? "" : `${n} `}until each` : `${one} until it`} has the new one`,
+  knowNote:
+    "Whoever is in an app already stays in, and so does somebody who came in with the key.",
   tickFirst: "Tick this first.",
-  allNow: (n: number, more: boolean) =>
+  allNow: (n: number, more: boolean, one: string | undefined) =>
     n === 0
       ? "Yes, make a new one and end the old key"
-      : n === 1 && !more
-        ? "Yes, change it now and end the old key"
-        : `Yes, change all ${more ? "" : `${n} `}now and end the old key`,
+      : `Yes, change ${one ?? (more ? "all" : `all ${n}`)} now and end the old key`,
+  still: (apps: string) => `These still use the old one: ${apps}.`,
   otherKey:
     "This is about the old one. If somebody may have the key of the new one, end the old one first. Then this stands here for the one that is left.",
   outNow: (n: number, more: boolean) =>

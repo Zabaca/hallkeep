@@ -85,7 +85,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
   const isTwo = stage === "changing" || stage === "changed";
   return (
     <>
-      <div ref={after} tabIndex={-1} role="status" className="stack-tight">
+      <div ref={after} tabIndex={-1} role="status" className="certificate-said stack-tight">
         {said !== undefined && <p>{said.text}</p>}
         {said?.app !== undefined && <Open login={login} app={said.app} />}
       </div>
@@ -196,7 +196,7 @@ const Stolen = ({
       key={old.id}
       old={old}
       trust={trust}
-      out={old.state === "active" ? trust.length : login.apps_staying.length}
+      out={(old.state === "active" ? trust : login.apps_staying).map((app) => app.title)}
       more={more}
       isOther={old.state === "former"}
       done={done}

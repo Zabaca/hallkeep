@@ -65,7 +65,7 @@ const Rows = ({
             {may && stays && active !== undefined && active.certificate !== null && (
               <details className="quiet-details">
                 <summary>{words.change(app.title)}</summary>
-                <ol className="stack-tight">
+                <ol className="certificate-steps stack-tight">
                   <li>{words.stay(app.title)}</li>
                   <li>
                     {words.put(app.title)}

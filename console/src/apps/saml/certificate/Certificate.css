@@ -20,3 +20,14 @@
 .certificate-apps > li + li {
   border-block-start: 1px solid var(--rule);
 }
+.certificate-said:empty {
+  display: none;
+}
+.certificate-steps {
+  padding-inline-start: 1.5rem;
+  list-style: decimal;
+}
+.certificate-steps ul {
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+}
