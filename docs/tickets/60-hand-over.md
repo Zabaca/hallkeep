@@ -101,6 +101,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | What somebody is inside an app is the word of whoever makes the app; whether they are in it at all is the customer's | An admin of the customer who takes a role inside the app from somebody may see the app's own key give it back; taking the app from them stays | 42d |
 | Where another organization here connects the same app at the same address, a person is asked before an account of somebody who left is turned off, and it is never deleted | Now and then a question that would not have been needed | 33 |
 | When a leaver's name is taken out, a hash of the address that an app was told stays with another organization that they still belong to; nobody there can read it | Their address is not forgotten everywhere at once | 34 |
+| "Each a customer of their own" cannot be turned on in an organization that was itself made by signing up | A customer cannot resell the app to customers of its own | 41 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

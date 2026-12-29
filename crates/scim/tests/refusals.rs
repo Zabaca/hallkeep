@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::*;
 use hallkeep_core::InvitationId;
-use hallkeep_core::provisioning::{Part, Somebody};
+use hallkeep_core::provisioning::{Kind, Part, Somebody};
 use hallkeep_scim::{
     AccountId, Again, Answer, App, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress,
     LONGEST_ANSWER, Listing, MOST_ACCOUNTS, Method, NotSent, Person, Preview, Request, Sends,
@@ -1203,4 +1203,212 @@ async fn closed_is_what_reads_closed() {
     });
     let done = job(&usual(), &echoes, &left(&robin)).await;
     assert_eq!(done, Err(Fault::StillOpen));
+}
+
+/// An app that came from another login server goes on hearing the name that it knows somebody by, and finds them by it.
+/// So that name is made and expected, and never written over with their address, which would lock them out or give them a
+/// second, empty account.
+#[tokio::test]
+async fn the_name_that_an_app_hears_at_sign_in_is_not_written_over() {
+    let keeps_no_id = Quirks {
+        external_ids: ExternalIds::NotKept,
+        ..STRICT
+    };
+    for quirks in [STRICT, keeps_no_id] {
+        let ways = Ways {
+            external_ids: quirks.external_ids,
+            ..Ways::default()
+        };
+        let peer = StandIn::new(quirks);
+        let app = app(&peer, &ways, Closing::Deactivate);
+        let robin = called(has(ROBIN, "Robin Vega"), "member there");
+        assert!(matches!(job(&app, &peer, &robin).await, Ok(Step::Make(_))));
+        let made = peer.all().await.remove(0);
+        assert_eq!(made["userName"], "member there");
+        assert_eq!(made["emails"][0]["value"], ROBIN);
+        let writes = peer.writes();
+        peer.alter(
+            made["id"].as_str().unwrap(),
+            json!({ "userName": "Member There" }),
+        )
+        .await;
+        let step = job(&app, &peer, &robin).await.unwrap();
+        assert!(matches!(step, Step::Matched { .. }), "{step:?}");
+        assert_eq!(peer.writes(), writes);
+        // One that was made with the address is put right.
+        peer.alter(made["id"].as_str().unwrap(), json!({ "userName": ROBIN }))
+            .await;
+        let step = job(&app, &peer, &robin).await.unwrap();
+        assert_eq!(fields(&step), [Field::UserName]);
+        assert_eq!(peer.all().await.remove(0)["userName"], "member there");
+    }
+}
+
+/// The account that Robin opens today says nothing but the name. It is found, so that no second one is made, and one with
+/// an address that nobody knows as theirs waits for a person.
+#[tokio::test]
+async fn an_account_with_that_name_alone_gets_no_second_one_beside_it() {
+    for (more, is_strange) in [
+        (json!({ "emails": [] }), false),
+        (json!({ "emails": [{ "value": "old@example.com" }] }), true),
+    ] {
+        for finds_by_address in [FindsByAddress::Standard, FindsByAddress::Never] {
+            let ways = Ways {
+                finds_by_address,
+                ..Ways::default()
+            };
+            let peer = StandIn::new(STRICT);
+            let there = with(account("member there", "Robin Vega"), more.clone());
+            peer.put_there(there).await;
+            let app = app(&peer, &ways, Closing::Deactivate);
+            let robin = called(has(ROBIN, "Robin Vega"), "member there");
+            let alone = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+            let listed = preview(&app, &peer, std::slice::from_ref(&robin)).await;
+            assert_eq!(listed.steps[0].1, alone);
+            assert!(
+                matches!(
+                    alone,
+                    Step::Change {
+                        by: By::Address,
+                        ..
+                    }
+                ),
+                "{alone:?}"
+            );
+            // What the yes to a whole preview covers, and what is asked for by itself.
+            let kind = if is_strange { Kind::Asks } else { Kind::Match };
+            assert_eq!(alone.kind(), kind, "{alone:?}");
+            let without = has(ROBIN, "Robin Vega");
+            let step = app.look_up(&peer, &without, &nobody(), NOW).await.unwrap();
+            assert!(matches!(step, Step::Make(_)), "{step:?}");
+        }
+    }
+}
+
+/// The app lets Robin into the account with that name, so it does not become Kim's by an address, and what is Kim's by our
+/// id is not changed before somebody has read whose name it is.
+#[tokio::test]
+async fn the_name_by_which_an_app_finds_robin_makes_an_account_nobody_elses() {
+    let robin = called(has(ROBIN, "Robin Vega"), "Member There");
+    let kim = has(KIM, "Kim Sato");
+    let both = [robin.clone(), kim.clone()];
+    for has_ours in [false, true] {
+        let mut there = with(
+            account(KIM, "Kim Sato"),
+            json!({ "userName": "member there" }),
+        );
+        if has_ours {
+            there = with(there, json!({ "externalId": id(&kim) }));
+        }
+        let peer = StandIn::new(STRICT);
+        peer.put_there(there).await;
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        let alone = app.look_up(&peer, &kim, &here(&both), NOW).await.unwrap();
+        let listed = preview(&app, &peer, &both).await;
+        assert_eq!(listed.steps[1].1, alone);
+        assert_eq!(alone.kind(), Kind::Asks, "{alone:?}");
+        if has_ours {
+            let [strange] = alone.strange() else {
+                panic!("{alone:?}")
+            };
+            assert_eq!(strange.address, "member there");
+            assert_eq!(strange.of, [Who::from(robin.id)]);
+        } else {
+            assert_eq!(whose(&alone).1, [Who::from(robin.id)]);
+        }
+        // Whoever has left is found by no name.
+        let after = here(&[left(&robin), kim.clone()]);
+        let alone = app.look_up(&peer, &kim, &after, NOW).await.unwrap();
+        assert_ne!(alone.kind(), Kind::Asks, "{alone:?}");
+    }
+}
+
+/// Of an app that is asked for its whole list, the account that is known is read alone. A second one with the name is looked
+/// for all the same: the app would refuse the name for the first, or open the second at sign-in.
+#[tokio::test]
+async fn a_second_account_with_that_name_is_seen_beside_the_one_that_is_known() {
+    // Also where another system's id is in it.
+    for (finds_by_address, their_id) in [
+        (FindsByAddress::Standard, json!(null)),
+        (FindsByAddress::Standard, json!("other-system-7")),
+        (FindsByAddress::Never, json!(null)),
+        (FindsByAddress::Never, json!("other-system-7")),
+    ] {
+        let ways = Ways {
+            finds_by_address,
+            ..Ways::default()
+        };
+        let peer = StandIn::new(STRICT);
+        let mut robin = called(has(ROBIN, "Robin Vega"), "member there");
+        let ours = with(
+            account(ROBIN, "Robin Vega"),
+            json!({ "externalId": id(&robin) }),
+        );
+        let known = peer.put_there(ours).await;
+        let named = json!({ "userName": "member there", "emails": [], "externalId": their_id });
+        peer.put_there(with(account("a@example.com", "Robin Vega"), named))
+            .await;
+        robin.account = Some(AccountId::try_from(known).unwrap());
+        let app = app(&peer, &ways, Closing::Deactivate);
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+        let Step::Unclear(Unclear::SeveralAccounts(ids)) = &step else {
+            panic!("{step:?}")
+        };
+        assert_eq!(ids.len(), 2);
+    }
+}
+
+/// The name in an account says that it is still theirs, where the app keeps no id. Without it, nothing but the number that
+/// was kept leads there.
+#[tokio::test]
+async fn an_account_with_that_name_still_fits_whom_it_was_known_as() {
+    let quirks = Quirks {
+        external_ids: ExternalIds::NotKept,
+        ..STRICT
+    };
+    let ways = Ways {
+        external_ids: quirks.external_ids,
+        ..Ways::default()
+    };
+    let peer = StandIn::new(quirks);
+    let there = with(
+        account("old@example.com", "Robin Vega"),
+        json!({ "userName": "member there" }),
+    );
+    let known = peer.put_there(there).await;
+    let app = app(&peer, &ways, Closing::Deactivate);
+    for (name, fits) in [("member there", true), ("another there", false)] {
+        let mut robin = called(has(ROBIN, "Robin Vega"), name);
+        robin.account = Some(AccountId::try_from(known.clone()).unwrap());
+        robin.known_as = vec!["before@example.com".to_owned()];
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+        let Step::Change { by, strange, .. } = &step else {
+            panic!("{step:?}")
+        };
+        let expected = if fits { By::Account } else { By::Address };
+        assert_eq!((*by, strange.len()), (expected, 1), "{step:?}");
+    }
+}
+
+/// A change that the app made while nobody was there to hear of it is done, also where the name that came into the account
+/// reads as an address.
+#[tokio::test]
+async fn that_name_is_no_new_address_in_an_account() {
+    for (named, is_done) in [("robin@old.example.com", true), (KIM, false)] {
+        let peer = StandIn::new(STRICT);
+        let robin = called(has(ROBIN, "Robin Vega"), "robin@old.example.com");
+        let ours = with(
+            account(ROBIN, "Robin Vega"),
+            json!({ "externalId": id(&robin) }),
+        );
+        let known = peer.put_there(ours).await;
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+        assert_eq!(fields(&step), [Field::UserName]);
+        peer.alter(&known, json!({ "userName": named })).await;
+        let writes = peer.writes();
+        let taken = take(&app, &peer, &robin, &step).await;
+        assert_eq!(taken.is_ok(), is_done, "{taken:?}");
+        assert_eq!(peer.writes(), writes);
+    }
 }

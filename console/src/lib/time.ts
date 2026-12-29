@@ -43,6 +43,10 @@ export const shortTime = (at: Date, now: Date, zone?: string): string => {
 
 export const clockTime = (at: Date, zone?: string): string => clock(at, zone);
 
+/** A day that is the same day on whatever day it is read. */
+export const fullDay = (at: Date, zone?: string): string =>
+  format(at, zone, { day: "numeric", month: "long", year: "numeric" });
+
 /** Nothing left out, the zone named. */
 export const exactTime = (at: Date, zone?: string): string =>
   format(at, zone, {

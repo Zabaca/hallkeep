@@ -283,6 +283,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
         given_name,
         family_name,
         address,
+        name_there,
         ..
     } = match is {
         ShouldBe::Have(profile) => profile.clone(),
@@ -290,6 +291,7 @@ fn should(is: &ShouldBe) -> Option<Should> {
     };
     Some(Should::Have(Profile {
         address: address?,
+        user_name: name_there,
         name,
         given_name,
         family_name,
@@ -610,11 +612,11 @@ impl<S: Sends> Accounts<'_, S> {
         }
         // Of an account that cannot be told from that of whoever had their address before.
         let mut is_unsure;
-        (found, is_unsure) = Box::pin(self.or_turned_off(&person, found)).await?;
+        (found, is_unsure) = Box::pin(self.or_turned_off(person.id, found)).await?;
         let mut others = Vec::new();
         for one in &asked {
             let step = Box::pin(app.look_at(self.sends, one, &among, now())).await?;
-            let (step, _) = Box::pin(self.or_turned_off(one, step)).await?;
+            let (step, _) = Box::pin(self.or_turned_off(one.id, step)).await?;
             if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
                 others.push((id, step));
             }
@@ -629,7 +631,7 @@ impl<S: Sends> Accounts<'_, S> {
                 .into_iter()
                 .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
             person = only.unwrap_or(person);
-            (found, is_unsure) = Box::pin(self.or_turned_off(&person, found)).await?;
+            (found, is_unsure) = Box::pin(self.or_turned_off(person.id, found)).await?;
         }
         if is_unsure {
             app = app.turning_off();
@@ -712,9 +714,7 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(step.account(), Some(waits));
         }
         let tells = match (&step, &person.should) {
-            (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => {
-                Some(profile.address.as_str())
-            }
+            (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => Some(profile),
             _ => None,
         };
         // Of whoever can open the app, the account is theirs, unless it takes a yes to say so.
@@ -842,7 +842,7 @@ impl<S: Sends> Accounts<'_, S> {
     }
 
     /// Whether somebody has the app without this organization whose account it is, or whose address is in it.
-    async fn still_used(&self, touched: &Touched) -> Result<StillUsed, Stop> {
+    async fn still_used(&self, touched: &Touched) -> Result<StillUsed, NotDone> {
         let of = (self.owner, self.app);
         let account = AccountThere {
             id: Some(touched.id.as_str()),
@@ -852,17 +852,17 @@ impl<S: Sends> Accounts<'_, S> {
             .store
             .still_used(of.0, of.1, touched.own, &touched.others, &account)
             .await;
-        Ok(is_used.map_err(NotDone::silence)?)
+        is_used.map_err(NotDone::silence)
     }
 
     /// The step, and whether the account that it closes may be that of somebody who had this person's address before and
     /// still has the app without this organization. Then it is only turned off, and by a person's word. Of one that is
     /// closed already there is nothing to do.
-    async fn or_turned_off(&self, person: &Person, step: Step) -> Result<(Step, bool), Stop> {
+    async fn or_turned_off(&self, own: MembershipId, step: Step) -> Result<(Step, bool), NotDone> {
         let Step::Close { account, .. } = &step else {
             return Ok((step, false));
         };
-        let touched = Touched::new(person.id, account, beside(&step));
+        let touched = Touched::new(own, account, beside(&step));
         if self.still_used(&touched).await? != StillUsed::Unsure {
             return Ok((step, false));
         }
@@ -888,7 +888,7 @@ impl<S: Sends> Accounts<'_, S> {
         from: Option<MembershipId>,
     ) -> Result<AppAccount, Stop> {
         let tells = match &person.should {
-            Should::Have(profile) => Some(profile.address.as_str()),
+            Should::Have(profile) => Some(profile),
             Should::HaveNone => None,
         };
         // Whose it is until now, and whose id of ours is in it.
@@ -975,6 +975,7 @@ impl<S: Sends> Accounts<'_, S> {
         let looked_for = Person {
             should: Should::Have(Profile {
                 address: address.clone(),
+                user_name: None,
                 name: String::new(),
                 given_name: None,
                 family_name: None,
@@ -1045,8 +1046,8 @@ fn beside(step: &Step) -> Vec<MembershipId> {
 struct AsRead<'a, S> {
     accounts: &'a Accounts<'a, S>,
     to: &'a ToSettle,
-    /// The address that it is told.
-    tells: Option<&'a str>,
+    /// Who it is told that they are.
+    tells: Option<&'a Profile>,
     /// The account that nobody else may still use.
     touches: Option<Touched>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
@@ -1079,9 +1080,12 @@ impl<S: Sends> AsRead<'_, S> {
                 return Err(Stop::NotAsAgreed);
             }
         }
-        if let Some(address) = self.tells {
+        if let Some(profile) = self.tells {
             let makes = method == Method::Post;
-            let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);
+            // The address last, since whatever is looked for later is looked for by that.
+            let names = profile.user_name.iter().chain([&profile.address]);
+            let names: Vec<_> = names.map(String::as_str).collect();
+            let noted = store.note_told(owner, app, &self.to.with, member, &names, makes);
             noted.await.map_err(NotDone::silence)?;
         }
         if method == Method::Delete {

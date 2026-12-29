@@ -1502,8 +1502,11 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                // It makes these policies for what was there. Whatever makes its own came to main after it.
-                let is_after = |one: &Migration| one.sql.as_str().contains("removal_reads");
+                // It makes these policies for what was there. Whatever makes its own came to main after it, as
+                // does 0077, which builds on a table of one of those.
+                let is_after = |one: &Migration| {
+                    one.version == 77 || one.sql.as_str().contains("removal_reads")
+                };
                 migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);

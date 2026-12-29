@@ -715,6 +715,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "remove_provisioning",
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
+    ("preview_accounts", "It only looks."),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (
@@ -848,6 +849,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Only a person who goes there and back shows whether another login server fits, and its secret is in no file. So it is set up and tried by hand.",
     ),
     ("change_outside_login", "As for adding one."),
+    ("read_outside_login_metadata", "It only looks."),
     ("remove_outside_login", "As for adding one."),
     (
         "turn_off_outside_login",

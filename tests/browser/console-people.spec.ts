@@ -744,6 +744,10 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(last).toBeHidden();
   await page.getByRole("button", { name: "Print this report" }).click();
   await expect(last).toBeVisible();
+  // Paper is read on another day, and by somebody else.
+  await expect(page_).toContainText(/Ended on \d+ \w+ \d{4} at \d\d:\d\d by /);
+  await expect(page_).toContainText(/Hallkeep told it on \d+ \w+ \d{4} at/);
+  await expect(page_).not.toContainText(/\btoday\b|\bby you\b/);
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
   await expect(page.getByRole("button", { name: "Print this report" })).toBeHidden();
   await expect(page.getByRole("navigation").first()).toBeHidden();
@@ -753,6 +757,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await page.emulateMedia({ media: null, colorScheme: null });
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await expect(last).toBeHidden();
+  await expect(page_).toContainText("Ended today at");
 });
 
 test("what could not be read is not said to be nothing", async ({
@@ -887,6 +892,11 @@ test("the report names the files as Hallkeep knows them", async ({ hallkeep, dev
   await expect(box).toBeChecked();
   await expect(beside(page)).toContainText(by);
   await shown(page, "left-ticked");
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  await expect(beside(page)).toContainText(
+    /Ticked as done by Robin Vega, on \d+ \w+ \d{4} at \d\d:\d\d\./,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await box.click();
   await expect(box).not.toBeChecked();
   await expect(beside(page)).not.toContainText("Ticked as done");

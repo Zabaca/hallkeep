@@ -43,7 +43,7 @@ impl Theirs {
             return Err(NotRead::TooLong);
         }
         let read = library::read_their_metadata(sent, LONGEST_METADATA)?;
-        if !text::is_entity_id(&read.id) {
+        if !text::is_their_id(&read.id) {
             return Err(NotRead::UnfitIssuer);
         }
         if !library::takes_requests(&read.sign_in) {

@@ -317,6 +317,12 @@ pub fn pem(certificate: &Certificate) -> Result<String, Refusal> {
     pem.map_err(|_| Refusal::NotMade)
 }
 
+/// In the form in which each kind of key says which kind it is (SubjectPublicKeyInfo).
+pub fn public_key(certificate: &Certificate) -> Result<Vec<u8>, Refusal> {
+    let key = certificate.public_key().and_then(|key| key.to_spki_der());
+    key.map_err(|_| Refusal::UnfitCertificate)
+}
+
 pub fn ends(certificate: &Certificate) -> Result<OffsetDateTime, Refusal> {
     ours(certificate.not_after()).ok_or(Refusal::UnfitCertificate)
 }

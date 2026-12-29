@@ -13,7 +13,7 @@ import { Name } from "../kit/Name.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
-import { clockTime, dayName } from "../lib/time.ts";
+import { clockTime, dayName, fullDay } from "../lib/time.ts";
 import {
   agentsOf,
   askersOf,
@@ -23,14 +23,14 @@ import {
   useDeparture,
 } from "./departure.ts";
 import { unreadOf, words } from "./Left.words.ts";
-import { until as afterUntil, moment } from "./moment.ts";
+import { until as afterUntil } from "./moment.ts";
 import { NameOut } from "./NameOut.tsx";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
 import "./print.css";
 import { Done } from "./Done.tsx";
 import { makerOf } from "./maker.ts";
-import { useOpenedToPrint } from "./use-opened-to-print.ts";
+import { useOpenedToPrint, useSaid } from "./use-opened-to-print.ts";
 
 type Person = Answer<"get", "/people/{person}">;
 
@@ -146,12 +146,13 @@ const Written = ({ person }: { person: Person }) => {
   }, [telling, fresh]);
 
   const back = departure.load.state === "ready" ? departure.load.value.person : undefined;
+  const { when } = useSaid();
 
   return (
     <>
       <Headline>
         {back?.is_here === true
-          ? words.back(back.back_since === null ? undefined : moment(back.back_since))
+          ? words.back(back.back_since === null ? undefined : when(back.back_since))
           : words.noMore(organization.title)}
       </Headline>
       {back?.is_here === false && <p>{words.ownStays}</p>}
@@ -196,18 +197,19 @@ const Report = ({
   const open = theirs.filter((app) => app.anybody_may_sign_up).map((app) => app.title);
   const page = useRef<HTMLDivElement>(null);
   useOpenedToPrint(page);
+  const { onPaper, when } = useSaid();
   // Null only when the log could not be read at all, and then no app is said to be unused.
-  const since = report.log_since === null ? "" : afterUntil(report.log_since);
+  const since = report.log_since === null ? "" : afterUntil(report.log_since, when);
   const unread = unreadOf(report);
   const files = report.files.length + report.files_unknown.length;
   const { by, at } = report;
-  const who = by === null ? undefined : makerOf(organization, by);
+  const who = by === null ? undefined : makerOf(organization, by, onPaper);
 
   return (
     <div className="stack report" ref={page}>
       <div className="stack-tight">
-        {at !== null && <p className="soft">{words.ended(moment(at), who)}</p>}
-        {report.due !== null && <p className="soft">{words.onDate(moment(report.due))}</p>}
+        {at !== null && <p className="soft">{words.ended(when(at), who)}</p>}
+        {report.due !== null && <p className="soft">{words.onDate(when(report.due))}</p>}
         {unread !== undefined && (
           <p>
             <b>{unread}</b>
@@ -226,12 +228,12 @@ const Report = ({
                     <Titled app={app} />
                   </p>
                   {app.last_opened_at !== null ? (
-                    <p>{words.hand.signed(moment(app.last_opened_at))}</p>
+                    <p>{words.hand.signed(when(app.last_opened_at))}</p>
                   ) : (
                     blind && <p>{words.hand.signedUnread}</p>
                   )}
                   <p>
-                    <b>{todoFor(app)}</b> {noticeOf(app)}
+                    <b>{todoFor(app)}</b> {noticeOf(app, when)}
                   </p>
                   <OpenApp app={app} />
                   <Done report={report} of={app} what={words.done.app(app.title)} />
@@ -293,7 +295,7 @@ const Report = ({
                 <p>
                   {named.in_effect || named.planned_at === null
                     ? words.hand.file(named.file)
-                    : words.hand.planned(named.file, moment(named.planned_at))}
+                    : words.hand.planned(named.file, when(named.planned_at))}
                 </p>
                 <Done report={report} of={named} what={words.done.file(named.file)} />
               </li>
@@ -307,11 +309,15 @@ const Report = ({
         )}
         {theirs.length > 0 && !removed && <p>{words.hand.next(report.person.address)}</p>}
         {open.length > 0 && <p>{words.hand.openToAll(shared.list(open))}</p>}
-        {now < until && <p>{words.until(clockTime(new Date(until)))}</p>}
+        {now < until && <p>{words.until(clockUntil(until, onPaper))}</p>}
         <p className="soft small">
           {words.unseen} {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
           {report.kept_until !== null &&
-            words.kept(dayName(new Date(report.kept_until), new Date()))}
+            words.kept(
+              onPaper
+                ? fullDay(new Date(report.kept_until))
+                : dayName(new Date(report.kept_until), new Date()),
+            )}
         </p>
       </Section>
 
@@ -380,8 +386,14 @@ const todoFor = (app: LeftApp): string => {
   return app.last_opened_at === null ? words.hand.removeIf : words.hand.remove;
 };
 
+/** The time until which, with the day where it is read on another one. */
+const clockUntil = (until: number, onPaper: boolean): string => {
+  const at = new Date(until);
+  return onPaper ? `${clockTime(at)} on ${fullDay(at)}` : clockTime(at);
+};
+
 /** How this app learns that they are out. */
-const noticeOf = (app: LeftApp): string => {
+const noticeOf = (app: LeftApp, when: (at: string) => string): string => {
   // Their sign-ins as a member end as all do, and as a customer they sign in again.
   if (app.account === "customer") return "";
   const gone =
@@ -403,7 +415,7 @@ const noticeOf = (app: LeftApp): string => {
           ? words.notice.telling
           : `${words.notice.telling} ${words.notice.last(why)}`;
       case "told":
-        return at === null ? words.notice.unknown : words.notice.told(moment(at));
+        return at === null ? words.notice.unknown : words.notice.told(when(at));
       case "not_told":
         return words.notice.notTold(why);
       default:
