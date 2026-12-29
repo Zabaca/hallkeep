@@ -173,3 +173,17 @@ Two readers: one tried to mix customers up, with an app written by the README al
 **Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
 
 **Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.
+
+## Result of 46b-5a (2026-12-29)
+
+**Apps has a second list, "From other organizations",** and each of them a page: whose it is and since when, who here has it, letting in, taking away, and giving it up. An organization that has only such apps is no longer told "No apps yet". Nothing changed in the API.
+
+- **The choice of a role stands by itself** (`console/src/apps/Role.tsx`), for the pages of a customer (42f). It is there for one's own apps too, and only where the app has roles: up to five side by side, more in a list that opens. Somebody who has the app can be let in once more as something else, since access is given for each role.
+- **When its owner renames it or turns it off,** the name is the new one at once, and the list and the page say that it is turned off and by whom. Who was let in stays. What the owner itself is called stays as it was in the offer, since the API says it so.
+- **Whoever may not give it up** (an auditor, a helper) reads the same page without its buttons. An owner and an admin may do both, so nobody can let in and not give up.
+- **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that they are signed out, that an app with SAML ends that itself, and that only the other organization can open it again.
+- A link to such an app from a person, a group or an agent leads to this page.
+
+**Left out:** saying yes to an offer in the console; the command and the page for a yes do that.
+
+**Weak:** the list of such apps does not say whether one uses SAML, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.
