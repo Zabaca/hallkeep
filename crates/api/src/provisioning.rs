@@ -44,6 +44,7 @@ const KINDS: &[&str] = &[
     "change",
     "turn_off",
     "fits",
+    "address_taken",
     "not_told",
     "stays",
     "of_others",
@@ -172,6 +173,18 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("All of them or none. Several go together when `answer` is the same for all and none is `alone`. A yes counts for a day, and only as long as the account is as it was read. It takes a role that reaches everybody whom it names. When an agent asks, a person has to allow it, and is shown the account.")
         .takes::<AccountsToAgree>(),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/provisioning/waiting/not-theirs",
+            "say_account_not_theirs",
+            "Says that the account in a question is not this person's, as it was read.",
+            Permission::ManageApps,
+            Shape::of::<ProvisioningShown>(),
+            say_not_theirs,
+        )
+        .more("Nothing is done in the app, and the question is over. The same is asked again only when something else in the account points to them: their id, or an address or a name of theirs that was not in it. As long as it has their address, no other account is made for them, which the preview counts under `address_taken`. A later yes to the account takes this back. It takes the role that a yes takes. When an agent asks, a person has to allow it, and is shown the account.")
+        .takes::<AccountToAgree>()
+        .tells_version(),
     ]
 }
 
@@ -266,6 +279,8 @@ told!(
         TurnOff,
         /// It is as it should be.
         Fits,
+        /// None is made for them, since one has their address of which somebody has said that it is not theirs.
+        AddressTaken,
         /// They have not shown that their address is theirs, so the app may not be told of them. Nothing is done.
         NotTold,
         /// It is no longer theirs by this organization, and stays as it is because they still have the app.
@@ -291,6 +306,8 @@ told!(
         TurnOff,
         /// It is theirs, and is deleted for good.
         Delete,
+        /// It is not theirs. The log says this of an answer. No yes means it.
+        NotTheirs,
     }
 );
 
@@ -507,6 +524,8 @@ pub struct PreviewCounts {
     #[schema(example = 0)]
     fits: u32,
     #[schema(example = 0)]
+    address_taken: u32,
+    #[schema(example = 0)]
     not_told: u32,
     #[schema(example = 0)]
     stays: u32,
@@ -621,7 +640,11 @@ pub struct WaitingShown {
     /// sent without that is refused. An agent's waits for a person all the same.
     #[schema(example = true)]
     may_answer: bool,
-    /// The lowest role that can say yes.
+    /// Whether the caller can say that the account is not this person's. That is possible wherever the question is about one
+    /// account, also where it takes no yes.
+    #[schema(example = true)]
+    may_say_not_theirs: bool,
+    /// The lowest role that can say yes, or that the account is not theirs.
     needs_role: RoleShown,
     /// Whom a yes takes the account from, or who has left and whose id is in it.
     #[schema(required = true)]
@@ -692,7 +715,14 @@ pub struct AccountsToAgree {
 }
 
 #[derive(ToSchema)]
-#[allow(dead_code, reason = "it describes what `agree_to_accounts` reads")]
+#[schema(example = json!({
+    "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+    "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+}))]
+#[allow(
+    dead_code,
+    reason = "it describes what `agree_to_accounts` and `say_not_theirs` read"
+)]
 pub struct AccountToAgree {
     person: Uuid,
     /// As the list of those who wait has it.
@@ -1134,6 +1164,7 @@ impl From<Preview> for PreviewShown {
                 change: many(Kind::Change),
                 turn_off: many(Kind::TurnOff),
                 fits: many(Kind::Fits),
+                address_taken: many(Kind::AddressTaken),
                 not_told: many(Kind::NotTold),
                 stays: many(Kind::Stays),
                 of_others: many(Kind::OfOthers),
@@ -1287,6 +1318,7 @@ impl WaitingShown {
             person: person(one.member),
             address: one.address,
             may_answer: answer.is_some() && by.reaches(one.needs),
+            may_say_not_theirs: one.names_one && by.reaches(one.needs),
             needs_role: one.needs.into(),
             since: one.since,
             answer: answer.map(YesToShown::from),
@@ -1319,6 +1351,25 @@ fn question(value: &Value) -> Read<Print> {
     )
 }
 
+/// Whose question it is, and which one was read.
+fn read(one: &mut Fields) -> Option<(MembershipId, Print)> {
+    let from = "the list of those who wait";
+    let id = |value: &Value| an_id(value, MembershipId::from_uuid, from);
+    let person = one.need("person", "the id of a person from the list", id);
+    let read = one.need("read", "what the list has under \"read\"", question);
+    person.zip(read)
+}
+
+async fn say_not_theirs<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let whom = read(&mut body);
+    let whom = body.done(whom)?;
+    let app = wanted(&call)?;
+    let said = call.storage.say_not_theirs(&call.by, &app, whom, call.now);
+    said.await.map_err(failed)?;
+    show(call).await
+}
+
 async fn agree_to_accounts<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let whom = body.need(
@@ -1326,15 +1377,7 @@ async fn agree_to_accounts<S: Storage>(mut call: Call<S>) -> Result<Answer, Prob
         "[{ \"person\": \"...\", \"read\": \"...\" }]",
         |value| {
             let fewer = "Say yes to those that are alike, up to 100 at once.";
-            each(value, ANSWERED_AT_ONCE, fewer, |one| {
-                object(one, |one| {
-                    let from = "the list of those who wait";
-                    let id = |value: &Value| an_id(value, MembershipId::from_uuid, from);
-                    let person = one.need("person", "the id of a person from the list", id);
-                    let read = one.need("read", "what the list has under \"read\"", question);
-                    person.zip(read)
-                })
-            })
+            each(value, ANSWERED_AT_ONCE, fewer, |one| object(one, read))
         },
     );
     if whom.as_ref().is_some_and(Vec::is_empty) {
@@ -1543,6 +1586,11 @@ fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
             "strange_address",
             "The account has an address that is not known as theirs.",
             "Look whose it is. Say yes if the account is theirs all the same.",
+        ),
+        Puzzle::NotTheirs => (
+            "not_theirs",
+            "The account has their address, and somebody has said that it is not theirs. So no other one is made for them.",
+            "Give the account its own address in the app, or this person another one here. Then one can be made for them.",
         ),
     };
     // Nobody is told to say a yes that is not taken.

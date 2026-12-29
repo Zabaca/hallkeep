@@ -1654,6 +1654,16 @@ async fn the_description_is_true() {
                 json!({ "accounts": [{ "person": one["person"]["id"], "read": one["read"] }] }),
             );
         }
+        if route.id == "say_account_not_theirs" {
+            // The yes to it is a question again.
+            let again = "UPDATE app_accounts SET waits = jsonb_build_object('step', waits #> '{agreed,step}')
+                WHERE waits ? 'agreed'";
+            api.fixture.database.run(again).await;
+            let list = right.path.trim_end_matches("/not-theirs");
+            let console = api.console(a.admin.person).await;
+            let one = &api.get(list, &console).await.good()["items"][0];
+            right.body = Some(json!({ "person": one["person"]["id"], "read": one["read"] }));
+        }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
             "let_people_sign_up"
@@ -1664,7 +1674,8 @@ async fn the_description_is_true() {
             | "turn_off_outside_login"
             | "say_whose_workspace"
             | "agree_to_preview"
-            | "agree_to_accounts" => &api.console(a.admin.person).await,
+            | "agree_to_accounts"
+            | "say_account_not_theirs" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -5896,6 +5907,32 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     assert!(fix.contains("within an hour"), "{fix}");
     let wrong = api.post(&whole, json!({ "part": "all" }), &person).await;
     assert_eq!(wrong.problem(), "request_wrong");
+
+    // That it is not theirs is said of the one that was read, and then nobody waits.
+    let close = json!({ "step": close });
+    run(format!(
+        "UPDATE app_accounts SET waits = '{close}', waits_since = now(), seen = '{{ \"should\": \"have_none\" }}'
+        WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(one["may_say_not_theirs"], true, "{one}");
+    let no = format!("{path}/waiting/not-theirs");
+    let other = json!({ "person": robin.to_string(), "read": "A".repeat(43) });
+    assert_eq!(
+        api.post(&no, other, &person).await.problem(),
+        "question_outdated"
+    );
+    let wrong = json!({ "person": robin.to_string() });
+    assert_eq!(
+        api.post(&no, wrong, &person).await.problem(),
+        "request_wrong"
+    );
+    let body = json!({ "person": robin.to_string(), "read": one["read"] });
+    assert_eq!(api.post(&no, body.clone(), &agent).await.status, 202);
+    let said = api.post(&no, body, &person).await.good();
+    assert_eq!(said["waiting"], 0, "{said}");
+    assert_eq!(first().await, Value::Null);
 }
 
 /// A first and a last name are set and taken away apart from the name, never as empty text, and where an

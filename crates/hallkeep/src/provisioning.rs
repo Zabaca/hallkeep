@@ -309,6 +309,7 @@ fn person(known: &hallkeep_core::provisioning::KnownAccount, should: Should) -> 
         known_as: known.known_as.clone(),
         other_id: known.other_id.clone(),
         turned_off: None,
+        not_theirs: known.not_theirs.clone(),
         should,
     }
 }
@@ -660,7 +661,7 @@ impl<S: Sends> Accounts<'_, S> {
                 waits: None,
             }));
         }
-        if found == Step::Nothing {
+        if matches!(found, Step::Nothing | Step::NotTheirs(_)) {
             let waits = Box::pin(self.may_be_there(&app, &person, to, &among)).await?;
             return settled(None, waits);
         }
@@ -985,7 +986,9 @@ impl<S: Sends> Accounts<'_, S> {
             ..person.clone()
         };
         let several = match app.look_up(self.sends, &looked_for, among, now()).await? {
-            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => return Ok(None),
+            Step::Make(_) | Step::NotTheirs(_) | Step::Unclear(Unclear::NoFullName) => {
+                return Ok(None);
+            }
             Step::Unclear(Unclear::SeveralAccounts(ids)) => ids,
             step => {
                 let one = step.account().cloned();

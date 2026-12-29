@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::provisioning::{
-    AccountThere, Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled,
-    ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
+    AccountThere, Found, KnownAccount, MADE_LATE, NotTheirs, OwnConnection, ProvisioningFailure,
+    Settled, ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
     Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
@@ -20,6 +20,7 @@ use hallkeep_core::{
 use serde_json::{Value, json};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -482,7 +483,7 @@ impl Tx<InOrganization> {
         let owner = OrganizationId::from_uuid(self.organization());
         // What happens after this is counted, so it is read first.
         let row = sqlx::query(
-            "SELECT wanted, account_id, known_as, other_id, unsure_since,
+            "SELECT wanted, account_id, known_as, other_id, not_theirs, unsure_since,
                 waits::text, clock_timestamp() AS read_at
             FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
         )
@@ -947,7 +948,9 @@ impl Store {
             let held = tx.hold_accounts(app, member, id).await?;
             let own = held.iter().find(|one| one.known.member == member);
             let is_as_read = own.is_some_and(|own| {
-                own.known.id == was.known.id && own.known.other_id == was.known.other_id
+                own.known.id == was.known.id
+                    && own.known.other_id == was.known.other_id
+                    && own.known.not_theirs == was.known.not_theirs
             });
             let mut others = held.iter().filter(|one| one.known.member != member);
             let other = others.clone().find(|one| one.known.id.as_deref() == id);
@@ -978,7 +981,10 @@ impl Store {
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
                     made_id = CASE WHEN $8 OR made_id = $4 THEN $4 END,
                     made_at = CASE WHEN $8 THEN $9 WHEN made_id = $4 THEN made_at END,
-                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
+                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END),
+                    -- The app has given its id out again, and this one was made for them.
+                    not_theirs = CASE WHEN $8 THEN jsonb_path_query_array(not_theirs, '$[*] ? (@.id != $id)',
+                        jsonb_build_object('id', $4::text)) ELSE not_theirs END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -1057,7 +1063,7 @@ impl Store {
     ) -> Result<Vec<KnownAccount>> {
         self.in_organization(owner, |mut tx| async move {
             let rows = sqlx::query(
-                "SELECT membership_id, account_id, known_as, other_id FROM app_accounts
+                "SELECT membership_id, account_id, known_as, other_id, not_theirs FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL
                 ORDER BY seen_at DESC NULLS LAST, membership_id LIMIT $3",
             )
@@ -1117,7 +1123,13 @@ pub(crate) fn known_account(row: &PgRow, member: MembershipId) -> Result<KnownAc
         id: row.try_get("account_id")?,
         known_as: row.try_get("known_as")?,
         other_id: row.try_get("other_id")?,
+        not_theirs: not_theirs(row)?,
     })
+}
+
+pub(crate) fn not_theirs(row: &PgRow) -> Result<Vec<NotTheirs>> {
+    let Json(all) = row.try_get("not_theirs")?;
+    Ok(all)
 }
 
 impl Tx<InOrganization> {
@@ -1129,7 +1141,7 @@ impl Tx<InOrganization> {
         id: Option<&str>,
     ) -> Result<Vec<Held>> {
         let rows = sqlx::query(concat!(
-            "SELECT membership_id, account_id, known_as, other_id, seen_at FROM app_accounts
+            "SELECT membership_id, account_id, known_as, other_id, not_theirs, seen_at FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2
                     AND (membership_id = $3 OR account_id = $4 OR ",
             waits_about!("ARRAY[$4]"),

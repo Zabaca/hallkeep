@@ -55,6 +55,7 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                coalesce(k.not_theirs, '[]') AS not_theirs,
                 k.waits::text AS waits, coalesce(h.ids, '{}') AS had, m.address::text AS shown
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
@@ -262,6 +263,10 @@ impl Tx<InOrganization> {
                     FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                         wanted = k.wanted + 1,
+                        -- A yes is to what somebody has read, also where it was said before that it is not theirs.
+                        not_theirs = CASE WHEN excluded.waits ? 'agreed' THEN jsonb_path_query_array(k.not_theirs,
+                            '$[*] ? (!(@.id == $ids[*]))', jsonb_build_object('ids',
+                                jsonb_path_query_array(excluded.waits, '$.**.id'))) ELSE k.not_theirs END,
                         (waits, waits_since) = (SELECT CASE WHEN goes_on THEN k.waits ELSE excluded.waits END,
                                 CASE WHEN goes_on THEN k.waits_since ELSE excluded.waits_since END
                             FROM (SELECT k.waits IS NOT NULL AND k.membership_id IN

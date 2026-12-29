@@ -1593,6 +1593,9 @@ fn about_a_person(
             None,
             json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
         )],
+        ("post", "/apps/{app}/provisioning/waiting/not-theirs") => {
+            vec![(None, json!({ "person": person, "read": "A".repeat(43) }))]
+        }
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }

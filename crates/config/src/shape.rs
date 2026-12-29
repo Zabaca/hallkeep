@@ -728,6 +728,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "agree_to_accounts",
         "It is a yes to what somebody has read, once.",
     ),
+    (
+        "say_account_not_theirs",
+        "It is said of what somebody has read, once.",
+    ),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (

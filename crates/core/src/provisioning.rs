@@ -20,6 +20,7 @@ use crate::{Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId
 mod answers;
 mod deletions;
 mod everybody;
+mod not_theirs;
 mod previews;
 mod settling;
 mod setup;
@@ -27,6 +28,7 @@ mod setup;
 pub use answers::{ANSWERED_AT_ONCE, AccountShown, AsksPeople, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
+pub use not_theirs::{NotTheirs, points_to};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
     ToRead, UnderWay,
@@ -511,6 +513,8 @@ pub struct KnownAccount {
     pub known_as: Vec<String>,
     /// The id from somewhere else that is in it, where a person said yes to that.
     pub other_id: Option<String>,
+    /// Accounts of which somebody has said that they are not theirs.
+    pub not_theirs: Vec<NotTheirs>,
 }
 
 impl fmt::Debug for KnownAccount {
@@ -706,6 +710,7 @@ mod tests {
             id: Some("robin@example.com".to_owned()),
             known_as: vec!["robin@example.com".to_owned()],
             other_id: Some("robin".to_owned()),
+            not_theirs: Vec::new(),
         };
         assert!(!format!("{known:?}").contains("robin"));
     }

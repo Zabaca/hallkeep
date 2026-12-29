@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 use crate::manage::{each, mention};
 use crate::organization::expected;
 use crate::scope::{InOrganization, Tx};
-use crate::settling::known_account;
+use crate::settling::{known_account, not_theirs};
 
 impl From<ProvisioningFailure> for Error {
     fn from(why: ProvisioningFailure) -> Self {
@@ -290,7 +290,7 @@ impl Provisioning for Store {
     ) -> Result<Vec<KnownAccount>> {
         self.in_organization(owner, |mut tx| async move {
             let rows = sqlx::query(
-                "SELECT membership_id, account_id, known_as, other_id FROM app_accounts
+                "SELECT membership_id, account_id, known_as, other_id, not_theirs FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)
                 ORDER BY membership_id",
             )
@@ -362,6 +362,8 @@ impl Provisioning for Store {
                     account_id = excluded.account_id, other_id = excluded.other_id,
                     made_id = NULL, made_at = NULL,
                     known_as = last_names(k.known_as || excluded.known_as),
+                    not_theirs = jsonb_path_query_array(k.not_theirs, '$[*] ? (@.id != $id)',
+                        jsonb_build_object('id', excluded.account_id)),
                     wanted = k.wanted + 1, seen = excluded.seen, seen_at = excluded.seen_at",
             )
             .bind(tx.organization())
@@ -406,6 +408,7 @@ impl EverybodyStorage for Store {
                     CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
                     CASE WHEN m.ended_at IS NULL THEN n.name_there END AS called,
                     k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
+                    coalesce(k.not_theirs, '[]') AS not_theirs,
                     coalesce(h.ids, '{}') AS had,
                     -- As `handed_over` of the program reads it.
                     CASE WHEN (k.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now()) THEN coalesce(
@@ -423,7 +426,7 @@ impl EverybodyStorage for Store {
                     OR EXISTS (SELECT FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2
                         AND c.ways ->> 'external_ids' = 'not_kept'))
                 UNION ALL
-                SELECT i.id, true, i.address::text, NULL, NULL, '{}', NULL, '{}', NULL FROM invitations i
+                SELECT i.id, true, i.address::text, NULL, NULL, '{}', NULL, '[]', '{}', NULL FROM invitations i
                 WHERE i.organization_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL
                     AND i.expires_at > now()
                     AND NOT EXISTS (SELECT FROM memberships m
@@ -447,6 +450,7 @@ impl EverybodyStorage for Store {
                     account: row.try_get("account_id")?,
                     known_as: row.try_get("known_as")?,
                     other_id: row.try_get("other_id")?,
+                    not_theirs: not_theirs(row)?,
                     had: row.try_get("had")?,
                     gets_from: row
                         .try_get::<Option<Uuid>, _>("gets_from")?
@@ -748,6 +752,7 @@ mod tests {
             id: id.map(str::to_owned),
             known_as: known_as.iter().map(|&one| one.to_owned()).collect(),
             other_id: None,
+            not_theirs: Vec::new(),
         }
     }
 

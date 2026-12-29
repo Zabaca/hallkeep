@@ -841,6 +841,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/not-theirs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says that the account in a question is not this person's, as it was read.
+         * @description Nothing is done in the app, and the question is over. The same is asked again only when something else in the account points to them: their id, or an address or a name of theirs that was not in it. As long as it has their address, no other account is made for them, which the preview counts under `address_taken`. A later yes to the account takes this back. It takes the role that a yes takes. When an agent asks, a person has to allow it, and is shown the account. Needs the permission `manage_apps`.
+         */
+        post: operations["say_account_not_theirs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes": {
         parameters: {
             query?: never;
@@ -2465,6 +2485,12 @@ export interface components {
             trouble: string | null;
             why: components["schemas"]["Note"] | null;
         };
+        /**
+         * @example {
+         *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *       "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+         *     }
+         */
         AccountToAgree: {
             /** Format: uuid */
             person: string;
@@ -2476,7 +2502,7 @@ export interface components {
          * @example take_over
          * @enum {string}
          */
-        AccountYes: "theirs" | "take_over" | "hand_over" | "turn_off" | "delete";
+        AccountYes: "theirs" | "take_over" | "hand_over" | "turn_off" | "delete" | "not_theirs";
         AccountsAgreed: {
             /**
              * @description To how many accounts it was.
@@ -6468,6 +6494,11 @@ export interface components {
         PreviewCounts: {
             /**
              * Format: int32
+             * @example 0
+             */
+            address_taken: number;
+            /**
+             * Format: int32
              * @example 6
              */
             asks: number;
@@ -6532,7 +6563,7 @@ export interface components {
          * @example asks
          * @enum {string}
          */
-        PreviewKind: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+        PreviewKind: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "address_taken" | "not_told" | "stays" | "of_others" | "of_nobody";
         PreviewLine: {
             /**
              * @description Theirs here.
@@ -7772,7 +7803,13 @@ export interface components {
              * @example true
              */
             may_answer: boolean;
-            /** @description The lowest role that can say yes. */
+            /**
+             * @description Whether the caller can say that the account is not this person's. That is possible wherever the question is about one
+             *     account, also where it takes no yes.
+             * @example true
+             */
+            may_say_not_theirs: boolean;
+            /** @description The lowest role that can say yes, or that the account is not theirs. */
             needs_role: components["schemas"]["Role"];
             /** @description Others here whom it has to do with, such as those who have an address that is in it. */
             others: components["schemas"]["Who"][];
@@ -14137,6 +14174,7 @@ export interface operations {
                      *         "agreed_at": null,
                      *         "asked_for": true,
                      *         "counts": {
+                     *           "address_taken": 0,
                      *           "asks": 6,
                      *           "change": 2,
                      *           "delete": 0,
@@ -14194,6 +14232,7 @@ export interface operations {
                      *         "agreed_at": null,
                      *         "asked_for": true,
                      *         "counts": {
+                     *           "address_taken": 0,
                      *           "asks": 6,
                      *           "change": 2,
                      *           "delete": 0,
@@ -14301,7 +14340,7 @@ export interface operations {
                  * @description Only the lines of this kind, as the preview counts them.
                  * @example make
                  */
-                kind?: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+                kind?: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "address_taken" | "not_told" | "stays" | "of_others" | "of_nobody";
                 /**
                  * @description How many to give, from 1 to 200. Without it, 50.
                  * @example 50
@@ -14433,6 +14472,7 @@ export interface operations {
                      *         "agreed_at": null,
                      *         "asked_for": true,
                      *         "counts": {
+                     *           "address_taken": 0,
                      *           "asks": 6,
                      *           "change": 2,
                      *           "delete": 0,
@@ -14583,6 +14623,7 @@ export interface operations {
                      *             "kind": "group_member_removed"
                      *           },
                      *           "may_answer": true,
+                     *           "may_say_not_theirs": true,
                      *           "needs_role": "admin",
                      *           "others": [
                      *             {
@@ -14639,6 +14680,155 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["WaitingAccountList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    say_account_not_theirs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                 *       "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AccountToAgree"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "being_done": 0,
+                     *       "closed_when_said": 4,
+                     *       "connection": {
+                     *         "address": "https://app.example.com/scim/v2",
+                     *         "closing": "deactivate",
+                     *         "puts_right": false,
+                     *         "ways": {
+                     *           "changes": "patch",
+                     *           "closed_holds_address": true,
+                     *           "external_ids": "kept",
+                     *           "finds_by_address": "standard",
+                     *           "finds_by_external_id": true,
+                     *           "groups": true,
+                     *           "keeps_user_name": true,
+                     *           "plain_json": false
+                     *         }
+                     *       },
+                     *       "deletions_in_a_day": 8,
+                     *       "known": 41,
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_workspace": false,
+                     *       "state": "on",
+                     *       "version": 2,
+                     *       "waiting": 6
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Provisioning"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];

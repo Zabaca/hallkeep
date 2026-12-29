@@ -719,6 +719,7 @@ async fn what_waits_for_a_person_is_not_done() {
         id: Some(id.clone()),
         known_as: vec!["member-a@example.com".to_owned()],
         other_id: None,
+        not_theirs: Vec::new(),
     };
     // Whoever says yes has our id written into it.
     let robin = world.robin().membership.to_string();
@@ -1085,6 +1086,7 @@ async fn an_account_that_is_somebody_elses_meanwhile_is_not_deleted() {
             id: Some(id.clone()),
             known_as: vec!["member-a@example.com".to_owned()],
             other_id: None,
+            not_theirs: Vec::new(),
         };
         let world = &world;
         let way = Way::new(&peer, async |asked, _| {

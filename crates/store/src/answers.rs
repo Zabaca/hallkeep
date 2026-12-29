@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, AsksPeople, ProvisioningFailure,
-    Read, State, StillUsed, Waiting, YesTo,
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, AsksPeople, NotTheirs,
+    ProvisioningFailure, Read, State, StillUsed, Waiting, YesTo, points_to,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref, Role,
@@ -23,8 +23,9 @@ use crate::Store;
 use crate::called::{Called, if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
+use crate::provisioning::names_there;
 use crate::scope::{InOrganization, Tx};
-use crate::settling::waits_about;
+use crate::settling::{known_account, waits_about};
 
 /// Everybody here whom this part of some JSON names, by their name.
 macro_rules! named_in {
@@ -212,6 +213,70 @@ fn question(row: &PgRow) -> Result<Question> {
 }
 
 impl Tx<InOrganization> {
+    /// The account that this person's question is about is known as theirs no more, and what points to them in it now says
+    /// nothing from now on. Whose it was stays known, so that they are named when it goes to somebody else.
+    async fn keep_that_it_is_not_theirs(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        shown: &AccountShown,
+    ) -> Result<()> {
+        let row = sqlx::query(concat!(
+            "WITH ",
+            names_there!(),
+            " SELECT k.membership_id, k.account_id, k.other_id, k.not_theirs,
+                k.known_as || ARRAY[m.address::text, coalesce(n.name_there, '')] AS known_as,
+                (SELECT one #>> '{}' FROM jsonb_path_query_first(k.waits, '$.**.external_id') one) AS external_id
+            FROM app_accounts k JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+            LEFT JOIN names n ON n.membership_id = m.id
+            WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = $3"
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let known = known_account(&row, member)?;
+        let external_id: Option<String> = row.try_get("external_id")?;
+        let there = shown.addresses.iter().chain([&shown.user_name]);
+        let own = known.known_as.iter().map(String::as_str);
+        let pointed = points_to(
+            member,
+            own,
+            external_id.as_deref(),
+            there.map(String::as_str),
+        );
+        let id = shown.id.clone();
+        let not_theirs = NotTheirs { id, pointed }.with(known.not_theirs);
+        sqlx::query(
+            "INSERT INTO accounts_once_known (organization_id, app_id, account_id, membership_id)
+            SELECT organization_id, app_id, account_id, membership_id FROM app_accounts
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3 AND account_id = $4
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .bind(&shown.id)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "UPDATE app_accounts SET wanted = wanted + 1, waits = NULL, waits_since = NULL, not_theirs = $5,
+                account_id = nullif(account_id, $4),
+                other_id = CASE WHEN account_id IS DISTINCT FROM $4 THEN other_id END,
+                made_id = nullif(made_id, $4), made_at = CASE WHEN made_id IS DISTINCT FROM $4 THEN made_at END
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .bind(&shown.id)
+        .bind(Json(not_theirs))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Whether somebody still uses the account that each of these questions is about. Those who can open the app here get what
     /// is theirs, so of whoever is asked about it is asked only when they are to have none.
     ///
@@ -286,6 +351,14 @@ fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
     })
 }
 
+/// What somebody has said of these questions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Yes,
+    /// That the account is not this person's.
+    No,
+}
+
 impl AsksPeople for Store {
     async fn accounts_that_wait(
         &self,
@@ -344,6 +417,7 @@ impl AsksPeople for Store {
                 let mut others = named(row, "others")?;
                 others.retain(|one| *one != member && Some(one) != question.had_by.as_ref());
                 all.push(Waiting {
+                    names_one,
                     used: Some(is_used).filter(|used| *used != StillUsed::No || names_one),
                     member,
                     address: row.try_get("address")?,
@@ -369,6 +443,29 @@ impl AsksPeople for Store {
         by: &Acting,
         app: &Ref<AppId>,
         whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.answer(by, app, whom, Said::Yes, now).await
+    }
+
+    async fn say_not_theirs(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: (MembershipId, Read),
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.answer(by, app, &[whom], Said::No, now).await
+    }
+}
+
+impl Store {
+    async fn answer(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: &[(MembershipId, Read)],
+        said: Said,
         now: OffsetDateTime,
     ) -> Result<()> {
         self.change(by, Permission::ManageApps, |mut tx, own| async move {
@@ -428,10 +525,15 @@ impl AsksPeople for Store {
             let mut still_used = Vec::new();
             for ((row, asked), is_used) in rows.iter().zip(questions).zip(are_used) {
                 let id = whose(row)?;
-                if is_used.takes_no(asked.answer) {
+                let there = row.try_get::<Option<Json<Account>>, _>("account")?;
+                let answer = match said {
+                    Said::Yes => asked.answer,
+                    Said::No => there.map(|_| YesTo::NotTheirs),
+                };
+                if said == Said::Yes && is_used.takes_no(answer) {
                     still_used.push(id);
                 }
-                let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
+                let answer = answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
                 let member = Named {
                     id,
@@ -466,8 +568,14 @@ impl AsksPeople for Store {
                 still_used.sort_by_key(|id| whom.iter().position(|(one, _)| one == id));
                 return Err(ProvisioningFailure::StillUsed(still_used).into());
             }
+            if let (Said::No, [(id, _)], [(_, _, _, account)]) = (said, whom, all.as_slice()) {
+                tx.keep_that_it_is_not_theirs(app, *id, account).await?;
+            } else {
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
+                    -- Whoever says yes has read that it was said before.
+                    not_theirs = jsonb_path_query_array(not_theirs, '$[*] ? (!(@.id == $ids[*]))',
+                        jsonb_build_object('ids', jsonb_path_query_array(waits, '$.**.id'))),
                     waits = jsonb_build_object('agreed', jsonb_build_object(
                         'step', coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}'),
                         'until', $5::bigint))
@@ -480,6 +588,7 @@ impl AsksPeople for Store {
             .bind((now + AGREED_FOR).unix_timestamp())
             .execute(tx.connection())
             .await?;
+            }
             // Whoever is at work for one of the others sees by the number that something has happened.
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1,

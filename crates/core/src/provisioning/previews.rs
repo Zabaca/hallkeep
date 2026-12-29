@@ -39,6 +39,9 @@ words!(
         TurnOff = "turn_off",
         /// It is as it should be.
         Fits = "fits",
+        /// They can open the app and none is made for them, since one has their address of which somebody has said that it is
+        /// not theirs.
+        AddressTaken = "address_taken",
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
         /// app may not be told of them.
         NotTold = "not_told",

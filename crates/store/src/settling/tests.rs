@@ -208,6 +208,7 @@ impl Setup {
             id: Some(id.to_owned()),
             known_as: Vec::new(),
             other_id: other_id.map(str::to_owned),
+            not_theirs: Vec::new(),
         };
         let kept = self.store().keep_account(own, app, &at, &is);
         kept.await.unwrap();
@@ -922,6 +923,7 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
         id: Some("7".to_owned()),
         known_as: Vec::new(),
         other_id: None,
+        not_theirs: Vec::new(),
     };
     let kept = store.keep_account(own, app, &is.with, &known).await;
     kept.unwrap();

@@ -167,6 +167,7 @@ fn why(step: &Step) -> Option<Puzzle> {
         {
             Puzzle::ByAddress
         }
+        Step::NotTheirs(_) => Puzzle::NotTheirs,
         _ => return None,
     })
 }
