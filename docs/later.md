@@ -400,4 +400,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: `only_with.is` takes a mark that turns the direction of writing, and it is shown in "Who could come"; a title refuses it | Refuse it there too | PR 205 |
 | Outside logins: `client_secret` is documented as at most 2,048 letters, 4,097 were taken; the log calls a field `only` that the API calls `only_domain` and `only_with`; the page of the result says only the title, not which server it was | Make each the same | PR 205 |
 | Outside logins, no test notices when these go: "verified" said of every address, the limit of 20 logins, the room for tries begun, counting at the return address, a server's document kept for over an hour | A test each | PR 205 |
+| Signing up: a customer whose company has the app already is not told that signing up is apart from their company | A sentence before the button | PR 210 |
+| `hallkeep app sign-up --owner` with another address while it is on: the answer does not say that nobody new was invited; `--help` does | Say it in the answer | PR 210 |
+| Signing up as who one is: "This stops working" does not say that it stops everywhere and not only there | Words | PR 210 |
+| On a phone "Or ask an admin to open it to you." stands tight under the button | Space | PR 210 |
 
