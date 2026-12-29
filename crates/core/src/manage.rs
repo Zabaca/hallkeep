@@ -569,6 +569,12 @@ pub enum Failure {
     NameTaken,
     /// Another customer of the app has this `their_id`.
     TheirIdTaken,
+    /// An app's key does not let in somebody who left, or from whom an admin took the app.
+    TheirAdminDecides,
+    /// An app's key takes what was given by name, and nothing that comes through a group.
+    AccessThroughGroup,
+    /// The app was turned off while its key was at work.
+    CustomerAppOff,
     AlreadyInGroup,
     AlreadyHasAccess,
     NotInGroup,

@@ -117,6 +117,7 @@ impl Invitations for Store {
                 role: new.role,
                 groups: &groups,
                 with_app: None,
+                by_app: None,
             };
             tx.make_invitation(
                 id,
@@ -152,6 +153,7 @@ impl Invitations for Store {
                 role: was.role,
                 groups: &groups,
                 with_app,
+                by_app: None,
             };
             let id = InvitationId::new();
             tx.make_invitation(
@@ -412,6 +414,8 @@ pub(crate) struct To<'a> {
     pub role: Role,
     pub groups: &'a [GroupId],
     pub with_app: Option<WithApp>,
+    /// The app whose key invites, at a customer of it. Nobody there does then, and the limits hold all the same.
+    pub by_app: Option<Mention<AppId>>,
 }
 
 /// The app that who joins by an invitation has at once, and a role in it if it brings one (ticket 42).
@@ -882,7 +886,7 @@ impl Tx<InOrganization> {
         letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let is_operator = through == Through::Machine;
+        let is_operator = through == Through::Machine && to.by_app.is_none();
         self.may_be_invited(to.address, now).await?;
         let by_mail = link
             .letter
@@ -953,6 +957,7 @@ impl Tx<InOrganization> {
             groups: made.groups,
             by_hand: link.letter.is_none(),
             handed: link.handed,
+            by_app: to.by_app.clone(),
         };
         if let Some(name) = to.name {
             self.watched.saw_named(name);
@@ -1352,15 +1357,19 @@ impl Tx<InOrganization> {
         let Some(app) = app.map(AppId::from_uuid) else {
             return Ok(None);
         };
-        self.give_with_invitation(app, app_role, member).await?;
+        self.give_with_invitation(app, app_role, member, None)
+            .await?;
         Ok(Some(app))
     }
 
-    async fn give_with_invitation(
+    /// Gives a member the app, unless they have it by their own name with this role already. `by_app` is the app
+    /// whose key does it.
+    pub(crate) async fn give_with_invitation(
         &mut self,
         app: AppId,
         role: Option<Uuid>,
         member: Named<MembershipId>,
+        by_app: Option<Mention<AppId>>,
     ) -> Result<()> {
         let given = sqlx::query(
             "INSERT INTO access (organization_id, id, app_id, membership_id, role_id)
@@ -1389,6 +1398,7 @@ impl Tx<InOrganization> {
             app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             to: GivenTo::Person(member),
             role: row.try_get("role")?,
+            by_app,
         };
         self.record(Actor::System, &event).await
     }

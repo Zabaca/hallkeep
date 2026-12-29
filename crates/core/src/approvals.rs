@@ -300,6 +300,7 @@ impl Event {
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerChanged { .. }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -644,6 +645,7 @@ impl Event {
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
             | Self::CustomerChanged { app, .. }
+            | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,

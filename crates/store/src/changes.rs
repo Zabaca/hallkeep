@@ -413,12 +413,18 @@ async fn no_change_is_made_by_someone_who_stands_there_no_more() {
 /// The functions in a file that change something in an organization for someone who asks.
 fn changes_in(text: &str) -> Vec<String> {
     let changes = |code: &str| {
-        let changes = [".change(", ".take_away(", ".change_in(", ".do_plan("];
+        let changes = [
+            ".change(",
+            ".take_away(",
+            ".change_in(",
+            ".change_for_app(",
+            ".do_plan(",
+        ];
         changes.iter().any(|call| code.contains(call))
     };
     let mut found = functions_with(text, changes);
     // These two are what the others are made with.
-    found.retain(|function| !["change", "take_away"].contains(&function.as_str()));
+    found.retain(|function| !["change", "take_away", "change_for_app"].contains(&function.as_str()));
     found
 }
 

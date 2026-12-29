@@ -2,8 +2,9 @@
 //! one (refusal R52). The way back in for the app itself is judged by `core`.
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, Actor, AppId, Customer, CustomerOpening, CustomerRow, Customers,
-    Event, FullySignedIn, Holder, InvitationFailure, InvitationId, KeyId, Listed, Made, Mention,
+    Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
+    Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Event, ForCustomer,
+    FullySignedIn, Holder, InvitesToApp, MembershipId, InvitationFailure, InvitationId, KeyId, Listed, Made, Mention,
     Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role,
     RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToJoin, WhoSignsUp,
 };
@@ -35,6 +36,61 @@ struct ForApp {
 }
 
 impl Customers for Store {
+    async fn seen_by_app(&self, by: &ActingForApp) -> Result<CustomerSeen> {
+        self.at_one_moment(by.customer(), |mut tx| async move {
+            let seen = tx.seen_by_app(by.app()).await?;
+            Ok((tx, seen))
+        })
+        .await
+    }
+
+    async fn people_of_app(
+        &self,
+        by: &ActingForApp,
+        page: Page<MembershipId>,
+        now: OffsetDateTime,
+    ) -> Result<AppPeople> {
+        self.at_one_moment(by.customer(), |tx| async move {
+            tx.people_of_app(by, &page, now).await
+        })
+        .await
+    }
+
+    async fn invite_to_app(
+        &self,
+        by: &ActingForApp,
+        new: &InvitesToApp,
+        now: OffsetDateTime,
+    ) -> Result<AppInvitation> {
+        let needs = [ForCustomer::InviteMembers, ForCustomer::ChangeAccess];
+        self.change_for_app(by, false, &needs, |tx, app| async move {
+            tx.invite_to_app(by, app, new, self.letters_a_day, now)
+                .await
+        })
+        .await
+    }
+
+    async fn give_app(
+        &self,
+        by: &ActingForApp,
+        to: MembershipId,
+        role: Option<&Ref<RoleId>>,
+    ) -> Result<AppPerson> {
+        let needs = [ForCustomer::ChangeAccess];
+        self.change_for_app(by, false, &needs, |tx, app| async move {
+            tx.give_app(by, app, to, role).await
+        })
+        .await
+    }
+
+    async fn take_app(&self, by: &ActingForApp, from: MembershipId) -> Result<()> {
+        let needs = [ForCustomer::ChangeAccess];
+        self.change_for_app(by, true, &needs, |tx, app| async move {
+            tx.take_app(app, from).await
+        })
+        .await
+    }
+
     async fn customer_row(
         &self,
         owner: OrganizationId,
@@ -367,6 +423,7 @@ impl Tx<InOrganization> {
                 app: app.app.id,
                 role: None,
             }),
+            by_app: None,
         };
         let invitation = InvitationId::new();
         // Nobody there has invited them, and it stands by itself. Of its letters none is counted yet.
@@ -389,6 +446,7 @@ impl Tx<InOrganization> {
             groups: Vec::new(),
             by_hand: new.link.letter.is_none(),
             handed: new.link.handed,
+            by_app: None,
         };
         if new.link.handed {
             // This much of it is the maker's own: whoever has the link gets in there as the owner.
@@ -401,15 +459,15 @@ impl Tx<InOrganization> {
 
     /// Each customer counts its own letters and begins at none. So whoever makes one after the other would write to
     /// as many people as they like, through the mail server of the installation. Those that signed up by themselves
-    /// do not count.
-    async fn may_write_to_more_customers(
+    /// do not count. The invitations that the app's keys send at its customers do.
+    pub(crate) async fn may_write_to_more_customers(
         &mut self,
         letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<()> {
         let made: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM audit_log WHERE organization_id = $1
-                AND kind = 'organization_made' AND actor <> 'system' AND at > $2",
+                AND kind IN ('organization_made', 'customer_invited') AND actor <> 'system' AND at > $2",
         )
         .bind(self.organization())
         .bind(now - Duration::DAY)
@@ -665,6 +723,7 @@ impl Tx<InOrganization> {
                 app: app.app.clone(),
                 to: Holder::Person(member.clone()),
                 role: None,
+                by_app: None,
             };
             tx.record(Actor::System, &given).await?;
         }
