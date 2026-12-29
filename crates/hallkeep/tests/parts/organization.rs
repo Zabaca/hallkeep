@@ -120,7 +120,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage
         ),
         (
             "sign_up_turned_on",
-            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "into": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "into": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "domains": ["a.example"], "waits": true }"#,
+        ),
+        (
+            "sign_up_changed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "changes": [{ "field": "sign_up.waits", "from": "true", "to": "false" }] }"#,
         ),
         (
             "sign_up_turned_off",

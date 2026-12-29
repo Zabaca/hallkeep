@@ -202,6 +202,12 @@ pub struct Details {
     /// The organization that whoever signs up to the app becomes a member of.
     #[schema(nullable = false)]
     into: Option<Short>,
+    /// Of which domains an address has to be to sign up. Not there when each could.
+    #[schema(nullable = false, example = json!(["northwind.example"]))]
+    domains: Option<Vec<String>>,
+    /// Whether whoever signs up waits for a yes. Not there when they did not.
+    #[schema(nullable = false)]
+    waits: Option<bool>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,

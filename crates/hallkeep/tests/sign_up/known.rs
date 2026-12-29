@@ -19,7 +19,7 @@ const WHOM: &str = "asks the admins of ";
 const LINE: &str = "It is for <bdi>Notes</bdi>, an app of <bdi>Northwind Dental</bdi>.</p>";
 
 /// What a page sends with the button of this form, without what somebody fills in.
-fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
+pub fn sent_by(page: &Page, action: &str) -> Vec<(String, String)> {
     let mark = format!("action=\"{ISSUER}{action}\"");
     let (_, form) = page
         .body
@@ -49,7 +49,7 @@ fn boxes(page: &Page) -> Vec<(String, String)> {
     .collect()
 }
 
-async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) -> Page {
+pub async fn send(browser: &mut Browser, action: &str, fields: &[(String, String)]) -> Page {
     let mut url = reqwest::Url::parse(ISSUER).unwrap();
     url.query_pairs_mut().extend_pairs(fields);
     browser
