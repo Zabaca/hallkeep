@@ -404,7 +404,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody to a customer as a plain member who has the app.
-         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, or from whom an admin there took the app, is not let in by this: an admin there has to. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
+         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
          */
         post: operations["invite_to_customer_app"];
         delete?: never;
@@ -443,7 +443,7 @@ export interface paths {
         get?: never;
         /**
          * Gives a member of a customer the app, with this role and no other by their own name.
-         * @description For a key of the app alone. What they have through a group of the customer stays. From whom an admin there took the app, it is refused. Needs a key of the app's organization that names the app, whose role has the permission `manage_access`.
+         * @description For a key of the app alone. What they have through a group of the customer stays. It is refused for somebody from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, or who signed up there and waits for a yes: an admin there has to say. Needs a key of the app's organization that names the app, whose role has the permission `manage_access`.
          */
         put: operations["give_customer_access"];
         post?: never;
