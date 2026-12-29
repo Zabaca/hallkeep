@@ -174,6 +174,7 @@ const WORDS: &[&str] = &[
     "count",
     "create",
     "customer",
+    "customers",
     "cut",
     "database_busy",
     "database_interrupted",

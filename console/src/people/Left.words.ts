@@ -9,6 +9,7 @@ const parts: Record<string, string> = {
   requests: "what their agents still waited for",
   invitations: "which invitations they sent",
   files: "which files name them",
+  customers: "whether they keep an app as a customer",
 };
 
 /** What could not be read, in one sentence. Files that nobody knows about are told by their names. */

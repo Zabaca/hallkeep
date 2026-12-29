@@ -314,6 +314,8 @@ pub enum PartShown {
     Invitations,
     /// Whom every file names: see `files_unknown`.
     Files,
+    /// Which of the apps they are a customer of as well. No `account` says "customer" then.
+    Customers,
 }
 
 impl From<Part> for PartShown {
@@ -326,6 +328,7 @@ impl From<Part> for PartShown {
             Part::Requests => Self::Requests,
             Part::Invitations => Self::Invitations,
             Part::Files => Self::Files,
+            Part::Customers => Self::Customers,
         }
     }
 }

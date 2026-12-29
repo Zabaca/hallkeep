@@ -3051,7 +3051,7 @@ export interface components {
          * @example apps_opened
          * @enum {string}
          */
-        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files";
+        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files" | "customers";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**

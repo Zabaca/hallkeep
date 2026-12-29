@@ -86,6 +86,7 @@ fn said(part: &str) -> String {
         "requests" => "what their agents still waited for",
         "invitations" => "which invitations they sent",
         "files" => "whom every configuration file names",
+        "customers" => "whether they are a customer of one of these apps",
         other => other,
     }
     .to_owned()

@@ -163,10 +163,12 @@ pub enum Part {
     Requests,
     Invitations,
     Files,
+    /// Which apps they keep as a customer of them.
+    Customers,
 }
 
 impl Part {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::AppsOpened,
         Self::Access,
         Self::SignIns,
@@ -174,6 +176,7 @@ impl Part {
         Self::Requests,
         Self::Invitations,
         Self::Files,
+        Self::Customers,
     ];
 }
 

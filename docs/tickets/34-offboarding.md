@@ -49,6 +49,7 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **An agent's date always waits** (`changes_leaving`); one about an admin or an owner needs a sign-in from the last minutes of whoever allows it.
 - **A date ends** when the membership ends, when somebody comes back, and when the organization ends, also one that is brought back. At most two years ahead.
 - **The person is told nothing.** Before the date is set the console and the command say so when the person has a role and can therefore read it.
+- **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `customer`.
 - *Measured:* 300 dates due at once are ended in 22 s, 75 ms each, on a machine with a load of 70. They are ended before the start listens, so that many together would hold a start that long.
 
 ## From the reading of PR 141 (2026-12-27)

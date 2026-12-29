@@ -2897,7 +2897,8 @@
           "keys",
           "requests",
           "invitations",
-          "files"
+          "files",
+          "customers"
         ],
         "example": "apps_opened",
         "type": "string"
