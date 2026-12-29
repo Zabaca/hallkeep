@@ -430,6 +430,9 @@ async fn an_app_is_told_through_which_organization_someone_came_and_that_stays()
             assert_eq!(organization, expected);
             assert!(!other.iter().any(|other| all.contains(*other)), "{all}");
         }
+        // The answer about a refresh token names it too: the one of the sign-in, and not the app's owner.
+        let about = app.about(&server, &narrow["refresh_token"]).await;
+        assert_eq!(about["organization"], json!({ "id": through }), "{about}");
         open.push(narrow);
     }
     // Access through the other is as good as ever, and is not taken in its place.
