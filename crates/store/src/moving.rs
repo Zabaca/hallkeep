@@ -2867,6 +2867,22 @@ mod tests {
         let after = "1 2 there, 2 1 there, 3 3 there, 4 4 there";
         refused(&three[..2], &[], after).await;
         refused(&three[2..], &["3"], after).await;
+        // An owner reads that whoever can write theirs keeps it, and whoever waits for that one waits in vain.
+        let asked = [("1", "free", true), ("4", "2 there", false)];
+        let asked = asked.map(|(id, login, writes_login)| AskedAbout {
+            id_there: id.to_owned(),
+            login: login.to_owned(),
+            writes_login,
+            address: format!("{id}@example.com"),
+        });
+        let met = moving.fixture.store.who_meets(a.organization, &asked).await;
+        let stays = met.unwrap().into_values().map(|one| match one {
+            Meets::Here { login, .. } => login.unwrap().stays,
+            Meets::Stays(why) => panic!("{why:?}"),
+        });
+        let stays: Vec<_> = stays.collect();
+        let expected = [WhyLoginStays::TheyWriteIt, WhyLoginStays::Taken].map(Some);
+        assert_eq!(stays, expected);
         // Whoever left keeps theirs.
         let by = Acting::operator(a.organization);
         let left = moving

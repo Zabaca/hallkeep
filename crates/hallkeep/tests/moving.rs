@@ -1369,3 +1369,32 @@ async fn whoever_gets_no_id_by_the_page_is_named_when_the_others_do() {
         "{said}"
     );
 }
+
+/// Refusal: nobody gets a sign-in name that they could write themselves, also when they can only since the yes. It
+/// could be the free name of somebody who left (R41).
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_can_write_their_sign_in_name_keeps_the_one_that_they_came_with() {
+    let writes = json!({ "goauthentik.io/user/can-change-username": true });
+    for since_the_yes in [false, true] {
+        let mut there = Move::of([person(1, "Kim Aziz"), person(2, "Lee Hart")].to_vec()).await;
+        there.whole().await;
+        let change = |people: &Mutex<Value>, key: &str, to: Value| {
+            people.lock().unwrap()[0][key] = to;
+        };
+        change(&there.people, "username", json!("boss"));
+        if !since_the_yes {
+            change(&there.people, "attributes", writes.clone());
+        }
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        let right = page.contains("1 person gets another sign-in name here");
+        assert_eq!(right, since_the_yes, "{page}");
+        there.says_yes(&path).await;
+        change(&there.people, "attributes", writes.clone());
+        let done = there.brings(&id, "");
+        assert_eq!(done["sign_in_names_put_right"], 0, "{done:#}");
+        let kept = there
+            .value("SELECT string_agg(name_there, ' ' ORDER BY id_there) FROM known_elsewhere");
+        assert_eq!(kept.await, "login1 login2");
+    }
+}
