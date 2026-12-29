@@ -21,18 +21,18 @@ const YES: Answer = Answer::Yes {
 fn only(domains: &[&str]) -> SignUpRulesChange {
     SignUpRulesChange {
         domains: Some(domains.iter().map(|one| (*one).to_owned()).collect()),
-        waits: None,
+        ..AS_IT_IS
     }
 }
 
 const WAIT: SignUpRulesChange = SignUpRulesChange {
-    domains: None,
     waits: Some(true),
+    ..AS_IT_IS
 };
 
 const WAIT_NO_MORE: SignUpRulesChange = SignUpRulesChange {
-    domains: None,
     waits: Some(false),
+    ..AS_IT_IS
 };
 
 impl Open {
@@ -318,6 +318,7 @@ async fn a_setting_that_changes_before_the_button_holds() {
     open.set(&SignUpRulesChange {
         domains: Some(BTreeSet::new()),
         waits: Some(true),
+        ..AS_IT_IS
     })
     .await;
     // What they typed is still good.
