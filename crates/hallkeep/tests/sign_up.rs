@@ -4,11 +4,15 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+#[path = "sign_up/fakes.rs"]
+mod fakes;
 #[path = "sign_up/known.rs"]
 mod known;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;
+#[path = "sign_up/who.rs"]
+mod who;
 
 use std::time::Duration;
 
@@ -61,6 +65,13 @@ impl Place {
         let on = place.owner.post(&sign_up, &sent).await;
         assert_eq!(on.status, 200, "{}", on.body);
         place
+    }
+
+    fn with_letters_at_once(&mut self, letters: u16) {
+        self.server.stop();
+        self.server.letters_at_once = Some(letters);
+        self.server.start_again();
+        self.owner.base.clone_from(&self.server.base);
     }
 
     async fn run(&self, sql: &str) {
@@ -391,18 +402,18 @@ fn seen(page: &Page, address: &str) -> (u16, Vec<String>, String) {
     (page.status, headers.chain(set).collect(), body)
 }
 
-/// Somebody new, known, invited there and ended there: 50 of each, in turn. Nothing before the digits differs but
+/// Somebody new, known, invited there, ended there and of a domain that cannot sign up: many of each, in turn. Nothing before the digits differs but
 /// what the letter says, and one goes out to each.
 #[tokio::test]
 async fn nobody_learns_from_the_pages_who_is_known() {
-    const EACH: usize = 50;
-    const KINDS: [&str; 4] = ["fresh", "known", "asked", "ended"];
+    const EACH: usize = 125;
+    const KINDS: [&str; 5] = ["fresh", "known", "asked", "ended", "other"];
     let place = Place::open().await;
     place
         .run(
             "SET session_replication_role = replica;
             CREATE TABLE public.some AS SELECT kind || n AS called, md5(kind || n)::uuid AS id, kind
-                FROM unnest(ARRAY['known', 'ended']) kind, generate_series(11, 60) n;
+                FROM unnest(ARRAY['known', 'ended']) kind, generate_series(101, 225) n;
             INSERT INTO people (id, name) SELECT id, called FROM public.some;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), id, called || '@example.com', now() FROM public.some;
@@ -413,11 +424,13 @@ async fn nobody_learns_from_the_pages_who_is_known() {
             INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at)
                 SELECT gen_random_uuid(), o.id, 'asked' || n || '@example.com', r.id,
                     sha256(('asked' || n)::bytea), now(), now() + interval '7 days'
-                FROM generate_series(11, 60) n, organizations o
+                FROM generate_series(101, 225) n, organizations o
                 JOIN roles r ON r.organization_id = o.id AND r.key = 'member' AND r.app_id IS NULL
-                WHERE o.title = 'Customers of Notes'",
+                WHERE o.title = 'Customers of Notes';
+            UPDATE sign_ups SET domains = '{example.com}', waits = true",
         )
         .await;
+    let at = |which: usize| ["example.com", "example.net"][usize::from(KINDS[which] == "other")];
     let mut browsers = Vec::new();
     for _ in KINDS {
         let mut browser = place.server.browser();
@@ -425,14 +438,18 @@ async fn nobody_learns_from_the_pages_who_is_known() {
         let form = browser.get(&to).await.form_token();
         browsers.push((browser, to, form));
     }
-    let mut times = [const { Vec::new() }; 4];
+    let mut times = [const { Vec::new() }; 5];
     let mut first = None;
-    for n in 11..11 + EACH {
+    for n in 101..101 + EACH {
+        // So many are more than one network has.
+        if n % 20 == 0 {
+            place.run("DELETE FROM tries").await;
+        }
         // Whoever comes first in a round is another each time, so that no kind has the best place.
         for turn in 0..KINDS.len() {
             let which = (turn + n) % KINDS.len();
             let (browser, to, form) = &mut browsers[which];
-            let address = format!("{}{n}@example.com", KINDS[which]);
+            let address = format!("{}{n}@{}", KINDS[which], at(which));
             let began = Instant::now();
             let sent = browser.send_in(to, form, &[("address", &address)]).await;
             times[which].push(began.elapsed());
@@ -469,11 +486,11 @@ async fn nobody_learns_from_the_pages_who_is_known() {
 
     // One letter to each, and it alone says who is known.
     for (which, kind) in KINDS.into_iter().enumerate() {
-        let letter = place.letter(&format!("{kind}11@example.com"), 0).await;
+        let letter = place.letter(&format!("{kind}101@{}", at(which)), 0).await;
         assert_eq!(letter.contains("already"), which == 1, "{letter}");
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
-    assert_eq!(place.value(letters).await, (4 * EACH).to_string());
+    assert_eq!(place.value(letters).await, (KINDS.len() * EACH).to_string());
 }
 
 /// It hits whoever has the address as well, so it says what is left to them, and codes to sign in are counted apart.
@@ -528,7 +545,16 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         );
         place.value(&sql).await
     };
-    let kinds = ["sign_up_from", "sign_up_letter", "sign_up_of_app"];
+    let kinds = [
+        "sign_up_from",
+        "sign_up_domain",
+        "sign_up_letter",
+        "sign_up_of_app",
+        "sign_up_share",
+        "sign_up_site",
+        "sign_up_of_all",
+        "sign_up_site_of_all",
+    ];
     let mut browser = place.server.browser();
     let to = place.asks(&mut browser, KIM).await;
     let digits = place.digits(KIM, 0).await;
@@ -537,36 +563,130 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         sent.push(left(&place, kind).await);
     }
     browser.fill_in(&to, &[("code", &digits)]).await.onward();
-    let is_kept = [true, false, false];
+    let is_kept = [true, true, false, false, false, false, false, false];
     for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
         assert_eq!(left(&place, kind).await == before, kept, "{kind}");
     }
 
     let used_up = [
-        ("sign_up_of_app", "Many are signing up to this app"),
+        ("sign_up_of_app", "Many are signing up just now"),
+        ("sign_up_of_all", "Many are signing up just now"),
+        ("sign_up_share", "Many are signing up from where you are"),
+        ("sign_up_site", "Many are signing up from where you are"),
+        (
+            "sign_up_site_of_all",
+            "Many are signing up from where you are",
+        ),
+        ("sign_up_domain", "Many are signing up from where you are"),
         ("sign_up_from", "Many are signing up from where you are"),
     ];
+    // The next one has to be there still: what is all left again is forgotten a moment after the program starts.
+    place
+        .run("CREATE RULE kept AS ON DELETE TO tries DO INSTEAD NOTHING")
+        .await;
     for (kind, title) in used_up {
         let all = format!(
             "UPDATE tries SET held_until = now() + interval '9 minutes 30 seconds'
             WHERE kind = '{kind}' AND held_until > '-infinity'"
         );
         place.run(&all).await;
+        if kind == "sign_up_of_all" {
+            place.run(FLOODED).await;
+        }
         let mut other = place.server.browser();
         let to = place.signs_up(&mut other).await;
         let page = other.fill_in(&to, &[("address", "new@example.com")]).await;
-        assert_eq!(page.status, 429, "{}", page.body);
+        assert_eq!(page.status, 429, "{kind}: {}", page.body);
         assert!(page.body.contains(title), "{}", page.body);
         assert!(page.body.contains("in 10 minutes"), "{}", page.body);
         assert!(page.body.contains("Nothing is wrong with your address"));
-        // Where several hold it back it says one of them, so only the next one does after this.
+        // Where several hold it back it says one of them, so only the next one does after this. All of it is back: a
+        // network has less of an app that is short.
         place
-            .run(&all.replace(" + interval '9 minutes 30 seconds'", ""))
+            .run(&all.replace("+ interval '9 minutes 30 seconds'", "- interval '30 days'"))
             .await;
         place.server.start_again();
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
     assert_eq!(place.value(letters).await, "1");
+}
+
+/// The app has 200 of its thousand letters open, and so more than those that are spared.
+const FLOODED: &str = "UPDATE tries SET held_until = now() - 799 * interval '86.4 seconds'
+    WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'
+        AND held_until = (SELECT min(held_until) FROM tries WHERE kind = 'sign_up_of_app')";
+
+/// Refusal: what all apps have together is used up by a flood of some, and the others have a tenth of their own then.
+/// Whoever is held back at one that is flooded does not learn whether it is that one or all.
+#[tokio::test]
+async fn a_flood_of_one_app_keeps_nobody_out_of_another() {
+    let mut place = Place::open().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, KIM).await;
+    place.run(FLOODED).await;
+    with_wiki(&mut place).await;
+    let wiki = place.value("SELECT md5('wiki')::uuid").await;
+    let there = browser.get(&request_of(&wiki)).await.onward();
+    let there = there.replace("/sign-in?", "/sign-up?");
+    let page = browser.fill_in(&there, &[("address", KIM)]).await;
+    assert_eq!(page.status, 303, "{}", page.body);
+    // For the network and for everybody, whichever app it is for.
+    let of_all = "SELECT count(*) FROM tries WHERE kind = 'sign_up_of_all'";
+    assert_eq!(place.value(of_all).await, "2");
+
+    let here = place.signs_up(&mut browser).await;
+    let mut said = Vec::new();
+    for (kind, which) in [
+        // The network has a count of its own under it, which began less long ago.
+        ("sign_up_of_all", "held_until < now() - interval '2 hours'"),
+        ("sign_up_of_app", "true"),
+    ] {
+        place
+            .run(&format!(
+                "UPDATE tries SET held_until = now() + interval '9 minutes 30 seconds'
+                WHERE kind = '{kind}' AND {which}"
+            ))
+            .await;
+        let page = browser
+            .fill_in(&here, &[("address", "new@example.com")])
+            .await;
+        assert_eq!(page.status, 429, "{kind}: {}", page.body);
+        assert!(page.body.contains("Many are signing up just now"));
+        let number = page.body.split_once("give them this number: ");
+        let number = number.map(|(_, rest)| rest.split('.').next().unwrap().to_owned());
+        let (_, _, body) = seen(&page, "new@example.com");
+        said.push(body.replace(&number.unwrap_or_default(), "NUMBER"));
+        // What was just said of the one is not remembered of the other.
+        if kind == "sign_up_of_all" {
+            let page = browser
+                .fill_in(&there, &[("address", "new@example.com")])
+                .await;
+            assert_eq!(page.status, 303, "{}", page.body);
+        }
+        place.server.start_again();
+        browser.base.clone_from(&place.server.base);
+    }
+    assert_eq!(said[0], said[1]);
+}
+
+/// Refusal: digits give back the letter that they came in, and no other, however often they are typed.
+#[tokio::test]
+async fn the_same_digits_give_back_one_letter() {
+    let place = Place::open().await;
+    let left = "SELECT extract(epoch FROM max(held_until))::bigint FROM tries
+        WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'";
+    let left = async || place.value(left).await.parse::<i64>().unwrap();
+    let (mut kim, mut robin) = (place.server.browser(), place.server.browser());
+    place.asks(&mut robin, "robin.new@example.com").await;
+    let one = left().await;
+    let to = place.asks(&mut kim, KIM).await;
+    let both = left().await;
+    assert!(both > one, "{one} {both}");
+    let digits = place.digits(KIM, 0).await;
+    for n in 0..4 {
+        kim.fill_in(&to, &[("code", &digits)]).await.onward();
+        assert_eq!(left().await, one, "typed {} times", n + 1);
+    }
 }
 
 /// No letter went to them, so they are not told later that enough of them did, wherever they try from. Nor does it
@@ -576,6 +696,10 @@ async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
     let mut place = Place::open().await;
     let mut browser = place.server.browser();
     place.asks(&mut browser, KIM).await;
+    // Else it is as good as unused after ten seconds, and what is given back then is written down as another time.
+    place
+        .run("UPDATE tries SET held_until = now() - interval '10 minutes' WHERE kind = 'sign_up_from'")
+        .await;
     let network = "SELECT held_until FROM tries WHERE kind = 'sign_up_from'";
     let before = place.value(network).await;
     let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
@@ -589,7 +713,7 @@ async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
         browser.base.clone_from(&place.server.base);
         let page = browser.fill_in(&to, &robin).await;
         assert_eq!(page.status, 429, "{n}: {}", page.body);
-        let says = "Many are signing up to this app";
+        let says = "Many are signing up just now";
         assert!(page.body.contains(says), "{n}: {}", page.body);
     }
     assert_eq!(place.value(network).await, before);
@@ -659,6 +783,10 @@ async fn no_network_fills_the_line_of_those_who_sign_up() {
         assert!(!page.body.contains("signed up"), "{}", page.body);
     }
     assert_eq!(place.value(THERE).await, "");
+    // Nor has it cost their domain anything: it has all of its 500, of which one comes back each minute.
+    let used = "SELECT count(*) FROM tries
+        WHERE kind = 'sign_up_of_domain' AND held_until > now() - interval '498 minutes 30 seconds'";
+    assert_eq!(place.value(used).await, "0");
     let good = "SELECT count(*) FROM email_codes WHERE used_at IS NULL AND shown_until > now()";
     assert_eq!(place.value(good).await, (SENT + 1).to_string());
     assert!(!browser.cookies.contains_key(SESSION));

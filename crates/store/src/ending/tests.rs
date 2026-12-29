@@ -250,7 +250,8 @@ async fn one_that_has_ended_is_as_one_that_never_was_for_whoever_names_it() {
         let full = decide_fully_signed_in(store, a.admin.person, a.admin.session, now());
         let full = full.await.unwrap().unwrap();
         let to = SignsUpTo::Customer(to);
-        let asked = store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com", now());
+        let asked =
+            store.asked_at_sign_up(&full, a.app, &to, "admin-a@example.com", [7; 32], now());
         assert!(matches!(
             asked.await,
             Ok(Err(hallkeep_core::SignedUp::NotOpen))
@@ -1019,7 +1020,8 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         .collect();
     let missing = async || {
         let mut there = rows_of(&fixture, a).await;
-        // These go by what Postgres itself does with them, by the function for the log, and a day after they came.
+        // These go by what Postgres itself does with them, by the function for the log, and a day after they came. A
+        // row for signing up stays, without the one that people went into.
         there.retain(|(one, _)| {
             ![
                 "audit_log.organization_id",
@@ -1030,6 +1032,7 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
                 "offers_taken_back.served_organization_id",
                 "organization_ends.organization_id",
                 "recovery_links.started_in",
+                "sign_ups.into_organization_id",
             ]
             .contains(&one.as_str())
                 && !listed.contains(one)

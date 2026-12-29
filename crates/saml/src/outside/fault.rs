@@ -12,6 +12,10 @@ pub enum Fault {
     )]
     UnfitIssuer,
     #[error(
+        "The address where people sign in is no whole address that starts with https://, is too long, or has something in it that Hallkeep adds itself, such as SAMLRequest. Copy it from the other server's settings."
+    )]
+    UnfitSignIn,
+    #[error(
         "There is no certificate to check answers with. Add the one that the other server signs with."
     )]
     NoCertificate,
@@ -126,6 +130,7 @@ impl Fault {
     pub fn whose(self) -> Whose {
         match self {
             Self::UnfitIssuer
+            | Self::UnfitSignIn
             | Self::NoCertificate
             | Self::TooManyCertificates
             | Self::UnfitAttribute

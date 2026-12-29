@@ -356,7 +356,10 @@ const KEEP_CODE: Ask = |store, _| {
             app: None,
             sealed: vec![1],
         };
-        let job = job(Work::SendCode { code: id });
+        let job = job(Work::SendCode {
+            code: id,
+            signs_up: false,
+        });
         let now = OffsetDateTime::now_utc();
         store.keep_code(&code, &job, None, now).await.unwrap();
     })
@@ -530,6 +533,10 @@ const HELD: &[(&str, Held)] = &[
     ("invitations::new_person", After(&[Try::Link], &[JOIN])),
     (
         "customers::asked_at_sign_up",
+        Not("someone who is signed in, in turn"),
+    ),
+    (
+        "customers::keeps_out",
         Not("someone who is signed in, in turn"),
     ),
     (

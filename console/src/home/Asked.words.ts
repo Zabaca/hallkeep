@@ -4,6 +4,7 @@ export const words = {
   accessUnread: "Who asks for access could not be read.",
   asks: "asks for access to",
   notShown: "Nothing here shows that this address is theirs.",
+  fromOutside: "They signed up by themselves, and nobody here has let them into an app yet.",
   sameName: (name: string) => `Somebody else here is called ${name} too.`,
   wrote: (why: string) => `They wrote: “${why}”`,
   yes: "Give access",

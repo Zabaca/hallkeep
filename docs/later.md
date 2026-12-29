@@ -603,3 +603,30 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `check`: ids kept first, and "Include claims in id_token" turned off there afterwards: the usual sign-in name is assumed, and the yes says "the same id and sign-in name" (by reading) | Say that the name could not be compared | PR 235 |
 | `check`: that an app which is named and is not here ends with 11 is held by no test that a reader found red | One line in `command.rs` | PR 235 |
 | Turning an outside login off by a yes counts who loses it again, with an end after five seconds: in a very large organization or on a slow database the yes would fail and the login stay on (by reading; an admin who turns it off themselves is not counted for) | Turn it off without the counts when counting takes too long | PR 240 |
+| Signing up: "try again in" can say a longer time than it takes, since places come back as soon as digits are typed | A shorter time on the page | PR 224 |
+| Signing up: an app is spared, while all apps together are short of letters, only as long as it has little open itself; an app that has much open by itself, as at a launch, is not, and waits | Look at it with real numbers | PR 224 |
+| Signing up: how long to wait (`Retry-After`) lets a stranger tell which of the two limits holds; it names nobody | One time for both | PR 224 |
+| `SignUpFrom` counts by address, where the others count by site | Count by site | PR 224 |
+| `x1@sam.fastmail.com` to `x8@...` count as eight mailboxes under no domain | Know such services | PR 224 |
+| `known::whoever_belongs_there_or_was_ended_there_reads_so`: the test's own statement met a deadlock on `asked_access` once in ten runs at a load of about 45 | Have it take its locks in the program's order | PR 224 |
+| `fakes::an_office_of_100_people_signs_up_on_the_same_morning` is red about 1 time in 10 on a Mac at a load of 32 to 64, by a 503, "doing as much as it can"; 28 of 28 one after the other, and green in CI | Let the test try again after a 503, as a person would, and count how many there were | PR 224 |
+| Nobody can come to an organization with an outside login's "everybody" on after its client ID changed, also at servers whose names for people do not hang on it | Keep which servers those are | ticket 44, part 3 |
+| SAML metadata, theirs: no test has a `ResponseLocation` at the redirect address, so taking it in place of `Location` would go unnoticed (the code is right) | One test | PR 248 |
+| SAML metadata of an app: a certificate and its authority's in one `X509Data` are both taken as signing; the standard means the first alone | Say at the second that it is an authority's, as 45d does for a customer's server | PR 248 |
+| SAML metadata, theirs: of two `IDPSSODescriptor`s with SAML 2.0 in one entity the first is read, and nothing says that there was a second | Say so, or refuse the file as with several servers | PR 248 |
+| SAML metadata, theirs: a text whose first line declares `iso-8859-1` or `utf-16` is "not SAML metadata, or a part of it is missing", though it is whole | Name the first line in the sentence, or read it | PR 248 |
+| SAML metadata, theirs: one Ed25519 certificate beside a good RSA one refuses the whole file, and the sentence does not name the way out | Say that the three values can be typed | PR 248 |
+| `--test mcp`, `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` was red once at a load of 40, cause not seen; green alone and in a second whole run | Keep the output when it comes again | PR 247 |
+| An admin of a customer ends an invitation that an app's key made, and the key makes the same one again at once | Think about whether a no to an invitation should hold for some days | PR 247 |
+| The letter with which an app's server invites somebody at a customer says that the customer invites, and the API's list of invitations says `made_by: operator` | Name the app in both; the customer's log does | PR 247 |
+| That an app was taken from somebody at a customer is remembered without an end, and nobody there can see it, nor that the app's key was refused | Show it to the customer's admins, beside the person | PR 247 |
+| `person_not_found` and `access_not_found` send an app's key to lists of the customer that it may not read | A fix of its own for a key at a customer | PR 247 |
+| `plans::whoever_accepts_an_app_while_it_is_removed_is_told` was red once at a load of 40 (`NotFound(Offer)`), then green six times alone. By reading: the test takes any one waiter for the accepting one, so the removal can come first, and what it then hears is true too. Not seen | Wait for the accepting statement by its name | PR 249 |
+| The pages for signing up to an app show no look, and signing in to the same app does | The same look, with 41's part 4b or 7 | ticket 43, 43h |
+| The page of a yes: its large heading breaks an address ("sam" / "@example.com") and an agent's name at the hyphen | Break before the address, as a whole where it fits | seen on a picture |
+| The console on a phone: the search line that stays at the bottom covers the end of an app's page | Room below the page as high as the line | seen on a picture |
+| Leaving: two guards that no test holds, the limit that is put back after a part, and "all is known" while the apps opened were not read | Two tests | ticket 34, 34b |
+| Leaving: a half of the report that could not be read in time is not asked once more part by part, so what was quick is missing with what was slow | Ask each part again while there is time | ticket 34, 34b |
+| Leaving: whoever waits more than 10 s for the organization's lock gets a report with nothing read, since the time counts from the request (by reading) | Count from the lock | ticket 34, 34b |
+| The title of an outside login: a sign before a known name, or rarer letters that look like others, get through; the host stands below the button. Some honest titles are refused ("Go Oglethorpe") | A list of look-alikes that is kept elsewhere (Unicode's confusables) | ticket 44, 2b-2 |
+| No test notices when `whose == person` in `start_session_after` is taken out; by reading nothing mixes | A test | ticket 44, 2b-2 |

@@ -10,7 +10,7 @@ use hallkeep_core::{
     InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
     Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
     NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
+    OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
     ProofRow, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through,
     ToJoin, highest, may_invite, still_invites, within_makers,
 };
@@ -612,8 +612,9 @@ impl Store {
     /// What the links that were not used or ended say, and which of the others wait for a yes.
     async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], OfLink>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
+        let store = self.clone();
         // At one moment: a yes is either saved for all that is asked here, or for none of it.
-        self.run(
+        let found = self.run(
             Mode::OneMoment,
             System::FindInvitation,
             |mut tx| async move {
@@ -635,6 +636,8 @@ impl Store {
                 .fetch_all(tx.connection())
                 .await?;
                 let (mut tx, mut found) = (tx.anywhere(), HashMap::new());
+                // The app that each of these brings, of those that bring one.
+                let mut brought = Vec::new();
                 for (organization, link) in there {
                     let organization = OrganizationId::from_uuid(organization);
                     let inside = tx.in_organization(organization).await?;
@@ -656,7 +659,7 @@ impl Store {
                     }
                     let invited = Invited {
                         organization,
-                        to,
+                        to: to.clone(),
                         address: used.address,
                         name: used.name,
                         is_known: holder == Holder::Stays,
@@ -664,9 +667,12 @@ impl Store {
                         was_here,
                         by_mail: used.by_mail,
                         takes: rules.methods,
-                        look,
+                        shown: OfApp { owner: to, look },
                         expires_at,
-                        app,
+                        app: app.map(|(id, to)| {
+                            brought.push((link, id));
+                            to
+                        }),
                         customer_of,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));
@@ -683,10 +689,22 @@ impl Store {
                     }
                     tx = inside.anywhere();
                 }
-                Ok((tx, found))
+                Ok((tx, (found, brought)))
             },
-        )
-        .await
+        );
+        let (mut found, brought) = found.await?;
+        // One that brings an app looks as that app's sign-in does, and never as the organization that is
+        // joined: in the app's look, over its owner's. It is read as for that sign-in, once for all of these.
+        if !brought.is_empty() {
+            let apps = brought.iter().map(|(_, app)| *app).collect();
+            let shown = store.apps_shown(apps).await?;
+            for (link, app) in brought {
+                if let Some(OfLink::Says(invited)) = found.get_mut(&link) {
+                    invited.shown = shown.get(&app).cloned().unwrap_or_default();
+                }
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -1234,9 +1252,9 @@ impl Tx<InOrganization> {
     }
 
     /// What the link says of the app that it brings.
-    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<InvitedTo>> {
-        let row: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT a.title::text, o.owner_title::text FROM invitations i
+    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<(AppId, InvitedTo)>> {
+        let row: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT a.id, a.title::text, o.owner_title::text FROM invitations i
             JOIN app_organizations o ON o.app_id = i.gives_app
                 AND o.served_organization_id = i.organization_id
             JOIN apps a ON a.id = o.app_id
@@ -1246,11 +1264,12 @@ impl Tx<InOrganization> {
         .bind(link)
         .fetch_optional(self.connection())
         .await?;
-        Ok(row.and_then(|(title, owner)| {
-            Some(InvitedTo {
+        Ok(row.and_then(|(app, title, owner)| {
+            let to = InvitedTo {
                 title,
                 owner_title: owner?,
-            })
+            };
+            Some((AppId::from_uuid(app), to))
         }))
     }
 
@@ -1356,6 +1375,9 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         self.send_no_more(used.letter, now).await?;
+        if used.role.may(Permission::ManageAccess) {
+            Box::pin(self.tell_new_admin(member.id)).await?;
+        }
         let actor = Actor::Person(member.id);
         let event = Event::InvitationAccepted {
             invitation: used.id,
@@ -4275,7 +4297,10 @@ pub(crate) mod tests {
             whose: Whose::Nobody,
             app: None,
             key: id.to_string(),
-            work: Work::SendCode { code: id },
+            work: Work::SendCode {
+                code: id,
+                signs_up: false,
+            },
             sealed: None,
         };
         store.keep_code(&code, &job, None, now()).await.unwrap();
