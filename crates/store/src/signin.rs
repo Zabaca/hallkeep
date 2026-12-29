@@ -991,6 +991,7 @@ mod tests {
         let mine = session(new.person, SignedInBy::Passkey);
         let home = store.home(&mine).await.unwrap();
         let place = HomePlace {
+            id: home.places[0].id,
             organization: new.organization.clone(),
             role: Role::Owner,
         };
