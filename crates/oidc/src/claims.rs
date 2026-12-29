@@ -125,9 +125,17 @@ pub fn tell(names: &[String], tells: &SignInTells, profile: &Profile) -> Map<Str
         .filter_map(|name| Some((name.clone(), value(name)?)))
         .collect();
     let through = &tells.organization;
-    let through = json!({"id": through.id, "name": through.name});
+    let through = json!({"id": through.id, "name": through.name, "title": through.title});
     told.insert(ORGANIZATION.to_owned(), through);
     told
+}
+
+/// What an access token says of the organization, and the answer about a token: the claim with its id
+/// alone, which never changes for a sign-in to an app. An API that checks tokens by itself could otherwise
+/// not tell the people of two apart. What the organization is called and the person's roles can change, and
+/// userinfo has them.
+pub fn through(tells: &SignInTells) -> Value {
+    json!({"id": tells.organization.id})
 }
 
 /// What an ID token says of someone, without what is of this one token and of the sign-in it came with.
@@ -195,7 +203,7 @@ pub const BY_PASSKEY: &str = "phr";
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Named, OrganizationId, OutsideLogin, OutsideLoginId, SecondStep};
+    use hallkeep_core::{Mention, OrganizationId, OutsideLogin, OutsideLoginId, SecondStep};
     use serde_json::json;
     use time::OffsetDateTime;
 
@@ -295,9 +303,10 @@ mod tests {
     #[test]
     fn a_first_and_a_last_name_are_told_only_when_they_are_there() {
         let tells = SignInTells {
-            organization: Named {
+            organization: Mention {
                 id: OrganizationId::new(),
                 name: "a".to_owned(),
+                title: "A".to_owned(),
             },
             groups: None,
             roles: BTreeSet::new(),
@@ -334,9 +343,10 @@ mod tests {
     #[test]
     fn a_user_name_is_told_only_where_the_app_was_told_it_before() {
         let tells = SignInTells {
-            organization: Named {
+            organization: Mention {
                 id: OrganizationId::new(),
                 name: "a".to_owned(),
+                title: "A".to_owned(),
             },
             groups: None,
             roles: BTreeSet::new(),
