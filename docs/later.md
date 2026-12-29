@@ -562,3 +562,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Connecting an outside account that was taken off somebody else says "This account signs somebody else in here", though it signs in nobody | Say that it was somebody else's here, with part 4 | PR 221 |
 | `setup::tests::a_free_connection_is_waited_for` gives the database 300 ms, and was red once on a Mac under full load ("it does not answer"); six runs after it were green | `testing::patient`, or a longer first wait | PR 222 |
 | Notes, the example app: two notes that begin with the same 80 letters have the same name on their Remove, for a screen reader | Add when it was written, with 46b-4 | ticket 46b, part 3 |
+| When the last step of a recovery is refused and the page asks, the device has already made its passkey; it stays there and opens nothing (by reading, not tried) | The page says that it can be deleted | PR 231 |
+| Seven changes in `crates/authentik` that no test notices (the second night of mutants): limits of time met to the moment (`changes.rs` 126, 252, 276), a length in minutes (28), a list's last page (`client.rs` 394) | A test for each, with 36e-2 or stage 6 | `mutants.yml`, 29 December |
+| Provisioning: where several accounts are in question, `is_still_used` says false also when one of them is somebody's | Leave it out there, with 33e-1b | PR 223 |
+| `packages/js`: Next.js and Fastify are not tried | Try them, or say so in the README | ticket 46b, part 4 |
+| Moving in: for an app whose sign-in name authentik makes by a mapping of the company's own, the page of people keeps the usual one (by reading) | With 36e-2 | PR 235 |
