@@ -956,7 +956,7 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
     let role = |name: &str| Role::from_name(name).map(Pointed::Role);
     let sent = |name: &str| call.body.peek(name).and_then(Value::as_str);
     match route {
-        "change_organization" => Some(Pointed::Organization),
+        "change_organization" | "change_look" => Some(Pointed::Organization),
         "change_rules" => Some(Pointed::Rules),
         "give_role" => role(sent("role")?),
         "take_role" => role(call.name("inside_role")),
@@ -964,7 +964,7 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
             Some(Pointed::Group(group().ok()?))
         }
         "change_app" | "remove_app" | "new_app_secret" | "add_app_role" | "change_app_role"
-        | "remove_app_role" => Some(Pointed::App(app()?)),
+        | "remove_app_role" | "change_app_look" => Some(Pointed::App(app()?)),
         "grant_access" => {
             let app: Ref<AppId> = rules::reference(sent("app")?, AppId::from_uuid)?;
             Some(Pointed::App(app))

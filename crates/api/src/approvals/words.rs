@@ -207,8 +207,10 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Change how letters are sent".to_owned()
         }
         Event::LookChanged { app, changes } => {
-            let pictures = changes.iter().any(|one| one.field.starts_with("picture"));
-            match (app, pictures) {
+            let shows = changes
+                .iter()
+                .any(|one| one.field == "line" || one.field.starts_with("picture"));
+            match (app, shows) {
                 (Some(app), false) => {
                     format!(
                         "Change where {} links to when signing in",

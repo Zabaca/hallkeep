@@ -6,8 +6,8 @@ use std::fmt::Write;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    AppConnection, AppThere, GrantThere, GroupId, Holder, MembershipId, Role, SamlCertificate,
-    SamlConnection, SamlSaid, Setup,
+    AppConnection, AppThere, GrantThere, GroupId, Holder, Look, MembershipId, Role,
+    SamlCertificate, SamlConnection, SamlSaid, Setup,
 };
 
 use crate::LONGEST;
@@ -128,6 +128,27 @@ fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
     let _ = writeln!(file, "{name} = {value}");
 }
 
+/// What is set of a look, under the heading `at`. A file holds no pictures, so a look of pictures alone
+/// is not written.
+fn look(file: &mut String, at: &str, look: &Look) {
+    let parts = [
+        ("colour", &look.colour),
+        ("line", &look.line),
+        ("help_address", &look.help_address),
+        ("terms_address", &look.terms_address),
+        ("privacy_address", &look.privacy_address),
+    ];
+    if parts.iter().all(|(_, part)| part.is_none()) {
+        return;
+    }
+    let _ = write!(file, "\n[{at}]\n");
+    for (name, part) in parts {
+        if let Some(part) = part {
+            line(file, name, quoted(part));
+        }
+    }
+}
+
 /// The name of a variable for something of this app.
 pub fn variable(app: &str, what: &str) -> String {
     let name = app.to_ascii_uppercase().replace('-', "_");
@@ -210,6 +231,7 @@ impl Writer<'_> {
         line(file, "name", quoted(&settings.organization.name));
         line(file, "title", quoted(&settings.organization.title));
         line(file, "audit_kept_days", settings.audit_kept_days);
+        look(file, "organization.look", &self.setup.look);
         let rules = &self.setup.rules;
         if rules.fault().is_some() {
             file.push_str("\n# The sign-in rules that are stored cannot be read or met, so nobody gets in.\n# Give all of them here, in [rules].\n");
@@ -357,6 +379,7 @@ impl Writer<'_> {
                 let _ = write!(file, "\n[apps.{}.saml]\n", app.name);
                 by_saml(file, saml, own.said);
             }
+            look(file, &format!("apps.{}.look", app.name), &own.look);
             if let Some(there) = &own.front_check {
                 let check = &there.check;
                 let _ = write!(file, "\n[apps.{}.front_check]\n", app.name);

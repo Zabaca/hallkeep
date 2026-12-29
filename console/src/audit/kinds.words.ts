@@ -208,7 +208,7 @@ export const kinds: Record<string, Kind> = {
   saml_id_shared: told("An app can be taken for another", "same id address account"),
   look_changed: told(
     "The look of sign-in pages was changed",
-    "colour link help terms privacy picture logo",
+    "colour link help terms privacy picture logo line text",
   ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(

@@ -31,6 +31,7 @@ pub fn nothing() -> Setup {
         (person_id(name), person)
     });
     Setup {
+        look: Box::default(),
         settings: Settings {
             organization: Mention {
                 id: OrganizationId::from_uuid(uuid::Uuid::from_u128(1)),
@@ -224,6 +225,15 @@ fn one_step(is: &mut Setup, step: &Step) {
     match step.clone() {
         Step::ChangeSettings(change) => is.settings = is.settings.changed(&change).0,
         Step::ShortenLog(days) => is.settings.audit_kept_days = days,
+        Step::ChangeLook(app, change) => {
+            let look = match app {
+                Some(app) => &mut own(is, app).look,
+                None => &mut is.look,
+            };
+            **look = look
+                .changed(&change, |_| panic!("a file holds no pictures"))
+                .0;
+        }
         Step::FreeOutsideIds(groups) => {
             for id in groups {
                 is.groups.get_mut(&id).unwrap().group.external_id = None;
@@ -310,6 +320,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     front_check: None,
                     said: SamlSaid::default(),
                     open_to: Vec::new(),
+                    look: Box::default(),
                 }),
                 owner_title: None,
                 roles: BTreeMap::new(),
@@ -353,6 +364,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                         another_says_so: false,
                     },
                     open_to: Vec::new(),
+                    look: Box::default(),
                 }),
                 owner_title: None,
                 roles: BTreeMap::new(),

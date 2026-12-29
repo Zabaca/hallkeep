@@ -138,7 +138,18 @@ pub const SECTIONS: &[Section] = &[
                 Takes::Number(*AUDIT_KEPT_DAYS.start(), *AUDIT_KEPT_DAYS.end()),
                 "After how many days an entry of the audit log goes by itself. Shorter takes an owner and --allow-remove.",
             ),
+            setting("look", Takes::Table, "How the sign-in pages look."),
         ],
+    },
+    Section {
+        at: "organization.look",
+        what: "How the sign-in pages look. A file holds no pictures.",
+        settings: LOOK,
+    },
+    Section {
+        at: "apps.*.look",
+        what: "How the sign-in pages of this app look, in place of what the organization sets. A file holds no pictures.",
+        settings: LOOK,
     },
     Section {
         at: "rules",
@@ -309,6 +320,7 @@ pub const SECTIONS: &[Section] = &[
                 Takes::Access,
                 "All who can open it. Without this the file leaves that alone.",
             ),
+            setting("look", Takes::Table, "How its sign-in pages look."),
             setting(
                 "front_check",
                 Takes::Table,
@@ -445,6 +457,35 @@ pub const SECTIONS: &[Section] = &[
             ),
         ],
     },
+];
+
+/// What a table of a look takes.
+const LOOK: &[Setting] = &[
+    setting(
+        "colour",
+        Takes::TextOrNone,
+        "The one colour, such as \"#1a7f64\". Empty text for none.",
+    ),
+    setting(
+        "line",
+        Takes::TextOrNone,
+        "One line of plain words, of at most 120 characters, with nothing in it that could be a link or a number to call. Empty text for none.",
+    ),
+    setting(
+        "help_address",
+        Takes::AddressOrNone,
+        "Where somebody who cannot get in asks for help, beginning with https://. Empty text for none.",
+    ),
+    setting(
+        "terms_address",
+        Takes::AddressOrNone,
+        "Where the terms of use stand. Empty text for none.",
+    ),
+    setting(
+        "privacy_address",
+        Takes::AddressOrNone,
+        "Where it says what is done with what is known of somebody. Empty text for none.",
+    ),
 ];
 
 /// The settings of the table at `at`.
@@ -614,6 +655,25 @@ pub const COVERED: &[(&str, &str)] = &[
     ),
     ("end_front_check", "apps.*.front_check"),
     ("new_proxy_key", "apps.*.front_check.proxy_key"),
+    ("change_look.colour", "organization.look.colour"),
+    ("change_look.line", "organization.look.line"),
+    ("change_look.help_address", "organization.look.help_address"),
+    (
+        "change_look.terms_address",
+        "organization.look.terms_address",
+    ),
+    (
+        "change_look.privacy_address",
+        "organization.look.privacy_address",
+    ),
+    ("change_app_look.colour", "apps.*.look.colour"),
+    ("change_app_look.line", "apps.*.look.line"),
+    ("change_app_look.help_address", "apps.*.look.help_address"),
+    ("change_app_look.terms_address", "apps.*.look.terms_address"),
+    (
+        "change_app_look.privacy_address",
+        "apps.*.look.privacy_address",
+    ),
     ("change_person.given_name", "people.*.given_name"),
     ("change_person.family_name", "people.*.family_name"),
 ];
@@ -621,11 +681,6 @@ pub const COVERED: &[(&str, &str)] = &[
 /// What the API can change and no file says, with the reason. One with a dot is a setting, and one
 /// without is a whole route.
 pub const LEFT_OUT: &[(&str, &str)] = &[
-    (
-        "change_look",
-        "A file does not say yet how the sign-in pages look.",
-    ),
-    ("change_app_look", "As for the organization's."),
     (
         "put_look_picture",
         "A file holds no pictures, and applying one never touches them.",
