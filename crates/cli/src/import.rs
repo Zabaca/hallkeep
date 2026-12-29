@@ -389,8 +389,8 @@ pub fn no_file(why: &NoFile) -> Problem {
 
 /// What whoever moves an app now has to know before.
 const IDS: (&str, &str) = (
-    "An app that is moved now takes everybody who comes from Hallkeep for somebody new: the ids by which it knows them from authentik do not come yet.",
-    "Move one now only if it keeps nothing for each person, or if you can join the two in the app by hand.",
+    "An app takes whoever comes from Hallkeep for somebody new, unless the id by which it knows them from authentik was kept for them.",
+    "\"hallkeep import authentik people\" keeps them, once the app is here and before anybody opens it from here. Move one without them only if it keeps nothing for each person, or if you can join the two in the app by hand.",
 );
 
 /// An answer with more in it.

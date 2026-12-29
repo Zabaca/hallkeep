@@ -20,7 +20,13 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ),
     (
         "hallkeep-signin",
-        &["hallkeep-core", "hallkeep-keys", "hallkeep-sign-up"],
+        &[
+            "hallkeep-core",
+            "hallkeep-keys",
+            "hallkeep-look",
+            "hallkeep-outside",
+            "hallkeep-sign-up",
+        ],
     ),
     ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
@@ -37,7 +43,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ),
     ("hallkeep-scim", &["hallkeep-core"]),
     ("hallkeep-look", &[]),
-    ("hallkeep-config", &["hallkeep-core"]),
+    ("hallkeep-config", &["hallkeep-core", "hallkeep-look"]),
     (
         "hallkeep-authentik",
         &["hallkeep-config", "hallkeep-core", "hallkeep-keys"],
@@ -45,7 +51,12 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-sign-up", &["hallkeep-core"]),
     (
         "hallkeep-api",
-        &["hallkeep-config", "hallkeep-core", "hallkeep-keys"],
+        &[
+            "hallkeep-config",
+            "hallkeep-core",
+            "hallkeep-keys",
+            "hallkeep-outside",
+        ],
     ),
     (
         "hallkeep-cli",

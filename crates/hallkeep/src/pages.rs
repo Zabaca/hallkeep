@@ -3,10 +3,13 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::Outage;
+use hallkeep_core::{Outage, SamlFault, SamlNameFrom, day_and_time};
 use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
 use hallkeep_saml_sign_in::Posting;
-use hallkeep_signin::{AnswerPage, ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
+use hallkeep_signin::{
+    AnswerPage, ByRequest, ChoosePage, InAnswer, KeptOut, NotAsked, Problem, SignedOutPage,
+    TrialFault, TrialPage, TrialTold,
+};
 use hallkeep_visits::Choosing;
 use time::Duration;
 
@@ -42,21 +45,21 @@ impl Pages for Drawn {
         let Choosing {
             issuer,
             app,
-            owner,
+            of,
             choices,
         } = choosing;
         let choices = choices.into_iter();
         let choices = choices.map(|choice| (choice.title, choice.address));
-        ChoosePage::answer(&issuer, app, owner, choices.collect())
+        ChoosePage::answer(&issuer, app, of, choices.collect())
     }
 
     fn signed_out(&self, signed_out: SignedOut) -> Response {
-        SignedOutPage::answer(&signed_out.issuer, signed_out.back)
+        SignedOutPage::answer(&signed_out.issuer, signed_out.back, signed_out.look)
     }
 
     fn tried(&self, trial: Trial) -> Response {
         let fault = trial.fault.map(|fault| TrialFault {
-            code: fault.why.code(),
+            code: Some(fault.why.code()),
             detail: fault.detail,
             sent: fault.sent,
             allowed: fault.allowed,
@@ -67,12 +70,20 @@ impl Pages for Drawn {
             name: trial.name,
             fault,
             refused: trial.refused,
-            address: trial.address,
-            id_token: trial.id_token,
-            userinfo: trial.userinfo,
-            is_without_address: trial.is_without_address,
+            told: trial.address.map(|address| TrialTold::Oidc {
+                address,
+                id_token: trial.id_token,
+                userinfo: trial.userinfo,
+                is_without_address: trial.is_without_address,
+            }),
             is_its_own: trial.is_its_own,
             is_named: trial.is_named,
+            through: trial.through,
+            not_asked: trial.is_not_asked.then_some(NotAsked {
+                since: "prompt=none",
+                told: "interaction_required",
+            }),
+            saml: None,
         };
         page.answer()
     }
@@ -96,6 +107,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
             PageProblem::RequestOver => Problem::RequestOver,
             PageProblem::NoAddress => Problem::app_needs_address(),
             PageProblem::AnothersName { reference } => Problem::app_knows_someone_else(reference),
+            PageProblem::NotToTry => Problem::not_to_try(),
             PageProblem::TooMuchToSay { reference } => Problem::app_told_too_much(reference),
             PageProblem::ManySignIn => Problem::many_sign_in(),
             PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
@@ -122,10 +134,58 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
         AnswerPage::answer(
             &posting.issuer,
             posting.app,
-            posting.owner,
+            posting.of,
             posting.address,
             fields,
         )
+    }
+
+    fn tried(&self, trial: hallkeep_saml_sign_in::Trial) -> Response {
+        use hallkeep_saml_sign_in::KeptOut as Found;
+        let fault = trial.fault.map(|fault| TrialFault {
+            code: fault.code.map(SamlFault::code),
+            detail: fault.detail,
+            sent: fault.sent,
+            allowed: fault.allowed,
+            compared: fault.compared,
+        });
+        let kept_out = trial.kept_out.map(|found| match found {
+            Found::Way(what) => KeptOut::Way(what),
+            Found::Stop(stop) => KeptOut::Stop(stop),
+        });
+        let naming = trial.told.as_ref().map(|told| &told.naming);
+        let saml = ByRequest {
+            kept_out,
+            dated: trial.dated.map(day_and_time),
+            is_answered_anyway: trial.is_answered_anyway,
+            asks_for_way: trial.asks_for_way,
+            is_by_address: naming.is_some_and(|naming| naming.from == SamlNameFrom::Address),
+        };
+        let told = trial.told.map(|told| InAnswer {
+            address: told.address,
+            name: told.name,
+            naming: told.naming,
+            attributes: told.attributes,
+            way: told.way,
+            signed: told.signed,
+            certificate: told.certificate,
+        });
+        let page = TrialPage {
+            app: trial.app,
+            name: trial.name,
+            fault,
+            refused: trial.refused,
+            told: told.map(|told| TrialTold::Saml(Box::new(told))),
+            is_its_own: trial.is_its_own,
+            is_named: false,
+            through: trial.through,
+            not_asked: trial.is_not_asked.then_some(NotAsked {
+                since: "IsPassive",
+                told: "NoPassive",
+            }),
+            saml: Some(saml),
+        };
+        page.answer()
     }
 }
 

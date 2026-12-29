@@ -708,6 +708,33 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "signin \"/outside/try/{organization}/{login}\"",
+        Ok(&[
+            |they| {
+                they.opens(&format!(
+                    "/outside/try/{}/{}",
+                    Uuid::now_v7(),
+                    Uuid::now_v7()
+                ))
+            },
+            |they| {
+                let path = format!("/outside/try/{}/{}", Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&path, "")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/back/{login}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/back/{}", Uuid::now_v7())),
+            |they| {
+                let state = token(TokenKind::Code);
+                let login = Uuid::now_v7();
+                they.opens(&format!("/outside/back/{login}?code=a&state={state}"))
+            },
+        ]),
+    ),
+    (
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
     ),
@@ -867,6 +894,32 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             |they| they.opens(&format!("{}/open/{}", they.saml, they.saml_app)),
             |they| they.opens(&format!("{}/open/{}", they.saml, Uuid::now_v7())),
         ]),
+    ),
+    (
+        "saml-sign-in \"/saml/{organization}/try/{app}\"",
+        Ok(&[
+            |they| they.opens(&format!("{}/try/{}", they.saml, they.saml_app)),
+            |they| they.opens(&format!("{}/try/{}", they.saml, Uuid::now_v7())),
+            |they| they.opens("/saml/northwind/try/wiki"),
+            |they| {
+                let request = "a".repeat(8000);
+                they.opens(&format!(
+                    "{}/try/{}?SAMLRequest={request}",
+                    they.saml, they.saml_app
+                ))
+            },
+            |they| {
+                let request = "a".repeat(30_000);
+                they.opens(&format!(
+                    "{}/try/{}?SAMLRequest={request}",
+                    they.saml, they.saml_app
+                ))
+            },
+        ]),
+    ),
+    (
+        "saml-sign-in TRIED",
+        Ok(&[|they| they.opens(&format!("/saml/tried?request={}", Uuid::now_v7()))]),
     ),
     (
         "saml-sign-in CONTINUE",
@@ -1470,9 +1523,40 @@ async fn many_who_come_by_saml_at_once_all_get_in() {
     assert_eq!(let_in, 100);
 }
 
+/// The one thread that is there for such work is kept busy here, so an answer that comes all the same was signed on
+/// the web thread, and a question that comes afterwards was left for too late.
+async fn is_signed_aside_and_last(all: &Everything, ask: impl Fn() -> Asked) {
+    let store = &all.fixture.store;
+    let ask = || all.routes.call(ask());
+    // What is read once is known after the first, so the second says how many questions there are.
+    assert_eq!(ask().await.unwrap().status().as_u16(), 200);
+    let before = begun(store);
+    assert_eq!(ask().await.unwrap().status().as_u16(), 200);
+    let questions = begun(store) - before;
+
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let busy = tokio::task::spawn_blocking(move || wait.recv());
+    let before = begun(store);
+    let asked = tokio::spawn(ask());
+    let end = Instant::now() + Duration::from_secs(60);
+    while begun(store) - before < questions {
+        assert!(Instant::now() < end, "a question comes after the signature");
+        all.fixture.database.value("SELECT 'one'".to_owned()).await;
+    }
+    // Time for the last of them to be answered.
+    for _ in 0..20 {
+        all.fixture.database.value("SELECT 'one'".to_owned()).await;
+    }
+    assert!(!asked.is_finished(), "it is signed on the web thread");
+    let before = begun(store);
+    go_on.send(()).unwrap();
+    busy.await.unwrap().unwrap();
+    assert_eq!(asked.await.unwrap().unwrap().status().as_u16(), 200);
+    assert_eq!(begun(store), before, "a question comes after the signature");
+}
+
 /// Refusal: the web thread signs nothing by SAML, and nothing is asked of the database after a signature, whether
-/// somebody is signed in or not. The one thread that is there for such work is kept busy here, so an answer that
-/// comes all the same was signed on the web thread, and a question that comes afterwards was left for too late.
+/// somebody is signed in or not, and also when somebody only tries an app and what is signed is only measured.
 #[test]
 fn what_is_signed_by_saml_is_signed_aside_and_last() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1482,43 +1566,36 @@ fn what_is_signed_by_saml_is_signed_aside_and_last() {
         .unwrap();
     runtime.block_on(async {
         let all = Everything::start().await;
-        let store = &all.fixture.store;
         let person = signed_in(&all, 1).await.remove(0);
-        for (more, cookie) in [("", Some(&person)), ("IsPassive=\"true\"", None)] {
-            let ask = || {
-                let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, more);
-                if let Some(cookie) = cookie {
-                    let cookie = cookie.parse().unwrap();
-                    request.headers_mut().insert("cookie", cookie);
-                }
-                all.routes.call(request)
-            };
-            // What is read once is known after the first, so the second says how many questions there are.
-            assert_eq!(ask().await.unwrap().status().as_u16(), 200);
-            let before = begun(store);
-            assert_eq!(ask().await.unwrap().status().as_u16(), 200);
-            let questions = begun(store) - before;
+        let theirs = |mut request: Asked| {
+            let cookie = person.parse().unwrap();
+            request.headers_mut().insert("cookie", cookie);
+            request
+        };
+        let sent = |more| all.they.sent_by_saml(WIKI, WIKI_AT, more);
+        is_signed_aside_and_last(&all, || theirs(sent(""))).await;
+        is_signed_aside_and_last(&all, || sent("IsPassive=\"true\"")).await;
 
-            let (go_on, wait) = std::sync::mpsc::channel::<()>();
-            let busy = tokio::task::spawn_blocking(move || wait.recv());
-            let before = begun(store);
-            let asked = tokio::spawn(ask());
-            let end = Instant::now() + Duration::from_secs(60);
-            while begun(store) - before < questions {
-                assert!(Instant::now() < end, "a question comes after the signature");
-                all.fixture.database.value("SELECT 'one'".to_owned()).await;
-            }
-            // Time for the last of them to be answered.
-            for _ in 0..20 {
-                all.fixture.database.value("SELECT 'one'".to_owned()).await;
-            }
-            assert!(!asked.is_finished(), "it is signed on the web thread");
-            let before = begun(store);
-            go_on.send(()).unwrap();
-            busy.await.unwrap().unwrap();
-            assert_eq!(asked.await.unwrap().unwrap().status().as_u16(), 200);
-            assert_eq!(begun(store), before, "a question comes after the signature");
-        }
+        // Somebody who may try it, and of whom there is so much to tell that it has to be measured.
+        let (organization, app) = (all.fixture.a.organization, all.they.saml_app);
+        let many = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT organization_id, md5('member 1')::uuid, id FROM roles
+                WHERE organization_id = '{organization}' AND key = 'owner' AND app_id IS NULL;
+            UPDATE saml_connections SET attributes = '{{groups}}', sources = '{{groups}}'
+                WHERE app_id = '{app}';
+            WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+                SELECT gen_random_uuid(), '{organization}', 'many-' || n, 'Many ' || n
+                FROM generate_series(1, 300) n RETURNING id),
+            opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{organization}', '{app}', id FROM made)
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{organization}', id, md5('member 1')::uuid FROM made"
+        );
+        all.fixture.database.run(many).await;
+        let tries = format!("{}/try/{app}", all.they.saml);
+        is_signed_aside_and_last(&all, || theirs(all.they.opens(&tries))).await;
     });
 }
 

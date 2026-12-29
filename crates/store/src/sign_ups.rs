@@ -519,7 +519,7 @@ mod tests {
 
         let yes = open.may(code).await;
         assert!(
-            matches!(&yes, MaySignUp::Yes { takes, invited: None } if takes.into == open.into),
+            matches!(&yes, MaySignUp::Yes { takes, invited: None, .. } if takes.into == open.into),
             "{yes:?}"
         );
         assert_eq!(open.signs_up(code).await, SignedUp::Joined(open.into));

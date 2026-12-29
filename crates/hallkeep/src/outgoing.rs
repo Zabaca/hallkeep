@@ -45,6 +45,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, crypto::aws_lc_rs};
 use tower_service::Service;
 use url::{Host, Url};
+use zeroize::Zeroizing;
 
 use crate::config::{Faults, Setting};
 
@@ -571,6 +572,55 @@ impl Sends for Outgoing {
     }
 }
 
+/// Another login server, for the outside logins of organizations.
+impl hallkeep_outside::Sends for Outgoing {
+    async fn send(
+        &self,
+        request: hallkeep_outside::Request,
+    ) -> Result<hallkeep_outside::Answer, hallkeep_outside::NotSent> {
+        use hallkeep_outside::{Answer, LONGEST_ANSWER, Method, NotSent};
+        let mut asks = match request.method {
+            Method::Get => Request::get("/"),
+            Method::Post => Request::post("/"),
+        }
+        .header(header::ACCEPT, request.accept);
+        if let Some(shown) = request.authorization() {
+            let mut shown = HeaderValue::from_str(&shown).map_err(|_| NotSent::Address)?;
+            shown.set_sensitive(true);
+            asks = asks.header(header::AUTHORIZATION, shown);
+        }
+        if request.form.is_some() {
+            asks = asks.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        }
+        // Whoever answers says who somebody is, so nobody on the way may.
+        if request.address.scheme() != "https" {
+            return Err(NotSent::Address);
+        }
+        let form = request
+            .form
+            .map_or_else(String::new, |form| form.to_string());
+        // One byte more, to see that there is more.
+        let answer = self.ask(
+            request.address.as_str(),
+            asks,
+            form,
+            LONGEST_ANSWER + 1,
+            LASTS,
+        );
+        let answer = answer.await.map_err(|error| match error {
+            NotTaken::Address | NotTaken::NotPublic => NotSent::Address,
+            NotTaken::TooMuch => NotSent::TooMuch,
+            _ => NotSent::NoAnswer,
+        })?;
+        let status = answer.status().as_u16();
+        let body = Zeroizing::new(answer.into_body());
+        if body.len() > LONGEST_ANSWER {
+            return Err(NotSent::TooMuch);
+        }
+        Ok(Answer { status, body })
+    }
+}
+
 impl ReadsMetadata for Outgoing {
     fn metadata_at<'a>(
         &'a self,
@@ -705,6 +755,35 @@ mod tests {
             let address = format!("https://{host}:{port}/client.json");
             let why = outgoing("").read(&address).await.unwrap_err();
             assert!(why.contains("not public"), "{host}: {why}");
+        }
+    }
+
+    /// Refusal R7, for the server of an outside login. It is asked by https alone, also where a network is allowed.
+    #[tokio::test]
+    async fn another_login_server_is_asked_only_where_it_may_be() {
+        use hallkeep_outside::{Fault, Kind, Login, Secret};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for (allowed, fault) in [
+            ("", Fault::AddressNotAllowed),
+            // Nobody there shows a certificate.
+            ("127.0.0.1", Fault::NoAnswer),
+        ] {
+            let kind = Kind::OpenId {
+                issuer: format!("https://127.0.0.1:{port}"),
+                only: None,
+            };
+            let returns_to = Url::parse("https://login.example.com/outside/back/a").unwrap();
+            let login = Login::new(kind, "hallkeep", Secret::new("secret"), returns_to).unwrap();
+            let sends = outgoing(allowed);
+            let looks = login.look_up(&sends, OffsetDateTime::now_utc());
+            let hangs_up = async {
+                if !allowed.is_empty() {
+                    drop(listener.accept().await.unwrap());
+                }
+            };
+            let (found, ()) = tokio::join!(looks, hangs_up);
+            assert_eq!(found.unwrap_err().fault, fault, "{allowed}");
         }
     }
 

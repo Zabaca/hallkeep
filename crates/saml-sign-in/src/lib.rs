@@ -20,7 +20,8 @@ use axum::middleware::from_fn;
 use axum::response::Response;
 use axum::routing::get;
 use hallkeep_core::{
-    AccessStorage, CameFrom, Connections, SamlApps, SamlLogins, Sessions, SignIns, Tries, Waiting,
+    AccessStorage, CameFrom, Connections, OfApp, SamlApps, SamlLogins, Sessions, SignIns, Tries,
+    Waiting,
 };
 use hallkeep_keys::KeyRing;
 use hallkeep_visits::{Choosing, Issuer, Visits, no_head, protect};
@@ -32,6 +33,7 @@ mod keys;
 mod problem;
 mod setup;
 mod signing;
+mod trial;
 mod visit;
 mod ways;
 
@@ -42,9 +44,12 @@ pub use kept::{KeptRequest, LONGEST_KEPT};
 pub use keys::{Certificates, KeyError, certificates, metadata, new_key, open};
 pub use problem::PageProblem;
 pub use setup::{ReadsMetadata, Setup};
+pub use trial::{KeptOut, Trial, TrialFault, WouldBeTold};
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/saml/continue";
+/// And whoever tries an app.
+const TRIED: &str = "/saml/tried";
 
 /// Bytes of a form with a request in it. The longest request that is read has 88 KB as a form writes it, and
 /// real ones have a few thousand.
@@ -85,8 +90,8 @@ pub struct Posting {
     pub issuer: String,
     /// The app's title.
     pub app: String,
-    /// The title of the organization that the app belongs to.
-    pub owner: Option<String>,
+    /// Whose the app is, and how it looks.
+    pub of: Option<OfApp>,
     /// The one address of the app's that this answer is for.
     pub address: String,
     /// The field `SAMLResponse`.
@@ -105,6 +110,9 @@ pub trait Pages: Clone + Send + Sync + 'static {
 
     /// Sends the browser on to the app with the answer.
     fn post(&self, posting: Posting) -> Response;
+
+    /// What came of a test sign-in. Only whoever looks after the app sees it.
+    fn tried(&self, trial: Trial) -> Response;
 }
 
 #[derive(Clone)]
@@ -139,6 +147,14 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, ring: Arc<KeyRing>) ->
         .route(
             "/saml/{organization}/open/{app}",
             get(visit::begin_here::<S, P>).head(async || no_head("GET")),
+        )
+        .route(
+            "/saml/{organization}/try/{app}",
+            get(trial::begin::<S, P>).head(async || no_head("GET")),
+        )
+        .route(
+            TRIED,
+            get(trial::go_on::<S, P>).head(async || no_head("GET")),
         )
         .route(
             CONTINUE,

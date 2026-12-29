@@ -85,7 +85,11 @@ pub async fn finish<S: Storage>(
         return Err(Problem::StepOver);
     }
     let passkeys = &here.site.passkeys;
-    let passkey = passkeys.read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    let title = "First passkey".to_owned();
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, title);
+    let passkey = passkey.await?;
     let person = PersonId::from_uuid(person);
     // Nobody new has lost anything.
     let version = MeansVersion::default();

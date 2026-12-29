@@ -34,6 +34,197 @@
 
 A whole sign-in against a second Hallkeep, a Keycloak and a server made to lie in each of twenty ways. GitHub and Google are built to their published pages and marked "not signed in to" until someone has.
 
+## On paper (2026-12-28), a proposal
+
+By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is. "Theirs" is the other server, Google say. "Connected" is somebody whose account there Hallkeep knows. "Means of their own" are a passkey, a password with its second step, or a code by mail.
+
+**Four things carry it**
+
+1. **An account there is known by its subject, or not at all.** What an unknown one gets is a page that says so. That page is the same whatever address came along, and whoever has that address here.
+2. **Two things connect an account to a person:** that person's own sign-in, or, for somebody new, an invitation or six digits from a letter. Never an address that came from there, and never an admin.
+3. **What is asked of the other server happens before anything is saved.** A login is made turned off, is tried by an admin with their own account, and only then turned on.
+4. **Whoever runs that server can come in as anybody who is connected, an owner too.** Nothing in Hallkeep can stop that. So the page says it before the switch, and an agent never turns one on without a person.
+
+### 1. The walk
+
+The button "Go on with Google" stands on the sign-in page under the passkey. It is a link and no form (the policy on forms, 44a). It leads to an address of ours, which keeps what was begun and sends the browser off with a 303.
+
+**Whose logins are shown**
+
+| They come | Logins shown |
+|---|---|
+| from an app | those of the organization that the app belongs to |
+| from an app that named an `organization` (42b), and the app is open there | those of that one instead |
+| by `/sign-in?through=ID`, the link that an admin gives their people | those of that one |
+| to the bare sign-in page | those of the one organization there is. With several, none: a stranger would read which there are |
+
+Whoever knows an organization's id thereby learns that it uses Google. The id is random, and apps are told it.
+
+**Coming back**
+
+| | What they see | What is written |
+|---|---|---|
+| **Connected, belongs there** | nothing: they are in, or where they were going | a session with the proof, its login and edition |
+| **Unknown account** | "Northwind Dental does not know this Google account yet: **robin@example.com**." Button **I sign in here already**. Below: "I have an invitation", "Use another Google account", and from part 3 on "I am new here", where the login lets in new people | the account, sealed, for this browser, for an hour |
+| **Connected, ended at Northwind** | "You do not belong to Northwind Dental any more. If that is wrong, ask an admin there to invite you." By subject, so another address there changes nothing | a refusal in the log (`not_a_member`) |
+| **Disabled by the operator** | the page of today | as today |
+| **They said no there** | "Nothing was sent from Google. You said no there, or closed the page." **Try again**, and the other ways | nothing |
+| **Their server is away, or something is set up wrong** | "Google did not answer. Your account is fine." or "Something is set up wrong between Google and Northwind Dental. An admin can mend it, with the number ...", by the crate's `Fault::whose`. Both offer the other ways | the fault, for the admins |
+
+**Somebody known here ("I sign in here already").** They sign in with means of their own, all of it and just now, as for a new passkey (`who_is_fresh`). Then: "Connect the Google account **robin@example.com** to **Robin Vega** at Northwind Dental? From then on it signs you in there. It opens nothing at other organizations." Button **Connect**. Then they go on to where they were going. Somebody who does not belong to Northwind is told so here, and only here, since by now it is they themselves.
+
+**Somebody new (part 3).**
+
+- *With an invitation:* the page behind the link has "Join with Google" beside the passkey. A letter from the installation's own mail server has shown the address already, so nothing more is asked. A link that was passed on by hand shows none, so then the digits are asked.
+- *Without one, where the login lets in everybody who comes by it:* "I am new here", then the address with what came filled in, then six digits from a letter, then the name. They are a plain member of Northwind, with no app and no role inside. These are 41's pages and its kind of code.
+- *After the digits,* and not before, the address is looked at: known here means "You are here already. Sign in once with what you have, and then connect"; ended at Northwind means the page of whoever left, by the address too; an open invitation there is taken in place of joining beside it.
+
+Choice 4 of ticket 40 asks these digits of an app's customers. **I would ask them of a company's own people too:** they give everybody new an address that counts, so a way back in when Google is lost, and they are what keeps one person from becoming two. The price is one letter each, once, and that without the installation's mail server a login brings in nobody new but by invitation.
+
+**Somebody who was ended comes back, in every way I can think of**
+
+| They come with | What stops them |
+|---|---|
+| the same account, another address there | the subject, which stays written down when a membership ends |
+| the same account, after they or an admin took the connection away, or after the login was removed and made again | the same: the row is kept with the organization, the issuer and the subject, and loses only its login |
+| another account, the same address | the digits, and then the address |
+| the same account, after the login got another client ID at a server that gives each client other subjects | the address only. Microsoft is such a server (`subject_types_supported` is `pairwise` alone). So a new client ID there turns "everybody who comes" off, and the page says why |
+| another account and another address | nothing. Hallkeep cannot know it. Whoever runs that server let them have it |
+| an invitation made after the ending | nothing, on purpose |
+
+### 2. Trying it
+
+The return address is shown first, to be copied, since the other server wants it before it gives out a client ID. Then the settings, then **Try it**. The admin goes there and back in the same browser, with everything checked as in a real sign-in, and lands on a page that says:
+
+- who came: name, address, whether that server calls it verified, the subject;
+- who that would be here: "Robin Vega, connected on 3 January", "nobody yet, and they would be asked to sign in once" or "they would be let in as somebody new";
+- what does not fit, whose it is to mend, and what to write there. The return address that is not registered is the usual one, and that fault stays on Google's own page, so our page names it beforehand;
+- which of its accounts could come in: "everybody with a Google account", or "accounts of northwind.example".
+
+**A try signs nobody in, connects nobody and lets nobody join.** What was begun says that it is a try, and the store has no way from that to a session.
+
+**A login is turned on only when it was tried since it was last changed.** Otherwise the first to find a wrong secret is somebody who wants to work. An agent cannot try it, so the person who says yes does, on the page that asks for the yes.
+
+### 3. What an admin sets
+
+**Simple**
+
+| | |
+|---|---|
+| Which | Google, GitHub, or another login server. For that one: its address, and Hallkeep reads the rest and says what it found |
+| Client ID and secret | with a line on where they are found. The secret is never shown again |
+| Google: only accounts of this company | asked, not hidden. Empty has to be said: "Everybody with a Google account can then reach the page that says you do not know them" |
+| Who may come in | **People who are here or invited** (usual), or **everybody who comes by it**. The second only where the login is narrowed: a company at Google, or another server. Never for GitHub, or Google for everybody |
+| On | "Whoever runs this server can come in as anybody here who uses it, as an owner too." |
+
+**Advanced:** the words on the button, a claim that everybody must have (44a's `OnlyWith`), trusting its second step (below), everybody must come through it (below), removing it.
+
+**Turning it on lets it count:** `outside_login` goes into the organization's rules in the same change, and comes out when the last login is off. Two switches for one thing would leave a button that leads to "not enough".
+
+**Its second step.** Today a proof by an outside login never asks for a second step, whatever the rules say. That is too much once there are such logins. Where the rules ask for one, turning a login on asks: "Does everybody there show a second step?" **Yes, I trust it** and it counts as now. Without that it cannot be turned on in the first parts, nor a second step be switched on for all beside it. Part 5 adds the third answer: Hallkeep asks for its own second step after it. Reading what that server says of it (`amr`, `acr`) is left out: Google sends it only when it is asked for and switched on in its settings, and every server has words of its own.
+
+**A sign-in that has to be recent** (a risky change, a yes to an agent, "sign in again" for an app). Coming back from Google in one second proves that a browser was open. So for these an outside login counts only when that server says when they signed in (`auth_time`), and that is recent. Google says it only if asked in the parameter `claims` and switched on in the settings there, which the crate does not ask today; GitHub never does. Whoever has no such login shows means of their own. The proof's own time stays when they came back, and it never counts as "just now" without `auth_time`. That is a line in `core`, for two readers.
+
+**Everybody must come through it** (part 5). A rule with `outside_login` alone, and beside it, by name, the owners who may still come in with a passkey. At least one has to be named who has one. Whoever turns it on has come through that login themselves within the last minutes. Until part 5 a rule with it alone is refused, as today.
+
+### 4. What waits for a person when an agent does it
+
+| At once | Waits, **also in an organization that lets its agents do without a yes** |
+|---|---|
+| Making a login that is off, changing or removing one that was never on, reading the settings without the secret, the words on the button | Turning one on. Whatever changes who is believed or who may come: address, client ID, the narrowing, "everybody who comes by it", trusting its second step |
+| Going back from "everybody who comes" to "here or invited" | Everybody must come through it, and which owners need not |
+| | A new secret for one that is on, turning it off, removing it: people may be unable to sign in |
+
+The left side of the first row is safe because a login that is off believes nobody, and a try believes nobody either. **A new risk, `believes_others`,** since "everybody signs in by other rules" does not say what happens. The secret waits sealed and is shown to nobody, not even to whoever says yes.
+
+### 5. Changed, off, removed
+
+| | People who are signed in by it | Their connections | What was let in through it |
+|---|---|---|---|
+| **Off** | their proof ends at that moment, as 40-1 built. Own means go on | stay | shown before, with a tick for each: ended in the same step |
+| **On again** | sign in anew | as they were | |
+| **Client ID, narrowing, trust changed** | the same as off: another edition | stay | the same page |
+| **The address of the server** | cannot be changed. Another server is another login | | |
+| **A new secret, the words on the button** | nothing | stay | |
+| **Removed** | the same as off | the account stays written down without its login, only so that whoever was ended is known again. It goes when the membership's row does | the same page |
+| **Somebody is ended** | everything there, as today | stays written down | |
+| **Somebody takes their own connection away** | their proof by it ends | loses its login | their log and Northwind's say so |
+
+**The page before "Turn off"** says three things:
+
+1. **Who could not sign in any more:** "12 people have nothing else, among them the owner Sam Ito." **It is refused when no owner is left who could come in by the rules as they are then.** The operator's command stays as the way out.
+2. **What was let in through it:** the agents, each with all its keys, as soon as any key that it has or had names this login, with whose they are; those that are ticked end in the same transaction, under the same hold on the organization.
+3. **What is not in that list:** "Whoever came in by it may also have invited somebody or made them an admin. See what was done since 3 December", with the log for that time.
+
+**A passkey that somebody added is not in it, and here is why not:** adding one asks for means of their own in full, and an outside login is none. So whoever runs that server cannot have added one. A key made later with that passkey is the person's own. A test holds that: with a proof by an outside login beside an old one of their own, no passkey is added.
+
+### 6. What is kept, what a stranger costs, the walls
+
+| What | Where | How long |
+|---|---|---|
+| Settings | `outside_logins`: the organization's alone. Each new column is put on a side (`outside_login_harmless`) | |
+| The secret | a table of its own, sealed for its row | until a new one |
+| When it was tried, as it is now | beside the settings, harmless, and gone with every change that is not | |
+| What was begun | `outside_begun`: hash of the state, the browser, sealed text, which login and edition, whether it is a try, where they were going | 10 minutes, taken out in one statement as it is looked up |
+| An account that nobody knows yet | the same table, another kind: issuer, subject, name, address, sealed | an hour, one for each browser and login |
+| Who is connected | `outside_people`: organization, login or none, issuer, subject, person, since when. One person for each account of a login | as the membership |
+| Their document and keys | in memory, for each login | an hour |
+
+- **Walls:** the settings and the secret are read in the organization's scope, and by a purpose of its own that finds one login by its id for the sign-in page and gives neither the secret nor the narrowing. `outside_people` is found by login and subject under a purpose of its own, and otherwise belongs to the person; the organization's admins see since when somebody is connected and the address that came, and not the subject.
+- **A stranger can have us ask the other server** only with a state that this browser was given ten minutes ago at most, once each. Counted for each network, as every sign-in that is begun. At most 50 such questions are on their way at once in each copy, and none holds a connection to Postgres while it waits. When all are taken: "Many are signing in with Google just now".
+- **What they send back is outside input:** the crate's limits hold, and the page shows it as text.
+- **Whoever runs the other server learns** when their people sign in, and through which organization's client. The page of settings says so. They learn nothing of other organizations (R22), and an unknown account is told nothing about any address.
+
+### 7. The cut
+
+Sizes are guesses from what codes by mail and SAML took, tests included.
+
+| | What | Lines | Needs |
+|---|---|---|---|
+| **1** | **An admin sets one up and tries it.** 0055 and R60: the settings, the secret, what was begun; `GET`, `POST`, `PATCH`, `DELETE /outside-logins` and the secret; the way out, the return address, the page of the try; the crate joined to `outgoing.rs`. It cannot be turned on. **Of use at once:** somebody with a Google account can sign in to it for the first time, before anything rests on it | 1,300 | |
+| **2** | **A company's people come in by it.** Turning it on (with a yes), the button, connected people, "I sign in here already" and **Connect**, the refusals, off, change and remove with what was let in, `auth_time` for a recent sign-in, the second step only where it is trusted. Two readers | 1,500 | 1 |
+| **3** | **Somebody new:** by an invitation, by the digits, whoever was ended, "everybody who comes by it". Two readers | 1,300 | 2; 41 part 1 for the digits |
+| **4** | The console's pages, the command, the page of one's own ways in with taking a connection away | 1,300 | 2 |
+| **5** | Everybody must come through it, with owners by name; Hallkeep's own second step after it. Two readers | 900 | 2 |
+| **6** | Google and GitHub for the customers of an app: `Taken`, which customer takes it, signing up with it through 41's `sign_up`, which gets the account beside the address | 1,300 | 3, 41 part 2, 42c |
+| **7** | In a configuration file: settings without the secret, and never "on" for one that nobody tried | 500 | 4 |
+
+If part 2 grows past 1,500, removing goes to part 4, and a login that was on can until then only be turned off. A real company can use it after 1 to 4. Before 6, whoever attacks 44 tries a maker who uses the same client ID and secret at a site of its own.
+
+**45 needs of this** `outside_people`, `outside_begun` and the pages of part 2 and 3 with another crate in front. So the pages take "who came" as a value, and nothing in them knows OpenID.
+
+**R60, as I would write it:** Somebody who is signed in, connected or let in by an account at another server, when that account is not connected to them here; by an address that came from there, whatever that server says of it; in another browser, twice, from another login's return address, or after the login was changed on the way; as somebody who was ended there; by a login that is off, or in a try; an account that is connected without the person's own sign-in, or to somebody else than the page named; a login that an agent turns on, or opens to more people, without a yes; and one that is turned off with nobody told what came in by it, or with no owner left who can sign in.
+
+**Tests that decide**
+
+- Two people, one address there: neither gets the other's place, before and after "Connect".
+- The unknown account's page, byte for byte and by the clock, for an address that is known, invited, ended and new.
+- Ended, the address changed there, and back; the same after the login was removed and made again.
+- Fifty come back with one state: one is let in. The return address of another organization's login. The browser of an admin who is trying, used for a real sign-in, and the other way round.
+- Turned off between going and coming back; between coming back and "Connect"; while a key is being made by somebody who came in by it.
+- A whole sign-in against the second Hallkeep and the Keycloak of 44a, now through the program, and the twenty lies through the program for one of each kind.
+
+### 8. Left out of the first version
+
+- **Signing out there when somebody signs out here,** and the other way round. The page of signing out says that Google keeps them signed in.
+- **Groups and roles from there.** What an account may do is said here.
+- **Name and address kept up to date from there.** They are read once, when somebody joins.
+- **Narrowing GitHub to an organization there:** it takes a further right to read, and another call.
+- **Going straight on to the only login,** without our page.
+- **A domain that is proven (42g)** as a reason to be let in: "everybody who comes by it" is for a server that the organization answers for, and needs none. For Google and the customers of an app it is a part of 6, once 42g is there.
+- **Starting from the other server's side.**
+
+**Looked up today** (Google's document and page on OpenID Connect, Microsoft's document for all companies, 2026-12-28): Google's subjects are the same for every client and never reused, and `hd` is the claim to go by; `auth_time` and `amr` come only when asked for in `claims` and switched on; Microsoft's subjects are `pairwise`. The last is from its document alone, not tried.
+
+**Not known:** how Google behaves when `claims` asks for what is not switched on; whether people understand "connect"; how long an answer from Google or GitHub takes from a small server, on which the 50 at once rests.
+
+**What I need from the lead**
+
+1. Whether everybody new types six digits, a company's own people too (section 1).
+2. Whether turning one on waits for a person even where agents need no yes (section 4).
+3. Whether part 1 may go to `main` as a login that can only be tried.
+4. Numbers for three later migrations: parts 2, 5 and 6.
+
 ## 44a. The crate alone, ahead of the rest (2026-12-27)
 
 As 32a and 33a did: `crates/outside`, which nothing uses yet, with no page, table or route. **Owns:** that folder, `tests/outside` for its servers, its line in `crates/hallkeep/tests/dependencies.rs`.
@@ -90,6 +281,34 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - Keycloak counts `max_age` in whole seconds: whoever signed in there within the same second is not asked again. `auth_time` says so truly.
 - That GitHub says who somebody is in an ID token too is not in its pages, and is not used.
 - Signing out there when somebody signs out here, or the other way round, is not part of this.
+
+## Result of part 1
+
+Built 2026-12-28: an owner or an admin adds a login by the API, enters its return address at the other server, gives client ID and secret, and opens `try_address` in their browser. They go there and back and read who came. It cannot be turned on, by nobody and in no way: there is no such route, no such function of the store, and a new login has `disabled_at`.
+
+**Where things are:** the settings in `api` `outside_logins.rs`, the pages in `signin` `outside.rs`, what is kept in `store` `outside_settings.rs`, the sender in `outgoing.rs`. The words on who could come and what is given away stand once, in `outside` `words.rs`, for the API, the pages, and later the console and the command.
+
+**Decided here**
+
+- **What came is shown at the return address itself.** The crate's page says that whoever comes back is led on at once, so that the code does not stay in the address. But then what came would have to be kept, and a try keeps nothing. The code is used up by then, the page sends no referrer (`no-referrer`, also when something went wrong), and nothing on it leads to another site.
+- **"Before anything is saved"** is `kinds` in `GET /outside-logins`: for each kind what that server learns, whose accounts could come, what whoever runs it can do. The page of the try says it again before the button. The console's page comes with part 4, and takes the same words.
+- **One can be read by itself** (`GET /outside-logins/{outside_login}`), which the paper did not have: only so can a change be tied to what was read.
+- **Which server it is never changes.** So the page of one that calls itself something else says to add another login.
+- **`believes_others` comes with part 2.** In part 1 nothing would wait: a login that is off believes nobody, by section 4.
+- **Everything that was begun names its version of the login.** The page looks before it asks the other server, and the store looks once more as it writes down that it was tried.
+- **The document of a server counts an hour in each copy.** Whoever mends something there and tries again within the hour can still read the old fault for keys and addresses that were found, but never for one that was not found: only what was found is kept. At most 100 servers are remembered in a copy.
+
+- **The log says where a login leads,** at adding, at every change and at removing: `set_up` has the kind, the issuer, the client ID, what it is narrowed by and whom it lets in, and the sentence names the server. The title is whatever somebody called it.
+- **A server that is not found is shown by its issuer as it was entered,** before anything is said of whoever runs it.
+- **What is known of a server counts for one version of the login.** After a change it is asked anew.
+
+**Checked with:** a server made up in the test, through the pages and the database, that signs with another key, answers another sign-in, speaks to another app or for another server, refuses the secret, or answers nothing. The first test compares every table before and after. Broken by hand, one at a time, and each seen by a test: a session begun by a try, no look at who set off, at which login's address they came back, and at the version.
+
+**Not checked**
+
+- **No real server through the program:** the made-up one stands where the sender is, since the program takes no certificate that the machine does not trust. Keycloak and a second Hallkeep are asked by the crate's own tests only. Nobody has signed in to Google or GitHub, still.
+- In a real browser (`tests/browser/journeys/onward.spec.ts`, three of them) somebody goes as far as GitHub's address, where the browser is stopped, and comes back with a no. A yes is walked only without a browser.
+- That fifty questions at once are the right number, and how long a small server takes.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 

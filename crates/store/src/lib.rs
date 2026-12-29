@@ -41,6 +41,7 @@ mod invitations;
 mod jobs;
 mod keys;
 mod large;
+mod looks;
 mod mail;
 mod manage;
 mod means;
@@ -49,6 +50,7 @@ mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
+mod outside_settings;
 mod people;
 mod plans;
 mod previews;
@@ -76,6 +78,7 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Vouched};
@@ -170,8 +173,10 @@ struct Pages {
     /// By the ids that apps know them by.
     app_sessions: Together<Uuid, oidc::FoundSignIn>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
-    /// The titles of the organizations that apps belong to.
-    app_owners: Together<hallkeep_core::AppId, String>,
+    /// Whose apps are, and how they look.
+    apps_shown: Together<hallkeep_core::AppId, hallkeep_core::OfApp>,
+    /// The look of the only organization.
+    only_look: Together<(), hallkeep_core::Look>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.

@@ -110,13 +110,12 @@ pub fn router(
         set_up,
         keys.clone(),
         ring.clone(),
-        hallkeep_signin::Letters {
-            go_out: post.has_server(),
+        post.has_server(),
+        hallkeep_signin::Others {
             domains,
-        },
-        hallkeep_signin::ForAgents {
             approves: api.approver(),
-            lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
+            lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing.clone()),
+            sends: outgoing,
         },
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());

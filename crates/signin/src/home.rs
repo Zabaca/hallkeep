@@ -7,9 +7,10 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AsWhoTheyAre, Decision, Home, JustShown, Mention, Missing, Next, OrganizationId,
-    OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session, SetUp, Show,
-    SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each, recovered_lately,
+    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Missing, Next,
+    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session,
+    SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
+    recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
@@ -282,8 +283,10 @@ pub async fn apps<S: Storage>(
     let recovered = home.recovered_at.filter(|_| session.has_own_sign_in());
     let recovered = recovered_lately(recovered, now);
     let asks = app.own_asks(&session, &home.apps, now).await?;
+    let mut frame = Frame::of(&here);
+    frame.look = home.look.clone();
     show(&AppsPage {
-        frame: Frame::of(&here),
+        frame,
         asks,
         can_ask: session.has_own_sign_in(),
         recovered: recovered.as_ref().map(day),
@@ -381,10 +384,6 @@ pub async fn no_access<S: Storage>(
         return yes_page(&app, &here, &session, wanted, &onward).await;
     }
     let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
-    let ask = ask.flatten().map(|ask| Ask {
-        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
-        ..ask
-    });
     // One visit has one number and one entry, however often this page is loaded, as it is after they asked. It
     // is the same whatever the reason: another one would tell them that the reason has changed.
     let reference = reference_of(&format!("{id} {}", person.as_uuid()));
@@ -397,14 +396,23 @@ pub async fn no_access<S: Storage>(
         .home(&session)
         .await
         .map_err(Problem::stored::<S>)?;
+    // Asking goes to those whom they belong to, or to the one that the app named alone. Where that is nobody, the
+    // page of an app that takes people has no button for it.
+    let is_asked = |place: &HomePlace| asked.named().is_none_or(|named| named == place.id);
+    let reaches_nobody = takes_people.is_some() && !home.places.iter().any(is_asked);
+    let ask = ask.flatten().map(|ask| Ask {
+        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
+        may: ask.may && !reaches_nobody,
+        ..ask
+    });
     // Where an address is what is missing, that is said already.
     let is_next = matches!(&why, NoAccess::Next(next, _) if *next != Next::SetUp(SetUp::Address));
     let mut to_show = home.to_show.into_iter();
     let asks_in = home.places.into_iter().map(|place| place.organization);
     let asks_in = asks_in.filter(|_| asked.named().is_none()).collect();
-    let by = app.named(Some(&wanted)).await?;
+    let way = app.named(Some(&wanted)).await?;
     show(&NoAccessPage {
-        frame: Frame::of(&here).by(by),
+        frame: Frame::of(&here).on(way),
         name: home.name,
         app: wanted.title,
         said_yes,
@@ -458,9 +466,9 @@ async fn yes_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let home = app.storage.home(session).await;
     let home = home.map_err(Problem::stored::<S>)?;
-    let by = app.named(Some(&wanted)).await?;
+    let way = app.named(Some(&wanted)).await?;
     show(&YesPage {
-        frame: Frame::of(here).by(by),
+        frame: Frame::of(here).on(way),
         name: home.name,
         app: wanted.title,
         opens_at: here.link(onward),
@@ -509,7 +517,7 @@ async fn passkey_shown<S: Storage>(
         Ok(full) => full,
         Err(show_first) => return keeping(app, here, &name, show_first).await,
     };
-    let frame = frame.by(app.on_the_way(here, &asked).await?);
+    let frame = frame.on(app.on_the_way(here, &asked).await?);
     let kept = here.typed_by(full.person().as_uuid().as_bytes());
     let had_kept = kept.is_some();
     let name = if name.is_empty() {
@@ -585,10 +593,11 @@ pub async fn passkey_finish<S: Storage>(
     if PersonId::from_uuid(person) != full.person() {
         return Err(Problem::StepOver);
     }
-    let passkey = here
-        .site
-        .passkeys
-        .read_new(&answer.credential, &state, name)?;
+    let passkeys = &here.site.passkeys;
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, name);
+    let passkey = passkey.await?;
     let now = OffsetDateTime::now_utc();
     let domain = &here.site.domain;
     let added = app.storage.add_passkey(&full, domain, &passkey, now);

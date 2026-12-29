@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION};
-use crate::{KIM, NOT_OPEN, OPS, Place, THERE};
+use crate::{KIM, NOT_OPEN, OPS, Place, THERE, request_of};
 
 const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
@@ -121,8 +121,8 @@ impl Place {
             "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
                 SELECT md5('outside')::uuid, person_id, decode('{hash}', 'hex'), now() + interval '1 day'
                 FROM person_emails WHERE address = '{ROBIN}';
-            INSERT INTO outside_logins (id, organization_id)
-                SELECT id, id FROM organizations WHERE title = 'Lakeside Bakery';
+            INSERT INTO outside_logins (id, organization_id, kind, title)
+                SELECT id, id, 'google', 'Google' FROM organizations WHERE title = 'Lakeside Bakery';
             INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
                     outside_login_id, outside_edition)
                 SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
@@ -485,6 +485,74 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
     let was = "You cannot sign up to Notes by yourself any more. An admin of Customers of Notes can invite you.";
     leads_to_asking(&mut place, &to, &page, was, "Lakeside Bakery").await;
     assert_eq!(place.value(THERE).await, "robin@example.com false");
+}
+
+/// Asking goes to those whom they belong to, or to the one that the app named alone. Where that is nobody, no button
+/// says that they can.
+#[tokio::test]
+async fn whoever_belongs_nowhere_is_offered_no_asking_that_reaches_nobody() {
+    let mut place = Place::with_robin().await;
+    let customers = "SELECT id FROM organizations WHERE title = 'Customers of Notes'";
+    let customers = place.value(customers).await;
+    place
+        .run(
+            "SET session_replication_role = replica;
+            INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT gen_random_uuid(), o.id, e.person_id, 'Robin Vega', e.address, now()
+                FROM organizations o, person_emails e
+                WHERE o.title IN ('Northwind Dental', 'Customers of Notes')
+                    AND e.address = 'robin@example.com'",
+        )
+        .await;
+    let notes = place.value("SELECT md5('notes')::uuid").await;
+    // Where they belong today, and whether asking reaches anybody, without a name and where the app names the one
+    // that people come into. At the owner it is said first that they go by its word, wherever else they belong.
+    for (belongs_to, asks, asks_named) in [
+        ("", false, false),
+        ("Lakeside Bakery", true, false),
+        ("Northwind Dental", true, false),
+        ("Customers of Notes", true, true),
+    ] {
+        let change = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = CASE WHEN organization_id =
+                (SELECT id FROM organizations WHERE title = '{belongs_to}') THEN NULL ELSE now() END
+            WHERE person_id = (SELECT person_id FROM person_emails WHERE address = 'robin@example.com')"
+        );
+        place.run(&change).await;
+        for (named, asks) in [
+            (String::new(), asks),
+            (format!("&organization={customers}"), asks_named),
+        ] {
+            let mut robin = place.owner.clone();
+            let request = format!("{}{named}", request_of(&notes));
+            let at = robin.get(&request).await.onward();
+            let page = robin.get(&at).await;
+            let what = format!("{belongs_to}, {named}: {}", page.body);
+            assert!(
+                page.body.contains("You do not have access to Notes"),
+                "{what}"
+            );
+            assert_eq!(page.body.contains("Ask for access"), asks, "{what}");
+            assert_eq!(page.body.contains("/no-access/ask"), asks, "{what}");
+            // There is always one way on.
+            assert_eq!(page.body.matches("class=\"b yes\"").count(), 1, "{what}");
+        }
+    }
+    // Somebody who can sign up, and belongs nowhere, reads of that alone.
+    place
+        .run(
+            "SET session_replication_role = replica;
+            DELETE FROM memberships
+                WHERE person_id = (SELECT person_id FROM person_emails WHERE address = 'robin@example.com')",
+        )
+        .await;
+    let at = place.opens_notes(&mut place.owner.clone()).await;
+    let page = place.owner.get(&at).await;
+    assert!(page.body.contains("Sign up to Notes</a>"), "{}", page.body);
+    for not in ["ask an admin", "Ask for access"] {
+        assert!(!page.body.contains(not), "{not}: {}", page.body);
+    }
 }
 
 /// Of the address alone, since it was somebody else who left with it.
