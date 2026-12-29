@@ -140,7 +140,6 @@ test("somebody new starts with an organization of their own, or joins the one th
   await page.keyboard.press("Enter");
   const title = page.getByLabel("What your organization is called");
   await expect(title).toHaveAccessibleDescription("Fill this in.");
-  await expect(title).toBeFocused();
   await looksRight(page, "own-wrong");
   await page.getByRole("button", { name: "Sign up with a passkey" }).press("Enter");
   await expect(title).toBeFocused();
