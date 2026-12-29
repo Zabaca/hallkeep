@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::Look;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
@@ -236,6 +237,8 @@ pub struct Invited {
     pub by_mail: bool,
     /// How the organization lets people in.
     pub takes: BTreeSet<Method>,
+    /// How the organization's pages look.
+    pub look: Look,
     pub expires_at: OffsetDateTime,
     /// The app that they have by joining, when the invitation brings one. They read who then sees that they
     /// use it, before they join.
@@ -790,6 +793,7 @@ mod tests {
                     customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
+                    look: Look::default(),
                     expires_at: DAY,
                 };
                 let is = |one| method == one;

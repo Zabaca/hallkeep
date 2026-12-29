@@ -76,6 +76,8 @@ pub enum Risk {
     ChangesWayIn,
     /// Letters go out by another server, which reads the links in them.
     ChangesMail,
+    /// The pages of the way in link to another address. Whoever signs in there trusts where it leads.
+    ChangesSignInPage,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
     /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
@@ -103,6 +105,7 @@ impl Risk {
             Self::ChangesAppAccounts => "changes_app_accounts",
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
+            Self::ChangesSignInPage => "changes_sign_in_page",
             Self::ChangesApproval => "changes_approval",
             Self::EndsOrganization => "ends_organization",
         }
@@ -290,6 +293,13 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
+            // A colour cannot say anything, and what is taken away leads nowhere.
+            Self::LookChanged { changes, .. } => {
+                let leads = |change: &Change| {
+                    change.field.ends_with("_address") && !change.to.is_empty()
+                };
+                changes.iter().any(leads).then_some(Risk::ChangesSignInPage)
+            }
             // Each by its name, so that whoever adds a kind has to say whether it waits.
             Self::AppOfferAnswered {
                 accepted: false, ..
@@ -363,6 +373,12 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
+            // None can be turned on yet, and one that is off believes nobody and lets nobody in. Whoever makes
+            // it possible to turn one on says here what waits: see the ticket (44, section 4).
+            | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginRemoved { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -562,7 +578,9 @@ impl Event {
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
-            Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
+            Self::AppAdded { app: one }
+            | Self::AppOfferAnswered { app: one, .. }
+            | Self::LookChanged { app: Some(one), .. } => {
                 names.push(app(one));
             }
             Self::ApprovalAsked { about, .. } => {
@@ -650,6 +668,7 @@ impl Event {
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
             | Self::SignedUp { app, .. }
+            | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
             | Self::CustomerChanged { app, .. }
@@ -682,6 +701,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
+            Self::OutsideLoginAdded { login, .. } => Some(login.id.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -1550,6 +1570,27 @@ mod tests {
         }
     }
 
+    /// An address leads people somewhere from the page where they sign in. A colour says nothing, and what
+    /// is taken away leads nowhere.
+    #[test]
+    fn a_link_that_is_set_on_the_sign_in_page_is_risky() {
+        let look = |changes: Vec<Change>| Event::LookChanged { app: None, changes };
+        let terms = "https://example.com/terms";
+        for field in ["help_address", "terms_address", "privacy_address"] {
+            let set = look(vec![change(field, "", terms)]);
+            assert_eq!(set.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            let another = look(vec![change(field, terms, "https://elsewhere.example.com/")]);
+            assert_eq!(another.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            assert_eq!(look(vec![change(field, terms, "")]).risk(), None, "{field}");
+        }
+        assert_eq!(look(vec![change("colour", "", "#1a7f64")]).risk(), None);
+        let both = vec![
+            change("colour", "", "#1a7f64"),
+            change("help_address", "", terms),
+        ];
+        assert_eq!(look(both).risk(), Some(Risk::ChangesSignInPage));
+    }
+
     fn change(field: &str, from: &str, to: &str) -> Change {
         Change {
             field: field.to_owned(),
@@ -1719,6 +1760,17 @@ mod tests {
             their_id: Some("shop-8".to_owned()),
             was: was.map(str::to_owned),
         };
+        let at_google = || crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        let google = || Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1779,6 +1831,22 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
+            (
+                Event::OutsideLoginAdded {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2292,6 +2360,19 @@ mod tests {
         assert_eq!(applied.made(), Some(plan.as_uuid()));
         let key = crate::SamlKeyId::new();
         assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
+        let login = Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let id = login.id.as_uuid();
+        let set_up = crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

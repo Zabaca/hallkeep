@@ -12,6 +12,7 @@ mod departures;
 mod explain;
 mod front_check;
 mod import;
+mod look;
 mod mcp;
 mod organization;
 mod people;

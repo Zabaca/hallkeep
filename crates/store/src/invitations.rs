@@ -645,6 +645,7 @@ impl Store {
                     };
                     let to = inside.settings(None).await?.organization.title;
                     let rules = inside.rules(None).await?.rules;
+                    let look = inside.look_set(None).await?;
                     let was_here = inside.who_left(&used.address).await?.is_some();
                     let app = inside.brought_app(&link).await?;
                     let (inside, customer_of) = inside.customer_of_what().await?;
@@ -663,6 +664,7 @@ impl Store {
                         was_here,
                         by_mail: used.by_mail,
                         takes: rules.methods,
+                        look,
                         expires_at,
                         app,
                         customer_of,

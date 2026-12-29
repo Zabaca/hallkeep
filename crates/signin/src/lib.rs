@@ -18,9 +18,10 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    Sessions, SignIns, SignUps, Tries, Waiting,
+    OutsideLogins, Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_outside::Sends;
 use tokio::sync::Notify;
 
 mod address;
@@ -34,6 +35,7 @@ mod home;
 mod invitations;
 mod means;
 mod moves;
+mod outside;
 mod pages;
 mod passkeys;
 mod problem;
@@ -56,6 +58,7 @@ pub use sign_out::SignedOutPage;
 pub use trial::{ByRequest, InAnswer, KeptOut, NotAsked, Told as TrialTold, TrialFault, TrialPage};
 
 use hashing::Hashing;
+use passkeys::NewPasskeys;
 
 /// More than any of these pages sends (refusal R55): the most is a reason of 500 letters that take twelve
 /// signs each in a form, a list of some hundred agents to end, or a new passkey. What is read of a form with
@@ -76,6 +79,7 @@ pub trait Storage:
     + Approvals
     + Moves
     + Asks
+    + OutsideLogins
     + Clone
     + 'static
 {
@@ -94,6 +98,7 @@ impl<S> Storage for S where
         + Approvals
         + Moves
         + Asks
+        + OutsideLogins
         + Clone
         + 'static
 {
@@ -111,14 +116,17 @@ struct App<S> {
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
     sends_mail: bool,
     hashing: Hashing,
+    new_passkeys: NewPasskeys,
 }
 
-/// What a person decides here about agents.
-pub struct ForAgents<A, L> {
-    /// Makes the changes that they allow.
+/// What the rest of the program does for the pages.
+pub struct Others<A, L, O> {
+    /// Makes the changes of agents that a person allows.
     pub approves: A,
     /// Lets in the programs that they say yes to.
     pub lets_in: L,
+    /// Asks the servers of outside logins.
+    pub sends: O,
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
@@ -130,7 +138,7 @@ pub fn routes<S: Storage>(
     keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
-    for_agents: ForAgents<impl Approves, impl LetsAgentsIn>,
+    others: Others<impl Approves, impl LetsAgentsIn, impl Sends + Send + 'static>,
 ) -> Router {
     let app = App {
         storage,
@@ -140,6 +148,7 @@ pub fn routes<S: Storage>(
         ring,
         sends_mail,
         hashing: Hashing::new(),
+        new_passkeys: NewPasskeys::default(),
     };
     Router::new()
         .route("/", get(home::front::<S>))
@@ -188,9 +197,10 @@ pub fn routes<S: Storage>(
         .merge(means::routes())
         .merge(invitations::routes())
         .merge(sign_up::routes())
-        .merge(approvals::routes(for_agents.approves))
+        .merge(approvals::routes(others.approves))
         .merge(moves::routes())
-        .merge(connect::routes(for_agents.lets_in))
+        .merge(connect::routes(others.lets_in))
+        .merge(outside::routes(others.sends))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

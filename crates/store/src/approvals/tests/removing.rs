@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 42] = [
+const SIDES: [(&str, Side); 43] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -481,6 +481,7 @@ const SIDES: [(&str, Side); 42] = [
     ("last_chosen", Side::Stay),
     ("last_opened", Side::Stay),
     ("last_told", Side::Stay),
+    ("looks", Side::Again),
     ("not_told", Side::Stay),
     // A no to one of them still counts.
     ("offers_taken_back", Side::Stay),

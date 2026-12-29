@@ -1624,11 +1624,11 @@ mod tests {
                 .iter()
                 .map(|(app, _)| hallkeep_core::AppId::from_uuid(*app));
             let begun = proxy.trips.load(SeqCst);
-            let found = store.app_owners(asked.collect()).await.unwrap();
+            let found = store.apps_shown(asked.collect()).await.unwrap();
             trips.push(proxy.trips.load(SeqCst) - begun);
             assert_eq!(found.len(), count);
             for (app, title) in apps {
-                assert_eq!(found[&hallkeep_core::AppId::from_uuid(app)], title);
+                assert_eq!(found[&hallkeep_core::AppId::from_uuid(app)].owner, title);
             }
         }
         assert_eq!(trips[0], trips[1]);

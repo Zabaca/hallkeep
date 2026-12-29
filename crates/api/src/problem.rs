@@ -235,6 +235,10 @@ codes! {
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
     AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
 
+    // 44
+    OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
+
     // The end.
 }
 
@@ -879,6 +883,7 @@ impl From<Failure> for Problem {
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
+            Failure::OutsideLogin(why) => why.into(),
         }
     }
 }
