@@ -510,7 +510,8 @@ pub struct SamlSetUp {
 impl SamlSetUp {
     pub fn of(new: &NewSamlApp) -> Self {
         // Each by its name, so that a setting which comes later cannot be left out here unseen. The ones
-        // that are not taken stand in the event itself, or in the entry that the app was added.
+        // that are not taken stand in the event itself, or in the entry that the app was added, but for the name
+        // of its template, which is no setting of the connection.
         let NewSamlApp {
             name: _,
             title: _,
@@ -518,6 +519,7 @@ impl SamlSetUp {
             needs_full_name,
             connection,
             another_account: _,
+            template: _,
         } = new;
         let SamlConnection {
             id: _,
@@ -567,6 +569,8 @@ pub struct NewSamlApp {
     /// names. It is said of those and of the addresses that all of them have, so it is over when one gets
     /// another address, and says nothing of an app that comes later.
     pub another_account: bool,
+    /// The name of the template that it was made from. It is told and never decides anything.
+    pub template: Option<String>,
 }
 
 /// An app that somebody could take another one for: one that has or had its id, which to the real app is the

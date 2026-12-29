@@ -2134,6 +2134,60 @@ async fn an_app_with_saml_is_the_same_by_a_file() {
     assert_eq!(is["launch_address"], by_api["launch_address"]);
 }
 
+/// Whoever shows an app can tell by it what the template says of the product. However it was added it has the
+/// name, an app that was written out has none, and neither a change nor a file gives it another.
+#[tokio::test]
+async fn an_app_keeps_the_name_of_the_template_that_made_it() {
+    let api = Api::start().await;
+    let (a, b) = (
+        api.admin(&api.fixture.a).await,
+        api.admin(&api.fixture.b).await,
+    );
+    let applied = async |organization: &str, by: &As, text: &str| {
+        let here = format!("/api/v1/organizations/{organization}");
+        let file = json!({ "file": "apps.toml", "text": text });
+        let plan = api.post(&format!("{here}/plans"), file, by).await.good();
+        let apply = format!("{here}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), by).await.good();
+        plan
+    };
+    let template = async |organization: &str, by: &As, app: &str| {
+        let at = format!("/api/v1/organizations/{organization}/apps/{app}");
+        api.get(&at, by).await.good()["template"].clone()
+    };
+
+    for (body, name) in [(grafana(), "grafana"), (slack("northwind-dental"), "slack")] {
+        let added = api.post(APPS, body, &a).await.good();
+        assert_eq!(added["template"], name, "{added}");
+        assert_eq!(template("org-a", &a, name).await, name);
+    }
+    let written =
+        json!({ "name": "own", "oidc": { "redirect_addresses": ["https://own.example.com/in"] } });
+    let written = api.post(APPS, written, &a).await.good();
+    assert_eq!(written["template"], Value::Null);
+    let change = json!({ "name": "graphs" });
+    let changed = api.patch(&format!("{APPS}/grafana"), change, &a).await;
+    assert_eq!(changed.good()["template"], "grafana");
+
+    let files = "[apps.graphs]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://graphs.example.com\" }\n[apps.chat]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    applied("org-b", &b, files).await;
+    assert_eq!(template("org-b", &b, "graphs").await, "grafana");
+    assert_eq!(template("org-b", &b, "chat").await, "slack");
+    // An app that is there is not made by a file, whatever the file names.
+    let named =
+        "[apps.own]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://own.example.com\" }\n";
+    applied("org-a", &a, named).await;
+    assert_eq!(template("org-a", &a, "own").await, Value::Null);
+
+    let exported = api.get(&format!("{HERE}/export"), &a).await.good();
+    let exported = exported["text"].as_str().unwrap();
+    assert!(
+        exported.contains("[apps.graphs]\n# Made from the template \"grafana\".\n"),
+        "{exported}"
+    );
+    assert!(!exported.contains("\ntemplate = "), "{exported}");
+}
+
 /// Once a file has added apps with SAML, it says where each is told what it has to be told: of an app
 /// that a template makes, the template says what has to be so there first.
 #[tokio::test]

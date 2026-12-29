@@ -467,6 +467,14 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     }
     assert!(!added.contains("is added here"), "{added}");
     assert!(!added.contains("secret"), "{added}");
+    let (ok, shown, wrong) = command(&["app", "show", "github"]);
+    let made_from = shown
+        .lines()
+        .find(|line| line.contains("Made from template"));
+    assert!(
+        ok && made_from.is_some_and(|line| line.ends_with("github")),
+        "{wrong}{shown}"
+    );
 
     // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
     let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);

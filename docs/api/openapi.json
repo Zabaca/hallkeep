@@ -667,6 +667,14 @@
               }
             ]
           },
+          "template": {
+            "description": "The name of the template that it was made from. Null for an app that was written out. It changes nothing\nof what the app is or does.",
+            "example": "grafana",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "example": "Grafana",
             "type": "string"
@@ -687,6 +695,7 @@
           "grants",
           "launch_address",
           "needs_full_name",
+          "template",
           "created_at",
           "oidc",
           "saml"
@@ -9467,6 +9476,7 @@
                         "why": "changed",
                         "why_since": null
                       },
+                      "template": "grafana",
                       "title": "Grafana",
                       "version": 1
                     }
@@ -9647,6 +9657,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -9794,6 +9805,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10173,6 +10185,7 @@
                     },
                     "signed": "both"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10425,6 +10438,7 @@
                     "why": "changed",
                     "why_since": null
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10644,6 +10658,7 @@
                     "why": "changed",
                     "why_since": null
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -13334,6 +13349,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
