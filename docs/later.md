@@ -566,3 +566,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Seven changes in `crates/authentik` that no test notices (the second night of mutants): limits of time met to the moment (`changes.rs` 126, 252, 276), a length in minutes (28), a list's last page (`client.rs` 394) | A test for each, with 36e-2 or stage 6 | `mutants.yml`, 29 December |
 | Provisioning: where several accounts are in question, `is_still_used` says false also when one of them is somebody's | Leave it out there, with 33e-1b | PR 223 |
 | `packages/js`: Next.js and Fastify are not tried | Try them, or say so in the README | ticket 46b, part 4 |
+| Moving in: for an app whose sign-in name authentik makes by a mapping of the company's own, the page of people keeps the usual one (by reading) | With 36e-2 | PR 235 |
