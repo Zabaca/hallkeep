@@ -420,3 +420,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Signing up: whoever has a place at the app's organization and an open invitation to its customers does not read of the invitation at `/sign-up`; its link works | A line | PR 210 |
 | Signing up: no test notices when the count of tries on the page for somebody known goes (`Try::NoAccessPage`) | A test | PR 210 |
 | Adding any app with SAML: when one app's file has been read and then another's that names no kind of name or no certificate, those of the first stay in the form, and the page does not say so | What a file filled in goes when the next is read; only what was set by hand stays | PR 208 |
+| The end of an organization: when sign-up is turned on anew while the customers' organization is ended, and that one is then brought back, there are two of the same title, and new people go into the second | Turning it on offers to bring the first back | PR 178 |
+| With one organization left after an end, all sign-in pages carry its title in place of the host's name, as after a removal | Weigh it with the look (43) | PR 178 |
