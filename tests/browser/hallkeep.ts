@@ -288,8 +288,9 @@ export function listen(page: Page, complaints: string[]) {
     // run without pictures still hears of a sheet of the page's own.
     const picture = process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
     // A run that keeps a trace, as CI's does, has Playwright put a script of its own into every frame,
-    // and the view of a sign-in page runs none. That the view has no script of its own is held by the
-    // journey of the look.
+    // and Chromium says that the view of a sign-in page does not run it. A script of the view's own would
+    // be let through with it, so that it has none is held by `look.rs` of the page and by the journey of
+    // the look of both views.
     const traced =
       process.env.CI !== undefined &&
       said ===

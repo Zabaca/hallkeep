@@ -103,6 +103,9 @@ test("an admin sets the look of the organization and of one app", async ({
   await panel.getByRole("button", { name: "Change how its sign-in looks" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Wiki");
   await expect(panel).toContainText("Left empty, the organization's is used: #1a7f64");
+  // The app's view has no script, no handler and no address that is one either.
+  await expect(drawn.getByText("Use your passkey")).toBeVisible();
+  expect(await panel.locator("iframe").getAttribute("srcdoc")).not.toMatch(/<script|javascript:|<[^>]*\son[a-z]+=/i);
   await panel.getByLabel("Colour", { exact: true }).fill("#7a1f5c");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect
