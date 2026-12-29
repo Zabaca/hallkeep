@@ -555,3 +555,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The example app and the library's `problem` page: each "Remove" of one person has the same name for a screen reader; no `main` on the front page and "Not here", and `problem` has no heading either | With 46b-3 | 46b-2 |
 | The example app: `signInPath(..., { organization })` can lose its organization and its test stays green (harm: one question more) | A test | 46b-2 |
 | `plans::tests::a_plan_that_is_too_long_says_what_it_takes` takes 1,996 of the 2,048 KiB of stack that a test has in a debug build: the next to go red as `each_risky_change_waits_for_a_person` did | Measure it after PR 232, which may have mended it; or `Box::pin` in the test | PR 214 |
+| The view of the look: an app that takes new people has "New to ...? Sign up" on the real page and not in the view | Show it | PR 234 |
+| The view of the look follows the admin's own light or dark, so a picture for dark screens is not seen on a light one | A choice of light or dark over the view | PR 234 |
+| The look at phone width: the view is under the whole form, so whoever changes the colour does not see it change | The view beside the colour, or a small one that stays | PR 234 |
+| A file that adds 350 to 500 apps with SAML at once can end after 8 s, since each app reads the rows of all others | Read them once for the whole plan | PR 218 |
+| Whether somebody still uses an account is answered slower for an address that somebody has shown than for nobody's (6.2 against 4.3 ms inside the program, a debug build; not measured through the API) | Measure through the API when 33e-1b has its route | PR 223 |
