@@ -552,3 +552,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `customer change --no-their-id --had-by X` is taken without a word, though the second says nothing then | Refuse it | PR 214 |
 | Who has not come: to write to 5 of 100, 95 boxes are emptied one by one | "Mark none" | PR 231 |
 | Who has not come: nothing says how many were written to and how many still wait; on the next day the first 200 are passed by pressing "Show the next 100" twice | Those not yet written to first, and both numbers | PR 231 |
+| The example app: a file sent as `text` is kept as "[object Blob]"; `try` stopped while it fills ends the next time in a stack with `name_taken`; a second `try` with another `NOTES_PORT` prints the new address and listens at the old one; a taken port is a stack and not a sentence; HEAD answers 404 | One small piece | 46b-2 |
+| The example app and the library's `problem` page: each "Remove" of one person has the same name for a screen reader; no `main` on the front page and "Not here", and `problem` has no heading either | With 46b-3 | 46b-2 |
+| The example app: `signInPath(..., { organization })` can lose its organization and its test stays green (harm: one question more) | A test | 46b-2 |
