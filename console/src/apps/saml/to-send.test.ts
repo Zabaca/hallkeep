@@ -81,11 +81,12 @@ test("what an app says of itself goes into the fields and out of them as it was"
 
 test("what an app does not say of itself is not filled in", () => {
   const said = { id: "a", addresses: [], certificates: [], naming: { from: "address" } };
-  for (const none of [[], ["transient"], ["transient", "other"]]) {
+  const any = [["unspecified"], ["unspecified", "persistent"]];
+  for (const none of [[], ["transient"], ["transient", "other"], ...any]) {
     expect(readFrom({ ...said, name_formats: none })).toEqual({ id: "a" });
   }
   // It asks for that kind, so it goes over what was chosen.
-  for (const kind of [["email"], ["unspecified"], ["transient", "email"]]) {
+  for (const kind of [["email"], ["transient", "email"], ["email", "unspecified"]]) {
     expect(readFrom({ ...said, name_formats: kind })).toEqual({ id: "a", naming: "address" });
   }
 });
