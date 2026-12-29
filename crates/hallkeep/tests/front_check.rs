@@ -1673,7 +1673,12 @@ async fn an_address_is_kept_as_told_with_the_first_request_that_tells_it() {
     assert_eq!(wiki.status(&server, &cookie).await, 200);
     let once = kept().await;
     assert!(once.starts_with("1 "), "{once}");
+    // From then on nothing is written for it.
+    server.only_reads(true).await;
     assert_eq!(wiki.status(&server, &cookie).await, 200);
+    let logged = server.logged().await;
+    assert!(!logged.contains("address_told_not_noted"), "{logged}");
+    server.only_reads(false).await;
     assert_eq!(kept().await, once);
 }
 

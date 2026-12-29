@@ -992,6 +992,12 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
         !is_used(robin, &[], &[KIM]).await,
         "another app was told it"
     );
+    // Whoever reads the table does not see that both know one address.
+    let alike = format!(
+        "SELECT told_address('{}', '{KIM}') = told_address('{}', '{KIM}')",
+        a.app, b.app
+    );
+    assert_eq!(setup.fixture.database.value(alike).await, "false");
     for (through, member) in [(at, kim_there), (a.organization, kim)] {
         run(&told(through, member, a.app, "shared@example.com")).await;
         assert!(is_used(robin, &[], &["kim", KIM]).await);
@@ -1026,14 +1032,19 @@ async fn an_account_is_used_by_who_the_app_was_told_an_address_of() {
     ))
     .await;
     assert!(is_used(robin, &[], &["later@example.com"]).await);
+    // Not another one that is theirs, which is not shown there.
+    let also = |address: &str| {
+        format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', '{address}', now())"
+        )
+    };
+    run(&also("also@example.com")).await;
+    assert!(!is_used(robin, &[], &["also@example.com"]).await);
     run("UPDATE person_emails SET verified_at = NULL").await;
     assert!(!is_used(robin, &[], &["later@example.com"]).await);
     // Beside another one of theirs that is shown to be theirs, and that this organization does not have.
-    run(&format!(
-        "INSERT INTO person_emails (id, person_id, address, verified_at)
-        VALUES (gen_random_uuid(), '{person}', 'other@example.com', now())"
-    ))
-    .await;
+    run(&also("other@example.com")).await;
     assert!(!is_used(robin, &[], &["other@example.com"]).await);
     assert!(!is_used(robin, &[], &["later@example.com", "other@example.com"]).await);
 }
@@ -1102,6 +1113,13 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         ))
         .await;
         assert_eq!(by_address().await, owner == a.organization);
+        // Also once they have taken it out, which only what the app was told still says.
+        let shows = |address: &str| {
+            format!("UPDATE person_emails SET address = '{address}' WHERE person_id = '{kims}'")
+        };
+        run(shows("later@example.com")).await;
+        assert_eq!(by_address().await, owner == a.organization);
+        run(shows("shared@example.com")).await;
         for (address, is_one) in [
             ("https://APP.example.com:443/scim/v2/", true),
             ("https://app.example.com/scim", false),

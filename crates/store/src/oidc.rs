@@ -1529,6 +1529,27 @@ pub(crate) mod tests {
         };
         assert_eq!(asked(a.admin.person).await, Some(false));
         assert_eq!(asked(me.person).await, Some(true));
+        // An address is told of who is in the organization, and of nobody else.
+        let is_told = async |person| {
+            let told = ["Told@Example.com".to_owned(), "no address".to_owned()];
+            let told = store.addresses_told(person, code.sign_in.app_session, &told);
+            told.await.unwrap();
+            let found = "SELECT count(*) FROM told_addresses
+                WHERE address = told_address(app_id, 'told@example.com')";
+            fixture.database.value(found).await
+        };
+        let ended = |at: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET ended_at = {at} WHERE id = '{}'",
+                me.membership
+            )
+        };
+        assert_eq!(is_told(a.admin.person).await, "0");
+        fixture.database.run(ended("now()")).await;
+        assert_eq!(is_told(me.person).await, "0");
+        fixture.database.run(ended("NULL")).await;
+        assert_eq!(is_told(me.person).await, "1");
         // The walls keep it so: nobody takes it back.
         let back = "UPDATE app_sessions SET asked_userinfo = NULL";
         let mut superuser = fixture.database.superuser().await;
