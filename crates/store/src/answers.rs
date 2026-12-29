@@ -307,12 +307,15 @@ impl Store {
             .fetch_all(tx.connection())
             .await?;
             let mut all = Vec::with_capacity(rows.len());
-            let mut is_used = false;
+            let mut still_used = Vec::new();
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
                 let asked = question(row)?;
                 let (back, one_is) = tx.is_question_of_one_still_used(app, row, &asked).await?;
-                (tx, is_used) = (back, is_used || one_is);
+                tx = back;
+                if one_is {
+                    still_used.push(id);
+                }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
                 let member = Named {
@@ -344,8 +347,9 @@ impl Store {
             if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            if is_used {
-                return Err(ProvisioningFailure::StillUsed.into());
+            if !still_used.is_empty() {
+                still_used.sort_by_key(|id| whom.iter().position(|(one, _)| one == id));
+                return Err(ProvisioningFailure::StillUsed(still_used).into());
             }
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,

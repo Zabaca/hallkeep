@@ -428,7 +428,7 @@ impl fmt::Debug for KnownAccount {
 }
 
 /// Why something was not done with the connection of an app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProvisioningFailure {
     /// Hallkeep does not look after the accounts in this app, or no longer at the place where it did.
     NotConnected,
@@ -450,8 +450,9 @@ pub enum ProvisioningFailure {
     /// all, or one names somebody else here.
     OneByOne,
     /// Somebody has the app without this organization whose account it is or was, or whose address is in it, so it stays as
-    /// it is.
-    StillUsed,
+    /// it is. These are the members whose questions were about such accounts, in the order in which they were given. Who
+    /// uses them is not said.
+    StillUsed(Vec<MembershipId>),
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.
