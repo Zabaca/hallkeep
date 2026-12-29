@@ -113,6 +113,11 @@ pub struct InOrganization {
 #[derive(Clone, Copy, Debug)]
 pub struct AsPerson(PersonId);
 
+/// The same person, with what they have through an organization that has ended and is not removed yet. It is for asking
+/// whether they still have an app, and nothing that somebody is shown comes from here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AsOneWhoStillHas(PersonId);
+
 /// Both of the above, for one person becoming a member of one organization. A membership can be
 /// created in no other scope.
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +157,8 @@ pub enum System {
     Upkeep,
     /// Removing all that an organization had which ended long ago (refusal R53).
     Removal,
+    /// Whether one person still has an app: see [`AsOneWhoStillHas`]. Without a person it sees nothing.
+    StillHas,
 }
 
 impl System {
@@ -172,6 +179,7 @@ impl System {
         Self::Tries,
         Self::Upkeep,
         Self::Removal,
+        Self::StillHas,
     ];
 
     /// Whether somebody can cause it who has not shown who they are. The rest is for the machine itself
@@ -188,7 +196,12 @@ impl System {
             | Self::FindInvitation
             | Self::SignIn
             | Self::Tries => true,
-            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep | Self::Removal => false,
+            Self::Operator
+            | Self::Signing
+            | Self::Jobs
+            | Self::Upkeep
+            | Self::Removal
+            | Self::StillHas => false,
         }
     }
 
@@ -210,7 +223,8 @@ impl System {
             | Self::Jobs
             | Self::Tries
             | Self::Upkeep
-            | Self::Removal => false,
+            | Self::Removal
+            | Self::StillHas => false,
         }
     }
 
@@ -231,6 +245,7 @@ impl System {
             Self::Tries => "tries",
             Self::Upkeep => "upkeep",
             Self::Removal => "removal",
+            Self::StillHas => "still_has",
         }
     }
 }
@@ -311,6 +326,16 @@ impl From<AsPerson> for Settings {
     fn from(scope: AsPerson) -> Self {
         Self {
             person: Some(scope.0.as_uuid()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<AsOneWhoStillHas> for Settings {
+    fn from(scope: AsOneWhoStillHas) -> Self {
+        Self {
+            person: Some(scope.0.as_uuid()),
+            system: Some(System::StillHas),
             ..Self::default()
         }
     }
@@ -429,6 +454,11 @@ impl<S> Tx<S> {
     /// Goes on as a person, in the same transaction.
     pub async fn as_person(self, id: PersonId) -> Result<Tx<AsPerson>> {
         self.enter(AsPerson(id)).await
+    }
+
+    /// The same, to ask whether they still have an app.
+    pub(crate) async fn for_who_still_has(self, id: PersonId) -> Result<Tx<AsOneWhoStillHas>> {
+        self.enter(AsOneWhoStillHas(id)).await
     }
 
     /// Goes on with a person joining an organization, in the same transaction.
@@ -767,6 +797,12 @@ impl Tx<System> {
 impl Tx<Joining> {
     pub(crate) fn both(&self) -> (Uuid, Uuid) {
         (self.scope.0.as_uuid(), self.scope.1.as_uuid())
+    }
+}
+
+impl Tx<AsOneWhoStillHas> {
+    pub(crate) fn person(&self) -> Uuid {
+        self.scope.0.as_uuid()
     }
 }
 
@@ -1866,7 +1902,8 @@ mod tests {
                 | System::Signing
                 | System::Jobs
                 | System::Upkeep
-                | System::Removal => "4s 15s",
+                | System::Removal
+                | System::StillHas => "4s 15s",
                 _ => "1s 2s",
             };
             assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
@@ -1896,7 +1933,8 @@ mod tests {
                 | System::Signing
                 | System::Jobs
                 | System::Upkeep
-                | System::Removal => "4s 15s",
+                | System::Removal
+                | System::StillHas => "4s 15s",
                 _ => "1s 2s",
             };
             for (person, expected) in [(a.member.person, short), (nobody, without)] {

@@ -11,6 +11,7 @@ mod of_nobody;
 mod organization;
 mod outside_logins;
 mod plans;
+mod provisioning;
 mod saml_keys;
 
 pub struct Part {
@@ -66,4 +67,5 @@ pub const PARTS: &[Part] = &[
     asking::PART,
     saml_keys::PART,
     outside_logins::PART,
+    provisioning::PART,
 ];

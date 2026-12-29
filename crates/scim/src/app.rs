@@ -605,8 +605,13 @@ impl App {
         if person.should == Should::HaveNone && self.closing == Closing::Delete {
             // A list can say less than the account does, and what is deleted is the very account that was seen.
             for one in &mut found.accounts {
+                let is_ours = |account: &AppAccount| {
+                    matching::whose(person, account, &self.ways) == Whose::Theirs(By::ExternalId)
+                };
                 if person.account.as_ref() != Some(&one.id)
                     && let Some(read) = self.read_one(sends, &one.id, now).await?
+                    // By itself it can say less as well. That is no reason to forget whose it is.
+                    && (is_ours(&read.account) || !is_ours(one))
                 {
                     *one = read.account;
                 }

@@ -24,7 +24,7 @@ use std::time::Duration as Pause;
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
     ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing, MayTry, OWN_TRIES,
-    OrganizationId, PersonId, Rate, Ref, Storage, Tries, Try,
+    OrganizationId, PersonId, Rate, Ref, Storage, TRIES_OF_APPS, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -860,6 +860,26 @@ impl Tries for Store {
     }
 }
 
+impl Store {
+    /// Counts one of [`TRIES_OF_APPS`] of this organization.
+    pub(crate) async fn may_try_an_app(
+        &self,
+        organization: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<MayTry> {
+        let whose = hashed("organization", &[organization.as_uuid().as_bytes()]);
+        let count = ("app_tried", whose);
+        let held = match self.memory.held([count].into_iter(), now) {
+            Some(until) => Some(until),
+            None => {
+                let line = Line::Trying(Caller::Network(whose));
+                self.take(count, TRIES_OF_APPS, line, now).await?
+            }
+        };
+        Ok(held.map_or(MayTry::Now, |until| after(until - now)))
+    }
+}
+
 impl Asking for Store {
     async fn may_ask(&self, caller: [u8; 32], now: OffsetDateTime) -> Result<MayTry> {
         let count = ("asks", caller);
@@ -1370,6 +1390,29 @@ mod tests {
         assert_eq!(burst(at + ASKS.every * 7).await, 7);
         assert_eq!(one.may_ask(caller, at + ASKS.every * 7).await, Ok(after(0)));
         assert_eq!(burst(at + Duration::DAY).await, 100);
+    }
+
+    #[tokio::test]
+    async fn how_often_an_organization_has_apps_tried_is_counted_over_all_copies() {
+        let fixture = Fixture::create().await;
+        let copies = [copy(&fixture).await, copy(&fixture).await];
+        let (a, b, at) = (fixture.a.organization, fixture.b.organization, now());
+        let tried = async |at| {
+            let mut all = JoinSet::new();
+            for turn in 0..40 {
+                let store = copies[turn % 2].clone();
+                all.spawn(async move { store.may_try_an_app(a, at).await.unwrap() });
+            }
+            let all = all.join_all().await;
+            all.iter().filter(|one| **one == NOW).count()
+        };
+        assert_eq!(tried(at).await, 15);
+        assert_eq!(copies[1].may_try_an_app(b, at).await, Ok(NOW));
+        let mut in_an_hour = 15;
+        for four_minutes in 1..15 {
+            in_an_hour += tried(at + Duration::minutes(4) * four_minutes).await;
+        }
+        assert_eq!(in_an_hour, 29);
     }
 
     /// Whoever was let in and asks no more than they may is not told that they ask too much.
