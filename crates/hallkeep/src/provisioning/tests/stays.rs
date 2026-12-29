@@ -929,3 +929,43 @@ async fn nobody_learns_from_an_account_who_has_the_app_elsewhere() {
         assert_eq!(is_there, is_told, "{what}");
     }
 }
+
+/// Refusal R40. The app keeps no id of ours, and the account of somebody who has left has the address of somebody else by
+/// now. It can only be closed by hand, and whoever is asked to do that reads that it is still used.
+#[tokio::test]
+async fn what_is_closed_by_hand_says_that_somebody_still_uses_it() {
+    for is_told in [true, false] {
+        let peer = StandIn::new(KEEPS_NO_ID);
+        let world = World::new(peer_ways(&KEEPS_NO_ID)).await;
+        world.closing(Closes::Delete).await;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.leaves(&world.fixture.a.shared).await;
+        // Kim never had an account by this organization.
+        world
+            .run("DELETE FROM jobs WHERE kind <> 'find_accounts'; DELETE FROM app_accounts")
+            .await;
+        world.hours(&peer).await;
+        let robins = id_of(&peer, "member-a@example.com").await;
+        if is_told {
+            world.opens_it_elsewhere().await;
+        } else {
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+        }
+        let to = json!({ "userName": KIM, "displayName": "shared", "emails": [{ "value": KIM }] });
+        peer.alter(&robins, to).await;
+        world.leaves(world.robin()).await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        let [asked] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert_eq!((asked.answer, asked.beside.len()), (None, 0));
+        assert_eq!(asked.is_still_used, is_told);
+        assert!(
+            peer.all()
+                .await
+                .iter()
+                .any(|one| one["id"] == robins.as_str())
+        );
+    }
+}

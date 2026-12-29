@@ -23,12 +23,36 @@ use crate::manage::each;
 use crate::scope::{InOrganization, Tx};
 use crate::settling::waits_about;
 
+/// The account in the step at this place of `waits`, as `Step::asks_about` of the crate `scim` finds it.
+macro_rules! account_of {
+    ($step:literal) => {
+        concat!(
+            "waits #> '{",
+            $step,
+            ",matched,account}', waits #> '{",
+            $step,
+            ",change,account}', waits #> '{",
+            $step,
+            ",close,account}', waits #> '{",
+            $step,
+            ",unclear,another_id}', waits #> '{",
+            $step,
+            ",unclear,no_longer_fits}', waits #> '{",
+            $step,
+            ",unclear,somebody_elses,account}', waits #> '{",
+            $step,
+            ",unclear,several_people,account}'"
+        )
+    };
+}
+
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
 /// closed by hand in the app. A deletion that the app refused, or did not do for a day, is asked about as before.
 macro_rules! question {
     () => {
-        "CASE
+        concat!(
+            "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
         WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
             waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
@@ -44,11 +68,15 @@ macro_rules! question {
     (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
         WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
             FROM jsonb_path_query(waits, '$.**.strange[*].of[*].member') one)) AS beside,
-    coalesce(waits #> '{step,matched,account}', waits #> '{step,change,account}', waits #> '{step,close,account}',
-        waits #> '{step,unclear,another_id}', waits #> '{step,unclear,somebody_elses,account}',
-        waits #> '{step,unclear,several_people,account}', waits #> '{refused,step,close,account}',
-        waits #> '{given_up,step,close,account}') AS account,
+    nullif(coalesce(",
+            account_of!("step"),
+            ", ",
+            account_of!("refused,step"),
+            ", ",
+            account_of!("given_up,step"),
+            ", waits -> 'may_be_there'), 'null') AS account,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
+        )
     };
 }
 
