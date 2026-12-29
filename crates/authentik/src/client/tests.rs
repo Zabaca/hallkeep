@@ -810,6 +810,7 @@ async fn whoever_changed_their_own_details_is_known_with_the_last_time() {
     let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
     let wrote = |login, upn, any| Wrote {
         login,
+        has_login_they_wrote: false,
         // Whoever saved the one in this test saved the other with it.
         address: login,
         upn,
@@ -885,7 +886,7 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
             json!({ "model": model }),
         )
     };
-    let known = async |all: Vec<Value>| {
+    let all_known = async |all: Vec<Value>| {
         let all_of_them = json!(all).to_string();
         let (authentik, _) = server(empty_but(move |path, query| {
             let has = |part: &str| query.contains(part);
@@ -925,6 +926,10 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
         // An attribute is in no list of who changed their details, and counts at the apps alone.
         let has_attribute = all_of_them.contains("badge");
         assert_eq!(is_named, wrote.any != ByLog::Same && !has_attribute);
+        wrote
+    };
+    let known = async |all| {
+        let wrote = all_known(all).await;
         (wrote.login, wrote.any)
     };
     let (same, nobody, changes) = (ByLog::Same, ByLog::NobodyKnows, ByLog::Changed);
@@ -964,6 +969,61 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
     // Once, and they signed in as something else before. It is found by their address.
     let once = vec![made(), signs_in(2, 1, "kim", 2), save(3, 3, "boss", "Kim")];
     assert_eq!(known(once).await, (changes, changes));
+    // Only the name that they have today can be theirs. An admin can have given it to them since.
+    for (saved, is_theirs) in [("boss", false), ("person1", true)] {
+        let since = vec![signs_in(2, 1, "kim", 2), save(3, 3, saved, "Kim")];
+        let wrote = all_known(since).await;
+        assert_eq!(
+            (wrote.login, wrote.has_login_they_wrote),
+            (changes, is_theirs)
+        );
+    }
+    // Each page has all that they are: one that was saved for the language also has the name that an admin gave.
+    let kim = || signs_in(2, 1, "kim", 2);
+    let up = |login: &str| {
+        let mut up = save(2, 2, login, "Kim");
+        up["context"]["created"] = json!(true);
+        up
+    };
+    let own = |id, minute, login: &str| save(id, minute, login, "Kim");
+    let admin = |id, minute| named(id, 9, "Kim", minute);
+    for (all, is_known) in [
+        (vec![kim(), own(3, 3, "person1")], true),
+        (vec![kim(), own(3, 3, "boss"), own(4, 4, "person1")], true),
+        (vec![own(3, 3, "boss"), own(4, 4, "person1")], true),
+        (vec![up("person1")], true),
+        (vec![up("person1"), own(5, 5, "person1")], true),
+        (
+            vec![signs_in(2, 1, "Person1", 2), own(3, 3, "person1")],
+            true,
+        ),
+        (vec![kim(), own(3, 3, "PERSON1")], false),
+        (vec![kim(), own(3, 3, "boss"), admin(4, 4)], false),
+        (
+            vec![kim(), own(3, 3, "boss"), admin(4, 4), own(5, 5, "person1")],
+            false,
+        ),
+        // The log begins after they first had it.
+        (
+            vec![own(3, 3, "person1"), own(4, 4, "boss"), admin(5, 5)],
+            false,
+        ),
+        // Still signed in with the one from before.
+        (vec![kim(), admin(3, 3), own(4, 4, "person1")], false),
+        (vec![up("boss"), admin(4, 4), own(5, 5, "person1")], false),
+    ] {
+        let what = json!(all).to_string();
+        assert_eq!(
+            all_known(all).await.has_login_they_wrote,
+            is_known,
+            "{what}"
+        );
+    }
+    let nobody_knows = all_known(vec![save(3, 3, "person1", "Kim")]).await;
+    assert_eq!(
+        (nobody_knows.login, nobody_knows.has_login_they_wrote),
+        (nobody, false)
+    );
     // It was somebody else who signed in so before, or it was after.
     let others = vec![made(), signs_in(2, 7, "boss", 2), save(3, 3, "boss", "Kim")];
     assert_eq!(known(others).await, (nobody, nobody));

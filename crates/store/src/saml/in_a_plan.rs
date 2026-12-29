@@ -86,6 +86,7 @@ async fn everything(fixture: &Fixture) -> String {
     let all = [
         "apps",
         "saml_connections",
+        "saml_apps_staying",
         "saml_addresses",
         "saml_app_ids",
         "saml_other_accounts",
@@ -104,7 +105,10 @@ async fn everything(fixture: &Fixture) -> String {
 async fn an_app_comes_with_the_key_that_it_needs() {
     let fixture = shown().await;
     let (store, a) = (&fixture.store, &fixture.a);
-    fixture.database.run("DELETE FROM saml_keys").await;
+    fixture
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let by = admin(&fixture, a).await;
     let plan = store.make_plan(&by, &made(ANSWERS), now()).await.unwrap();
     assert!(plan.tells.adds_saml());

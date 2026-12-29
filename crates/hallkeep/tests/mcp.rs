@@ -425,7 +425,11 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         (done.status.success(), text(done.stdout), text(done.stderr))
     };
     // Those of the fixture do not open.
-    place.server.database.run("DELETE FROM saml_keys").await;
+    place
+        .server
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let (ok, _, wrong) = command(&["saml", "new-key"]);
     assert!(ok, "{wrong}");
     let (ok, listed, wrong) = command(&["app", "templates"]);

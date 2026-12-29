@@ -565,9 +565,25 @@ pub enum Event {
         /// Until then it stood beside the one that signed, since this moment.
         #[serde(with = "time::serde::rfc3339")]
         since: OffsetDateTime,
+        /// The apps that were there stay with the key that they were answered with, so it begins with those
+        /// that are added later.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        apps_stay: bool,
         /// The apps that let nobody in without its certificate. None in an entry from before it was looked up.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<SamlGiven>,
+    },
+    /// From then on this one app was answered with this key, and no other app was.
+    SamlAppKeyChanged {
+        app: Mention<AppId>,
+        key: SamlKeyId,
+        /// SHA-256 over the certificate, as most programs show it.
+        fingerprint: String,
+        /// The last second that the certificate counts.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: OffsetDateTime,
+        /// It is the key from before.
+        back: bool,
     },
     SamlKeyEnded {
         key: SamlKeyId,
@@ -608,6 +624,11 @@ pub enum Event {
     },
     /// Nobody used the password that came with them in its time, so it opens nothing any more.
     BroughtPasswordEnded {
+        member: Named<MembershipId>,
+    },
+    /// An app that is told what they sign in as is told another name than the one with which they came. No app was
+    /// told that one.
+    BroughtNameChanged {
         member: Named<MembershipId>,
     },
     /// The app knows them by the id that they had there before it came here.
@@ -905,6 +926,7 @@ impl Event {
             | Self::AgentEnded { .. }
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
+            | Self::SamlAppKeyChanged { .. }
             | Self::SamlKeyEnded { .. }
             // 40
             | Self::OrganizationEnded { .. }
@@ -976,6 +998,7 @@ impl Event {
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
             | Self::BroughtPasswordEnded { .. }
+            | Self::BroughtNameChanged { .. }
             | Self::AppPersonIdKept { .. }
             // 32d
             | Self::SamlNameRefused { .. }
@@ -1081,6 +1104,7 @@ impl Event {
         // 32b
         "saml_key_added",
         "saml_key_activated",
+        "saml_app_key_changed",
         "saml_key_ended",
         // 32c
         "saml_person_id_changed",
@@ -1088,6 +1112,7 @@ impl Event {
         "move_agreed",
         "member_brought",
         "brought_password_ended",
+        "brought_name_changed",
         "app_person_id_kept",
         "saml_name_refused",
         "saml_answer_too_long",
@@ -1847,6 +1872,7 @@ mod tests {
                     expires_at: datetime!(2032-01-09 12:00 UTC),
                     back: true,
                     since: datetime!(2027-01-10 12:00 UTC),
+                    apps_stay: false,
                     given: Some(SamlGiven {
                         apps: vec![app.clone()],
                         more: 2,
@@ -1856,6 +1882,36 @@ mod tests {
                     "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
                     "expires_at": "2032-01-09T12:00:00Z", "back": true,
                     "since": "2027-01-10T12:00:00Z", "given": { "apps": [wiki], "more": 2 },
+                }),
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: false,
+                    since: datetime!(2027-01-10 12:00 UTC),
+                    apps_stay: true,
+                    given: Some(SamlGiven::default()),
+                },
+                json!({
+                    "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false,
+                    "since": "2027-01-10T12:00:00Z", "apps_stay": true,
+                    "given": { "apps": [], "more": 0 },
+                }),
+            ),
+            (
+                Event::SamlAppKeyChanged {
+                    app: app.clone(),
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: false,
+                },
+                json!({
+                    "kind": "saml_app_key_changed", "app": wiki, "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false,
                 }),
             ),
             (
@@ -1916,6 +1972,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "brought_password_ended", "member": robin }),
+            ),
+            (
+                Event::BroughtNameChanged {
+                    member: member.clone(),
+                },
+                json!({ "kind": "brought_name_changed", "member": robin }),
             ),
             (
                 Event::AppPersonIdKept {
@@ -2242,6 +2304,11 @@ mod tests {
                 "saml_key_activated",
                 json!({ "key": id, "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
                     "back": false, "since": "2027-01-10T12:00:00Z" }),
+            ),
+            (
+                "saml_app_key_changed",
+                json!({ "app": mention, "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": false }),
             ),
             ("saml_key_ended", json!({ "key": id })),
             (

@@ -32,7 +32,7 @@ agents            | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
-app_person_ids    | si   | s    | s    |      |
+app_person_ids    | sid  | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
@@ -58,7 +58,7 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
-known_elsewhere   | si   | su   | su   |      |
+known_elsewhere   | siu  | su   | su   |      |
 known_files       | siud |      |      |      |
 last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
@@ -99,6 +99,7 @@ removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 saml_addresses    | siud |      |      |      | find_app s
 saml_app_ids      | siu  |      |      |      |
+saml_apps_staying | siud |      |      |      |
 saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
 saml_names        | si   |      |      |      |

@@ -22,7 +22,7 @@ use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::{called, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, an_id, page};
-use crate::saml_keys::closed;
+use crate::saml_keys::{closed, closed_for};
 use crate::shown::{List, Note, Short, Who};
 use crate::{Storage, rules};
 
@@ -209,8 +209,8 @@ pub struct SamlSettings {
     /// Where all of this is as metadata, for an app that reads it.
     #[schema(example = "https://login.example.com/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     pub metadata_address: String,
-    /// The one that signs is the first. An app that takes two gets both, and goes on working when the key is
-    /// changed. Empty while there is no key, or none that opens.
+    /// The one that signs what this app is told is the first. An app that takes two gets both, and goes on working
+    /// when the key is changed. Empty while there is no key, or none that opens.
     pub certificates: Vec<CertificateShown>,
 }
 
@@ -239,12 +239,9 @@ impl From<SamlCertificateText> for CertificateShown {
 }
 
 /// What an app's settings page is told of the organization's login, for one that uses SAML. It is told beside
-/// the app, so where it cannot be read the app is shown all the same. With it comes what is wrong with the key
-/// that signs, as the login itself says it.
-pub async fn settings<S: Storage>(
-    call: &Call<S>,
-    app: &App,
-) -> Option<(SamlSettings, Option<Note>)> {
+/// the app, so where it cannot be read the app is shown all the same. With it comes what is to be known of the key
+/// that signs for this app.
+pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<(SamlSettings, Vec<Note>)> {
     app.saml()?;
     let keys = match call.storage.saml_keys(&call.by).await {
         Ok(keys) => keys,
@@ -253,13 +250,31 @@ pub async fn settings<S: Storage>(
             return None;
         }
     };
-    let (told, note) = match &keys {
+    let (told, notes) = match &keys {
         Some(keys) => {
-            let told = call.saml.told(keys);
-            let signs = told.iter().any(|(id, _)| *id == keys.active().id);
-            (told, (!signs).then(|| closed(SamlKeyState::Active)))
+            let mut told = call.saml.told(keys);
+            let own = keys.signs_for(app.id).unwrap_or(keys.active());
+            let stays = own.id != keys.active().id;
+            let signs = told.iter().any(|(id, _)| *id == own.id);
+            told.sort_by_key(|(id, _)| *id != own.id);
+            let mut notes = Vec::new();
+            if !signs {
+                notes.push(if stays {
+                    closed_for(&quoted(&app.title))
+                } else {
+                    closed(SamlKeyState::Active)
+                });
+            }
+            if stays {
+                notes.push(Note::new(
+                    "saml_app_stays",
+                    "This app is still answered with the key from before. The certificate of the one that signs now is the last here.",
+                    format!("Put that one into the app, and then say so: \"POST /api/v1/organizations/{}/saml/keys/{}/sign\" with \"app\": \"{}\".", call.organization(), keys.active().id, app.name),
+                ));
+            }
+            (told, notes)
         }
-        None => (Vec::new(), None),
+        None => (Vec::new(), Vec::new()),
     };
     let certificates = told.into_iter().map(|(_, text)| text.into());
     let id = saml_login_id(&call.issuer, call.by.organization());
@@ -269,7 +284,7 @@ pub async fn settings<S: Storage>(
         id,
         certificates: certificates.collect(),
     };
-    Some((settings, note))
+    Some((settings, notes))
 }
 
 /// How to connect an app with SAML.

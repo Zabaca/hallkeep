@@ -1260,7 +1260,10 @@ impl Everything {
         opened.rotate_signing_keys(now).await.unwrap();
 
         // Nor its key for SAML.
-        fixture.database.run("DELETE FROM saml_keys").await;
+        fixture
+            .database
+            .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+            .await;
         let of_a = fixture.a.organization;
         let key = hallkeep_saml_sign_in::new_key(&opened.ring(), of_a, now).unwrap();
         let by = Acting::operator(of_a);
