@@ -4,16 +4,18 @@
 
 use hallkeep_core::{
     Acting, Actor, Event, MemberAccount, MembershipId, Named, NotAllowed, OutsideLoginFailure,
-    OutsideLoginId, Permission, PersonId, Role,
+    OutsideLoginId, Permission, PersonId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::called::Called;
+use crate::manage::missing;
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::Ended;
-use crate::{Error, Result, Store};
+use crate::{Result, Store};
 
 /// Read while the person's scope is set beside the organization's: the organization by itself sees no account.
 const ACCOUNTS: &str =
@@ -24,10 +26,10 @@ const ACCOUNTS: &str =
 
 fn account(row: &PgRow) -> Result<MemberAccount> {
     let login: Option<Uuid> = row.try_get("login_id")?;
-    let title: Option<String> = row.try_get("title")?;
+    let title: Option<Called> = row.try_get("title")?;
     Ok(MemberAccount {
         id: row.try_get("id")?,
-        login: login.zip(title).map(|(id, name)| Named {
+        login: login.zip(title).map(|(id, Called(name))| Named {
             id: OutsideLoginId::from_uuid(id),
             name,
         }),
@@ -68,13 +70,8 @@ impl Store {
             if matches!(by.actor(), Actor::Person(one) if one == member) {
                 return Err(OutsideLoginFailure::OwnAccount.into());
             }
-            let held: Vec<Role> = tx
-                .member(member)
-                .await?
-                .ok_or(Error::Reference)?
-                .held
-                .into_iter()
-                .collect();
+            let whom = tx.member(member).await?;
+            let held = whom.ok_or_else(|| missing(Thing::Person))?.held;
             if held.iter().any(|role| *role > own.role()) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
@@ -109,11 +106,9 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_optional(self.connection())
         .await?
-        .ok_or(Error::Reference)?;
-        let name = Named {
-            id: member,
-            name: row.try_get("name")?,
-        };
+        .ok_or_else(|| missing(Thing::Person))?;
+        let Called(name) = row.try_get("name")?;
+        let name = Named { id: member, name };
         Ok((name, PersonId::from_uuid(row.try_get("person_id")?)))
     }
 
@@ -311,10 +306,10 @@ mod tests {
             remove(&admin, a.admin.membership).await,
             failed(OutsideLoginFailure::OwnAccount)
         );
-        assert!(matches!(
+        assert_eq!(
             remove(&admin, a.ended.membership).await,
-            Err(Error::Reference)
-        ));
+            Err(missing(Thing::Person))
+        );
         make_owner(&fixture, a, &a.member).await;
         assert_eq!(
             remove(&admin, a.member.membership).await,

@@ -887,7 +887,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
         // whoever may turn off a login may read what of people is counted by it.
         let is_read = route.method == Method::GET
             && route.needs() != Some(Permission::ManageApps)
-            && route.id != "get_outside_login_let_in";
+            && route.id != "get_outside_login_let_in"
+            && route.id != "list_outside_accounts";
         if is_read || route.id == "make_plan" {
             said.good();
         } else {
@@ -1625,10 +1626,25 @@ async fn the_description_is_true() {
             let on = "UPDATE outside_logins SET disabled_at = NULL";
             api.fixture.database.run(on).await;
         }
-        // While somebody is connected to it, it stays.
-        if route.id == "remove_outside_login" {
-            let none = "DELETE FROM outside_people";
-            api.fixture.database.run(none).await;
+        // Somebody else's, of a person who belongs here still: your own is on your own page.
+        if route.id == "remove_outside_account" {
+            let insert = format!(
+                "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, connected_at)
+                SELECT gen_random_uuid(), organization_id, person_id, 'https://accounts.google.com',
+                    'removed here', now()
+                FROM memberships WHERE organization_id = '{}' AND ended_at IS NULL AND id <> '{}'
+                ORDER BY id LIMIT 1",
+                ids["organization"], ids["person"]
+            );
+            api.fixture.database.run(insert).await;
+            let theirs = "SELECT o.id::text || ' ' || m.id::text FROM outside_people o
+                JOIN memberships m USING (organization_id, person_id) WHERE o.subject = 'removed here'";
+            let theirs = api.fixture.database.value(theirs).await;
+            let (account, whose) = theirs.split_once(' ').unwrap();
+            right.path = right
+                .path
+                .replace(&ids["outside_account"], account)
+                .replace(&ids["person"], whose);
         }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
@@ -1642,7 +1658,9 @@ async fn the_description_is_true() {
             | "write_to_not_come"
             | "set_leave_date"
             | "take_back_leave_date"
-            | "turn_off_outside_login" => &api.console(a.admin.person).await,
+            | "turn_off_outside_login"
+            | "remove_outside_login"
+            | "remove_outside_account" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

@@ -259,6 +259,8 @@ codes! {
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
+    OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
