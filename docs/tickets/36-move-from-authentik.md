@@ -695,6 +695,16 @@ And two more:
 - *From before 0082* the ids count as told where the app is open to others, or where the log says that an organization answered an offer of it or that it was closed to one. What the log no longer has nobody can say.
 - With 10,000 kept ids the first opening takes 0.1 s, and each one after it 4 ms (a debug run on a busy machine, once).
 
+**For a day after an app was closed to another organization no id is kept for it** (`app_served_others`), for nobody and whoever came from there, also when nobody did.
+
+- *It goes by the closing alone,* which is in the owner's own log. So neither who is left out nor the refusal itself says anything of the people of the other organization, and nothing that it does makes the day longer.
+- *One time is said,* on the page, by `check` (`no_ids_until`) and by the command: the last closing and a day, up to the full minute. Only where somebody has no id yet.
+- *While it is open to others* the page says so too, as the command does, with no time, since nobody knows when that ends. Before this it said that everybody would find their own things.
+- *An offer that was taken back before its answer holds nothing up.* The log writes it as a closing too. It is one when the last that the log has of the two before it is the offer.
+- *Whoever used the app from there* is known to it by another id, and that cannot be seen, neither before the day nor after it. The refusal and the guide say to ask first.
+
+Refusal: R41, `moving::an_app_that_was_open_to_others_tells_nobody_who_opened_it_from_there` and `moving::an_offer_that_was_taken_back_holds_no_ids_up` in the store, `an_app_that_was_open_to_others_is_not_said_to_be_ready` on the page, and `moving::that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here` with the real program.
+
 Refusal: R41, `moving::what_an_app_was_open_to_others_with_stays_for_everybody_alike` in the store, and `moving::a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others` with the real program: page, `check` and log. Each was seen red without the trigger, and the first also without the lock.
 
 ## 36d-2c, before any code

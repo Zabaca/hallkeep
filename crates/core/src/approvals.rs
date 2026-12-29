@@ -376,6 +376,7 @@ impl Event {
                 had_by: None,
                 ..
             }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -443,6 +444,7 @@ impl Event {
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. }
             // It says what was not done.
@@ -811,6 +813,7 @@ impl Event {
             | Self::SignUpTurnedOff { app }
             | Self::SignUpChanged { app, .. }
             | Self::CustomerChanged { app, .. }
+            | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -1771,6 +1774,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }
     }
 
@@ -1952,6 +1956,7 @@ mod tests {
                 groups,
                 by_hand: true,
                 handed: true,
+                by_app: None,
             },
             other => other,
         };
@@ -2627,6 +2632,7 @@ mod tests {
                 groups: Vec::new(),
                 by_hand: false,
                 handed: false,
+                by_app: None,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
@@ -2670,6 +2676,7 @@ mod tests {
             app: at(AppId::new()),
             to,
             role: None,
+            by_app: None,
         };
         let person = |member: &Named<MembershipId>| given(Holder::Person(member.clone()));
         let to_group = given(Holder::Group(at(GroupId::new())));
