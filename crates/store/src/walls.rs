@@ -119,6 +119,7 @@ sign_ups          | siud |      |      |      | find_app s
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
+told_addresses    |      | si   | s    |      | find_person s
 told_to_read      | sd   |      |      |      | upkeep s
 tries             |      |      |      |      | tries siud
 ";
@@ -979,7 +980,8 @@ async fn what_happened_stays_so_on_every_table() {
             "audit_log",
             "audit_log_about",
             "departures",
-            "subjects"
+            "subjects",
+            "told_addresses"
         ]
     );
 }
