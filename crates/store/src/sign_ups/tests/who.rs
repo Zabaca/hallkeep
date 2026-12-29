@@ -374,6 +374,16 @@ async fn nobody_opens_an_app_who_waits_for_a_yes() {
     assert_eq!(open.comes("owner1@example.com").await, joined);
     let owner = open.person("owner1@example.com").await;
     assert!(open.is_open_to(owner).await);
+    // Somebody who was invited there and asks for the app has not signed up and waits.
+    open.run(
+        "DELETE FROM access WHERE membership_id = (SELECT id FROM memberships WHERE address = 'owner1@example.com');
+        INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+        SELECT gen_random_uuid(), organization_id, '{app}', id, person_id, now(), now() + interval '30 days'
+        FROM memberships WHERE address = 'owner1@example.com'",
+    )
+    .await;
+    assert_eq!(open.waiting(None).await.len(), 3);
+    assert_eq!(open.set(&AS_IT_IS).await.waiting, 2);
 
     let by = operator(open.into);
     let one = waiting.iter().find(|one| one.person.address == ROBIN);
@@ -620,6 +630,54 @@ async fn an_agent_lets_more_people_sign_up_only_with_a_word() {
     let asked = waits(set(&AS_IT_IS).await);
     assert!(asked.events.iter().any(|event| matches!(event,
         Event::SignUpTurnedOn { domains, waits: true, .. } if *domains == ["a.example"])));
+}
+
+/// Refusal: when the organization of those who signed up has ended, is gone for good or has closed the app, turning
+/// sign-up on again lets in nobody whom the app kept out before. What was set is the app's, and not that one's.
+#[tokio::test]
+async fn who_can_sign_up_outlasts_the_organization_they_went_into() {
+    const ENDS: &str =
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{into}', now())";
+    const LONG_AGO: &str = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days'";
+    for how in ["ended", "gone", "closed"] {
+        let open = Open::create().await;
+        let (store, a) = (&open.fixture.store, &open.fixture.a);
+        open.set(&only(&["northwind.example"])).await;
+        open.set(&WAIT).await;
+        let by = inside(store, a, &a.admin).await;
+        let app = Ref::Id(a.app);
+        if how == "closed" {
+            store.close_app(&by, &app, open.into).await.unwrap();
+        } else {
+            open.run(ENDS).await;
+        }
+        if how == "gone" {
+            open.run(LONG_AGO).await;
+            let gone = store.remove_ended().await;
+            assert_eq!(gone, Ok(vec![open.into]));
+        }
+        let stands = |set: &SignUpSet| {
+            let domains: Vec<_> = set.rules.domains.iter().map(String::as_str).collect();
+            assert_eq!(domains, ["northwind.example"], "{how}");
+            assert!(set.rules.waits, "{how}");
+        };
+        let set = store.sign_up_set(&by, &app).await.unwrap();
+        stands(&set);
+        assert!(set.on_since.is_none() && set.into.is_none(), "{how}");
+        assert_eq!(store.takes_people(a.app).await.unwrap(), None, "{how}");
+        // It takes another owner, as the first time.
+        let without = store.let_people_sign_up(&by, &app, None, &AS_IT_IS, now());
+        assert_eq!(without.await, Ok(None), "{how}");
+        let new = customer(a.app, 2);
+        let set = store.let_people_sign_up(&by, &app, Some(&new), &AS_IT_IS, now());
+        let set = set.await.unwrap().unwrap();
+        stands(&set);
+        let into = set.into.unwrap().id;
+        assert_eq!(into, new.id, "{how}");
+        let came = stranger(store, a.app, &SignsUpTo::Customer(into), ROBIN).await;
+        assert_eq!(came, SignedUp::WrongDomain, "{how}");
+    }
 }
 
 /// The letter that somebody waits goes to those who can answer when the first one asks. Where the owner has not joined

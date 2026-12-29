@@ -318,14 +318,16 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 - The letter to an admin about somebody from outside names neither the name nor the address: both were chosen by a stranger. The list has them.
 - `waiting` counts a moment late, since a job passes the asking on.
 - Whoever can answer and could not before is written to when somebody waits already, also where nobody signs up.
+- Both settings are the app's, and outlast the organization that people signed up into. When that one has ended, was removed or has closed the app, sign-up is off and the row stays, with no organization in it. Turned on again it makes another one, and the same people are kept out.
+- Whoever is signed in and has an address at none of the domains is led to where they sign in, to show another one. Only an address that an organization gave them stands there: nobody adds one by themselves.
 
-**An agent that lets in somebody from outside** waits for a person, whichever way it does so: by a yes to the asking, by access given to them or to a group that they are in, or by putting them into a group that has some. The risk is `lets_in_stranger`. A person who does it themselves is not asked again. Once somebody was let in they are a stranger no more. When it was done at the machine the mark stays, so an agent can be asked once more.
+**An agent that lets in somebody from outside** waits for a person, whichever way it does so: by a yes to the asking, by access given to them or to a group that they are in, or by putting them into a group that has some. The risk is `lets_in_stranger`. A person who does it themselves is not asked again. Once somebody was let in they are a stranger no more. When it was done at the machine the mark stays, so an agent can be asked once more. Where the same change is about colleagues too, only those from outside are said to be so, and the title names one of them, a group that they are in, or nobody.
 
 **Many at once** is a command alone, `hallkeep access-request decline --domain bad.example`, some 70 lines. It says no to each by the route that is there, so the log has every one, and only to whoever signed up by themselves: somebody who was invited from that domain stays in the list. The console has no button for it.
 
 **On the heap now:** the steps of a plan and the weighing of a change. Together they came to more than a thread's 2 MiB of stack in a build for tests.
 
-**Checked with:** the tests at R57, and 20 deciding lines broken by hand, each of which turns a test red.
+**Checked with:** the tests at R57, and 28 deciding lines broken by hand, each of which turns a test red.
 
 **Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
 

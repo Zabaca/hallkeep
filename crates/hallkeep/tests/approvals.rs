@@ -182,6 +182,66 @@ fn sends(page: &Page, answer: &str) -> String {
     format!("form={}&seen={seen}&answer={answer}", page.form_token())
 }
 
+/// Refusal: of a colleague it is never said that they came from outside, also when one change lets in somebody who
+/// did. Neither the page, nor its button, nor the log says it.
+#[tokio::test]
+async fn a_colleague_is_not_said_to_have_signed_up_from_outside() {
+    // Whichever of the two comes first in it.
+    for kim in [uuid::Uuid::nil(), uuid::Uuid::max()] {
+        only_kim_came_from_outside(kim).await;
+    }
+}
+
+async fn only_kim_came_from_outside(kim: uuid::Uuid) {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let value = async |sql: &str| place.server.database.value(sql).await;
+    let comes = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim New');
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), md5('kim')::uuid, 'kim@new.example', now());
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said, is_stranger)
+            VALUES ('{kim}', '{}', md5('kim')::uuid, 'Kim New', 'kim@new.example', true, true)",
+        place.a.organization
+    );
+    place.server.database.run(&comes).await;
+    let text = format!(
+        "[groups.g]\ntitle = \"Colleagues\"\nmembers = [\"{}\", \"{kim}\"]\n\n[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\naccess = [{{ to = \"g\" }}]\n",
+        place.a.member.membership
+    );
+    let file = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", file, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let path = place.post(&apply, json!({}), &agent).await.page();
+    let page = admin.get(&path).await.body;
+    let outside = ", who signed up from outside";
+    let said: Vec<_> = page.match_indices(outside).collect();
+    assert!(!said.is_empty(), "{page}");
+    for (at, _) in said {
+        let before = page.get(..at).unwrap();
+        let (_, whom) = before.rsplit_once("ut ").unwrap();
+        assert!(whom.contains("Kim New"), "{whom}");
+    }
+    assert_eq!(answers(&mut admin, &path, "yes").await.status, 303);
+    let noted = "SELECT string_agg(details::text, ' ') FROM audit_log
+        WHERE kind LIKE 'approval%' AND details::text LIKE '%lets_in_stranger%'";
+    let noted = value(noted).await;
+    assert!(noted.contains("Kim New"), "{noted}");
+    let member = format!(
+        "SELECT name FROM memberships WHERE id = '{}'",
+        place.a.member.membership
+    );
+    let member = value(&member).await;
+    assert!(
+        !noted.contains(&format!("\"name\": \"{member}\"")),
+        "{noted}"
+    );
+    let strangers = "SELECT count(*) FROM memberships WHERE is_stranger";
+    assert_eq!(value(strangers).await, "0");
+}
+
 async fn answers(browser: &mut Browser, path: &str, answer: &str) -> Page {
     let page = browser.get(path).await;
     assert_eq!(page.status, 200, "{}", page.body);

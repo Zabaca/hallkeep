@@ -26,11 +26,20 @@ use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 use super::{
-    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, WRONG_DOMAIN, frame_for,
-    invited_as, now, only_the_way, way_to,
+    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, frame_for, invited_as, now,
+    only_the_way, way_to,
 };
 
 const AT: &str = "/sign-up/as-i-am";
+
+/// As for whoever is new, who can sign up with another address. Whoever is signed in shows that one first, and nobody
+/// puts one there by themselves.
+const NONE_AT_THE_DOMAINS: Told = Told {
+    status: StatusCode::FORBIDDEN,
+    code: "sign_up_other_address",
+    title: "This address cannot sign up",
+    detail: "Only addresses at certain domains can sign up to this app, and yours is at none of them. If one that is stands under how you sign in, show there that it is yours, and open the app again. Otherwise ask whoever told you about the app to invite you.",
+};
 
 const SOMEONE_ELSE: Told = Told {
     status: StatusCode::CONFLICT,
@@ -111,6 +120,8 @@ struct ShowPage {
     takes: TakesPeople,
     id: Uuid,
     address: String,
+    /// Where an address is shown to be theirs. It leads back here.
+    shows: String,
 }
 
 /// For whoever has nothing to sign up for.
@@ -235,7 +246,7 @@ impl<S: Storage> App<S> {
                     .into_iter()
                     .map(|one| (one.address, to(one.id)))
                     .collect(),
-                shows: here.link(&asked.by_way_of(Own::SignUp).at(Own::WaysIn.path())),
+                shows: to_ways_in(here, asked),
             };
             return show(&page).map(Err);
         };
@@ -266,6 +277,7 @@ impl<S: Storage> App<S> {
                     takes,
                     id: address.id,
                     address: address.address,
+                    shows: to_ways_in(here, asked),
                 };
                 show(&page).map(Err)
             }
@@ -339,6 +351,11 @@ struct SaysKnown<'a> {
     passkey: Option<&'a NewPasskey>,
 }
 
+/// Where whoever is signed in has an address shown to be theirs, and comes back to signing up.
+fn to_ways_in(here: &Here, asked: &Asked) -> String {
+    here.link(&asked.by_way_of(Own::SignUp).at(Own::WaysIn.path()))
+}
+
 /// Where it is said who opens the app to them.
 fn no_access(here: &Here, asked: &Asked) -> Response {
     Redirect::to(&here.link(&asked.at("/no-access"))).into_response()
@@ -349,7 +366,7 @@ fn refused(why_not: SignedUp) -> Problem {
     Problem::from(match why_not {
         SignedUp::HasLeft | SignedUp::NotTheirAddress => &NOT_WITH_THIS,
         SignedUp::Not(_) => &IS_KNOWN,
-        SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
+        SignedUp::WrongDomain | SignedUp::ShowAgain => &NONE_AT_THE_DOMAINS,
         SignedUp::WaitsForMost => &WAITS_FOR_MOST,
         SignedUp::NotOpen | SignedUp::GoesByOwner | SignedUp::NotShown | SignedUp::Joined(_) => {
             &NOT_OPEN

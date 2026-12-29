@@ -285,39 +285,39 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
-    /// Where the organization that they go into has ended it is as if it was never turned on.
+    /// Where the organization that they go into has ended, or is gone, it is off. Who can sign up stays as it was set:
+    /// whoever turns it on again is not to let in more people by that.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
         let row = sqlx::query(
             "SELECT s.on_since, s.domains, s.waits, o.served_organization_id, o.served_name::text,
                 o.served_title::text
-            FROM sign_ups s JOIN app_organizations o ON o.organization_id = s.organization_id
+            FROM sign_ups s LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
                 AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
                 AND o.made_for_app
-            WHERE s.organization_id = $1 AND s.app_id = $2
                 AND NOT EXISTS (SELECT FROM organization_ends e
-                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)
+            WHERE s.organization_id = $1 AND s.app_id = $2",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        let of_into = ["served_organization_id", "served_name", "served_title"];
-        Ok(match row {
-            Some(row) => SignUpSet {
-                app,
-                on_since: row.try_get("on_since")?,
-                into: Some(mention(&row, of_into, OrganizationId::from_uuid)?),
-                rules: rules_in(&row)?,
-                waiting: 0,
-            },
-            None => SignUpSet {
-                app,
-                on_since: None,
-                into: None,
-                rules: SignUpRules::default(),
-                waiting: 0,
-            },
-        })
+        let mut set = SignUpSet {
+            app,
+            on_since: None,
+            into: None,
+            rules: SignUpRules::default(),
+            waiting: 0,
+        };
+        let Some(row) = row else { return Ok(set) };
+        set.rules = rules_in(&row)?;
+        let into: Option<Uuid> = row.try_get("served_organization_id")?;
+        if into.is_some() {
+            let of_into = ["served_organization_id", "served_name", "served_title"];
+            set.on_since = row.try_get("on_since")?;
+            set.into = Some(mention(&row, of_into, OrganizationId::from_uuid)?);
+        }
+        Ok(set)
     }
 
     async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
@@ -647,9 +647,12 @@ mod tests {
         assert_eq!(open.may(code).await, MaySignUp::NotOpen);
         assert_eq!(open.signs_up(code).await, SignedUp::NotOpen);
         assert_eq!(
-            open.value("SELECT count(*) FROM sign_ups WHERE app_id = '{app}'")
-                .await,
-            "0"
+            open.value(
+                "SELECT coalesce(on_since::text, 'off') || coalesce(' ' || into_organization_id, '')
+                FROM sign_ups WHERE app_id = '{app}'"
+            )
+            .await,
+            "off"
         );
     }
 

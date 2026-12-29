@@ -479,6 +479,18 @@ impl Event {
         )
     }
 
+    /// The one person that it does this for, where it is not for a whole group.
+    pub fn whom_it_lets_in(&self) -> Option<&Named<MembershipId>> {
+        match self {
+            Self::AccessGiven {
+                to: Holder::Person(one),
+                ..
+            }
+            | Self::GroupMemberAdded { member: one, .. } => Some(one),
+            _ => None,
+        }
+    }
+
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
     pub fn without_counts(&self) -> Self {
         let mut same = self.clone();
@@ -791,7 +803,12 @@ impl Did {
     /// Why this part of it is risky, with whom it is about. An app that nobody has yet can be set up
     /// without a word, and one of which it is not known who has it cannot.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
-        if !self.strangers.is_empty() && event.lets_people_in() {
+        // Of whoever is named and came by an invitation it is not said that they came from outside.
+        let is_stranger = |one: &Named<MembershipId>| self.strangers.iter().any(|s| s.id == one.id);
+        if !self.strangers.is_empty()
+            && event.lets_people_in()
+            && event.whom_it_lets_in().is_none_or(is_stranger)
+        {
             return Some(Risk::LetsInStranger);
         }
         let risk = event.risk()?;
@@ -848,6 +865,10 @@ impl Did {
             } else {
                 Risk::TakesFromOthers
             });
+        }
+        // Whichever part of it let them in, and also where none can be named for it.
+        if !self.strangers.is_empty() {
+            risks.insert(Risk::LetsInStranger);
         }
         if !self.lose.is_empty() && self.lose.len() + self.lately > MOST_LOSE_ACCESS {
             risks.insert(Risk::TakesFromMany);
@@ -1052,7 +1073,15 @@ impl Asked {
         let who = event.changes_who_is_who().then_some(Risk::ChangesWhoIsWho);
         let less = event.asks_less().then_some(Risk::ChangesSignInRules);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
-        let lets_in = event.lets_people_in().then_some(Risk::LetsInStranger);
+        let is_stranger = |one: &Named<MembershipId>| {
+            let mut known = self.known.iter();
+            known.any(|known| {
+                known.id == one.id.as_uuid()
+                    && known.came.as_ref().is_some_and(|came| came.is_stranger)
+            })
+        };
+        let lets_in = event.lets_people_in() && event.whom_it_lets_in().is_none_or(is_stranger);
+        let lets_in = lets_in.then_some(Risk::LetsInStranger);
         event
             .risk()
             .or(lets_in)
@@ -2472,6 +2501,82 @@ mod tests {
             for_good: ForGood::default(),
         };
         assert_eq!(removed.made(), None);
+    }
+
+    /// Refusal: of whoever is named and did not sign up from outside no change says so, whatever else is in it.
+    #[test]
+    fn only_whoever_signed_up_is_said_to_come_from_outside() {
+        let [colleague, kim] = [who(MembershipId::new()), who(MembershipId::new())];
+        let put_in = |member: &Named<MembershipId>| Event::GroupMemberAdded {
+            group: at(GroupId::new()),
+            member: member.clone(),
+        };
+        let given = |to| Event::AccessGiven {
+            app: at(AppId::new()),
+            to,
+            role: None,
+        };
+        let person = |member: &Named<MembershipId>| given(Holder::Person(member.clone()));
+        let to_group = given(Holder::Group(at(GroupId::new())));
+        let outside = Some(Risk::LetsInStranger);
+        let of = [
+            (put_in(&colleague), None),
+            (person(&colleague), None),
+            (to_group.clone(), outside),
+            (put_in(&kim), outside),
+            (person(&kim), outside),
+        ];
+        let mut did = Did {
+            events: of.iter().map(|(event, _)| event.clone()).collect(),
+            ..Did::default()
+        };
+        assert_eq!(did.risks(), BTreeSet::new());
+        did.strangers = vec![kim.clone()];
+        let known = |member: &Named<MembershipId>, is_stranger| Known {
+            id: member.id.as_uuid(),
+            kind: KnownKind::Person,
+            name: member.name.clone(),
+            before: Vec::new(),
+            at: Vec::new(),
+            was_at: Vec::new(),
+            people: None,
+            came: Some(Came {
+                since: OffsetDateTime::UNIX_EPOCH,
+                invited: None,
+                shown: true,
+                is_stranger,
+                like_them: Vec::new(),
+            }),
+        };
+        let asked = Asked {
+            risks: did.risks(),
+            plan: None,
+            file: None,
+            all: 0,
+            events: did.events.clone(),
+            elsewhere: Vec::new(),
+            lose: 0,
+            losers: Vec::new(),
+            lately: 0,
+            needs: Role::Admin,
+            known: vec![known(&colleague, false), known(&kim, true)],
+            unchanged: 0,
+            not_known: 0,
+            alone_at: Vec::new(),
+            about: BTreeSet::new(),
+            names_given: Vec::new(),
+            accounts: Vec::new(),
+            seen: String::new(),
+        };
+        for (event, risk) in &of {
+            assert_eq!(did.risk_of(event), *risk, "{event:?}");
+            assert_eq!(asked.risk_of(event), *risk, "{event:?}");
+        }
+        assert_eq!(asked.gravest(), (Some(&to_group), 2));
+
+        // Where nobody can be named for it, it is asked about all the same.
+        did.events = vec![put_in(&colleague)];
+        assert_eq!(did.risks(), [Risk::LetsInStranger].into());
     }
 
     #[test]
