@@ -217,8 +217,9 @@ For each app you change **three settings, once: the issuer, the client id and th
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
 2. Write down what the three are now, with the names of the settings that have them. Some apps want the issuer in pieces, as an address for each thing. `look` named the settings, if it knows the app.
 3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
-4. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
-5. Let one person sign in who is no admin, and see that they find what is theirs.
+4. **If `look` said that the app cannot use PKCE,** let it do without, before you change the settings: `hallkeep app change wiki --pkce false`. Hallkeep asks it of every new app, and nobody gets in otherwise. The app says "This app has to use PKCE" then. Do it for no other app: PKCE is what makes a stolen code of a sign-in worth nothing.
+5. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
+6. Let one person sign in who is no admin, and see that they find what is theirs.
 
 ### What each app needs
 

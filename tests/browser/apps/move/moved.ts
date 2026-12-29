@@ -15,6 +15,8 @@ export interface Moved {
   back: string;
   /** Whether it takes only an address that was shown to be theirs. */
   verified?: boolean;
+  /** Whether it cannot use PKCE. */
+  withoutPkce?: boolean;
   /** Starts the app, or starts it anew, with this connection. Between the two login servers only this is another. */
   connect: (connection: Connection) => Promise<void>;
   /** From the app's sign-in page to the login server's. */

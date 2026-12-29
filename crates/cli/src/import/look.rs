@@ -391,6 +391,7 @@ fn in_the_app(template: &Template, oidc: &Oidc) -> Value {
         "tried": template.is_tried(),
         "cannot": oidc.cannot(),
         "where": oidc.place(),
+        "without_pkce": oidc.is_without_pkce(),
         "settings": settings.collect::<Vec<_>>(),
     })
 }
@@ -399,6 +400,7 @@ fn in_the_app(template: &Template, oidc: &Oidc) -> Value {
 /// Hallkeep makes the id.
 fn three_settings(moving: &Moving) -> Option<String> {
     let templates = templates::all();
+    let named = moving.app_names();
     let mut lines = Vec::new();
     let mut without = Vec::new();
     for (id, app) in &moving.apps {
@@ -426,8 +428,15 @@ fn three_settings(moving: &Moving) -> Option<String> {
         } else {
             at(Which::Secret)
         };
+        // The file has it as every new app: PKCE is needed. That is not loosened by a name alone.
+        let pkce = match named.get(id) {
+            Some(name) if oidc.is_without_pkce() && !connection.public => format!(
+                "\n    It cannot use PKCE, which Hallkeep asks of every new app. Once the app is here, and before you switch it: hallkeep app change {name} --pkce false"
+            ),
+            _ => String::new(),
+        };
         lines.push(format!(
-            "{begins}{checked}\n    Where a new connection is made: {}\n    issuer: {}\n    client id: {}\n    secret: {secret}",
+            "{begins}{checked}\n    Where a new connection is made: {}\n    issuer: {}\n    client id: {}\n    secret: {secret}{pkce}",
             oidc.place(),
             at(Which::Issuer),
             at(Which::ClientId),

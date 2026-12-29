@@ -165,6 +165,7 @@ test("moved to Hallkeep, the app knows them again", async () => {
   test.setTimeout(10 * 60_000);
   const made = JSON.parse(hk("app", "new-secret", app, "--json"));
   here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
+  if (moved.withoutPkce) hk("app", "change", app, "--pkce", "false");
   await moved.connect(here);
   await needs("there", there, here, signsInHere);
   for (const who of people) {

@@ -205,6 +205,7 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         ("jellyfin", by_oidc("Films", false)),
         ("proxmox", by_oidc("Machines", true)),
         ("onepassword", by_oidc("1Password", true)),
+        ("git", by_oidc("Gitea", false)),
         ("intranet", by_oidc("Start here", false)),
         // It asks nobody by OpenID Connect, so it has none of the three.
         ("forgejo", app("Forgejo", &[1])),
@@ -223,6 +224,7 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         "\n    issuer: oidEndpoint (Issuer)\n    client id: oidClientId\n    secret: oidSecret",
         "\n    issuer: issuer-url (Issuer)\n    client id: client-id\n    secret: none, it uses PKCE",
         "\n  onepassword: 1Password by its name. It cannot move as it is. ",
+        "\n    secret: Client Secret\n    It cannot use PKCE, which Hallkeep asks of every new app. Once the app is here, and before you switch it: hallkeep app change git --pkce false\n",
         "\n  intranet: no template of ours has this name.",
     ] {
         assert!(said.contains(part), "{part}\n{said}");
@@ -243,6 +245,11 @@ fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
         json!({ "setting": "auth_url", "which": "issuer", "value": "Authorization address", "optional": false })
     );
     assert!(of("onepassword")["cannot"].is_string());
+    assert_eq!(said.matches("--pkce false").count(), 1, "{said}");
+    assert_eq!(
+        (&of("git")["without_pkce"], &numbers["without_pkce"]),
+        (&json!(true), &json!(false))
+    );
     assert_eq!((of("intranet"), of("forgejo")), (Value::Null, Value::Null));
 }
 
