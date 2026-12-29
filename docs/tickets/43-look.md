@@ -241,3 +241,14 @@ Each can go to `main` alone. A second language is not in it.
 **How.** `brought_app` (42c) gives the app and its owner besides their titles, and the look is read as the sign-in page of an app reads it (`apps_shown`), only for an invitation that brings one; then `frame.looking(look, owner)`. It is one more read on a page that anybody with a link can ask for, so the reads that are asked at one moment stay one.
 
 **To hold.** The app's colour, picture and line on all these pages, the line under the owner's title; an app with nothing set shows its owner's look, and an owner with nothing set shows none; a customer's own look is on none of them; an app that is no longer open to the organization brings no look.
+
+## Result of 43g (2026-12-29): an invitation that brings an app
+
+**What works.** As above: the invitation, joining with a passkey or a password, and the page shown again when something is new take the app's look over its owner's, the line under the owner's title, and never the look of the organization that is joined. An app that is no longer open to the organization brings none. Today only making a customer brings an app with an invitation.
+
+**Built.** `Invited.look` became `Invited.shown`, a look and whose it is, which the store fills: after the links that are asked at one moment are found, `apps_shown` is asked once for the apps that they bring, and not at all where none does. So every page takes it from one place.
+
+**Held by** `look::an_invitation_that_brings_an_app_looks_as_the_app_does` (part by part, signed out and in) and `invitations::the_password_page_and_something_is_new_look_as_the_app_too`.
+
+**Left.** An app that is removed between the two reads leaves the page with no look.
+

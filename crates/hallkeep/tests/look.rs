@@ -472,6 +472,83 @@ async fn an_invitation_and_my_apps_look_as_their_organization() {
     assert_eq!(owner.get("/sign-out").await.status, 200);
 }
 
+/// The invitation of an app's new customer looks as the app's sign-in does: in what the app has set, over what
+/// its owner has, and never in what the customer itself has.
+#[tokio::test]
+async fn an_invitation_that_brings_an_app_looks_as_the_app_does() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    app(&mut owner, "Wiki").await;
+    let organization = json!({ "colour": "#1a7f64", "terms_address": TERMS });
+    set(&mut owner, LOOK, organization).await;
+    let of_the_app = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+    let own = json!({ "colour": "#990000", "line": "Ask the wiki desk." });
+    set(&mut owner, of_the_app, own).await;
+    let picture = format!("{of_the_app}/picture");
+    let said = owner.put_file(&picture, "image/png", file(PALE)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+
+    let customer = json!({ "title": "Lakeside Bakery", "owner": "sam@example.com" });
+    let customers = "/api/v1/organizations/northwind-dental/apps/wiki/customers";
+    let made = owner.post(customers, &customer).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(support::ISSUER).unwrap().to_owned();
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    server
+        .database
+        .run(format!(
+            "INSERT INTO looks (organization_id, colour, line)
+            VALUES ('{id}', '#123456', 'We are the bakery.')"
+        ))
+        .await;
+
+    // Whoever is signed in to the browser or not.
+    let mut browser = server.browser();
+    for page in [browser.get(&link).await, owner.get(&link).await] {
+        assert_eq!(page.status, 200, "{}", page.body);
+        let (question, _) = halves(&page);
+        for part in [
+            "/look/990000.css",
+            "Ask the wiki desk.",
+            "<bdi>Northwind Dental</bdi> says",
+            "example.com/terms",
+            "/look/picture/",
+        ] {
+            assert!(question.contains(part), "{part}: {question}");
+        }
+        for theirs in ["123456", "We are the bakery."] {
+            assert!(!page.body.contains(theirs), "{theirs}: {}", page.body);
+        }
+    }
+
+    // An app with nothing of its own looks as its owner does, and an owner with nothing gives none.
+    let none = json!({ "colour": null, "line": null });
+    set(&mut owner, of_the_app, none).await;
+    let gone = owner.delete(&picture).await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    let page = browser.get(&link).await;
+    assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
+    let none = json!({ "colour": null, "terms_address": null });
+    set(&mut owner, LOOK, none).await;
+    shows_nothing(&browser.get(&link).await, "no look of the app or its owner");
+
+    // Without the app it is an invitation like any other.
+    server
+        .database
+        .run(format!(
+            "DELETE FROM app_organizations WHERE served_organization_id = '{id}'"
+        ))
+        .await;
+    let page = browser.get(&link).await;
+    assert!(page.body.contains("/look/123456.css"), "{}", page.body);
+    assert!(
+        page.body.contains("<bdi>Lakeside Bakery</bdi> says"),
+        "{}",
+        page.body
+    );
+}
+
 /// A page that decides about Hallkeep itself, and a page that says that something is wrong, is never
 /// framed by what an organization chose.
 #[tokio::test]
