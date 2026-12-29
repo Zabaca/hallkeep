@@ -114,9 +114,10 @@ async fn an_issuer_is_set_once_and_is_one_logins_alone() {
     for to in ["'https://third.example.com'", "NULL"] {
         assert_eq!(does(&fixture, of, &set(to)).await, refused(TRIGGER), "{to}");
     }
-    let kind =
-        "UPDATE outside_logins SET kind = 'google', issuer = NULL, sign_in = NULL WHERE by_saml";
-    assert_eq!(does(&fixture, of, kind).await, refused(TRIGGER));
+    let another = "00000000-0000-4000-8000-000000000002";
+    assert_eq!(does(&fixture, of, &new(another)).await, Ok(1));
+    let kind = format!("UPDATE outside_logins SET kind = 'google' WHERE id = '{another}'");
+    assert_eq!(does(&fixture, of, &kind).await, refused(TRIGGER));
     // A server that speaks both ways calls itself the same in both.
     let both = format!(
         "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, disabled_at)
