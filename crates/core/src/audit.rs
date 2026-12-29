@@ -207,6 +207,32 @@ pub enum Event {
     MembershipEnded {
         member: Named<MembershipId>,
         roles: BTreeSet<Role>,
+        /// The date on which they were to leave, when the program ended it by that.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "time::serde::rfc3339::option"
+        )]
+        on_date: Option<OffsetDateTime>,
+    },
+    /// Somebody is to leave on this date. Nothing of theirs has changed. `roles` are those the member has.
+    LeaveDateSet {
+        member: Named<MembershipId>,
+        roles: BTreeSet<Role>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+    },
+    LeaveDateTakenBack {
+        member: Named<MembershipId>,
+        roles: BTreeSet<Role>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+    },
+    /// The date came and they were the only owner, so nothing was done.
+    LeaveDateHeld {
+        member: Named<MembershipId>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
     },
 
     GroupAdded {
@@ -805,6 +831,8 @@ impl Event {
             Self::SessionEnded
             | Self::RoleTaken { .. }
             | Self::MembershipEnded { .. }
+            // 34c. It ends them later, and goes before what only changes something as an end does.
+            | Self::LeaveDateSet { .. }
             | Self::GroupRemoved { .. }
             | Self::GroupMemberRemoved { .. }
             | Self::AppRemoved { .. }
@@ -867,6 +895,9 @@ impl Event {
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
             | Self::SigningKeyRemoved { .. }
+            // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
+            | Self::LeaveDateTakenBack { .. }
+            | Self::LeaveDateHeld { .. }
             // 10b
             | Self::TriesRefused { .. }
             // 11
@@ -929,6 +960,9 @@ impl Event {
         "role_given",
         "role_taken",
         "membership_ended",
+        "leave_date_set",
+        "leave_date_taken_back",
+        "leave_date_held",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1280,8 +1314,32 @@ mod tests {
                 Event::MembershipEnded {
                     member: member.clone(),
                     roles: BTreeSet::from([Role::Member]),
+                    on_date: None,
                 },
                 json!({ "kind": "membership_ended", "member": robin, "roles": ["member"] }),
+            ),
+            (
+                Event::LeaveDateSet {
+                    member: member.clone(),
+                    roles: BTreeSet::new(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                },
+                json!({ "kind": "leave_date_set", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::LeaveDateTakenBack {
+                    member: member.clone(),
+                    roles: BTreeSet::new(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                },
+                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::LeaveDateHeld {
+                    member: member.clone(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                },
+                json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
             ),
             (
                 Event::GroupAdded {
@@ -1955,6 +2013,10 @@ mod tests {
             ("session_ended", json!({})),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
+            (
+                "leave_date_set",
+                json!({ "member": named, "roles": [], "at": "2027-01-31T17:00:00Z" }),
+            ),
             ("group_removed", json!({ "group": mention })),
             (
                 "group_member_removed",

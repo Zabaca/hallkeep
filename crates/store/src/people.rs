@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
-    LINK_LASTS, Lacking, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
+    LINK_LASTS, Lacking, LeaveDate, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
     MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
     RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, plain_part,
 };
@@ -20,6 +20,7 @@ use crate::called::{Called, name_in, name_part_in};
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
+use crate::leave_dates::set_by;
 use crate::manage::{mention, missing, rows_of, sorted};
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
@@ -81,6 +82,13 @@ macro_rules! select_members {
             "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.given_name::text, m.family_name::text,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
+                l.leaves_at, l.leave_held, l.leave_by_member, l.leave_by_agent,
+                coalesce(
+                    (SELECT w.name::text FROM memberships w
+                        WHERE w.organization_id = m.organization_id AND w.id = l.leave_by_member),
+                    (SELECT w.name::text FROM agents w
+                        WHERE w.organization_id = m.organization_id AND w.id = l.leave_by_agent)
+                ) AS leave_by_name,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
                     (SELECT w.name::text FROM memberships w
@@ -99,10 +107,34 @@ macro_rules! select_members {
                     WHERE i.organization_id = m.organization_id
                         AND g.organization_id = m.organization_id
                 ) AS groups
-            FROM memberships m WHERE m.organization_id = $1 ",
+            FROM memberships m
+            LEFT JOIN LATERAL (
+                SELECT d.leaves_at, d.held_at IS NOT NULL AS leave_held,
+                    d.set_by_membership AS leave_by_member, d.set_by_agent AS leave_by_agent
+                FROM leaving_dates d
+                WHERE d.organization_id = m.organization_id AND d.membership_id = m.id
+                    AND d.done_at IS NULL OFFSET 0) l ON true
+            WHERE m.organization_id = $1 ",
             $($rest),*
         )
     };
+}
+
+fn leave_date(row: &PgRow) -> Result<Option<LeaveDate>> {
+    let Some(at) = row.try_get("leaves_at")? else {
+        return Ok(None);
+    };
+    let name: Option<Called> = row.try_get("leave_by_name")?;
+    let name = name.map(|Called(name)| name);
+    Ok(Some(LeaveDate {
+        at,
+        by: set_by(
+            row.try_get("leave_by_member")?,
+            row.try_get("leave_by_agent")?,
+            name,
+        ),
+        is_held: row.try_get("leave_held")?,
+    }))
 }
 
 fn read(row: &PgRow) -> Result<Member> {
@@ -128,6 +160,7 @@ fn read(row: &PgRow) -> Result<Member> {
         groups: groups.into_iter().map(group).collect(),
         created_at: row.try_get("created_at")?,
         ended_at: row.try_get("ended_at")?,
+        leaving: leave_date(row)?,
         changed: match row.try_get("changed_at")? {
             Some(at) => Some(MemberChanged {
                 at,

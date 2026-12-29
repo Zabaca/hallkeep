@@ -739,7 +739,10 @@ impl Tx<InOrganization> {
             } => {
                 // Whoever leaves by themselves may have ended the session that they do it with.
                 let leaves = |event: &Event| matches!(event, Event::MembershipEnded { member: who, .. } if who.id == member);
+                let is_a_date = risks.iter().all(|risk| *risk == Risk::ChangesLeaving)
+                    && !did.events.iter().any(Event::is_date_of_an_admin);
                 if did.events.iter().any(leaves)
+                    || is_a_date
                     || self.signed_in_lately(person, session, now).await?
                 {
                     return Ok(());

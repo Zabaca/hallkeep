@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationFilter,
-    InvitationId, InvitationKind, InvitationLeft, Left, Maker, MembershipId, Mention, Named, Page,
+    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId,
+    InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, Named,
     Part, Permission, Reported, RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
@@ -52,20 +52,7 @@ impl Departures for Store {
         self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
             tx.person_now(id).await?;
             // One who may not is refused by this.
-            let (mut tx, departure, ended) = tx.end_membership(&taking, by, id, now).await?;
-            // They could come back at once by one that waited for them under this address.
-            let open = InvitationFilter {
-                state: Some(InvitationKind::Open),
-                address: Some(departure.address.clone()),
-            };
-            let first = Page {
-                after: None,
-                limit: 100,
-            };
-            for one in tx.invitations(&open, &first, now).await?.items {
-                tx.end_one(by, &one, now).await?;
-            }
-            Ok((tx, departure, ended))
+            tx.end_membership(&taking, by, id, now).await
         })
         .await
     }
@@ -79,7 +66,7 @@ impl Departures for Store {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_now(id).await?;
             let whom = tx.judge_change(by.role(), by, id, RoleChange::End).await?;
-            let has = tx.what_ends(by, &whom, Done::Would).await?;
+            let has = tx.what_ends(by.through(), &whom, Done::Would).await?;
             Ok((tx, has.departure))
         })
         .await
@@ -183,7 +170,12 @@ impl Tx<InOrganization> {
     }
 
     /// Everything that somebody has here, and that ends when they leave.
-    pub(crate) async fn what_ends(&mut self, by: &Acting, whom: &Whom, done: Done) -> Result<Has> {
+    pub(crate) async fn what_ends(
+        &mut self,
+        through: Through,
+        whom: &Whom,
+        done: Done,
+    ) -> Result<Has> {
         let id = whom.name.id;
         let mut reading = self.begin_reading().await?;
         let on = &mut reading;
@@ -269,7 +261,7 @@ impl Tx<InOrganization> {
             invitations = self.ends(on, Part::Invitations, read).await?;
         }
         let (files, files_unknown) = self.read_files(on, id).await?;
-        let stops_asking_key = match by.through() {
+        let stops_asking_key = match through {
             Through::Key(key) => self.goes_back_to(key).await? == Some(id),
             Through::Session { .. } | Through::Machine => false,
         };
@@ -579,7 +571,8 @@ impl Tx<InOrganization> {
     /// Keeps the report, once the membership has ended.
     pub(crate) async fn save_departure(
         &mut self,
-        by: &Acting,
+        by: Actor,
+        due: Option<OffsetDateTime>,
         has: Has,
         now: OffsetDateTime,
     ) -> Result<Departure> {
@@ -591,7 +584,8 @@ impl Tx<InOrganization> {
         let mut departure = Departure {
             left: Some(Left {
                 at: now,
-                by: self.called(by.actor()).await?,
+                by: self.called(by).await?,
+                due,
                 kept_until: Some(now + self.log_is_kept_for().await?),
             }),
             is_here: false,

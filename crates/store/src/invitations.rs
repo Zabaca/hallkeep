@@ -142,7 +142,7 @@ impl Invitations for Store {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
             may_invite(own.role(), was.role)?;
-            tx.end_one(by, &was, now).await?;
+            tx.end_one(by.actor(), &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
                 address: &was.address,
@@ -177,7 +177,7 @@ impl Invitations for Store {
             if !own.reaches(was.role) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            tx.end_one(by, &was, now).await?;
+            tx.end_one(by.actor(), &was, now).await?;
             let is = tx.invitation(id, now).await?;
             Ok((tx, is, Ended::no_access()))
         })
@@ -1119,7 +1119,7 @@ impl Tx<InOrganization> {
     /// already stays as it is.
     pub(crate) async fn end_one(
         &mut self,
-        by: &Acting,
+        by: Actor,
         was: &Invitation,
         now: OffsetDateTime,
     ) -> Result<()> {
@@ -1142,7 +1142,7 @@ impl Tx<InOrganization> {
             invitation: was.id,
             address: was.address.clone(),
         };
-        self.record(by.actor(), &event).await
+        self.record(by, &event).await
     }
 
     /// A letter that waits is not sent any more. One that is being sent goes, with a link that does not

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
     EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
-    MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
+    LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
     OrganizationId, PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure,
     Session, Storage, provisioning::ProvisioningFailure,
 };
@@ -105,6 +105,8 @@ pub struct Member {
     pub groups: Vec<Mention<GroupId>>,
     pub created_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    /// The date on which they are to leave. None for almost everybody.
+    pub leaving: Option<LeaveDate>,
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,

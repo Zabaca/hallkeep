@@ -61,6 +61,7 @@ last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
+leaving_dates     | siud |      |      |      | jobs s
 log_to_read       | s    |      |      |      | upkeep s
 mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |

@@ -79,6 +79,13 @@ pub struct Left {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub by: Maker,
+    /// The date on which they were to leave, when the program ended them by that. `at` says when it was done.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub due: Option<OffsetDateTime>,
     /// Until when the report is there, as long as the log is kept for as long as now. None when it could not
     /// be written down, and then nobody can read it again.
     #[serde(with = "time::serde::rfc3339::option")]

@@ -78,6 +78,9 @@ pub enum Risk {
     ChangesMail,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
+    /// A date on which somebody leaves is set, moved or taken back. A hundred of them take nothing from
+    /// anybody on the day on which they are set, so no other rule would stop an agent.
+    ChangesLeaving,
 }
 
 impl Risk {
@@ -102,6 +105,7 @@ impl Risk {
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
+            Self::ChangesLeaving => "changes_leaving",
         }
     }
 }
@@ -260,6 +264,9 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            Self::LeaveDateSet { .. } | Self::LeaveDateTakenBack { .. } => {
+                Some(Risk::ChangesLeaving)
+            }
             Self::AppRemoved { for_good, .. } => {
                 (!for_good.is_nothing()).then_some(Risk::LosesForGood)
             }
@@ -327,6 +334,8 @@ impl Event {
             | Self::SignedOutElsewhere
             | Self::RecoveryStopped { .. }
             | Self::Recovered
+            // The program's own, when a date has come.
+            | Self::LeaveDateHeld { .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
@@ -402,15 +411,25 @@ impl Event {
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
     /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    /// Or somebody is to leave on a date, or no longer is: that takes nothing on the day, however many.
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
-            | Self::SignUpTurnedOn { .. } => true,
+            | Self::SignUpTurnedOn { .. }
+            | Self::LeaveDateSet { .. }
+            | Self::LeaveDateTakenBack { .. } => true,
             _ => false,
         }
+    }
+
+    /// A date for an owner or an admin takes a sign-in from the last minutes, as their end now does. A date for
+    /// anybody else takes none of a person, as their end takes none.
+    pub fn is_date_of_an_admin(&self) -> bool {
+        matches!(self, Self::LeaveDateSet { roles, .. } | Self::LeaveDateTakenBack { roles, .. }
+            if roles.iter().any(|role| *role >= Role::Admin))
     }
 
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
@@ -490,6 +509,9 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MembershipEnded { member, .. }
+            | Self::LeaveDateSet { member, .. }
+            | Self::LeaveDateTakenBack { member, .. }
+            | Self::LeaveDateHeld { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
@@ -566,7 +588,9 @@ impl Event {
             | Self::InvitationMade { role, .. }
             | Self::AgentAdded { role, .. } => *role == Role::Owner,
             Self::KeyMade { role, .. } => role.is_none_or(|role| role == Role::Owner),
-            Self::MembershipEnded { roles, .. } => roles.contains(&Role::Owner),
+            Self::MembershipEnded { roles, .. }
+            | Self::LeaveDateSet { roles, .. }
+            | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
             _ => false,
         };
@@ -890,6 +914,8 @@ pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
         Event::RoleGiven { to: who, .. }
         | Event::RoleTaken { from: who, .. }
         | Event::MembershipEnded { member: who, .. }
+        | Event::LeaveDateSet { member: who, .. }
+        | Event::LeaveDateTakenBack { member: who, .. }
         | Event::MemberChanged { member: who, .. }
         | Event::RecoveryStarted { member: who }
         | Event::GroupMemberRemoved { member: who, .. }
@@ -981,7 +1007,12 @@ impl Asked {
                 about.member = Some(who.clone());
                 about.role = Some(*role);
             }
-            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
+            Some(
+                Event::MembershipEnded { member, .. }
+                | Event::LeaveDateSet { member, .. }
+                | Event::LeaveDateTakenBack { member, .. }
+                | Event::RecoveryStarted { member },
+            ) => {
                 about.member = Some(member.clone());
             }
             Some(Event::MemberChanged { member, changes }) => {
