@@ -1,7 +1,7 @@
 //! The end of an organization, and the way back from it, for whoever runs Hallkeep (refusal R53).
 
-use hallkeep_core::{Acting, EndedOrganization, Mention, OrganizationId, Organizations, plain_or};
-use hallkeep_store::{AddressWent, Store};
+use hallkeep_core::{Acting, EndedOrganization, Mention, OrganizationId, Organizations};
+use hallkeep_store::{MaybeTwoPeople, Store};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -59,7 +59,7 @@ pub async fn end(
     if !is_sure {
         let others = store.who_loses_apps_with(&by).await.map_err(coded)?;
         return Err(format!(
-            "This would end {} ({}). Nothing was changed. Nobody could sign in through it or to an app of it any more. {} What it has is removed for good 30 days later, its audit log included. Its people stay in Hallkeep, with how they sign in and what they have in other organizations. Whoever belongs only to this one, and meanwhile signs up or is invited elsewhere with the same address, begins there as somebody new, and the address is then not theirs here any more. Accounts that Hallkeep made for them in apps stay open there. Take out first what you want to keep: \"hallkeep export\" writes how it is set up, and an auditor of it can download its audit log. Then say --yes. [not_sure]",
+            "This would end {} ({}). Nothing was changed. Nobody could sign in through it or to an app of it any more. {} What it has is removed for good 30 days later, its audit log included. Its people stay in Hallkeep, with how they sign in and what they have in other organizations. Somebody who belongs only to this one can begin elsewhere as somebody new in those 30 days, when they sign up or accept an invitation with the same address and are not signed in to Hallkeep at that moment. They are then here as two people, and that address leads to the new one. Accounts that Hallkeep made for them in apps stay open there. Take out first what you want to keep: \"hallkeep export\" writes how it is set up, and an auditor of it can download its audit log. Then say --yes. [not_sure]",
             one.title,
             one.name,
             who_loses(others)
@@ -103,23 +103,23 @@ pub async fn take_back(
         ));
     };
     // It is back whatever comes of this.
-    let went = store.whose_address_went(back.id, one.ended_at).await;
-    let went = went.map_err(coded);
+    let two = store.who_may_be_two_people(back.id, one.ended_at).await;
+    let two = two.map_err(coded);
     if json {
-        let (went, not_looked) = match &went {
-            Ok(went) => (Some(went), None),
+        let (two, not_looked) = match &two {
+            Ok(two) => (Some(two), None),
             Err(why) => (None, Some(why)),
         };
-        let went = went.map(|all| {
+        let two = two.map(|all| {
             let all = all.iter();
-            let all = all.map(|one| json!({ "name": one.name, "address": one.address }));
+            let all = all.map(|one| json!({ "name": one.name, "addresses": one.addresses }));
             all.collect::<Vec<_>>()
         });
         let mut said = json!({
             "id": back.id,
             "name": back.name,
             "title": back.title,
-            "address_went": went,
+            "maybe_two_people": two,
         });
         if let (Some(why), Some(said)) = (not_looked, said.as_object_mut()) {
             said.insert("not_looked".to_owned(), json!(why));
@@ -127,42 +127,40 @@ pub async fn take_back(
         return Ok(format!("{said:#}"));
     }
     Ok(format!(
-        "{} ({}) is back, and its apps that were on are on again. Whoever was signed in to an app signs in to it once more. Not back: offers of apps, from it and to it, and letters that waited when it ended. An invitation whose letter did not go out says so, and is sent again. {}",
+        "{} ({}) is back, and its apps that were on are on again. Whoever was signed in to an app signs in to it once more. Whoever was signed in to Hallkeep itself still is where that has not run out, and so is a program that acts for them.{} Not back: offers of apps, from it and to it, and letters that waited when it ended. An invitation whose letter did not go out says so, and is sent again.{}",
         back.title,
         back.name,
-        who_is_still_in(&back.name, &went)
+        if two.as_ref().is_ok_and(Vec::is_empty) {
+            ""
+        } else {
+            " Only somebody who began anew elsewhere meanwhile may be signed out."
+        },
+        about_two_people(&two)
     ))
 }
 
-/// Who is signed in to Hallkeep itself as before, and who is not because their address is somebody else's now.
-fn who_is_still_in(organization: &str, went: &Result<Vec<AddressWent>, String>) -> String {
-    const STILL: &str = "was signed in to Hallkeep itself still is where that has not run out, and so is a program that acts for them.";
-    let vouches = |address: &str| {
-        let address = plain_or(address, "ADDRESS");
-        format!(
-            "\n    hallkeep vouch {address} --take-back\n    hallkeep vouch {address} --organization {organization} --yes"
-        )
-    };
-    let went = match went {
-        Ok(went) => went,
+/// Who may be here and elsewhere as two people. It names no command that moves an address, for nobody: whether the
+/// one here ever read the mail there is not known, and whoever runs what is printed would hand it to them.
+fn about_two_people(two: &Result<Vec<MaybeTwoPeople>, String>) -> String {
+    let two = match two {
+        Ok(two) => two,
         Err(why) => {
             return format!(
-                "Whether the address of somebody here has become somebody else's since it ended could not be looked up: {why}. Whoever it happened to is signed out, and cannot sign in here by that address. If somebody tells you so, these two give it back to them. What was begun elsewhere with the address in the meantime is then without it:{}",
-                vouches("ADDRESS")
+                "\n\nWhether somebody here began anew elsewhere since it ended could not be looked up: {why}. If somebody tells you that they do not get in any more, Hallkeep's README says what to do, under \"Somebody who is here as two people\"."
             );
         }
     };
-    let (many, whose) = match went.len() {
-        0 => return format!("Whoever {STILL}"),
-        1 => ("1 person of it".to_owned(), "the address of"),
-        many => (format!("{many} people of it"), "the addresses of"),
+    let (many, they) = match two.len() {
+        0 => return String::new(),
+        1 => ("1 person here has".to_owned(), "that person"),
+        many => (format!("{many} people here have"), "they"),
     };
-    let list: String = went
+    let list: String = two
         .iter()
-        .map(|one| format!("\n  {}, {}{}", one.name, one.address, vouches(&one.address)))
+        .map(|one| format!("\n  {}: {}", one.name, one.addresses.join(", ")))
         .collect();
     format!(
-        "But for who is named below, whoever {STILL}\n\nSince it ended, somebody else has shown that {whose} {many} is theirs. Most often that is the same person, who signed up or was invited elsewhere meanwhile and began there as somebody new. They cannot sign in here by it. Below each name are the two commands that give it back to them. They cost something: what was begun elsewhere with the address in the meantime is then without it, and whoever is signed in there is signed out. So ask them first.{list}"
+        "\n\n{many} an address, and somebody else has shown since it ended that they read the mail there. Hallkeep does not know whether {they} ever did. Whoever is both is here as two people now. To find out, write to the address itself and ask whoever reads there, and not who is named here. Only if they say that they are both, go on as Hallkeep's README says, under \"Somebody who is here as two people\".{list}"
     )
 }
 
@@ -198,10 +196,10 @@ fn shown(ended: &EndedOrganization) -> serde_json::Value {
 mod tests {
     use std::path::Path;
 
-    /// Refusal: whose address went where tells of people elsewhere. Only the command at the machine asks it, and
+    /// Refusal: who may be two people tells of people elsewhere. Only the command at the machine asks it, and
     /// nothing of the API, the console or a program that acts for somebody.
     #[test]
-    fn only_the_command_asks_whose_address_went() {
+    fn only_the_command_asks_who_may_be_two_people() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut folders = vec![crates.to_owned()];
         let mut there = Vec::new();
@@ -213,7 +211,7 @@ mod tests {
                 } else if path.extension().is_some_and(|kind| kind == "rs")
                     && std::fs::read_to_string(&path)
                         .unwrap()
-                        .contains("whose_address_went(")
+                        .contains("who_may_be_two_people(")
                 {
                     let path = path.strip_prefix(crates).unwrap();
                     there.push(path.display().to_string());

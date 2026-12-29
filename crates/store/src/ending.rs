@@ -99,11 +99,12 @@ const TABLES: &[(&str, &[&str])] = &[
 ];
 const ITS_OWN: &[&str] = &["organization_id"];
 
-/// Somebody of an organization that was brought back, whose address is somebody else's since it ended.
+/// Somebody of an organization that was brought back who may be one person with somebody who is new elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddressWent {
+pub struct MaybeTwoPeople {
     pub name: String,
-    pub address: String,
+    /// What they have here, and somebody else has shown since that they read the mail there.
+    pub addresses: Vec<String>,
 }
 
 /// Only whoever is there in person: no key has this, whatever its role, and so no app's program either.
@@ -238,32 +239,33 @@ impl Store {
         .await
     }
 
-    /// Who of an organization that is back has an address that somebody else has shown to be theirs since it ended:
-    /// they themselves, most often, who belonged nowhere else and began anew elsewhere.
+    /// Who of an organization that is back has an address of which somebody else has shown since its end that they
+    /// read the mail there. Often both are one person, who belonged nowhere else and began anew elsewhere. But
+    /// whether the one here ever read that mail is not known: what was only typed looks the same as what was lost.
     ///
     /// Only for whoever is at the machine, who can read whose an address is already. It tells of people elsewhere, so
     /// nothing that an organization asks for may call it: a test holds that.
-    pub async fn whose_address_went(
+    pub async fn who_may_be_two_people(
         &self,
         id: OrganizationId,
         ended_at: OffsetDateTime,
-    ) -> Result<Vec<AddressWent>> {
+    ) -> Result<Vec<MaybeTwoPeople>> {
         self.system(System::Operator, |mut tx| async move {
-            let went: Vec<(String, String)> = sqlx::query_as(
-                "SELECT m.name::text, e.address::text FROM memberships m
-                JOIN person_emails e ON e.person_id = m.person_id
+            let all: Vec<(String, Vec<String>)> = sqlx::query_as(
+                "SELECT m.name::text, array_agg(e.address::text ORDER BY e.address_key)
+                FROM memberships m JOIN person_emails e ON e.person_id = m.person_id
                 WHERE m.organization_id = $1 AND m.ended_at IS NULL AND e.given_up_at IS NULL
                     AND EXISTS (SELECT FROM person_emails o WHERE o.address_key = e.address_key
                         AND o.person_id <> e.person_id AND o.verified_at >= $2)
-                ORDER BY m.name, e.address_key, m.id",
+                GROUP BY m.id, m.name ORDER BY m.name, m.id",
             )
             .bind(id.as_uuid())
             .bind(ended_at)
             .fetch_all(tx.connection())
             .await?;
-            let went = went.into_iter();
-            let went = went.map(|(name, address)| AddressWent { name, address });
-            Ok((tx, went.collect()))
+            let all = all.into_iter();
+            let all = all.map(|(name, addresses)| MaybeTwoPeople { name, addresses });
+            Ok((tx, all.collect()))
         })
         .await
     }

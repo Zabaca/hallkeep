@@ -1084,20 +1084,21 @@ fn few_go_into_an_organization_that_may_have_ended() {
     );
 }
 
-/// Whose address is somebody else's since the end, and nobody whom that does not concern.
+/// Who has an address of which somebody else has shown since the end that they read the mail there, and nobody whom
+/// that does not concern. Each counts once, whatever they have.
 #[tokio::test]
-async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
+async fn it_is_found_who_may_be_two_people_since_the_end() {
     let fixture = Fixture::create().await;
     let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
-    let went = async |since| {
-        let went = store.whose_address_went(a.organization, since).await;
-        let went = went.unwrap().into_iter();
-        went.map(|one| one.address).collect::<Vec<_>>()
+    let found = async |since| {
+        let found = store.who_may_be_two_people(a.organization, since).await;
+        let found = found.unwrap().into_iter();
+        found.map(|one| one.addresses).collect::<Vec<_>>()
     };
     let since = now() - time::Duration::days(3);
-    let none: Vec<String> = Vec::new();
-    // Each address with who is in the organization, whether it still counts as theirs, and since when it is another's.
-    let gives = |address: &str, person: PersonId, counts: bool| {
+    let none: Vec<Vec<String>> = Vec::new();
+    // Each address with who is in the organization, whether it counts as theirs, and since when it is another's.
+    let has = |address: &str, person: PersonId, counts: bool| {
         format!(
             "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
             (gen_random_uuid(), '{}', '{address}', {});",
@@ -1115,47 +1116,47 @@ async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
     let (member, admin) = (a.member.person, a.admin.person);
     let theirs = [
         // Not the address that the organization shows, and written otherwise.
-        gives("Went@example.com", member, false),
-        takes("went@example.com", "1 day"),
+        has("Read@example.com", member, false),
+        takes("read@example.com", "1 day"),
         // Another's before the end.
-        gives("long-ago@example.com", member, false),
+        has("long-ago@example.com", member, false),
         takes("long-ago@example.com", "4 days"),
         // Nobody else has shown it.
-        gives("nobodys@example.com", admin, false),
-        gives("still@example.com", admin, true),
+        has("nobodys@example.com", admin, false),
+        has("still@example.com", admin, true),
         // They said themselves that it is not theirs.
-        gives("given-up@example.com", admin, false),
+        has("given-up@example.com", admin, false),
         takes("given-up@example.com", "1 day"),
         "UPDATE person_emails SET given = false, given_up_at = now() WHERE address = 'given-up@example.com'
             AND verified_at IS NULL;"
             .to_owned(),
         // Of another organization.
-        gives("elsewhere@example.com", fixture.b.member.person, false),
+        has("elsewhere@example.com", fixture.b.member.person, false),
         takes("elsewhere@example.com", "1 day"),
     ];
     database.run(theirs.concat()).await;
-    assert_eq!(went(since).await, ["Went@example.com"]);
-    assert_eq!(went(now()).await, none);
+    assert_eq!(found(since).await, [["Read@example.com"]]);
+    assert_eq!(found(now()).await, none);
 
-    // What the command names gives it back, although the organization does not show this address.
+    // The README's two steps, for an address that the organization does not show.
     let new = format!(
         "INSERT INTO memberships (id, organization_id, person_id, name, address)
-        VALUES (gen_random_uuid(), '{}', md5('went@example.com')::uuid, 'New', 'went@example.com')",
+        VALUES (gen_random_uuid(), '{}', md5('read@example.com')::uuid, 'New', 'read@example.com')",
         fixture.b.organization
     );
     database.run(new).await;
     let name = name_of(&fixture, a).await;
-    let taken = store.take_back_address("Went@example.com", now()).await;
+    let taken = store.take_back_address("Read@example.com", now()).await;
     assert_eq!(taken.unwrap().unwrap().name, "New");
-    let vouched = store.vouch("Went@example.com", Some(&name), true, now());
+    let vouched = store.vouch("Read@example.com", Some(&name), true, now());
     let vouched = vouched.await.unwrap();
     assert!(matches!(vouched, Vouched::Now(..)), "{vouched:?}");
-    assert_eq!(went(since).await, none);
+    assert_eq!(found(since).await, none);
 
     let since_then = "UPDATE person_emails SET verified_at = now()
         WHERE address = 'long-ago@example.com' AND verified_at IS NOT NULL";
     database.run(since_then).await;
-    assert_eq!(went(since).await, ["long-ago@example.com"]);
+    assert_eq!(found(since).await, [["long-ago@example.com"]]);
 
     // Nobody who has left.
     let left = format!(
@@ -1164,5 +1165,5 @@ async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
         a.member.membership
     );
     database.run(left).await;
-    assert_eq!(went(since).await, none);
+    assert_eq!(found(since).await, none);
 }
