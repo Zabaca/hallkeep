@@ -56,7 +56,7 @@ pub enum CustomerCommand {
         in_place_of: Option<String>,
     },
     /// Let the app's own key make customers of it without asking anybody. An agent waits for a person's word.
-    /// The console has no switch for this yet: it is turned on and off here, or over the API.
+    /// The same is in the console, among the settings on the app's page.
     On {
         /// The app's short name or its id
         app: String,

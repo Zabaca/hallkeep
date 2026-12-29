@@ -56,7 +56,10 @@ export interface Area {
   /** Under the organization's address. */
   path: string;
   title: string;
-  place: "bar" | "more";
+  /** "none": only in the menu of a customer's admin. */
+  place: "bar" | "more" | "none";
+  /** Where the area is one of the places of a customer of an app: its order there, and what it is called there. */
+  customer?: { order: number; title?: string };
   /** Among the others in the same place, the lowest first. */
   order: number;
   needs: Permission;

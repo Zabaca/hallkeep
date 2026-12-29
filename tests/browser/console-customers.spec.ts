@@ -1,5 +1,93 @@
-import { beside, northwind } from "./console.ts";
-import { expect, test } from "./hallkeep.ts";
+import type { Browser, Page } from "@playwright/test";
+import { ask, beside, held, northwind, title } from "./console.ts";
+import { Device } from "./device.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
+
+/** Makes a customer of Wiki, whose owner then joins at a device of their own. */
+async function lakeside(browser: Browser, hallkeep: Hallkeep, page: Page, app: string) {
+  const address = "sam.ito@example.com";
+  const made = await ask(page, hallkeep, "POST", `/apps/${app}/customers`, {
+    title: "Lakeside Bakery",
+    owner: address,
+  });
+  const context = await browser.newContext();
+  const sam = await context.newPage();
+  await Device.in(context, sam);
+  await sam.goto(await hallkeep.mailbox.invitation(address));
+  await sam.getByLabel("Your name").fill("Sam Ito");
+  await sam.getByLabel("Your name").press("Enter");
+  await expect(sam).toHaveURL(/\/(apps|console\/customer-[0-9a-f]+)$/);
+  return { sam, id: made.id, home: `${hallkeep.address}/console/${made.id}` };
+}
+
+test("the admin of a customer has three places, and sees who can open the app", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { apps } = await northwind(hallkeep, page);
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, apps.get("wiki") ?? "");
+
+  await sam.goto(home);
+  const nav = sam.getByRole("navigation");
+  await expect(nav.getByRole("link")).toHaveText(["People", "Sign-in", "Organization"]);
+  await expect(sam.getByRole("banner")).toContainText("Lakeside Bakery in Wiki");
+  await expect(sam).toHaveTitle("People · Lakeside Bakery in Wiki");
+  await expect(sam.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toContainText("Can open Wiki");
+  await expect(sam.getByRole("button", { name: "Add people" })).toHaveCount(0);
+
+  await sam.getByLabel("Email address").fill("kim@example.com");
+  await sam.getByLabel("Email address").press("Enter");
+  await expect(sam.getByText("A link to join is on its way to kim@example.com.")).toBeVisible();
+  await expect(sam.getByRole("main").getByRole("button", { name: /kim@example.com/ })).toBeVisible();
+
+  for (const [width, colorScheme] of [
+    [360, "dark"],
+    [1440, "light"],
+  ] as const) {
+    await sam.setViewportSize({ width, height: 900 });
+    await sam.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await held(sam, "customer-people", `${width}-${colorScheme}`);
+  }
+
+  await nav.getByRole("link", { name: "Sign-in" }).click();
+  await expect(sam).toHaveTitle("Sign-in · Lakeside Bakery in Wiki");
+  await expect(sam.getByRole("list", { name: "Sign-in" }).getByRole("button")).toHaveCount(2);
+  await held(sam, "customer-sign-in", "1440");
+
+  await nav.getByRole("link", { name: "Organization" }).click();
+  await sam.getByRole("button", { name: "Change the name" }).click();
+  await beside(sam).getByLabel("What people call it").fill("Lakeside Breads");
+  await beside(sam).getByRole("button", { name: "Save" }).click();
+  await expect(sam.getByRole("banner")).toContainText("Lakeside Breads");
+  await held(sam, "customer-organization", "1440");
+
+  await sam.goto(`${hallkeep.address}/console/northwind-dental`);
+  await expect(title(sam)).toHaveText("This is not an organization of yours");
+  await held(sam, "customer-not-theirs", "1440");
+
+  // Whoever belongs to more than this one reads beside it whose customer it is.
+  await hallkeep.database`INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+    SELECT gen_random_uuid(), ${id}, person_id, name, address, true FROM memberships
+    WHERE address = 'robin@example.com'`;
+  await hallkeep.database`INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT m.organization_id, m.id, r.id FROM memberships m
+    JOIN roles r ON r.organization_id = m.organization_id AND r.app_id IS NULL AND r.key = 'admin'
+    WHERE m.organization_id = ${id} AND m.address = 'robin@example.com'`;
+  await page.goto(`${hallkeep.address}/console/northwind-dental`);
+  await page.getByRole("banner").getByRole("button", { name: "Robin Vega" }).click();
+  await expect(page.getByRole("menuitem", { name: /Lakeside/ })).toHaveText("Lakeside Breads Wiki");
+
+  await sam.goto(`${home}/organization`);
+  await expect(sam.getByRole("button", { name: "End Lakeside Breads" })).toHaveCount(0);
+  const taken = sam.waitForEvent("download");
+  await sam.getByRole("link", { name: "Download the log" }).click();
+  await taken;
+  await sam.getByRole("button", { name: "End Lakeside Breads" }).click();
+  await sam.getByRole("button", { name: "Yes, end Lakeside Breads" }).click();
+  await expect(sam).not.toHaveURL(/\/console\//);
+});
 
 test("an app's own key is let make customers, and the words about a key for it say so", async ({
   hallkeep,

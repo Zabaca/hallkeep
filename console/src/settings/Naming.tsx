@@ -40,7 +40,8 @@ const Names = ({ settings, read }: { settings: Organization; read: Read<Organiza
       const got = file.heard(await api.patch("", {}, changes, { version }));
       // The console's address holds the short name, so it goes where the organization is now.
       if (got.value.name !== organization.name) {
-        replaceAddress(`${addressIn(got.value.name, "settings")}?open=setting.name`);
+        const page = organization.customerOf ? "organization" : "settings";
+        replaceAddress(`${addressIn(got.value.name, page)}?open=setting.name`);
       }
       return got;
     },
