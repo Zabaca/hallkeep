@@ -123,6 +123,88 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     assert_eq!(place.value(IN).await, "100");
 }
 
+/// Refusal: whoever reads one mailbox is not any number of people, however they write its address. Right digits give
+/// back what its letters counted for, and a mail service has no limit as a domain. Whoever does not get in, is
+/// invited or has another mailbox there costs it nothing.
+#[tokio::test]
+async fn one_mailbox_does_not_make_any_number_of_people() {
+    const SAYS: &str = "Several people have signed up with this mailbox";
+    let mut place = Place::open().await;
+    place.with_letters_at_once(50);
+    for address in [
+        "robin@gmail.com",
+        "r.obin@gmail.com",
+        "robin+2@gmail.com",
+        "ro.bin+3@googlemail.com",
+        "Robin+4@gmail.com",
+    ] {
+        assert!(place.gets_in(address).await, "{address}");
+    }
+    let mut robin = place.server.browser();
+    let address = "robin+5@gmail.com";
+    let name = place.to_the_name(&mut robin, address, 0).await;
+    let held = robin.fill_in(&name, &[("name", "Robin")]).await;
+    assert_eq!(held.status, 429, "{}", held.body);
+    assert!(held.body.contains(SAYS), "{}", held.body);
+    assert!(held.body.contains("in 24 hours"), "{}", held.body);
+    assert_eq!(place.value(IN).await, "5");
+    assert!(place.gets_in("kim@gmail.com").await);
+
+    let invited = "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at)
+        SELECT gen_random_uuid(), o.id, 'robin+5@gmail.com', r.id, sha256('robin'::bytea), now(), now() + interval '7 days'
+        FROM organizations o JOIN roles r ON r.organization_id = o.id AND r.key = 'member' AND r.app_id IS NULL
+        WHERE o.title = 'Customers of Notes'";
+    let alone = format!("SET session_replication_role = replica; {invited}");
+    place.run(&alone).await;
+    let page = robin.fill_in(&name, &[("name", "Robin")]).await;
+    assert!(Place::is_opened(&mut robin, &page.onward()).await);
+}
+
+/// Refusal: however many strangers sign up, whoever signs in has three of four places for letters. So the letter of a
+/// sign-up is marked as one, and whatever sends them goes by that. One letter goes each second here.
+#[tokio::test(flavor = "multi_thread")]
+async fn letters_to_strangers_hold_up_nobody_who_signs_in() {
+    const STRANGERS: usize = 30;
+    let mut place = Place::open().await;
+    place.with_letters_at_once(2);
+    let mut browser = place.server.browser();
+    let to = place.signs_up(&mut browser).await;
+    for n in 0..STRANGERS {
+        let address = format!("stranger{n}@example.com");
+        let page = place.asks_with(&mut browser, &to, &address).await;
+        assert_eq!(page.status, 303, "{}", page.body);
+    }
+    let code = [("address", crate::OPS)];
+    let page = browser.fill_in("/sign-in/code", &code).await;
+    assert_eq!(page.status, 303, "{}", page.body);
+    let left = async |marked: &str| {
+        let of = "SELECT count(*) FROM jobs WHERE kind = 'send_code' AND done_at IS NULL";
+        let left = place.value(&format!("{of} AND {marked}")).await;
+        left.parse::<usize>().unwrap()
+    };
+    let is_marked = "data @> '{\"signs_up\": true}'";
+    for _ in 0..1000 {
+        if left(&format!("NOT {is_marked}")).await == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    let waiting = left(is_marked).await;
+    assert!(waiting >= 10, "only {waiting} strangers still wait");
+}
+
+/// Of most numbers a day has no whole part, and one that the program takes at its start has to work.
+#[tokio::test]
+async fn letters_go_out_with_any_number_that_an_operator_says() {
+    for letters in ["1", "700", "100000"] {
+        let place = Place::set(&[("HALLKEEP_SIGN_UP_LETTERS_A_DAY", letters)]).await;
+        let mut browser = place.server.browser();
+        let to = place.signs_up(&mut browser).await;
+        let page = place.asks_with(&mut browser, &to, KIM).await;
+        assert_eq!(page.status, 303, "{letters}: {}", page.body);
+    }
+}
+
 /// Refusal: what nobody answered from one network at one app has an end, whatever the domains. Digits that are
 /// typed make room again. The number is an eighth of what the operator says for each app.
 #[tokio::test]

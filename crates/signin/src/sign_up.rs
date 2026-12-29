@@ -173,13 +173,15 @@ impl<S: Storage> App<S> {
     }
 
     /// What a letter to somebody who signs up counts under, for whoever types its digits gives most of it back.
-    fn letter_of<'a>(here: &Here, mailbox: &'a str, app: &'a Uuid) -> [Attempt<'a>; 4] {
+    fn letter_of<'a>(here: &Here, mailbox: &'a str, app: &'a Uuid) -> [Attempt<'a>; 6] {
         let app = Some(app.as_bytes().as_slice());
         [
             here.attempt_of_nobody(Try::SignUpLetter, Some(mailbox.as_bytes())),
-            here.attempt_of_nobody(Try::SignUpOfAll, Some(b"")),
             here.attempt_of_nobody(Try::SignUpOfApp, app),
             here.attempt_of_nobody(Try::SignUpShare, app),
+            here.attempt_of_nobody(Try::SignUpSite, app),
+            here.attempt_of_nobody(Try::SignUpOfAll, app),
+            here.attempt_of_nobody(Try::SignUpSiteOfAll, None),
         ]
     }
 
@@ -206,9 +208,9 @@ impl<S: Storage> App<S> {
         may.map_err(Problem::stored::<S>)?.map_err(|(at, wait)| {
             let by = match attempts.get(at).map(|one| one.what) {
                 Some(Try::SignUpLetter) => Held::Address,
-                Some(Try::SignUpOfApp) => Held::App,
-                Some(Try::SignUpOfAll) => Held::Everybody,
+                Some(Try::SignUpOfApp | Try::SignUpOfAll) => Held::App,
                 Some(Try::SignUpOfDomain) => Held::Domain,
+                Some(Try::SignUpOfMailbox) => Held::Mailbox,
                 _ => Held::Network,
             };
             Problem::SignUpHeld { by, wait }
@@ -217,7 +219,8 @@ impl<S: Storage> App<S> {
 
     /// The last button, which is counted by network before the line in which all wait who sign up there. Nothing
     /// gives that back: whoever has one code that is good could otherwise fill that line with it, and everybody else
-    /// would be told to try again. Their domain is counted when they are signed up, unless they are invited.
+    /// would be told to try again. Their domain is counted when they are signed up, and the mailbox of whoever is new,
+    /// unless they are invited.
     async fn signs_up(
         &self,
         here: &Here,
@@ -227,14 +230,23 @@ impl<S: Storage> App<S> {
     ) -> Result<SignedUp, Problem> {
         self.may_try(here.attempt_of_nobody(Try::SignUp, None))
             .await?;
-        let domain = self.domains.shared.counted(address);
-        let domain = domain.filter(|_| !is_invited);
-        let of_domain = domain
-            .map(|domain| here.attempt_of_nobody(Try::SignUpOfDomain, Some(domain.as_bytes())));
-        self.may_all(of_domain.as_slice()).await?;
+        let (domain, mailbox) = (self.domains.shared.counted(address), mailbox(address));
+        let is_new = matches!(signs_up.who, WhoSignsUp::New { .. });
+        let mailbox = is_new.then_some(mailbox.as_str());
+        let of_them = [
+            (Try::SignUpOfDomain, domain),
+            (Try::SignUpOfMailbox, mailbox),
+        ];
+        let of_them = of_them.into_iter().filter(|_| !is_invited);
+        let of_them: Vec<_> = of_them
+            .filter_map(|(what, of)| Some(here.attempt_of_nobody(what, Some(of?.as_bytes()))))
+            .collect();
+        self.may_all(&of_them).await?;
         let done = self.storage.sign_up(signs_up, now()).await;
-        if let (Some(of_domain), false) = (of_domain, matches!(done, Ok(SignedUp::Joined(_)))) {
-            self.storage.it_worked(of_domain).await;
+        if !matches!(done, Ok(SignedUp::Joined(_))) {
+            for one in of_them {
+                self.storage.it_worked(one).await;
+            }
         }
         done.map_err(Problem::stored::<S>)
     }
