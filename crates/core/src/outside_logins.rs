@@ -239,7 +239,7 @@ impl OutsideLoginSettings {
             |who| who.as_str().to_owned(),
         );
         // What else there is says who is believed and who may come, and what they proved would end with it.
-        if self.on && changes.iter().any(|change| change.field != "title") {
+        if self.on && (change.secret.is_some() || changes.iter().any(|one| one.field != "title")) {
             return Err(OutsideLoginFailure::IsOn);
         }
         if change.secret.is_some() {
@@ -283,12 +283,10 @@ pub enum OutsideLoginFailure {
     OpenToTheWorld,
     /// GitHub signs nothing that could be asked for, and Google only whose accounts it is.
     CannotNarrow,
-    /// People come in by it, so it is turned off before anything but its title and its secret changes.
+    /// People come in by it, so it is turned off before anything but its title changes.
     IsOn,
     /// Somebody is connected by it, or an agent that it let in goes on.
     WasUsed,
-    /// Only an owner gives one that is on another secret.
-    SecretByOwner,
     /// Without it no owner could come in any more.
     NoOwnerLeft,
 }
@@ -466,9 +464,9 @@ mod tests {
         }
     }
 
-    /// What changes who is believed waits until the login is off. Its title and its secret do not.
+    /// What changes who is believed waits until the login is off. Its title does not.
     #[test]
-    fn of_one_that_is_on_only_the_title_and_the_secret_change() {
+    fn of_one_that_is_on_only_the_title_changes() {
         let secret = Some(SealedOutsideSecret(b"new".to_vec()));
         let none = OutsideLoginChange::default;
         let is_on = Err(OutsideLoginFailure::IsOn);
@@ -480,7 +478,7 @@ mod tests {
                 },
                 Ok(1),
             ),
-            (OutsideLoginChange { secret, ..none() }, Ok(1)),
+            (OutsideLoginChange { secret, ..none() }, is_on),
             (
                 OutsideLoginChange {
                     client_id: Some("another".to_owned()),

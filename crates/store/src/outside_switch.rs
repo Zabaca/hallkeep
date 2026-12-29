@@ -261,7 +261,7 @@ impl Tx<InOrganization> {
 mod tests {
     use hallkeep_core::{
         Approvals, Failure, OnlyIf, OutsideLogin, OutsideLoginChange, OutsideLoginNoted,
-        OutsideLogins, Risk, Role, SealedOutsideSecret, Yes,
+        OutsideLogins, Risk, Role, Yes,
     };
 
     use super::*;
@@ -276,13 +276,6 @@ mod tests {
 
     fn failed<T>(why: OutsideLoginFailure) -> Result<T> {
         Err(Failure::OutsideLogin(why).into())
-    }
-
-    fn secret() -> OutsideLoginChange {
-        OutsideLoginChange {
-            secret: Some(SealedOutsideSecret(b"new".to_vec())),
-            ..OutsideLoginChange::default()
-        }
     }
 
     /// The rules take a passkey and an outside login, and everybody has been here for long.
@@ -588,48 +581,19 @@ mod tests {
         assert!(!off.unwrap().on);
     }
 
-    /// While it is on, a new secret is an owner's word, whoever asks for it, and signs nobody out. Whatever says who is
-    /// believed waits until it is off, and it is not removed with what tells whom it let in.
+    /// Whatever says who is believed waits until it is off, and it is not removed with what tells whom it let in.
     #[tokio::test]
-    async fn of_one_that_is_on_little_changes() {
+    async fn of_one_that_is_on_only_the_title_changes() {
         let fixture = begin().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let login = a.outside.id;
-        let (admin, with_key) = (
-            inside(store, a, &a.admin).await,
-            agent(store, a, "rotator", [5; 32]).await.0,
-        );
-        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{login}'");
-        let before = fixture.database.value(edition.clone()).await;
-        let changed = store
-            .change_outside_login(&admin, login, None, &secret())
-            .await;
-        assert_eq!(changed, failed(OutsideLoginFailure::SecretByOwner));
-        let asked = waits(
-            store
-                .change_outside_login(&with_key, login, None, &secret())
-                .await,
-        );
-        assert_eq!(
-            (asked.needs, asked.risks.first()),
-            (Role::Owner, Some(&Risk::StopsSignIn))
-        );
+        let owner = Acting::operator(a.organization);
         let title = OutsideLoginChange {
             title: Some("Work".to_owned()),
             ..OutsideLoginChange::default()
         };
-        let named = store
-            .change_outside_login(&with_key, login, None, &title)
-            .await;
-        assert!(named.unwrap().on);
-        make_owner(&fixture, a, &a.shared).await;
-        let owner = inside(store, a, &a.shared).await;
-        let changed = store
-            .change_outside_login(&owner, login, None, &secret())
-            .await;
-        assert!(changed.unwrap().has_secret);
-        assert_eq!(fixture.database.value(edition).await, before);
-
+        let changed = store.change_outside_login(&owner, login, None, &title);
+        assert!(changed.await.unwrap().on);
         let narrowed = OutsideLoginChange {
             only: Some(Some(OnlyIf {
                 claim: "hd".to_owned(),

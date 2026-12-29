@@ -44,7 +44,8 @@ pub enum Risk {
     HandsLink,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
-    /// Everybody signs in by other rules, or an app that asks for more than those is not held to it any more.
+    /// Everybody signs in by other rules, or by an outside login no longer, or an app that asks for more than the rules
+    /// is not held to it any more.
     ChangesSignInRules,
     /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
@@ -273,13 +274,8 @@ impl Event {
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
-            Self::SamlAppKeyChanged { .. } | Self::OutsideLoginTurnedOff { .. } => {
-                Some(Risk::StopsSignIn)
-            }
-            // The other server may not know the new secret.
-            Self::OutsideLoginChanged { .. } => {
-                self.changes_login_in_use().then_some(Risk::StopsSignIn)
-            }
+            Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
+            Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -382,9 +378,10 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
-            // One that is off believes nobody and lets nobody in. Whoever makes it possible to turn one on says
-            // here that it waits: see the ticket (44, section 4).
+            // One that is off believes nobody and lets nobody in, and of one that is on only the title changes.
+            // Whoever makes it possible to turn one on says here that it waits: see the ticket (44, section 4).
             | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
@@ -436,12 +433,6 @@ impl Event {
         matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
     }
 
-    /// Whether it changes more than the title of an outside login by which people come in.
-    fn changes_login_in_use(&self) -> bool {
-        matches!(self, Self::OutsideLoginChanged { changes, set_up, .. }
-            if set_up.on && changes.iter().any(|change| change.field != "title"))
-    }
-
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
     /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
@@ -455,7 +446,6 @@ impl Event {
             | Self::SignUpTurnedOn { .. }
             // Everybody who comes by it is out at that moment.
             | Self::OutsideLoginTurnedOff { .. } => true,
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             _ => false,
         }
     }
@@ -631,7 +621,6 @@ impl Event {
             Self::MembershipEnded { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
             Self::OrganizationEnded { .. } => true,
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }
@@ -1085,10 +1074,9 @@ impl Asked {
             Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
                 about.saml_key = Some(*key);
             }
-            Some(
-                Event::OutsideLoginTurnedOff { login, .. }
-                | Event::OutsideLoginChanged { login, .. },
-            ) => about.outside_login = Some(login.clone()),
+            Some(Event::OutsideLoginTurnedOff { login, .. }) => {
+                about.outside_login = Some(login.clone());
+            }
             _ => {}
         }
         about
@@ -1818,14 +1806,6 @@ mod tests {
             id: crate::OutsideLoginId::new(),
             name: "Google".to_owned(),
         };
-        let in_use = |field| Event::OutsideLoginChanged {
-            login: google(),
-            changes: vec![change(field, "", "given")],
-            set_up: crate::OutsideLoginNoted {
-                on: true,
-                ..at_google()
-            },
-        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1913,23 +1893,12 @@ mod tests {
                 admin,
             ),
             (
-                Event::OutsideLoginChanged {
-                    login: google(),
-                    changes: vec![change("client_secret", "", "given")],
-                    set_up: at_google(),
-                },
-                None,
-                admin,
-            ),
-            (in_use("title"), None, admin),
-            (in_use("client_secret"), Some(Risk::StopsSignIn), owner),
-            (
                 Event::OutsideLoginTurnedOff {
                     login: google(),
                     set_up: at_google(),
                     let_in: None,
                 },
-                Some(Risk::StopsSignIn),
+                Some(Risk::ChangesSignInRules),
                 admin,
             ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),

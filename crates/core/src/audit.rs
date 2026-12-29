@@ -726,8 +726,8 @@ pub enum Event {
     OutsideLoginTurnedOff {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
-        /// Counted only where somebody read it before they said yes. Whoever turns one off themselves does not
-        /// wait for the count.
+        /// Counted for whoever says yes to an agent, and in no entry of the log. Whoever turns one off themselves
+        /// does not wait for it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         let_in: Option<OutsideLetIn>,
     },

@@ -1506,6 +1506,15 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        if route.id == "turn_off_outside_login" {
+            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            api.fixture.database.run(on).await;
+        }
+        // While somebody is connected to it, it stays.
+        if route.id == "remove_outside_login" {
+            let none = "DELETE FROM outside_people";
+            api.fixture.database.run(none).await;
+        }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
             let none = "DELETE FROM saml_apps_staying";
@@ -1513,7 +1522,7 @@ async fn the_description_is_true() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" => &api.console(a.admin.person).await,
+            "let_people_sign_up" | "turn_off_outside_login" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

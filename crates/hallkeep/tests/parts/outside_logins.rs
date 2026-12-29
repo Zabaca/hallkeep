@@ -9,8 +9,12 @@ POST   /api/v1/organizations/{organization}/outside-logins                 chang
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
+GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
 ",
-    held: 3,
+    // While it is on, only its title changes.
+    lacks: &["UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'"],
+    held: 5,
     ids: &[(
         "outside_login",
         "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
@@ -20,7 +24,7 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
         "change_outside_login If-Match",
         "remove_outside_login If-Match",
     ],
-    last: &["remove_outside_login"],
+    last: &["turn_off_outside_login", "remove_outside_login"],
     entries: &[
         (
             "outside_login_added",
@@ -43,6 +47,11 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
                     "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_turned_off",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
         ),
         (
             "outside_login_connected",

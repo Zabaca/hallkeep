@@ -134,7 +134,7 @@ pub enum RiskShown {
     HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
-    /// Everybody signs in by other rules. Or an app that uses SAML lets people in who did not sign in as it asks.
+    /// Everybody signs in by other rules, or nobody by an outside login any more. Or an app that uses SAML lets people in who did not sign in as it asks.
     ChangesSignInRules,
     /// An app is opened to another organization.
     OpensToOthers,
@@ -416,7 +416,7 @@ pub struct AgentShown {
 }
 
 impl AgentShown {
-    fn of(agent: Agent, now: OffsetDateTime) -> Self {
+    pub(crate) fn of(agent: Agent, now: OffsetDateTime) -> Self {
         Self {
             says: words::ends(&agent),
             id: agent.agent.id.as_uuid(),

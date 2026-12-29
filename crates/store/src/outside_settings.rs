@@ -5,7 +5,7 @@ use hallkeep_core::{
     Acting, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Made,
     Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, Role, SealedOutsideSecret, Through, WAITING_OF_A_PERSON, WhoCameBy,
+    Permission, SealedOutsideSecret, WAITING_OF_A_PERSON, WhoCameBy,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -105,14 +105,9 @@ impl OutsideLogins for Store {
         version: Option<i64>,
         change: &OutsideLoginChange,
     ) -> Result<OutsideLoginSettings> {
-        self.change(by, NEEDS, |mut tx, own| async move {
+        self.change(by, NEEDS, |mut tx, _| async move {
             let mut is = tx.outside_login(login).await?;
             expected(version, is.version)?;
-            // An agent's waits for an owner's yes.
-            let is_person = matches!(by.through(), Through::Session { .. });
-            if is.on && change.secret.is_some() && is_person && own.role() != Role::Owner {
-                return Err(OutsideLoginFailure::SecretByOwner.into());
-            }
             let was = named(&is);
             let changes = is.apply(change)?;
             if changes.is_empty() {

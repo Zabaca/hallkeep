@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
-    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
+    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, OutsideLetIn, Risk, Role,
+    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -81,6 +81,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Invite {} as {}", short(address), a(*role))
         }
         Event::SignInRulesChanged { .. } => "Change how everyone signs in".to_owned(),
+        Event::OutsideLoginTurnedOff { login, .. } => {
+            format!("Turn off the outside login {}", short(&login.name))
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -206,6 +209,55 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
+}
+
+/// What an outside login let in, for whoever turns it off. Of nobody by name (ticket 24).
+fn it_let_in(let_in: &OutsideLetIn) -> Vec<String> {
+    let people = |people, one: &str, many: &str| match people {
+        1 => format!("1 {one}"),
+        _ => format!("{people} {many}"),
+    };
+    if let_in.people == 0 && let_in.agents == 0 {
+        return vec!["Nobody here is connected to it.".to_owned()];
+    }
+    let mut says = Vec::new();
+    for (count, one, many) in [
+        (
+            let_in.people,
+            "person here is connected to it.",
+            "people here are connected to it.",
+        ),
+        (
+            let_in.no_way,
+            "of them has nothing else that gets them in, and needs a recovery.",
+            "of them have nothing else that gets them in, and need a recovery.",
+        ),
+        (
+            let_in.sets_up,
+            "of them has to set something up first, such as a second step.",
+            "of them have to set something up first, such as a second step.",
+        ),
+        (
+            let_in.joined_lately,
+            "of them joined in the last seven days, and what else they have is not told.",
+            "of them joined in the last seven days, and what else they have is not told.",
+        ),
+        (
+            let_in.address_not_said,
+            "of them has not said yet that their address is theirs, and what else they have is not told.",
+            "of them have not said yet that their addresses are theirs, and what else they have is not told.",
+        ),
+        (
+            let_in.agents,
+            "agent has a key that was made by somebody who had come in by it, and goes on.",
+            "agents have a key that was made by somebody who had come in by it, and go on.",
+        ),
+    ] {
+        if count > 0 {
+            says.push(people(count, one, many));
+        }
+    }
+    says
 }
 
 /// What a new app with SAML is set up as, beside what is said with its id. Each setting is named, so that
@@ -1110,6 +1162,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Change what everyone here needs to sign in. {}",
             settings::say(changes)
         ),
+        Event::OutsideLoginTurnedOff {
+            login,
+            set_up,
+            let_in,
+        } => {
+            let whole = format!(
+                "Turn off the outside login {}, which leads to {}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            );
+            let let_in = let_in.as_ref().map(it_let_in).unwrap_or_default();
+            [vec![whole], let_in].concat().join(" ")
+        }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
         }
