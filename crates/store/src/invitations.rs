@@ -35,8 +35,11 @@ use crate::tokens::Ended;
 const NOT_NEEDED: &str = "The invitation was over before its letter went out.";
 /// The same for one whose link would not work.
 const MAY_NOT_NOW: &str = "Whoever invited may not give this any more, so the letter with the link was not sent. Send the invitation again, which makes it yours.";
+/// The same for one that waited when its organization ended. The database writes it (migration 0050).
+const ENDED_BEFORE: &str =
+    "The organization ended before this letter went out. Send the invitation again.";
 /// What Hallkeep says of a letter by itself, also of one for the installation's mail server.
-const OWN_WORDS: [&str; 3] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE];
+const OWN_WORDS: [&str; 4] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE, ENDED_BEFORE];
 
 impl From<InvitationFailure> for Error {
     fn from(failure: InvitationFailure) -> Self {
@@ -482,6 +485,7 @@ macro_rules! invitations_like {
     };
 }
 
+// Each group is looked up by itself, or Postgres reads all that the organization has for each invitation.
 macro_rules! select_invitations {
     ($($rest:expr),*) => {
         concat!(
@@ -492,7 +496,8 @@ macro_rules! select_invitations {
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(g.id, g.name, g.title)
                         ORDER BY g.name), '[]')
                     FROM invitation_groups n
-                    JOIN groups g ON g.organization_id = n.organization_id AND g.id = n.group_id
+                    JOIN LATERAL (SELECT * FROM groups WHERE id = n.group_id OFFSET 0) g
+                        ON g.organization_id = n.organization_id
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
@@ -1237,7 +1242,7 @@ impl Tx<InOrganization> {
         link: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
-        self.hold_still().await?;
+        self.hold().await?;
         let (tx, found) = self.invited(link).await?;
         let found = found.filter(|(_, expires_at)| now < *expires_at);
         Ok((tx, found.map(|(used, _)| used)))

@@ -119,6 +119,7 @@ crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
 crates/config/src/templates.rs: hallkeep app add --template {}
+crates/hallkeep/src/ending.rs: hallkeep end-organization {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/links.rs: --organization {}
 crates/hallkeep/src/links.rs: hallkeep key create --owner --organization {name}
