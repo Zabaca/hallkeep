@@ -504,15 +504,16 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref};
     use hallkeep_core::{
-        Acting, Customers, Departures, Failure, Invitations, InvitesToApp, Management,
-        NewInvitation, NewLink, Role, decide_for_customer,
+        Accepted, Acting, Customers, Departures, Failure, InvitationId, Invitations, InvitesToApp,
+        Management, NewInvitation, NewLink, Role, decide_for_customer,
     };
+    use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref};
     use hallkeep_core::{InvitationFailure, JobId, Letter, MailRoute, NewJob, Whose, Work};
     use uuid::Uuid;
 
     use super::*;
+    use crate::customers::ByAddress;
     use crate::customers::tests::{customer, full, key};
     use crate::error::Error;
     use crate::invitations::tests::joins;
@@ -864,5 +865,82 @@ mod tests {
         store.take_app(&there.key, there.robin).await.unwrap();
         assert!(!there.is_kept().await);
         there.key_may_give().await;
+    }
+
+    /// Refusal R58: the key is asked by the address that it has, and somebody whom an admin ended can have
+    /// another, or had theirs changed. Its invitation brings them back by neither. The key is not told, and an
+    /// admin of the customer who sends it again makes it their own.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_brings_back_nobody_who_was_ended() {
+        for (renamed, written) in [(false, "robin.home@example.com"), (true, ADDRESS)] {
+            let there = there().await;
+            there.by_name().await;
+            let (store, a) = (&there.fixture.store, &there.fixture.a);
+            if renamed {
+                let sql = format!(
+                    "UPDATE memberships SET address = 'robin.new@example.com' WHERE id = '{}'",
+                    there.robin.as_uuid()
+                );
+                there.fixture.database.run(sql).await;
+            }
+            let ended = store.end_membership(&there.admin, there.robin, now()).await;
+            ended.unwrap();
+            let new = InvitesToApp {
+                address: written.to_owned(),
+                ..there.invitation()
+            };
+            let answered = store.invite_to_app(&there.key, &new, now()).await;
+            assert!(answered.is_ok(), "{written}: {:?}", answered.err());
+            let person = full(store, a.member.person, a.member.session).await;
+            let joined = joins(store, new.link.hash, &person, None).await;
+            assert_eq!(joined, Ok(Accepted::LinkOver), "{written}");
+            let has = format!(
+                "SELECT format('%s %s', (SELECT count(*) FROM memberships WHERE id = '{0}' AND ended_at IS NULL),
+                    (SELECT count(*) FROM app_access_taken WHERE membership_id = '{0}'))",
+                there.robin.as_uuid()
+            );
+            assert_eq!(there.fixture.database.value(has).await, "0 1", "{written}");
+
+            let id = format!(
+                "SELECT id FROM invitations WHERE organization_id = '{}' AND address = '{written}'
+                    AND revoked_at IS NULL",
+                there.id
+            );
+            let id = there.fixture.database.value(id).await;
+            let id = InvitationId::from_uuid(id.parse().unwrap());
+            let link = NewLink {
+                hash: [81; 32],
+                letter: None,
+                handed: false,
+            };
+            let again = store.invite_again(&there.admin, id, &link, now()).await;
+            again.unwrap();
+            let joined = joins(store, link.hash, &person, None).await;
+            assert_eq!(joined, Ok(Accepted::Joined), "{written}");
+        }
+    }
+
+    /// The same for whoever shows an address by signing up, who belongs nowhere any more and has it as their own.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_does_not_take_in_an_ended_person_who_signs_up() {
+        let there = there().await;
+        let sql = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES (gen_random_uuid(), '{0}', '{ADDRESS}', now());
+            UPDATE memberships SET address = 'robin.work@example.com' WHERE id = '{1}';
+            UPDATE memberships SET ended_at = now() WHERE person_id = '{0}'",
+            there.fixture.a.member.person.as_uuid(),
+            there.robin.as_uuid()
+        );
+        there.fixture.database.run(sql).await;
+        let store = &there.fixture.store;
+        let invited = store
+            .invite_to_app(&there.key, &there.invitation(), now())
+            .await;
+        invited.unwrap();
+        let was_there = store.in_organization(there.id, |tx| async move {
+            let (tx, brought) = tx.brought_by(ADDRESS, now()).await?;
+            Ok((tx, matches!(brought, ByAddress::WasThere)))
+        });
+        assert!(was_there.await.unwrap());
     }
 }

@@ -202,4 +202,5 @@ What differs from the paper, or it did not say:
 - A second invitation while one that brings the app waits is answered with that one, and no letter goes out. One that waits and does not bring the app is `invited_already`.
 - An invitation by the key for somebody who belongs there already adds the role to what they have.
 - Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
+- An invitation that the key sent brings back nobody who was ended or left there, whatever address it went to, since somebody can have several or had theirs changed. The key is answered as for anybody. An admin of the customer who sends it again makes it their own.
 - The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.

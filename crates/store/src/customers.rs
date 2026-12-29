@@ -838,8 +838,8 @@ impl Tx<InOrganization> {
     /// What an address brings here that somebody new has shown to be theirs. Only they may be told.
     ///
     /// An invitation that is open for it counts, and is taken by signing up: so there is no moment in which the
-    /// first owner of a customer becomes a plain member of it. Not one from before somebody left with the address,
-    /// or with another one while this was theirs as well.
+    /// first owner of a customer becomes a plain member of it. Not one that does not bring back whoever left with
+    /// the address, or with another one while this was theirs as well ([`Used::brings_back`]).
     pub(crate) async fn brought_by(
         mut self,
         address: &str,
@@ -870,7 +870,7 @@ impl Tx<InOrganization> {
         }
         let (tx, invitation) = tx.invited_at(address, now).await?;
         let brought = match (invitation, left) {
-            (Some(used), left) if left.is_none_or(|left| used.created_at > left) => {
+            (Some(used), left) if left.is_none_or(|left| used.brings_back(left)) => {
                 ByAddress::Invited(used)
             }
             (_, Some(_)) => ByAddress::WasThere,

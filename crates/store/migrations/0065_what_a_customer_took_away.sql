@@ -128,6 +128,10 @@ END
 $$;
 ALTER FUNCTION take_ways(text, uuid[], uuid[]) SET enable_seqscan = off SET jit = off;
 
+-- Whether an app's key made the invitation. Such a one brings back nobody who was ended there, whatever address it
+-- was sent to: the key writes to the address that it has, and somebody can have several, or have had theirs changed.
+ALTER TABLE invitations ADD COLUMN by_app_key boolean NOT NULL DEFAULT false;
+
 -- It goes with its organization. 0050 made these policies for the tables that were there before it.
 CREATE POLICY removal_reads ON app_access_taken FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

@@ -349,8 +349,7 @@ impl Invitations for Store {
             let place = tx.place_of(person).await?;
             match place {
                 Some((_, None)) => return Ok((tx, Accepted::MemberAlready)),
-                // Whoever left could have seen it before, or made it.
-                Some((_, Some(last_ended_at))) if used.created_at <= last_ended_at => {
+                Some((_, Some(last_ended_at))) if !used.brings_back(last_ended_at) => {
                     return Ok((tx, Accepted::LinkOver));
                 }
                 _ => {}
@@ -437,9 +436,19 @@ pub(crate) struct Used {
     by_mail: bool,
     letter: Option<JobId>,
     pub created_at: OffsetDateTime,
-    /// Whoever wrote the address. Neither when that was whoever runs the machine.
+    /// Whoever wrote the address. Neither when that was whoever runs the machine, or an app's key.
     by_member: Option<Uuid>,
     by_agent: Option<Uuid>,
+    by_app_key: bool,
+}
+
+impl Used {
+    /// Whether it brings back somebody who was ended here at that time. None that an app's key made does: what
+    /// the organization took from somebody is not the app's to give back. Nor does one that is from before,
+    /// since whoever left could have seen it, or made it.
+    pub(crate) fn brings_back(&self, ended: OffsetDateTime) -> bool {
+        !self.by_app_key && self.created_at > ended
+    }
 }
 
 /// Who invited, as their row says it.
@@ -920,9 +929,9 @@ impl Tx<InOrganization> {
         let made = sqlx::query(
             "INSERT INTO invitations (organization_id, id, address, name, role_id, token_hash,
                 expires_at, by_mail, letter_id, made_by_membership, made_by_agent, made_with,
-                counted, created_at, gives_app, gives_role)
+                counted, created_at, gives_app, gives_role, by_app_key)
             SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12, $13,
-                clock_timestamp(), $14, $15
+                clock_timestamp(), $14, $15, $16
             FROM roles WHERE organization_id = $1 AND app_id IS NULL AND key = $5",
         )
         .bind(self.organization())
@@ -940,6 +949,7 @@ impl Tx<InOrganization> {
         .bind(counted)
         .bind(to.with_app.map(|with| with.app.as_uuid()))
         .bind(to.with_app.and_then(|with| with.role).map(RoleId::as_uuid))
+        .bind(to.by_app.is_some())
         .execute(self.connection())
         .await?;
         if made.rows_affected() == 0 {
@@ -1202,7 +1212,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.by_mail,
                 i.letter_id, i.created_at, i.expires_at, i.made_by_membership, i.made_by_agent,
-                i.made_with
+                i.made_with, i.by_app_key
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
             WHERE i.organization_id = $1 AND i.token_hash = $2 AND i.used_at IS NULL
@@ -1227,6 +1237,7 @@ impl Tx<InOrganization> {
             created_at: row.try_get("created_at")?,
             by_member: row.try_get("made_by_membership")?,
             by_agent: row.try_get("made_by_agent")?,
+            by_app_key: row.try_get("by_app_key")?,
         };
         let by = self.stands(MadeBy::of(&row)?).await?;
         let by = by.role_for(used.created_at);
