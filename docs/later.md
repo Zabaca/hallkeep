@@ -530,3 +530,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The line on the sign-in page, and what somebody writes into a letter: a number with an en dash, U+2011, U+2212 or commas between its digits, `10.0.0.1/login` and `mailto:desk` pass, though the help says that nothing in it can be a link or a number to call | Widen `could_be_a_link`, or say it less strongly | PR 226 |
 | A title with many marks that stack draws over the line above and below it, and on some browsers makes a phone's page scroll sideways | Refuse more than a few marks on one letter, in titles too | PR 226 |
 | The command says what is wrong with a line, but not the API's "the links have places of their own" | Say it there too | PR 226 |
+| The console's browser check on a Mac uses port 5199 and any server that runs there, so beside another worktree's 19 journeys once failed with "connection refused" (the likely cause, not proven) | A port for each worktree | PR 223 |
