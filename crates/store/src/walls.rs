@@ -83,6 +83,7 @@ oidc_connections  | siud |      |      |      | find_app s
 organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
+outside_certificates | siud |      |      |      |
 outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
 outside_people    |      | siu  | s    |      | find_person s
@@ -111,6 +112,7 @@ saml_names        | si   |      |      |      |
 saml_other_accounts | sid  |      |      |      |
 saml_person_ids   | siud |      |      |      |
 saml_requests     | si   |      |      |      |
+saml_seen         | i    |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |
@@ -2006,6 +2008,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "plans",
         "access_lost",
         "saml_requests",
+        "saml_seen",
         "provisioning_previews",
         "approvals",
     ];

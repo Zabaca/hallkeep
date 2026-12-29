@@ -1,6 +1,8 @@
 //! Somebody can open the app no more here, and still has it through another organization: it is the same account.
 
-use hallkeep_core::provisioning::{Closing as Closes, Kind, Part, ProvisioningFailure, YesTo};
+use hallkeep_core::provisioning::{
+    Closing as Closes, Kind, Part, ProvisioningFailure, ShownLine, YesTo,
+};
 
 use super::leaving::is_open;
 use super::yes::one;
@@ -336,6 +338,64 @@ async fn an_address_that_went_there_and_back_leaves_it_open_whose_an_account_is(
         assert_eq!(asked, Vec::from_iter(expected), "{what}");
         if goes_there {
             assert!(is_open(&peer, &id).await, "{what}");
+        }
+    }
+}
+
+/// Refusal R40. A preview shows that a person is asked about an account that can be an earlier person's, and not that it is
+/// deleted. The yes to all of it does nothing to that one.
+#[tokio::test]
+async fn a_preview_says_which_account_can_be_an_earlier_persons() {
+    const ROBINS: &str = "member-a@example.com";
+    for (closing, was_made, is_open_there, expected) in [
+        (Closes::Delete, false, true, (Kind::Asks, true)),
+        (Closes::Deactivate, false, true, (Kind::Asks, true)),
+        (Closes::Delete, true, true, (Kind::Delete, false)),
+        (Closes::Delete, false, false, (Kind::Fits, false)),
+    ] {
+        let what = format!("{closing:?} {was_made} {is_open_there}");
+        let (peer, world, _) = all_have_one(STRICT, closing).await;
+        let id = has_address(&peer, ROBINS).await;
+        let robin = world.fixture.a.member.membership;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.has_it_elsewhere(Through::AnotherOrganization).await;
+        world.was_told_of_kim(ROBINS, "now()").await;
+        if !was_made {
+            world
+                .run("UPDATE app_accounts SET made_id = NULL, made_at = NULL")
+                .await;
+        }
+        if !is_open_there {
+            peer.alter(&id, json!({ "active": false })).await;
+        }
+        world
+            .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
+            .await;
+        world.robin_leaves().await;
+        if !is_open_there {
+            // It was turned off to be deleted by a yes, before anybody knew.
+            let close = json!({ "account": {
+                "id": id, "external_id": robin, "name": null, "user_name": ROBINS, "addresses": [ROBINS], "is_open": false,
+            }, "by": "external_id", "strange": [], "how": "delete" });
+            let waits = json!({ "step": { "close": close } });
+            world
+                .run(&format!(
+                    "UPDATE app_accounts SET waits = '{waits}', waits_since = now() WHERE account_id = '{id}'"
+                ))
+                .await;
+        }
+        let before = one(&peer, &id).await;
+        let preview = world.reads(&peer).await;
+        let lines = world.lines(preview).await;
+        let of_robin = |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
+        let line = lines.iter().find(of_robin).unwrap();
+        assert_eq!((line.kind, line.can_be_anothers), expected, "{what}");
+        if !was_made {
+            let step = line.step.as_deref().unwrap();
+            assert!(!step.contains("\"delete\""), "{what} {step}");
+            world.agrees(preview, Part::Usual).await;
+            world.works(&peer).await;
+            assert_eq!(one(&peer, &id).await, before, "{what}");
         }
     }
 }

@@ -1994,6 +1994,8 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            sign_in_address: None,
+            certificates: Vec::new(),
             on: false,
         };
         let google = || Named {
@@ -2644,6 +2646,8 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            sign_in_address: None,
+            certificates: Vec::new(),
             on: false,
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{KnownAccount, Side};
 use crate::saml::words;
-use crate::{MembershipId, Named, PreviewId};
+use crate::{Acting, AppId, MembershipId, Named, PreviewId, Ref, Storage};
 
 /// How long after it was read somebody can say yes to a preview.
 pub const SHOWN_FOR: Duration = Duration::hours(1);
@@ -106,6 +106,8 @@ pub struct ToRead {
     pub family_name: Option<String>,
     /// None when they have not said that it is theirs, so that the app may not be told.
     pub address: Option<String>,
+    /// What the app hears as their name at sign-in, where that is not their address.
+    pub name_there: Option<String>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
     pub waits: Option<String>,
 }
@@ -119,6 +121,9 @@ pub struct Line {
     /// JSON of the crate `scim`'s, which the store does not look into: the step, or the account and who here has to
     /// do with it.
     pub step: Option<String>,
+    /// Whether the account can be somebody else's who still uses it ([`StillUsed::Unsure`](super::StillUsed::Unsure)), so
+    /// that a person is asked first.
+    pub can_be_anothers: bool,
 }
 
 /// All that was worked out from one reading of an app's list.
@@ -169,9 +174,45 @@ pub struct ShownLine {
     /// Where it stands. The next page begins after the last one.
     pub place: u32,
     pub member: Option<Named<MembershipId>>,
+    /// Theirs here, as the organization shows it.
+    pub address: Option<String>,
     pub kind: Kind,
+    /// Everybody else here whom it names.
+    pub others: Vec<Named<MembershipId>>,
+    /// As in [`Line::can_be_anothers`].
+    pub can_be_anothers: bool,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
+}
+
+/// What would be done in an app, for whoever reads it and says yes.
+pub trait Previews: Storage {
+    /// Has the app's list read, for somebody who wants to see what would be done. One that is asked for already does
+    /// for them too. It changes nothing, so it is in no log; who asked stands in the preview.
+    fn ask_for_preview(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// The last preview of an app, and whether another one is on its way.
+    fn last_look(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<Look, Self::Error>> + Send;
+
+    /// The lines of a preview from this place on, of this kind alone if one is given. An agent gets those of the people
+    /// here, without what the app has of them, and of all other accounts no more than how many there are.
+    fn preview_lines(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: PreviewId,
+        kind: Option<Kind>,
+        from: u32,
+        limit: u16,
+    ) -> impl Future<Output = Result<Vec<ShownLine>, Self::Error>> + Send;
 }
 
 #[cfg(test)]

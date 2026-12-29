@@ -611,7 +611,11 @@ async fn customers_of_their_own_write_to_only_so_many() {
 #[tokio::test]
 async fn a_letter_of_a_customer_of_their_own_counts_with_what_sends_it() {
     let own = Own::create().await;
-    let store = &own.fixture.store;
+    // The database of the tests may say otherwise for all of them.
+    let on = "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET synchronous_commit = on',
+        current_database()); END $$";
+    own.fixture.database.run(on).await;
+    let store = &crate::testing::open(&own.fixture.database.url()).await;
     let by = own.makes(ROBIN).await;
     writes_to(store, &by, "one@example.com").await.unwrap();
     let held = async || {

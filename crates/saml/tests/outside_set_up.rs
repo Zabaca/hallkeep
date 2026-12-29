@@ -34,6 +34,18 @@ fn set_up(sign_in: &str) -> SetUp<'_> {
     }
 }
 
+/// A server can make its certificate anew with the key that it had. Whoever has that key signs for both.
+#[test]
+fn a_certificate_that_was_made_anew_has_the_key_of_the_one_before() {
+    let pair = rcgen::KeyPair::try_from(KEY.private_key.expose()).unwrap();
+    let asked = rcgen::CertificateParams::new(Vec::new()).unwrap();
+    let anew = asked.self_signed(&pair).unwrap();
+    let anew = Certificate::from_der(anew.der()).unwrap();
+    assert_ne!(anew.fingerprint(), KEY.certificate.fingerprint());
+    assert_eq!(anew.key(), KEY.certificate.key());
+    assert_ne!(anew.key(), OTHER.certificate.key());
+}
+
 // What the browser is sent off with.
 
 fn sent_off(sign_in: &str, again: bool) -> (Begun, String) {
@@ -70,6 +82,23 @@ fn the_request_names_us_our_address_and_the_sign_in_that_is_kept() {
         assert_eq!(values(&document, attribute), [value], "{attribute}");
     }
     assert!(document.contains(&format!(">{US}</")), "{document}");
+}
+
+/// Everybody who comes in is found by it, in an index that takes no more bytes than so many.
+#[test]
+fn what_a_server_calls_itself_has_an_end_in_bytes() {
+    let begins = "https://sso.example.com/";
+    let fits = format!("{begins}{}", "a".repeat(1024 - begins.len()));
+    let too_long = format!("{begins}{}", "\u{e9}".repeat(513));
+    for (them, is_taken) in [(&fits, true), (&too_long, false)] {
+        let mut set_up = set_up(SIGN_IN);
+        set_up.them = them;
+        let why = Login::new(set_up).err();
+        assert_eq!(why, (!is_taken).then_some(Fault::UnfitIssuer));
+        let said = usual().replacen(THEM, them, 1);
+        let why = Theirs::read(&said).err();
+        assert_eq!(why, (!is_taken).then_some(NotRead::UnfitIssuer));
+    }
 }
 
 /// Okta and Google turn a sign-in away that asks for another kind of name than is set there, and nobody looks at

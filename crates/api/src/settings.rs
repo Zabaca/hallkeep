@@ -1,7 +1,7 @@
 //! What a change of a setting comes to, in sentences for someone who never saw its name. The words for
 //! each are here and nowhere else.
 
-use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS};
+use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, host_in};
 
 use crate::plans::words::{count, listed, quoted};
 
@@ -246,6 +246,19 @@ fn one(change: &Change) -> (String, Option<String>) {
         "saml.addresses" => "Where people are sent after signing in",
         "saml.address_numbers" | "saml.addresses.number" => "The numbers of these addresses",
         "saml.certificates" => "The certificates that it signs its requests with",
+        // Of an outside login.
+        "sign_in_address" => {
+            let now = format!(
+                "People are sent to {} to sign in, to the address {}.",
+                quoted(host_in(to)),
+                quoted(to)
+            );
+            return (now, (!from.is_empty()).then(|| quoted(from)));
+        }
+        "certificates" => "The certificates that its answers are taken by",
+        "address_attribute" => "The attribute that holds an address",
+        "name_attribute" => "The attribute that holds a name",
+        "issuer" => "What the other server calls itself",
         "saml.checks_requests" => "A request that it did not sign is refused",
         "saml.name_format" | "saml.naming.format" => "The kind of name that it is told people have",
         "saml.name_within" | "saml.naming.within" => "Within what a name stands for one person",

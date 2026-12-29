@@ -28,10 +28,11 @@ pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
-    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
+    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
+    ToRead, UnderWay,
 };
 pub use settling::{AccountThere, Found, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle};
-pub use setup::{AppSetup, Untried};
+pub use setup::{AccountTold, AppSetup, Differs, Puzzle, StepTold, StrangeTold, Untried};
 
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,15 +219,49 @@ fn is_elsewhere(from: &str, to: &str) -> bool {
 /// Whether two addresses are one place, however they are written. An account there with the same id is the same one.
 pub fn is_one_place(one: &str, other: &str) -> bool {
     let place = |address: &str| {
-        let origin = origin(address)?;
-        let path = Url::parse(address)
-            .ok()?
-            .path()
-            .trim_end_matches('/')
-            .to_owned();
-        Some((origin, path))
+        let (scheme, host, port) = match origin(address)? {
+            Origin::Tuple(scheme, host, port) => (scheme, host.to_string(), port),
+            Origin::Opaque(_) => return None,
+        };
+        // With a dot in the end it is the same name.
+        let host = host.strip_suffix('.').unwrap_or(&host).to_owned();
+        let address = Url::parse(address).ok()?;
+        let path = address.path().split('/').filter(|part| !part.is_empty());
+        let path: Vec<_> = path.map(as_most_write_it).collect();
+        Some((scheme, host, port, path))
     };
     place(one).is_some_and(|one| place(other) == Some(one))
+}
+
+/// A part of a path where only what has to be is written as a number, and that in capitals (RFC 3986, 6.2.2).
+fn as_most_write_it(part: &str) -> String {
+    let mut written = String::with_capacity(part.len());
+    let mut rest = part;
+    while let Some((before, after)) = rest.split_once('%') {
+        written.push_str(before);
+        let number = after.split_at_checked(2);
+        let number = number.and_then(|(number, after)| {
+            let is = u8::from_str_radix(number, 16).ok()?;
+            Some((char::from(is), number, after))
+        });
+        rest = match number {
+            Some((is, _, after)) if is.is_ascii_alphanumeric() || "-._~".contains(is) => {
+                written.push(is);
+                after
+            }
+            Some((_, number, after)) => {
+                written.push('%');
+                written.push_str(&number.to_ascii_uppercase());
+                after
+            }
+            None => {
+                written.push('%');
+                after
+            }
+        };
+    }
+    written.push_str(rest);
+    written
 }
 
 impl Connection {
@@ -544,21 +579,21 @@ pub trait Provisioning: Storage {
         members: &[MembershipId],
     ) -> impl Future<Output = Result<Vec<KnownAccount>, Self::Error>> + Send;
 
-    /// Notes an address before the app is told it for this person. Afterwards would be too late: the app can
-    /// have it, and the program be stopped before it wrote that down.
+    /// Notes the names and the address by which the app is about to be told of this person, the address last. Afterwards
+    /// would be too late: the app can have them, and the program be stopped before it wrote that down.
     ///
     /// `is_unsure` says that an account is about to be made. If nobody hears whether it was, the app can still make it
     /// when nobody waits for it any more, so that has to be known as well.
     ///
     /// When the app is at another place by now than it was `found_with`, nothing is noted, and it is
     /// [`ProvisioningFailure::NotConnected`]. So it is with [`Provisioning::keep_account`].
-    fn note_address_told(
+    fn note_told(
         &self,
         owner: OrganizationId,
         app: AppId,
         found_with: &OwnConnection,
         member: MembershipId,
-        address: &str,
+        names: &[&str],
         is_unsure: bool,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
@@ -618,6 +653,36 @@ mod tests {
             other_id: Some("robin".to_owned()),
         };
         assert!(!format!("{known:?}").contains("robin"));
+    }
+
+    /// Refusal R40. One place is one however it is written, so that what is there is not taken for what is elsewhere.
+    #[test]
+    fn a_place_that_is_written_otherwise_is_the_same() {
+        let at = "https://app.example.com/a%2Fb/scim~1";
+        for same in [
+            "https://APP.example.com:443/a%2fb/scim~1/",
+            "https://app.example.com./a%2Fb/scim~1",
+            "https://app.example.com//a%2Fb///scim~1//",
+            "https://app.example.com/a%2Fb/%73c%69m%7E1",
+            "https://app.example.com/x/../a%2Fb/./scim%7e%31",
+        ] {
+            assert!(is_one_place(at, same) && is_one_place(same, at), "{same}");
+        }
+        for other in [
+            "https://app.example.com/a/b/scim~1",
+            "https://app.example.com/a%252Fb/scim~1",
+            "https://app.example.com/a%2Fb/SCIM~1",
+            "https://app.example.com/a%2Fb",
+            "https://app.example.com/a%2Fb/scim~1%",
+            "https://app.example.com:8443/a%2Fb/scim~1",
+            "http://app.example.com/a%2Fb/scim~1",
+            "https://example.com/a%2Fb/scim~1",
+            "https://name@app.example.com/a%2Fb/scim~1",
+        ] {
+            assert!(!is_one_place(at, other), "{other}");
+        }
+        let odd = "https://app.example.com/%zz/%2";
+        assert!(is_one_place(odd, odd));
     }
 
     /// Refusal R40.
