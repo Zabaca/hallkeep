@@ -2,7 +2,7 @@
 //! got to it yet. By nothing else would it be known that it has to do with them.
 
 use hallkeep_core::provisioning::Everybody;
-use hallkeep_scim::{AccountId, By, Person, Should, Step, Unclear, Waits};
+use hallkeep_scim::{AccountId, By, Closing, Person, Should, Step, Unclear, Waits};
 use time::OffsetDateTime;
 
 /// Whether this account is known to be nobody's here.
@@ -29,6 +29,19 @@ pub fn after_their_yes(
         None => is_free(&account.id),
     };
     (person.should == Should::HaveNone && is_theirs).then(|| person.after_a_yes_to(account))
+}
+
+/// The account that was turned off since a person has to say yes before it is deleted. What they are asked about is it as
+/// it was after that. One that they said yes to is still to be deleted when somebody has closed it in the app since.
+pub fn turned_off(before: &Waits) -> Option<AccountId> {
+    match before.step()? {
+        Step::Close {
+            account,
+            how: Closing::Delete,
+            ..
+        } if !account.is_open || matches!(before, Waits::Agreed { .. }) => Some(account.id.clone()),
+        _ => None,
+    }
 }
 
 /// Whether this closes the account that they were said to have, and nothing in it is another's by now. `person` is what
@@ -108,7 +121,15 @@ pub fn beside_others(step: &Step, known: Option<&AccountId>, others: &[(AccountI
 }
 
 /// What they wait with. It has to name the account, since nothing else does: `is_known` says whether something does.
+///
+/// Why the app did not do it the last time stays with it, for as long as it is the same question.
 pub fn question(step: Step, before: Option<&Waits>, is_known: bool) -> Waits {
+    if let Some(Waits::Refused(undone) | Waits::GivenUp(undone)) = before
+        && undone.step.as_ref() == Some(&step)
+        && let Some(before) = before
+    {
+        return before.clone();
+    }
     let names = |step: &Step| {
         step.asks_about().is_some() || matches!(step, Step::Unclear(Unclear::SeveralAccounts(_)))
     };

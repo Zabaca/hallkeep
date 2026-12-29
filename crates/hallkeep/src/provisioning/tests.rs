@@ -17,6 +17,7 @@ use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 mod answers;
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
+mod deletions;
 mod leaving;
 mod yes;
 
@@ -150,18 +151,21 @@ impl World {
         }
     }
 
-    /// Time goes by, and whatever another copy had is free again.
+    /// Time goes by, and whatever another copy had is free again. The look at night is only had by whoever asks for it:
+    /// else it would come in between by what time of day it is.
     async fn later(&self) {
         self.run(
             "DELETE FROM silent_lines;
-            UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND next_at < now() + interval '50 minutes'",
+            UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND next_at < now() + interval '50 minutes'
+                AND key NOT LIKE '% each night'",
         )
         .await;
     }
 
     async fn looks(&self) {
-        self.run("UPDATE jobs SET next_at = now() WHERE done_at IS NULL")
-            .await;
+        let hourly = "UPDATE jobs SET next_at = now()
+            WHERE done_at IS NULL AND key NOT LIKE '% each night'";
+        self.run(hourly).await;
     }
 
     async fn leaves(&self, who: &Member) {
