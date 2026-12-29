@@ -78,6 +78,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | In the console nobody gives a person the ID that they had in an app before; the command and an agent do | A command to copy, on the rare day that it is needed | 32g |
 | At an app with open sign-up, whoever is or was a member of the company that makes the app cannot sign up with that address: "Whoever belongs or belonged there gets it from its admins alone" | A former colleague who wants to be a customer needs another address | 41 |
 | Whoever was brought from authentik by mistake cannot be taken back with one press: they are ended like anybody who leaves, and then have to be invited to come again | The day of a move with a wrong list costs more work | 36d-2c |
+| Somebody who is to leave on a date is not told so by Hallkeep. Whoever has a role inside Hallkeep can see the date, also the leaver, if they have one; the page says that before the date is set | A leaver who is an admin may read it before anybody has spoken with them | 34c |
+| When somebody who left wants their data gone, an owner can blank their name in the organization's records after 30 days; where they changed something for others, their name stays in the log until the log lets it go (365 days unless said otherwise). No lawyer has looked at it | Somebody may ask for more than Hallkeep does by itself | 34e |
 
 ## Done when
 

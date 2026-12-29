@@ -273,6 +273,7 @@ impl Store {
             role,
             patience,
             open,
+            heard: Arc::default(),
             limits: Limits::USUAL,
             judging: lane(judging),
             reading: lane(others),
