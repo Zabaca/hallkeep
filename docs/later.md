@@ -575,3 +575,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The preview of a look, in CI: the journey lets one sentence of Chromium through on every page (Playwright's own script brings it), so another frame without scripts would go unheard; and the dark picture has no journey | Let it through on the look's page only; the journey is written (`zz43n.spec.ts`) | PR 234 |
 | On a slow machine the first start takes over 20 s, for the steps of the database alone, and says nothing meanwhile | Say "Setting up the database" at the first start | `containers` on ARM, 29 December |
 | An offer of an app is accepted by the command or an agent, not in the console | A button on "From other organizations", some 100 lines | ticket 46b, part 5 |
+| The tests' client asks again when a connection goes under a body over 512 KB, also where the body was not too long | A second try may only end in a refusal: `zz239-line.diff`, tried | PR 239 |
+| A program that sends the API a body that is far too long gets a lost connection in place of "The body is too long" | Read on for a little before closing | PR 239 |
+| `saml_explained::each_fault_of_an_app_is_explained_and_the_fix_mends_it` was red once on a loaded Mac, its message not kept; seven runs since were green | Look when it comes again | PR 239 |
