@@ -356,7 +356,7 @@ impl Tx<AsPerson> {
             return Ok(self);
         };
         let person = self.person();
-        let mut there = self.in_organization(owner).await?;
+        let mut there = self.in_one_that_may_have_ended(owner).await?;
         there.record_for(None, reference, event).await?;
         there.as_person(PersonId::from_uuid(person)).await
     }

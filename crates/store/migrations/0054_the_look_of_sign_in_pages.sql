@@ -47,3 +47,21 @@ CREATE TRIGGER one_way BEFORE UPDATE ON pictures FOR EACH ROW EXECUTE FUNCTION o
 
 -- Kept nothing in: nothing ever wrote to it.
 ALTER TABLE organizations DROP COLUMN look;
+
+-- 0050 makes these for each table that was there before it.
+DO $$
+DECLARE
+    of_one text;
+BEGIN
+    FOREACH of_one IN ARRAY ARRAY['looks', 'pictures'] LOOP
+        EXECUTE format('CREATE POLICY removal_reads ON hallkeep.%I FOR SELECT
+            USING (hallkeep.scope_purpose() = ''removal'' AND (organization_id IN (SELECT organization_id
+                FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
+                    AND ended_at < now() - interval ''30 days 1 hour'')))', of_one);
+        EXECUTE format('CREATE POLICY removal_removes ON hallkeep.%I FOR DELETE
+            USING (hallkeep.scope_purpose() = ''removal'' AND (organization_id IN (SELECT organization_id
+                FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
+                    AND ended_at < now() - interval ''30 days 1 hour'')))', of_one);
+    END LOOP;
+END
+$$;

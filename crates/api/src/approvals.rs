@@ -168,6 +168,8 @@ pub enum RiskShown {
     /// What the pages of the way in show is set anew: they link to another address.
     ChangesSignInPage,
     ChangesApproval,
+    /// The organization ends. No key does that, whoever says yes to it.
+    EndsOrganization,
 }
 
 impl From<Risk> for RiskShown {
@@ -193,6 +195,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesSignInPage => Self::ChangesSignInPage,
             Risk::ChangesApproval => Self::ChangesApproval,
+            Risk::EndsOrganization => Self::EndsOrganization,
         }
     }
 }

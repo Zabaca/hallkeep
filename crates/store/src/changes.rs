@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 17] = [
+const SHARES: [Share; 18] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
@@ -228,6 +228,7 @@ const SHARES: [Share; 17] = [
     |walk| Box::pin(crate::previews::every_change(walk)),
     |walk| Box::pin(crate::customers::every_change(walk)),
     |walk| Box::pin(crate::looks::every_change(walk)),
+    |walk| Box::pin(crate::ending::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -342,6 +343,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "apply_or_try turns an app off",
         "apply_or_try removes a group",
         "apply_or_try removes an app",
+        "end_by",
     ];
     assert_eq!(
         takes_access, known,
@@ -390,6 +392,8 @@ async fn every_change_is_in_the_log_of_its_organization() {
         let expected = match change.name {
             // An agent with its key, and an invitation in the place of another.
             "add_key" | "let_agent_in" | "invite_again" => 2,
+            // And its app that is turned off.
+            "end_by" => 2,
             // One for each thing that it does, and one for the plan.
             name if name.starts_with("apply_or_try") => 2,
             _ => 1,
@@ -514,7 +518,10 @@ pub(crate) fn in_all_files(but: &[&str], find: impl Fn(&str, &str) -> Vec<String
 
 #[tokio::test]
 async fn every_change_there_is_is_among_them() {
-    let there = in_all_files(&["changes.rs", "testing.rs"], |_, text| changes_in(text));
+    let there = in_all_files(
+        &["changes.rs", "testing.rs", "ending/tests.rs"],
+        |_, text| changes_in(text),
+    );
     assert!(there.len() > 10, "{there:?}");
 
     let done = every_change(When::Usual).await;

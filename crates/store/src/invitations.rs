@@ -35,8 +35,11 @@ use crate::tokens::Ended;
 const NOT_NEEDED: &str = "The invitation was over before its letter went out.";
 /// The same for one whose link would not work.
 const MAY_NOT_NOW: &str = "Whoever invited may not give this any more, so the letter with the link was not sent. Send the invitation again, which makes it yours.";
+/// The same for one that waited when its organization ended. The database writes it (migration 0050).
+const ENDED_BEFORE: &str =
+    "The organization ended before this letter went out. Send the invitation again.";
 /// What Hallkeep says of a letter by itself, also of one for the installation's mail server.
-const OWN_WORDS: [&str; 3] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE];
+const OWN_WORDS: [&str; 4] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE, ENDED_BEFORE];
 
 impl From<InvitationFailure> for Error {
     fn from(failure: InvitationFailure) -> Self {
@@ -1215,7 +1218,7 @@ impl Tx<InOrganization> {
         link: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
-        self.hold_still().await?;
+        self.hold().await?;
         let (tx, found) = self.invited(link).await?;
         let found = found.filter(|(_, expires_at)| now < *expires_at);
         Ok((tx, found.map(|(used, _)| used)))

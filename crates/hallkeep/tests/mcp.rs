@@ -1508,7 +1508,10 @@ fn about_a_person(
         | ("put" | "delete", "/look/picture" | "/look/picture-dark")
         | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
-        | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
+        | (
+            "post",
+            "/apps" | "/end" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept",
+        )
         | (
             "post",
             "/apps/{app}/front-check"

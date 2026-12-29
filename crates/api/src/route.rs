@@ -23,6 +23,7 @@ use hallkeep_core::{
     json_takes, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
+use hallkeep_look::picture;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -357,8 +358,15 @@ impl<S: Storage> Route<S> {
             let (place, (parts, body)) = plans::apart(place, read).await?;
             (parts, body?, Some(place))
         } else {
-            let bytes = whole(body, self.longest).await?;
-            let body = match self.takes_picture && is_picture(&parts) {
+            let is_file = self.takes_picture && is_picture(&parts);
+            // A file is held to its own size before it is made into text.
+            let longest = if is_file {
+                picture::MOST_BYTES
+            } else {
+                self.longest
+            };
+            let bytes = whole(body, longest).await?;
+            let body = match is_file {
                 // From here on it is like any other body: also one that waits for a person.
                 true => Map::from_iter([("picture".to_owned(), STANDARD.encode(&bytes).into())]),
                 false => parsed(&parts, &bytes)?,

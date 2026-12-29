@@ -506,7 +506,8 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
         ),
         ("image/png", cut, "picture_refused"),
         ("image/png", wide, "picture_refused"),
-        ("image/png", huge, "picture_refused"),
+        // A file is held to the size of a picture before anything is made of it.
+        ("image/png", huge, "body_too_long"),
         ("image/png", vec![0; 800 * 1024], "body_too_long"),
     ] {
         let said = owner.put_file(&own, kind, sent).await;
@@ -559,6 +560,19 @@ async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
         .unwrap();
     assert_eq!(answer.status().as_u16(), 202);
     let said = answer.json::<Value>().await.unwrap();
+    // Neither the answer to the agent nor what it reads afterwards carries the file, as it was sent or
+    // as it is kept.
+    let carries = |text: &str| text.contains("iVBORw0KGgo") || text.contains("made-at-the-desk");
+    assert!(!carries(&said.to_string()), "{said}");
+    let waits = said["approval"]["id"].as_str().unwrap();
+    let of = "/api/v1/organizations/northwind-dental";
+    for path in [format!("{of}/approvals/{waits}"), format!("{of}/approvals")] {
+        let read = reqwest::Client::new()
+            .get(format!("{}{path}", server.base))
+            .bearer_auth(&key);
+        let read = read.send().await.unwrap().text().await.unwrap();
+        assert!(read.contains(waits) && !carries(&read), "{path}: {read}");
+    }
     assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
     let guest = server.browser().get("/sign-in").await;
     assert!(guest.body.contains("width=\"100\""), "{}", guest.body);
@@ -598,6 +612,11 @@ async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
     assert_eq!(done.status, 303, "{}", done.body);
     let guest = server.browser().get("/sign-in").await;
     assert!(guest.body.contains("width=\"240\""), "{}", guest.body);
+    let log = owner
+        .get("/api/v1/organizations/northwind-dental/audit-log")
+        .await;
+    assert!(log.body.contains("look_changed"), "{}", log.body);
+    assert!(!carries(&log.body), "{}", log.body);
     // Once it is answered, what waited is not given out any more.
     let gone = owner.get(&format!("{path}/picture")).await;
     assert_eq!(gone.status, 404);
