@@ -135,6 +135,11 @@ impl Rules {
         self
     }
 
+    /// Whether these are what [`Rules::for_member`] gave an owner who is named.
+    pub fn are_of_a_named_owner(&self) -> bool {
+        !self.owners_with_passkey.is_empty() && !self.take_only_outside()
+    }
+
     /// Whether something in them could not be read, so that nobody gets in.
     pub fn are_unread(&self) -> bool {
         self.unread

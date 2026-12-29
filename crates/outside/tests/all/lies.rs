@@ -812,7 +812,7 @@ async fn what_was_asked_for_has_to_come_back() {
         (
             "17: does not say when",
             |fake| fake.claims["auth_time"] = Value::Null,
-            Fault::NotAsAsked,
+            Fault::NoTime,
         ),
         (
             "17: too long ago",

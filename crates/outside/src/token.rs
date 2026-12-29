@@ -36,8 +36,10 @@ pub(crate) fn judge(
         return Err(Fault::WrongTime);
     }
     if let Some(ago) = begun.asked.no_longer_ago {
-        let is_recent = |at| now - at <= ago.saturating_add(CLOCKS_APART);
-        if !signed_in_at.is_some_and(is_recent) {
+        let at = signed_in_at.ok_or(Fault::NoTime)?;
+        // Whoever has done so since they were sent there took as long as it takes them.
+        let is_since = at >= begun.at - CLOCKS_APART;
+        if !is_since && now - at > ago.saturating_add(CLOCKS_APART) {
             return Err(Fault::NotAsAsked);
         }
     }

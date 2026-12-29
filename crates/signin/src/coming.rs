@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    BegunSignIn, Connected, NobodyCame, OrganizationId, OutsideAccount, OutsideButton,
+    BegunSignIn, Connected, JustShown, NobodyCame, OrganizationId, OutsideAccount, OutsideButton,
     OutsideLogin, OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal,
     SignedInBy, Try, UnknownAccount, WhoseLogins,
 };
@@ -25,7 +25,7 @@ use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -218,6 +218,14 @@ pub struct WayOut {
     pub at: String,
 }
 
+/// The outside logins that a page shows.
+#[derive(Default)]
+pub struct Ways {
+    pub lead: Vec<WayOut>,
+    /// Those that do not say when somebody signed in there, where that is what is asked for.
+    pub without_time: Vec<OutsideButton>,
+}
+
 impl<S: Storage> App<S> {
     /// The outside logins that a page shows. `session` is who is signed in already, and for whom that was not enough.
     /// `wanted_by` is the organization that asks for its own login beside all that they have shown by themselves: then
@@ -229,15 +237,20 @@ impl<S: Storage> App<S> {
         request: Option<&PendingRequest>,
         session: Option<&Session>,
         wanted_by: Option<OrganizationId>,
-    ) -> Result<Vec<WayOut>, Problem> {
+    ) -> Result<Ways, Problem> {
         // These ask for means of one's own, and no outside login is one.
         let wants_own = |request: &PendingRequest| {
             let to = &request.continue_at;
             to == crate::invitations::BACK || to.starts_with(ACCOUNT)
         };
         if asked.own().is_some() || request.is_some_and(wants_own) {
-            return Ok(Vec::new());
+            return Ok(Ways::default());
         }
+        // Whoever has shown something of their own for it does not have to sign in anew there as well.
+        let asked = match wanted_by {
+            Some(_) => &asked.at_any_time(),
+            None => asked,
+        };
         let app = request.and_then(|request| request.app.as_ref());
         let of = match (wanted_by.or_else(|| asked.through()), app) {
             (Some(organization), _) => WhoseLogins::Organization(organization),
@@ -252,14 +265,24 @@ impl<S: Storage> App<S> {
         shown.retain(|button| {
             wanted_by.is_some() || !proofs.iter().any(|proof| {
                 let is_it = matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by)) if by.id == button.login);
-                is_it && now - proof.at < FRESH_FOR
+                is_it && match asked.asks_anew() {
+                    None => now - proof.at < FRESH_FOR,
+                    Some(since) => proof.is_anew && proof.at >= since,
+                }
             })
         });
+        let anew = asked.asks_anew().is_some();
+        let (shown, without_time): (Vec<_>, Vec<_>) = shown
+            .into_iter()
+            .partition(|button| !anew || button.says_when());
         let way = |button: OutsideButton| WayOut {
             at: here.link(&asked.at(&way_to(button.login))),
             button,
         };
-        Ok(shown.into_iter().map(way).collect())
+        Ok(Ways {
+            lead: shown.into_iter().map(way).collect(),
+            without_time,
+        })
     }
 
     fn seal(
@@ -333,6 +356,12 @@ async fn not_in<S: Storage>(
     let (login, place) = (&way.login.settings.title, &way.place);
     let (title, detail) = match (fault.whose(), fault) {
         (Whose::Ours, _) => return Err(Problem::failed(fault)),
+        (_, Fault::CannotSay | Fault::NoTime) => (
+            format!("{login} does not say when you signed in"),
+            format!(
+                "What you are opening asks for a new sign-in, and {login} would have to say that you made one. Your account is fine. Sign in another way, or give an admin of {place} the number below."
+            ),
+        ),
         (_, Fault::NotAgreed) => (
             format!("Nothing was sent from {login}"),
             "You said no there, or closed the page.".to_owned(),
@@ -419,6 +448,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let wants = AskedThere {
         choose: another.is_ok_and(|Query(sent)| sent.another.is_some()),
+        no_longer_ago: going.asked.asks_anew().map(|_| Duration::ZERO),
         ..AskedThere::default()
     };
     let (to, begun) = match used.begin(&server, wants, browser(&here)?, now) {
@@ -492,8 +522,12 @@ pub async fn comes<S: Storage, O: Sends>(
             Err(fault) => failed(fault.into()).await,
         };
     };
-    let by = SignedInBy::OutsideLogin(login);
-    let shown = there.shown(app, person, by, None, version, now).await?;
+    // That it was asked for is sealed with what was sent, and nobody comes back without it then.
+    let by = JustShown {
+        is_anew: going.asked.asks_anew().is_some(),
+        ..JustShown::new(SignedInBy::OutsideLogin(login), version)
+    };
+    let shown = there.shown(app, person, by, None, now).await?;
     let why = match shown {
         Ok(cookie) => {
             others.let_in(of_way(here, &way));

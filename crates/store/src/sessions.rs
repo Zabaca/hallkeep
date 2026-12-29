@@ -28,7 +28,7 @@ async fn session_row(
         "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
             s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
             f.method, f.organization_id, f.outside_login_id, f.outside_edition, f.passkey_id, f.proven_at,
-            f.idle_seconds, f.idle_by, f.idle_by_seconds
+            f.idle_seconds, f.idle_by, f.idle_by_seconds, f.is_anew
         FROM sessions s JOIN people p ON p.id = s.person_id
         CROSS JOIN LATERAL (
             SELECT array_agg(organization_id) AS organizations,
@@ -93,7 +93,7 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Result<SessionId, SignInRefusal>> {
         let shown = by.into();
-        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
+        let (by, version, shown) = (shown.what, shown.version, &shown);
         self.as_person(person, |mut tx| async move {
             if !tx.hold_enabled().await? {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
@@ -110,7 +110,7 @@ impl Sessions for Store {
             }
             let new = New {
                 opened: Some((by, now)),
-                proofs: vec![tx.new_proof(proven, passkey, now).await?],
+                proofs: vec![tx.new_proof(shown, proven, now).await?],
                 belongs_to,
                 replaces: None,
             };
@@ -146,7 +146,7 @@ impl Sessions for Store {
                 return Ok(started);
             }
         };
-        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
+        let (by, version, shown) = (shown.what, shown.version, &shown);
         self.as_person(person, |mut tx| async move {
             // As when something more is proven: nobody opens an app with the old session meanwhile.
             hold(person).fetch_optional(tx.connection()).await?;
@@ -166,7 +166,7 @@ impl Sessions for Store {
             }
             // In another tab it may have been replaced already, and then that one is.
             let last = tx.last_session(before).await?;
-            let proof = tx.new_proof(proven, passkey, now).await?;
+            let proof = tx.new_proof(shown, proven, now).await?;
             let old = match last {
                 Some(last) => tx.open_session(last, now).await?.0,
                 None => None,
@@ -201,7 +201,7 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         let shown = proven.into();
-        let (proven, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
+        let (proven, version, shown) = (shown.what, shown.version, &shown);
         self.as_person(person, |mut tx| async move {
             // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
             // for the new one.
@@ -214,7 +214,7 @@ impl Sessions for Store {
             let Some(old) = old.filter(|_| proven.counts_in(&belongs_to)) else {
                 return Ok((tx, None));
             };
-            let proof = tx.new_proof(proven, passkey, now).await?;
+            let proof = tx.new_proof(shown, proven, now).await?;
             let new = New {
                 opened: None,
                 proofs: old.stepped_up(proof, &belongs_to, now),
@@ -695,15 +695,16 @@ impl Tx<AsPerson> {
         Ok(stands.fetch_one(self.connection()).await?)
     }
 
-    /// What they have just shown. `passkey` is the id by which their device knows it, if it was one.
-    async fn new_proof(
+    /// What they have just shown, by what they showed it.
+    async fn new_proof<T>(
         &mut self,
+        shown: &JustShown<T>,
         proven: Proven,
-        passkey: Option<&[u8]>,
         now: OffsetDateTime,
     ) -> Result<ProofRow> {
         let mut proof = ProofRow::new(proven, now);
-        if let Some(passkey) = passkey {
+        proof.is_anew = shown.is_anew;
+        if let Some(passkey) = &shown.passkey {
             proof.passkey = sqlx::query_scalar(
                 "SELECT id FROM passkeys WHERE person_id = $1 AND credential_id = $2
                     AND passkey_domain = (SELECT passkey_domain FROM issuers)",
@@ -901,8 +902,8 @@ impl Tx<AsPerson> {
             sqlx::query(
                 "INSERT INTO session_proofs
                     (id, session_id, person_id, method, organization_id, proven_at, idle_seconds,
-                        idle_by, idle_by_seconds, passkey_id, outside_login_id, outside_edition)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+                        idle_by, idle_by_seconds, passkey_id, outside_login_id, outside_edition, is_anew)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
                 WHERE $4 <> 'outside_login' OR outside_login_stands($11, $12, $5)",
             )
             .bind(Uuid::now_v7())
@@ -917,6 +918,7 @@ impl Tx<AsPerson> {
             .bind(proof.passkey)
             .bind(outside.map(|login| login.id.as_uuid()))
             .bind(outside.map(|login| login.edition))
+            .bind(proof.is_anew)
             .execute(self.connection())
             .await?;
         }
@@ -1155,6 +1157,7 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
         idle_by: idle_by
             .zip(idle_by_seconds.into_iter().map(seconds))
             .collect(),
+        is_anew: row.try_get("is_anew")?,
     })
 }
 

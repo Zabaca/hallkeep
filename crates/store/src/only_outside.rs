@@ -4,14 +4,14 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, MembershipId, OnlyOutside, OrganizationFailure, PersonId, Rules,
+    Acting, Actor, MembershipId, OnlyOutside, OrganizationFailure, OrganizationId, PersonId, Rules,
     SaysOnlyOutside, SessionRow, may_take_only_outside,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, Tx};
 
 impl Tx<InOrganization> {
     /// The memberships of all owners, disabled or not: whether somebody is is not told.
@@ -62,6 +62,17 @@ impl Tx<InOrganization> {
         Ok(rules.clone().for_member(member, is_owner))
     }
 
+    /// Whether an owner besides this one has something of their own that the rules take of them.
+    pub(crate) async fn another_gets_in(&mut self, person: PersonId) -> Result<bool> {
+        let (owners, rules) = (self.owners(None).await?, self.rules(None).await?.rules);
+        for owner in owners.into_iter().filter(|owner| *owner != person) {
+            if self.has_means(owner, &rules).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Refuses that everybody has to come through the outside login, unless an owner says so who gets in without it.
     pub(crate) async fn may_take_only_outside(
         &mut self,
@@ -87,12 +98,47 @@ impl Tx<InOrganization> {
     }
 }
 
+impl Tx<AsPerson> {
+    /// Where they are an owner who is named, in one order for everybody.
+    async fn named_in(&mut self) -> Result<BTreeSet<OrganizationId>> {
+        let belongs_to = self.belongs_to().await?.into_iter();
+        let named = belongs_to.filter(|row| row.rules.are_of_a_named_owner());
+        Ok(named.map(|row| row.organization).collect())
+    }
+
+    /// Waits for whoever changes one of these organizations, or another named owner who removes a passkey at this moment.
+    /// Before the person is held, as in every change of an organization.
+    pub(crate) async fn hold_where_named(mut self) -> Result<Self> {
+        let person = PersonId::from_uuid(self.person());
+        for organization in self.named_in().await? {
+            let mut there = self.in_organization(organization).await?;
+            there.hold().await?;
+            self = there.as_person(person).await?;
+        }
+        Ok(self)
+    }
+
+    /// Whether some organization has no other owner who gets in without its outside login.
+    pub(crate) async fn last_named_owner(mut self) -> Result<(Self, bool)> {
+        let person = PersonId::from_uuid(self.person());
+        for organization in self.named_in().await? {
+            let mut there = self.in_organization(organization).await?;
+            let is_last = !there.another_gets_in(person).await?;
+            self = there.as_person(person).await?;
+            if is_last {
+                return Ok((self, true));
+            }
+        }
+        Ok((self, false))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, Failure, Method, Missing, NotAllowed, Organizations, OutsideLogins, Proven,
-        Reason, Role, RulesChange, SessionId, Sessions, SignedInBy, Through, decide_access,
-        decide_inside,
+        Changed, Decision, Failure, Means, MeansChange, Method, Missing, NotAllowed, Organizations,
+        OutsideLogins, Proven, Reason, Role, RulesChange, SessionId, Sessions, SignedInBy, Through,
+        decide_access, decide_fully_signed_in, decide_inside,
     };
 
     use super::*;
@@ -161,6 +207,23 @@ mod tests {
             now(),
         );
         by.await.unwrap().unwrap()
+    }
+
+    /// Removes the only passkey that they have, by which they have just signed in.
+    async fn removes_passkey(fixture: &Fixture, member: &Member) -> Changed {
+        let session = shows(fixture, member, &[SignedInBy::Passkey]).await;
+        let store = &fixture.store;
+        let full = decide_fully_signed_in(store, member.person, session, now()).await;
+        let id = format!(
+            "SELECT id FROM passkeys WHERE person_id = '{}'",
+            member.person.as_uuid()
+        );
+        let id = fixture.database.value(id).await.parse().unwrap();
+        let change = MeansChange::RemovePasskey { id };
+        let changed = store
+            .change_means(&full.unwrap().unwrap(), &change, now())
+            .await;
+        changed.unwrap()
     }
 
     /// What they lack to open the app.
@@ -371,10 +434,41 @@ mod tests {
         };
         assert_eq!(taken().await, last);
         assert_eq!(end_membership(store, &operator, me).await, last);
+        // Nor does their last passkey go, though a password and a second step open another organization of theirs, and
+        // another owner has a passkey.
+        let elsewhere = format!(
+            "UPDATE second_steps SET confirmed_at = now() WHERE person_id IN ('{0}', '{1}');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (gen_random_uuid(), '{2}', '{0}', 'admin-a', 'admin-a@example.com');
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"password\"]}}' WHERE id = '{2}'",
+            a.admin.person.as_uuid(),
+            a.shared.person.as_uuid(),
+            fixture.b.organization
+        );
+        fixture.database.run(elsewhere).await;
+        let removes = async |member: &Member| removes_passkey(&fixture, member).await;
+        assert_eq!(removes(&a.admin).await, Changed::LastNamedOwner);
         assert_eq!(store.locked_out().await.unwrap(), []);
         sets(&fixture, &owner, &only(&[&a.admin, &a.shared]))
             .await
             .unwrap();
+        // Each has one now, and of the two who remove it at once, one keeps it.
+        let (one, other) = tokio::join!(removes(&a.admin), removes(&a.shared));
+        let stays = |done: &Changed| *done == Changed::LastNamedOwner;
+        assert!(stays(&one) != stays(&other), "{one:?} {other:?}");
+        let gone = format!(
+            "SELECT count(DISTINCT person_id) FROM passkeys WHERE person_id IN ('{}', '{}')",
+            a.admin.person.as_uuid(),
+            a.shared.person.as_uuid()
+        );
+        assert_eq!(fixture.database.value(gone).await, "1");
+        let again = format!(
+            "DELETE FROM passkeys WHERE person_id = '{0}';
+            INSERT INTO passkeys (id, person_id, credential_id, credential, passkey_domain, name)
+                SELECT gen_random_uuid(), '{0}', '\\x0a0b', credential, passkey_domain, name FROM passkeys LIMIT 1",
+            a.shared.person.as_uuid()
+        );
+        fixture.database.run(again).await;
         assert_eq!(taken().await, Ok(()));
 
         // Whoever runs Hallkeep is told where none of those who are named gets in any more.

@@ -511,7 +511,8 @@ async fn joins<S: Storage>(
     let going = &is.came.going;
     let there = is.here.as_browser(going.browser);
     let there = there.as_ref().unwrap_or(&is.here);
-    let cookie = match there.shown(app, person, by, None, version, now).await? {
+    let by = JustShown::new(by, version);
+    let cookie = match there.shown(app, person, by, None, now).await? {
         Ok(cookie) => cookie,
         // They belong there now, and the login was changed in this very moment.
         Err(_) => return over(&is.here, Fault::Over),

@@ -86,6 +86,9 @@ pub struct Asked {
     /// The page of their own that they go to first.
     #[serde(default)]
     pub then: Option<String>,
+    /// That what they are on the way to asks for a new sign-in. Whoever takes it out is asked again.
+    #[serde(default)]
+    pub again: Option<String>,
     /// That they come from signing out.
     #[serde(default, rename = "signed-out")]
     pub signed_out: Option<String>,
@@ -114,6 +117,20 @@ impl Asked {
 
     fn request(&self) -> Option<RequestId> {
         self.request.as_deref().and_then(|id| id.parse().ok())
+    }
+
+    /// Since when they have to have signed in, where that is asked for.
+    pub fn asks_anew(&self) -> Option<OffsetDateTime> {
+        self.again.as_ref()?;
+        self.request().map(|request| request.made_at())
+    }
+
+    /// The same, without asking for a new sign-in.
+    pub fn at_any_time(&self) -> Self {
+        Self {
+            again: None,
+            ..self.clone()
+        }
     }
 
     pub fn own(&self) -> Option<Own> {
@@ -145,7 +162,8 @@ impl Asked {
         let through = self.through().map(|id| ("through", id.to_string()));
         let only = self.named().map(|_| ("only", "1".to_owned()));
         let then = self.own().map(|own| ("then", own.name().to_owned()));
-        [request, through, only, then]
+        let again = self.asks_anew().map(|_| ("again", "1".to_owned()));
+        [request, through, only, then, again]
             .into_iter()
             .flatten()
             .collect()
@@ -413,7 +431,7 @@ impl<S: Storage> App<S> {
         at: OffsetDateTime,
         asked: &Asked,
     ) -> Result<Response, Problem> {
-        let shown = here.shown(self, person, by.what, second, by.version, at);
+        let shown = here.shown(self, person, by, second, at);
         let cookie = match shown.await? {
             Ok(cookie) => cookie,
             Err(why) => return Err(self.no_session(here, person, why).await?),
@@ -527,7 +545,8 @@ async fn shown<S: Storage>(
         instead: offered
             .instead
             .map(|next| (next, here.link(&asked.at(page_of(next))))),
-        outside,
+        outside: outside.lead,
+        without_time: outside.without_time,
         is_shown,
         takes_password: here.site.takes.password && ways.password,
         takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
@@ -610,6 +629,7 @@ pub async fn finish<S: Storage>(
         through: through.map(|id| id.to_string()),
         only: None,
         then,
+        again: None,
         signed_out: None,
     };
     Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
@@ -658,9 +678,10 @@ mod tests {
             through: Some(through.to_string()),
             only: Some("1".to_owned()),
             then: Some("password".to_owned()),
+            again: Some("yes".to_owned()),
             signed_out: Some(String::new()),
         };
-        let all = format!("/a?request={request}&through={through}&only=1&then=password");
+        let all = format!("/a?request={request}&through={through}&only=1&then=password&again=1");
         assert_eq!(asked.at("/a"), all);
         for made_up in [
             "//evil.example",
@@ -675,6 +696,7 @@ mod tests {
                 through: made_up(),
                 only: made_up(),
                 then: made_up(),
+                again: made_up(),
                 signed_out: None,
             };
             assert_eq!(asked.at("/a"), "/a");

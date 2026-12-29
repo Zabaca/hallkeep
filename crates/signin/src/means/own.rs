@@ -13,7 +13,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::home::looks_after_something;
-use crate::means::{GONE, LAST_WAY_IN, NOT_ENOUGH, TAKEN};
+use crate::means::{GONE, LAST_NAMED_OWNER, LAST_WAY_IN, NOT_ENOUGH, TAKEN};
 use crate::pages::{Frame, WaysInPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
@@ -144,6 +144,7 @@ pub async fn change<S: Storage>(
 pub fn not_changed(changed: Changed) -> Problem {
     match changed {
         Changed::LastWayIn => Problem::from(&LAST_WAY_IN),
+        Changed::LastNamedOwner => Problem::from(&LAST_NAMED_OWNER),
         Changed::Done(_) | Changed::DoneBefore | Changed::Gone => Problem::from(&GONE),
         Changed::Taken => Problem::from(&TAKEN),
         Changed::SessionOver => Problem::SignInAgain,

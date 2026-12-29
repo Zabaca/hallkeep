@@ -1862,6 +1862,15 @@ async fn an_outside_login_is_no_sign_in_from_just_now() {
     server.comes_by_an_outside_login().await;
     let back = sign_in.replace("/sign-in", "/oauth/continue");
     assert_eq!(browser.get(&back).await.onward(), sign_in);
+    assert!(sign_in.ends_with("&again=1"), "{sign_in}");
+    // Unless that server was asked for one, and says that there was.
+    let anew = "UPDATE session_proofs SET is_anew = true WHERE method = 'outside_login'";
+    server.database.run(anew).await;
+    app.code(&browser.get(&back).await);
+    app.code(&browser.get(&quiet).await);
+    server.database.run(old).await;
+    let page = browser.get(&quiet).await;
+    assert_eq!(app.error(&page), "login_required");
 }
 
 /// Refusal R60: an organization takes its outside login alone, and an app asks for a sign-in from just now, which that

@@ -2857,8 +2857,11 @@ mod tests {
             ..Rules::default()
         };
         let shown_to = |rules: &Rules, proofs: &[(SignedInBy, Duration)]| {
-            let proof =
-                |(by, ago): &(SignedInBy, Duration)| ProofRow::new(Proven::SignIn(*by), now - *ago);
+            // Also where its server says that they signed in anew: that is for an app.
+            let proof = |(by, ago): &(SignedInBy, Duration)| ProofRow {
+                is_anew: matches!(by, SignedInBy::OutsideLogin(_)),
+                ..ProofRow::new(Proven::SignIn(*by), now - *ago)
+            };
             let session = SessionRow {
                 person_disabled_at: None,
                 revoked_at: None,
@@ -2887,7 +2890,7 @@ mod tests {
         assert_eq!(both(Duration::MINUTE), Ok(()));
         // Nor for an app that asks for a sign-in from just now.
         let at = |ago: Duration| now - ago;
-        let session = crate::Session {
+        let mut session = crate::Session {
             id: crate::SessionId::new(),
             person: crate::PersonId::new(),
             proofs: vec![
@@ -2897,6 +2900,22 @@ mod tests {
         };
         assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
         assert_eq!(session.last_shown(false), Some(now));
+        // Only its own organization has that server's word that they signed in anew.
+        let anew = |of| {
+            let proof = ProofRow::new(
+                Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(of))),
+                now,
+            );
+            ProofRow {
+                is_anew: true,
+                ..proof
+            }
+        };
+        let elsewhere = OrganizationId::new();
+        session.proofs = vec![session.proofs[1].clone(), anew(elsewhere)];
+        assert_eq!(session.last_shown_to(here, true), None);
+        assert_eq!(session.last_shown_to(here, false), Some(now));
+        assert_eq!(session.last_shown_to(elsewhere, true), Some(now));
         assert_eq!(shown_to(&only_outside, &[(outside, Duration::ZERO)]), own);
         let by_passkey = [(SignedInBy::Passkey, Duration::ZERO)];
         assert_eq!(shown_to(&only_outside, &by_passkey), Ok(()));

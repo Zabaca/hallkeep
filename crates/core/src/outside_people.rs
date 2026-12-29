@@ -39,6 +39,13 @@ pub struct OutsideButton {
     pub host: Option<String>,
 }
 
+impl OutsideButton {
+    /// Whether that server can say that somebody signed in there just now. Google and GitHub do not.
+    pub fn says_when(&self) -> bool {
+        self.host.is_some()
+    }
+}
+
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutsideWay {

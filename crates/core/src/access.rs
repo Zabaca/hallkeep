@@ -977,8 +977,9 @@ mod tests {
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
         let idle_by = vec(weighted(0.2, 0_i64..200), 3);
-        let proof = (proven, 0_i64..1500, 0_i64..200, idle_by);
-        proof.prop_map(|(proven, age, idle, idle_by)| ProofRow {
+        let proof = (proven, 0_i64..1500, 0_i64..200, idle_by, any::<bool>());
+        proof.prop_map(|(proven, age, idle, idle_by, is_anew)| ProofRow {
+            is_anew: is_anew && !proven.is_own(),
             proven,
             passkey: None,
             at: NOW - Duration::minutes(age),

@@ -783,6 +783,9 @@ pub enum Changed {
     Done(MeansVersion),
     /// It would have left them no way to sign in, so nothing was done.
     LastWayIn,
+    /// One of their organizations has everybody come through its outside login, and no other owner who is named there gets
+    /// in without it. So nothing was done, whatever else opens for them elsewhere.
+    LastNamedOwner,
     /// There is no such thing of theirs, or not any more.
     Gone,
     /// It was done before, by the same form or another.

@@ -927,12 +927,7 @@ impl Tx<InOrganization> {
         if !owners.contains(&person) || !(is_not_named || has.is_kept_out_by(&for_them)) {
             return Ok(false);
         }
-        for owner in owners.into_iter().filter(|owner| *owner != person) {
-            if self.has_means(owner, &rules).await? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(!self.another_gets_in(person).await?)
     }
 
     /// Adds a passkey to what the rules take, and leaves all else in them.

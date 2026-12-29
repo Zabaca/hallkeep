@@ -53,6 +53,9 @@ pub enum Does {
     IsAway,
     KeepsTheAddress,
     HasNotVerifiedIt,
+    /// It says when somebody signed in there: just now, or an hour ago whatever it was asked.
+    SignsInAnew,
+    KeepsWhoIsThere,
 }
 
 pub struct Theirs {
@@ -112,6 +115,11 @@ impl Theirs {
             Does::AnswersAnotherSignIn => say("nonce", "another"),
             Does::SpeaksToAnotherApp => say("aud", "another"),
             Does::SpeaksForAnotherServer => say("iss", "https://another.example"),
+            _ => {}
+        }
+        match does {
+            Does::SignsInAnew => claims["auth_time"] = now.into(),
+            Does::KeepsWhoIsThere => claims["auth_time"] = (now - 3600).into(),
             _ => {}
         }
         if does == Does::KeepsTheAddress {

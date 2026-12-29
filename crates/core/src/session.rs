@@ -81,6 +81,8 @@ pub struct JustShown<T> {
     pub version: MeansVersion,
     /// The id by which their device knows the passkey.
     pub passkey: Option<Vec<u8>>,
+    /// See [`ProofRow::is_anew`].
+    pub is_anew: bool,
 }
 
 impl<T> From<T> for JustShown<T> {
@@ -95,6 +97,7 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: None,
+            is_anew: false,
         }
     }
 
@@ -103,6 +106,17 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: Some(passkey.to_vec()),
+            is_anew: false,
+        }
+    }
+
+    /// The same of something else that was shown by it.
+    pub fn map<U>(self, what: impl FnOnce(T) -> U) -> JustShown<U> {
+        JustShown {
+            what: what(self.what),
+            version: self.version,
+            passkey: self.passkey,
+            is_anew: self.is_anew,
         }
     }
 }
@@ -142,11 +156,24 @@ impl Session {
 
     /// When they last showed something. **An outside login does not say that somebody is there now,** only that
     /// their browser was let in at that server at some time. So whoever asks for a sign-in from `just_now` hears of
-    /// what they showed by themselves.
+    /// what they showed by themselves, and of a login whose server said that they signed in there just then.
     pub fn last_shown(&self, just_now: bool) -> Option<OffsetDateTime> {
-        let proofs = self.proofs.iter();
-        let counts = proofs.filter(|proof| !just_now || proof.proven.is_own());
-        counts.map(|proof| proof.at).max()
+        self.last_of(just_now, |_| true)
+    }
+
+    /// The same, as far as this organization is concerned: that they signed in anew is not another one's to say.
+    pub fn last_shown_to(
+        &self,
+        organization: OrganizationId,
+        just_now: bool,
+    ) -> Option<OffsetDateTime> {
+        self.last_of(just_now, |proven| proven.counts_for(organization))
+    }
+
+    fn last_of(&self, just_now: bool, counts: impl Fn(Proven) -> bool) -> Option<OffsetDateTime> {
+        let proofs = self.proofs.iter().filter(|proof| counts(proof.proven));
+        let shown = proofs.filter(|proof| !just_now || proof.proven.is_own() || proof.is_anew);
+        shown.map(|proof| proof.at).max()
     }
 }
 
@@ -348,6 +375,9 @@ pub struct ProofRow {
     /// The same as far as an organization is concerned that saw them in its apps meanwhile, at most one
     /// for each: see [`SeenRow`].
     pub idle_by: Vec<(OrganizationId, Duration)>,
+    /// Of an outside login: its server was asked to sign them in anew, and said that it did. **For an app that asks
+    /// for a new sign-in, and for nothing of Hallkeep's own:** there whoever runs that server would be believed.
+    pub is_anew: bool,
 }
 
 /// A sign-in to an app as it is stored. It outlasts the session it was made in, whose proofs go when
@@ -623,6 +653,7 @@ impl SessionRow {
                 at: proof.at,
                 idle: proof.idle.max(idle),
                 idle_by: idle_by(proof),
+                is_anew: proof.is_anew,
             })
             .collect();
         proofs.push(new);
@@ -745,6 +776,7 @@ impl ProofRow {
             at: now,
             idle: Duration::ZERO,
             idle_by: Vec::new(),
+            is_anew: false,
         }
     }
 

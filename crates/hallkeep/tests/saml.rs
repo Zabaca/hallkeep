@@ -975,7 +975,18 @@ async fn an_app_that_is_answered_anyway_is_told_what_is_so_and_nothing_else_is_l
 
     // What it asks beside these two is heeded as before.
     let again = browser.get(&app.asking("ForceAuthn=\"true\"", "")).await;
-    assert!(again.onward().starts_with("/sign-in?"), "{}", again.body);
+    let again = again.onward();
+    assert!(
+        again.starts_with("/sign-in?") && again.ends_with("&again=1"),
+        "{again}"
+    );
+    // Of an outside login it takes that server's word that they signed in anew, and nothing less.
+    server.comes_by_an_outside_login().await;
+    let back = again.replace("/sign-in", "/saml/continue");
+    assert_eq!(browser.get(&back).await.onward(), again);
+    run("UPDATE session_proofs SET is_anew = true WHERE method = 'outside_login'").await;
+    app.answer(&browser.get(&back).await);
+    run("DELETE FROM session_proofs WHERE method = 'outside_login'").await;
     let quiet = app.asking("IsPassive=\"true\"", &wants(&[SEVERAL]));
     let nobody = server.browser().get(&quiet).await;
     assert_eq!(app.error(&nobody), "NoPassive");

@@ -68,6 +68,13 @@ const LAST_WAY_IN: Told = Told {
     detail: "Nothing was removed. Without it you could not sign in any more. Add another way first, such as a passkey, and then remove this one.",
 };
 
+const LAST_NAMED_OWNER: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "last_named_owner",
+    title: "Without this passkey no owner gets in when the outside login is away",
+    detail: "Nothing was removed. Everybody in one of your organizations comes through its outside login, and you are the last owner who can come in with a passkey instead. Add another passkey first. Or name another owner in the sign-in rules there, one who has a passkey. Then remove this one.",
+};
+
 const GONE: Told = Told {
     status: StatusCode::CONFLICT,
     code: "means_gone",

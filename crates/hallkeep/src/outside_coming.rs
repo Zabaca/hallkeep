@@ -1139,6 +1139,93 @@ async fn connecting_an_account_leads_on_to_the_app() {
     assert_eq!(page.matches("/outside/go/").count(), 1, "{page}");
 }
 
+/// Refusal R60: an app asks for a new sign-in. The other server is asked for one, and only where it says that there was one
+/// just now, it counts as that. Whoever takes the question out of the address has a sign-in like any other.
+#[tokio::test]
+async fn a_new_sign_in_there_is_one_only_where_that_server_says_so() {
+    let all = start().await;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    let is_anew = "SELECT coalesce(string_agg(is_anew::text, ' '), 'none') FROM session_proofs WHERE method = 'outside_login'";
+    let database = &all.fixture.database;
+    let begin = async || {
+        database
+            .run("DELETE FROM session_proofs WHERE method = 'outside_login'")
+            .await;
+    };
+    // The link of the sign-in page has the question in it.
+    let browser = stranger();
+    let kept = on_the_way(&all, &browser).await;
+    let page = format!("/sign-in?request={kept}&again=1");
+    let shown = all.asks(&browser, &page, None).await.body;
+    let link = format!("{}?request={kept}&#38;again=1", way(all.login.id));
+    assert!(shown.contains(&link), "{link}: {shown}");
+    let link = link.replace("&#38;", "&");
+
+    for (does, asks, counts) in [
+        (Does::AllRight, true, None),
+        (Does::KeepsWhoIsThere, true, None),
+        (Does::SignsInAnew, true, Some("true")),
+        (Does::SignsInAnew, false, Some("false")),
+        (Does::AllRight, false, Some("false")),
+    ] {
+        begin().await;
+        all.theirs.now(does);
+        all.theirs.is("theirs", ADDRESS);
+        let path = match asks {
+            true => link.clone(),
+            false => link.replace("&again=1", ""),
+        };
+        let page = all.asks(&browser, &path, None).await;
+        let to = location(&page);
+        assert_eq!(to.contains("max_age=0"), asks, "{to}");
+        let query = all.there(to);
+        let came = all.returns(&browser, &query).await;
+        match counts {
+            Some(counts) => {
+                assert_eq!(came.status, 303, "{does:?}: {}", came.body);
+                assert_eq!(database.value(is_anew).await, counts, "{does:?}");
+                // It is not offered again to whoever has done it, and to whoever has not, it is.
+                let there = Browser {
+                    session: session_of(&came),
+                    known_by: browser.known_by.clone(),
+                };
+                let page = format!("/sign-in?request={kept}&again=1");
+                let page = all.asks(&there, &page, None).await.body;
+                let is_offered = page.contains(&way(all.login.id));
+                assert_eq!(is_offered, counts == "false", "{does:?}: {page}");
+            }
+            None => {
+                assert_eq!(came.status, 400, "{does:?}: {}", came.body);
+                assert_eq!(database.value(is_anew).await, "none", "{does:?}");
+                let says = match does {
+                    Does::AllRight => "People does not say when you signed in",
+                    _ => "You signed in there too long ago",
+                };
+                assert!(came.body.contains(says), "{does:?}: {}", came.body);
+            }
+        }
+    }
+    // An admin reads what to set there.
+    let page = all
+        .fixture
+        .database
+        .value("SELECT details->>'why' FROM audit_log WHERE kind = 'outside_login_failed'");
+    assert_eq!(page.await, "no_time");
+
+    // One that never says it has no button there, and the page says why.
+    let google = "SET session_replication_role = replica;
+        UPDATE outside_logins SET kind = 'google', issuer = NULL, title = 'Google' WHERE NOT by_saml";
+    database.run(google).await;
+    let page = format!("/sign-in?request={kept}&again=1");
+    let page = all.asks(&browser, &page, None).await.body;
+    assert!(!page.contains("/outside/go/"), "{page}");
+    assert!(
+        page.contains("does not say when you signed in there"),
+        "{page}"
+    );
+}
+
 /// A sign-in page shows the logins of an organization that is named, and nothing to whoever names none where there are
 /// several.
 #[tokio::test]
