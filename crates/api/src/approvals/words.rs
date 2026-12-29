@@ -167,13 +167,22 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::MailSettingsChanged { .. } | Event::MailSettingsRemoved => {
             "Change how letters are sent".to_owned()
         }
-        Event::LookChanged { app: Some(app), .. } => {
-            format!(
-                "Change where {} links to when signing in",
-                short(&app.title)
-            )
+        Event::LookChanged { app, changes } => {
+            let pictures = changes.iter().any(|one| one.field.starts_with("picture"));
+            match (app, pictures) {
+                (Some(app), false) => {
+                    format!(
+                        "Change where {} links to when signing in",
+                        short(&app.title)
+                    )
+                }
+                (Some(app), true) => {
+                    format!("Change what {} shows when signing in", short(&app.title))
+                }
+                (None, false) => "Change where the sign-in page links to".to_owned(),
+                (None, true) => "Change what the sign-in page shows".to_owned(),
+            }
         }
-        Event::LookChanged { app: None, .. } => "Change where the sign-in page links to".to_owned(),
         Event::OrganizationChanged { .. } if risk == Risk::ShortensLog => {
             "Remove old entries of the audit log".to_owned()
         }
@@ -1952,7 +1961,7 @@ mod tests {
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
             will(&usual, &[]),
-            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs. Whose each account is that is there already, only what the app has shown says. Look at it there first."
+            "Look after the accounts that people have in the app \"Wiki\" (wiki), from now on: 40 are made and 1 is there and becomes theirs, opened again if it is closed. Whose each account is that is there already, only what the app has shown says. Look at it there first."
         );
         let deletions = agreed(Part::Deletions, [(Kind::Delete, 2)].into());
         assert_eq!(

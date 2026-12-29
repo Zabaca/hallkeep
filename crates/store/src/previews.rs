@@ -117,6 +117,26 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    async fn put_right(&mut self, app: AppId, id: PreviewId) -> Result<()> {
+        sqlx::query(
+            "WITH these AS MATERIALIZED (
+                SELECT k.membership_id FROM app_accounts k
+                JOIN provisioning_steps s ON s.organization_id = $1 AND s.preview_id = $3
+                    AND s.membership_id = k.membership_id AND s.step ->> 'kind' = ANY ($4)
+                WHERE k.organization_id = $1 AND k.app_id = $2
+                ORDER BY k.membership_id FOR NO KEY UPDATE OF k)
+            UPDATE app_accounts k SET wanted = k.wanted + 1 FROM these
+            WHERE k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = these.membership_id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id.as_uuid())
+        .bind(words(Kind::is_put_right))
+        .execute(self.connection())
+        .await?;
+        self.begin_finds(self.organization(), Some(app), None).await
+    }
+
     async fn keep_lines(&mut self, id: PreviewId, new: &NewPreview) -> Result<()> {
         // Whoever waits for somebody comes first, and each kind is together.
         let mut lines: Vec<_> = new.lines.iter().collect();
@@ -504,6 +524,9 @@ impl Store {
 
     /// Keeps what was worked out, in the place of what nobody said yes to before. The answer is no when the app is
     /// connected otherwise by now, so that it has to be read anew.
+    ///
+    /// Of a look that nobody asked for it has put right what waits for nobody, where somebody has turned that on. Each is
+    /// looked at by itself first, as after any change here.
     pub async fn keep_preview(
         &self,
         (owner, app): (OrganizationId, AppId),
@@ -518,6 +541,7 @@ impl Store {
         self.in_organization(owner, |mut tx| async move {
             let held = tx.hold_as_found(app, with).await?;
             let is = tx.own_connection(app).await?;
+            let puts_right = is.as_ref().is_some_and(|is| is.connection.puts_right);
             let is_as_read = is.is_some_and(|is| {
                 (is.connection.closing, is.needs_full_name)
                     == (with.connection.closing, with.needs_full_name)
@@ -552,6 +576,9 @@ impl Store {
             .execute(tx.connection())
             .await?;
             tx.keep_lines(id, new).await?;
+            if puts_right && new.asked_by.is_none() && held == Some(State::On) {
+                tx.put_right(app, id).await?;
+            }
             Ok((tx, true))
         })
         .await

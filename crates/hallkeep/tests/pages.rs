@@ -11,6 +11,23 @@ use support::{
     BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, pending, run,
 };
 
+/// What another login server sends somebody back with stands in the address, which the program logs without it.
+#[tokio::test]
+async fn what_came_back_in_an_address_is_not_logged() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    server.logged().await;
+    let back = "/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    let sent = "code=their-code&state=our-state&iss=their-issuer";
+    let page = browser.get(&format!("{back}?{sent}")).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    let log = server.logged().await;
+    assert!(log.contains("route=\"/outside/back/{login}\""), "{log}");
+    for secret in ["their-code", "our-state", "their-issuer", "6a1d2b3c4d5e"] {
+        assert!(!log.contains(secret), "{log}");
+    }
+}
+
 /// Refusal R8, for every page there is.
 #[tokio::test]
 async fn no_page_is_framed_kept_or_sent_on() {

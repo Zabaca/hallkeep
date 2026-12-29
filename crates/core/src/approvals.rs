@@ -291,12 +291,14 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            // A colour cannot say anything, and what is taken away leads nowhere.
+            // A colour cannot say anything, and what is taken away leads and says nothing. A picture can
+            // say anything.
             Self::LookChanged { changes, .. } => {
-                let leads = |change: &Change| {
-                    change.field.ends_with("_address") && !change.to.is_empty()
+                let says = |change: &Change| {
+                    (change.field.ends_with("_address") || change.field.starts_with("picture"))
+                        && !change.to.is_empty()
                 };
-                changes.iter().any(leads).then_some(Risk::ChangesSignInPage)
+                changes.iter().any(says).then_some(Risk::ChangesSignInPage)
             }
             // Each by its name, so that whoever adds a kind has to say whether it waits.
             Self::AppOfferAnswered {
@@ -313,6 +315,8 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            // Only Hallkeep itself writes it.
+            | Self::AccountDeletionSent { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -370,6 +374,12 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
+            // None can be turned on yet, and one that is off believes nobody and lets nobody in. Whoever makes
+            // it possible to turn one on says here what waits: see the ticket (44, section 4).
+            | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginRemoved { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -519,6 +529,7 @@ impl Event {
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
+            | Self::AccountDeletionSent { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -660,6 +671,7 @@ impl Event {
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
+            | Self::AccountDeletionSent { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
@@ -693,6 +705,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
+            Self::OutsideLoginAdded { login, .. } => Some(login.id.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -1477,6 +1490,14 @@ pub trait Approves: Clone + Send + Sync + 'static {
         approval: &Approval,
     ) -> impl Future<Output = Option<RulesCompared>> + Send;
 
+    /// For a change of a picture that waits, the picture that it would set, drawn as it would be kept.
+    /// None for all else.
+    fn picture_asked(
+        &self,
+        by: &Acting,
+        approval: &Approval,
+    ) -> impl Future<Output = Option<Vec<u8>>> + Send;
+
     /// The person allows it, and it is made at once. `seen` is [`Asked::seen`] of what they were shown.
     fn allow(
         &self,
@@ -1575,6 +1596,15 @@ mod tests {
             let another = look(vec![change(field, terms, "https://elsewhere.example.com/")]);
             assert_eq!(another.risk(), Some(Risk::ChangesSignInPage), "{field}");
             assert_eq!(look(vec![change(field, terms, "")]).risk(), None, "{field}");
+        }
+        for field in ["picture", "picture_dark"] {
+            let set = look(vec![change(field, "", "0a0b")]);
+            assert_eq!(set.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            assert_eq!(
+                look(vec![change(field, "0a0b", "")]).risk(),
+                None,
+                "{field}"
+            );
         }
         assert_eq!(look(vec![change("colour", "", "#1a7f64")]).risk(), None);
         let both = vec![
@@ -1744,6 +1774,17 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let at_google = || crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        let google = || Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1800,6 +1841,22 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
+            (
+                Event::OutsideLoginAdded {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2317,6 +2374,19 @@ mod tests {
         assert_eq!(applied.made(), Some(plan.as_uuid()));
         let key = crate::SamlKeyId::new();
         assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
+        let login = Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let id = login.id.as_uuid();
+        let set_up = crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

@@ -83,6 +83,8 @@ const TABLES: &[(&str, &[&str])] = &[
     ("oidc_connections", ITS_OWN),
     ("front_checks", ITS_OWN),
     ("subjects", ITS_OWN),
+    ("outside_begun", ITS_OWN),
+    ("outside_secrets", ITS_OWN),
     ("outside_editions", ITS_OWN),
     ("outside_logins", ITS_OWN),
     ("groups", ITS_OWN),

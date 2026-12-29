@@ -627,6 +627,17 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_app_look", "As for the organization's."),
     (
+        "put_look_picture",
+        "A file holds no pictures, and applying one never touches them.",
+    ),
+    ("remove_look_picture", "As for setting it."),
+    ("put_look_picture_dark", "As for the other picture."),
+    ("remove_look_picture_dark", "As for setting it."),
+    ("put_app_look_picture", "As for the organization's."),
+    ("remove_app_look_picture", "As for setting it."),
+    ("put_app_look_picture_dark", "As for the organization's."),
+    ("remove_app_look_picture_dark", "As for setting it."),
+    (
         "add_app.saml",
         "A file does not say yet how an app uses SAML. An export names each app that does.",
     ),
@@ -725,6 +736,12 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
+    (
+        "add_outside_login",
+        "Only a person who goes there and back shows whether another login server fits, and its secret is in no file. So it is set up and tried by hand.",
+    ),
+    ("change_outside_login", "As for adding one."),
+    ("remove_outside_login", "As for adding one."),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",

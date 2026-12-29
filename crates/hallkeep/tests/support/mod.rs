@@ -13,8 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rand::{SystemRandom, fill};
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+use aws_lc_rs::rsa::KeySize;
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
+};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
@@ -416,11 +420,9 @@ pub struct Browser {
     pub headers: HeaderMap,
 }
 
-/// The policy of every page that is made on the server, those on the way to an app too. All of it is
-/// here, so that whoever loosens it for one page sees that it is for all.
-pub const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
-/// The console's, which has pictures of its own beside that.
-pub const CONSOLE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+/// The policy of every page, the console's and those on the way to an app too. All of it is here, so
+/// that whoever loosens it for one page sees that it is for all.
+pub const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 pub const SESSION: &str = "__Host-hk_session";
 pub const BROWSER: &str = "__Host-hk_browser";
@@ -518,6 +520,23 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Page {
         self.send_json(reqwest::Method::DELETE, path, &json!({}))
             .await
+    }
+
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
+    /// As a page of ours sends a file.
+    pub async fn put_file(&mut self, path: &str, kind: &str, file: Vec<u8>) -> Page {
+        let request = self
+            .http
+            .put(format!("{}{path}", self.base))
+            .header("origin", ISSUER)
+            .header("sec-fetch-site", "same-origin")
+            .header("accept", "application/json")
+            .header("content-type", kind)
+            .body(file);
+        self.send(request).await
     }
 
     async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
@@ -694,6 +713,11 @@ pub struct Passkey {
     /// How many bytes it says of itself, and the browser beside it, when that is more than has to be.
     pub says: usize,
     pub browser_says: usize,
+    /// The key is one by RSA, as Windows Hello makes them.
+    pub is_rsa: bool,
+    /// A statement of its maker comes with a new one, though nobody asks for it, so that both have so many
+    /// bytes.
+    pub with_statement: usize,
 }
 
 const ATTESTED: u8 = 0x40;
@@ -703,6 +727,78 @@ const EXTENDED: u8 = 0x80;
 fn unknown_extension(bytes: usize) -> Vec<u8> {
     let long = u16::try_from(bytes).unwrap().to_be_bytes();
     [&[0xa1, 0x61, b'x', 0x59], &long[..], &vec![0; bytes]].concat()
+}
+
+/// Bytes in CBOR, up to 64 KB of them.
+fn bytes(some: &[u8]) -> Vec<u8> {
+    let long = u16::try_from(some.len()).unwrap().to_be_bytes();
+    [&[0x59], &long[..], some].concat()
+}
+
+/// A new passkey with what its maker states.
+fn attestation(format: &str, statement: &[u8], data: &[u8]) -> Vec<u8> {
+    let name = |name: &str| [&[0x60 | u8::try_from(name.len()).unwrap()], name.as_bytes()].concat();
+    [
+        vec![0xa3],
+        name("fmt"),
+        name(format),
+        name("attStmt"),
+        statement.to_vec(),
+        name("authData"),
+        bytes(data),
+    ]
+    .concat()
+}
+
+/// A new passkey with the certificates of its maker, two as from Windows Hello, so long in all.
+fn stated(data: &[u8], client: &[u8], length: usize) -> Vec<u8> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut names = rcgen::DistinguishedName::new();
+    for (kind, name) in [
+        (rcgen::DnType::CountryName, "US"),
+        (rcgen::DnType::OrganizationName, "Northwind Keys"),
+        (
+            rcgen::DnType::OrganizationalUnitName,
+            "Authenticator Attestation",
+        ),
+        (rcgen::DnType::CommonName, "Northwind Keys One"),
+    ] {
+        names.push(kind, name);
+    }
+    let certificate = |more: usize| {
+        let mut made = rcgen::CertificateParams::default();
+        made.distinguished_name = names.clone();
+        made.is_ca = rcgen::IsCa::ExplicitNoCa;
+        // An extension that nobody knows.
+        let more =
+            rcgen::CustomExtension::from_oid_content(&[1, 3, 6, 1, 4, 1, 99999, 1], vec![0; more]);
+        made.custom_extensions.push(more);
+        made.self_signed(&key).unwrap().der().to_vec()
+    };
+    let first = certificate(1000);
+    let signs = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &key.serialize_der());
+    let signed = [data, digest(&SHA256, client).as_ref()].concat();
+    let signature = signs.unwrap().sign(&SystemRandom::new(), &signed).unwrap();
+    let made = |more: usize| {
+        let statement = [
+            &b"\xa3\x63alg\x26\x63sig"[..],
+            &bytes(signature.as_ref()),
+            b"\x63x5c\x82",
+            &bytes(&first),
+            &bytes(&certificate(more)),
+        ];
+        attestation("packed", &statement.concat(), data)
+    };
+    // A signature can be a byte or two shorter than the one before.
+    let mut more = length - made(1000).len() + 1000;
+    loop {
+        let made = made(more);
+        match made.len().cmp(&length) {
+            std::cmp::Ordering::Equal => return made,
+            std::cmp::Ordering::Less => more += 1,
+            std::cmp::Ordering::Greater => more -= 1,
+        }
+    }
 }
 
 impl Passkey {
@@ -721,6 +817,17 @@ impl Passkey {
             spoil_signature: false,
             says: 0,
             browser_says: 0,
+            is_rsa: false,
+            with_statement: 0,
+        }
+    }
+
+    pub fn by_rsa() -> Self {
+        let key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+        Self {
+            key: key.as_der().unwrap().as_ref().to_vec(),
+            is_rsa: true,
+            ..Self::new()
         }
     }
 
@@ -751,10 +858,15 @@ impl Passkey {
     pub fn make(&mut self, options: &Value) -> Value {
         let handle = options["user"]["id"].as_str().unwrap();
         self.handle = URL_SAFE_NO_PAD.decode(handle).unwrap();
+        let client = self.client_data("webauthn.create", options);
         let mut attestation = self.attestation(None);
         if self.says > 0 {
             let more = self.says - self.attestation(Some(0)).len();
             attestation = self.attestation(Some(more));
+        }
+        if self.with_statement > 0 {
+            let data = self.new_data(None);
+            attestation = stated(&data, &client, self.with_statement);
         }
         json!({
             "id": text(&self.id),
@@ -762,39 +874,54 @@ impl Passkey {
             "type": "public-key",
             "response": {
                 "attestationObject": text(&attestation),
-                "clientDataJSON": text(&self.client_data("webauthn.create", options)),
+                "clientDataJSON": text(&client),
             },
         })
     }
 
-    /// With so many bytes in an extension, if it has one.
+    /// Nobody says who made it.
     fn attestation(&self, more: Option<usize>) -> Vec<u8> {
+        attestation("none", &[0xa0], &self.new_data(more))
+    }
+
+    /// With so many bytes in an extension, if it has one.
+    fn new_data(&self, more: Option<usize>) -> Vec<u8> {
         let extended = more.map_or(0, |_| EXTENDED);
         let mut data = self.authenticator_data(self.flags | ATTESTED | extended);
         data.extend([0; 16]);
         data.extend(u16::try_from(self.id.len()).unwrap().to_be_bytes());
         data.extend(&self.id);
-        let key = self.key();
-        let point = key.public_key().as_ref();
-        data.extend([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32]);
-        data.extend(&point[1..33]);
-        data.extend([0x22, 0x58, 32]);
-        data.extend(&point[33..65]);
+        if self.is_rsa {
+            let key = RsaKeyPair::from_pkcs8(&self.key).unwrap();
+            data.extend([0xa4, 1, 3, 3, 0x39, 1, 0, 0x20]);
+            data.extend(bytes(
+                key.public_key().modulus().big_endian_without_leading_zero(),
+            ));
+            data.extend([0x21, 0x43, 1, 0, 1]);
+        } else {
+            let key = self.key();
+            let point = key.public_key().as_ref();
+            data.extend([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32]);
+            data.extend(&point[1..33]);
+            data.extend([0x22, 0x58, 32]);
+            data.extend(&point[33..65]);
+        }
         data.extend(more.map(unknown_extension).unwrap_or_default());
+        data
+    }
 
-        let mut attestation = vec![0xa3, 0x63];
-        attestation.extend(b"fmt");
-        attestation.push(0x64);
-        attestation.extend(b"none");
-        attestation.push(0x67);
-        attestation.extend(b"attStmt");
-        attestation.push(0xa0);
-        attestation.push(0x68);
-        attestation.extend(b"authData");
-        attestation.push(0x59);
-        attestation.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
-        attestation.extend(data);
-        attestation
+    fn signature(&self, signed: &[u8]) -> Vec<u8> {
+        let random = SystemRandom::new();
+        if self.is_rsa {
+            let key = RsaKeyPair::from_pkcs8(&self.key).unwrap();
+            let mut signature = vec![0; key.public_modulus_len()];
+            key.sign(&RSA_PKCS1_SHA256, &random, signed, &mut signature)
+                .unwrap();
+            signature
+        } else {
+            let signature = self.key().sign(&random, signed).unwrap();
+            signature.as_ref().to_vec()
+        }
     }
 
     /// What `navigator.credentials.get` gives.
@@ -808,8 +935,7 @@ impl Passkey {
         }
         let client = self.client_data("webauthn.get", options);
         let signed = [&data, digest(&SHA256, &client).as_ref()].concat();
-        let signature = self.key().sign(&SystemRandom::new(), &signed).unwrap();
-        let mut signature = signature.as_ref().to_vec();
+        let mut signature = self.signature(&signed);
         if self.spoil_signature {
             *signature.last_mut().unwrap() ^= 1;
         }

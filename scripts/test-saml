@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Shows what Hallkeep signs for SAML to three programs that others wrote (ADR 0009): xmlsec1,
 # python3-saml and node-saml. They get the odd names and a few hundred random ones, and for each an
-# altered copy that they have to refuse. None of the three has a network while it reads. Then somebody signs in
-# to an app that python3-saml makes, and to whole programs with a real browser (scripts/test-saml-apps). Needs
-# bun, Docker, openssl, and Postgres like scripts/check.
+# altered copy that they have to refuse. Then what is read of a customer's answer is compared with what xmlsec1
+# hashed of it (ADR 0010). None of the three has a network while it reads. Then somebody signs in to an app that
+# python3-saml makes, and to whole programs with a real browser (scripts/test-saml-apps). Needs bun, Docker,
+# openssl, and Postgres like scripts/check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,6 +27,14 @@ for judge in "${judges[@]}"; do
   docker run --rm --name "$image-$judge" --network none --read-only --tmpfs /tmp \
     --volume "$documents:/documents:ro" "$image-$judge"
 done
+
+# The other way round: what is read of a customer's answer, against what xmlsec1 hashed of it.
+mkdir "$documents/answers"
+HALLKEEP_SAML_DOCUMENTS="$documents/answers" \
+  cargo test --quiet --locked --package hallkeep-saml --lib what_was_read_is_written -- --ignored >/dev/null
+chmod -R a+rX "$documents"
+docker run --rm --name "$image-xmlsec1" --network none --read-only --tmpfs /tmp \
+  --volume "$documents/answers:/documents:ro" "$image-xmlsec1" /compare
 
 HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
 export HALLKEEP_TEST_DATABASE_URL

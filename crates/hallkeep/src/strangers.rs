@@ -492,6 +492,46 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             },
         ]),
     ),
+    // Whoever is not signed in is sent to do that, once there is a request of theirs.
+    (
+        "signin \"/sign-up/as-i-am\"",
+        Ok(&[|they| {
+            let sent = format!("request={}&with={}", Uuid::now_v7(), Uuid::now_v7());
+            they.fills_in("/sign-up/as-i-am", &sent)
+        }]),
+    ),
+    (
+        "signin \"/sign-up/as-i-am/join\"",
+        Ok(&[|they| {
+            let sent = format!("request={}&with={}", Uuid::now_v7(), Uuid::now_v7());
+            they.fills_in("/sign-up/as-i-am/join", &sent)
+        }]),
+    ),
+    (
+        "signin \"/sign-up/as-i-am/start\"",
+        Ok(&[|they| {
+            let sent = json!({ "request": Uuid::now_v7(), "with": Uuid::now_v7() });
+            they.step("/sign-up/as-i-am/start", &sent)
+        }]),
+    ),
+    (
+        "signin \"/sign-up/as-i-am/finish\"",
+        Ok(&[|they| they.answers("/sign-up/as-i-am/finish", &ATTESTED())]),
+    ),
+    (
+        "signin \"/sign-up/{code}/name/start\"",
+        Ok(&[|they| {
+            let path = format!("/sign-up/{}/name/start", Uuid::now_v7());
+            they.step(&path, &json!({ "name": "Robin" }))
+        }]),
+    ),
+    (
+        "signin \"/sign-up/{code}/name/finish\"",
+        Ok(&[|they| {
+            let path = format!("/sign-up/{}/name/finish", Uuid::now_v7());
+            they.answers(&path, &ATTESTED())
+        }]),
+    ),
     (
         "signin \"/sign-up/{code}\"",
         Ok(&[
@@ -668,8 +708,42 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "signin \"/outside/try/{organization}/{login}\"",
+        Ok(&[
+            |they| {
+                they.opens(&format!(
+                    "/outside/try/{}/{}",
+                    Uuid::now_v7(),
+                    Uuid::now_v7()
+                ))
+            },
+            |they| {
+                let path = format!("/outside/try/{}/{}", Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&path, "")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/back/{login}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/back/{}", Uuid::now_v7())),
+            |they| {
+                let state = token(TokenKind::Code);
+                let login = Uuid::now_v7();
+                they.opens(&format!("/outside/back/{login}?code=a&state={state}"))
+            },
+        ]),
+    ),
+    (
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
+    ),
+    (
+        "signin \"/look/picture/{organization}/{file}\"",
+        Ok(&[|they| {
+            let none = "0".repeat(64);
+            they.opens(&format!("/look/picture/{}/{none}.png", Uuid::now_v7()))
+        }]),
     ),
     (
         "signin fallback async || Problem::NotFound)",

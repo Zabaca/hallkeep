@@ -94,6 +94,7 @@ codes! {
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
+    PictureRefused "picture_refused" UNPROCESSABLE_ENTITY "The picture is not taken",
     BodyTooLong "body_too_long" PAYLOAD_TOO_LARGE "The body is too long",
     BodyUnreadable "body_unreadable" BAD_REQUEST "The body is not JSON",
     RequestWrong "request_wrong" UNPROCESSABLE_ENTITY "The request cannot be taken as it is",
@@ -229,6 +230,10 @@ codes! {
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
     AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
+
+    // 44
+    OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
 }
@@ -848,6 +853,7 @@ impl From<Failure> for Problem {
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
+            Failure::OutsideLogin(why) => why.into(),
         }
     }
 }

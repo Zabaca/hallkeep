@@ -1,0 +1,10 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}You have {{ takes.app.title }} already{% endblock %}
+{% block question %}You have {{ takes.app.title }} already{% endblock %}
+{% block answer %}
+<p class="big">There is nothing to sign up for.</p>
+<div class="stack">
+<a class="b yes" href="{{ to }}">Open {{ takes.app.title }}</a>
+</div>
+{% endblock %}

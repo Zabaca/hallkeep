@@ -734,6 +734,7 @@ async fn an_exported_file_says_what_is_not_in_it() {
         "people and their invitations",
         "agents and keys",
         "offers",
+        "outside logins",
         "\"hallkeep mail show\"",
     ] {
         assert!(text.contains(part), "{part}\n{text}");

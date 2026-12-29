@@ -492,6 +492,11 @@ pub async fn dress(request: Request, next: Next) -> Response {
             let headers = dressed.headers_mut();
             headers.append(header::SET_COOKIE, cookie.clone());
         }
+        // A page whose own address is a secret says so itself.
+        if let Some(policy) = response.headers().get(header::REFERRER_POLICY) {
+            let headers = dressed.headers_mut();
+            headers.insert(header::REFERRER_POLICY, policy.clone());
+        }
         return dressed;
     }
     protect(response.headers_mut());
@@ -503,7 +508,7 @@ const PROTECTION: [(HeaderName, HeaderValue); 6] = [
     (
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         ),
     ),
     (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
