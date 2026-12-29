@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 pub enum Method {
     Get,
     Post,
+    Put,
     Delete,
 }
 
@@ -39,6 +40,13 @@ impl Ask {
         Self {
             body: Some(body),
             ..Self::new(Method::Post, path)
+        }
+    }
+
+    pub fn put<const N: usize>(path: [&str; N], body: Value) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::new(Method::Put, path)
         }
     }
 

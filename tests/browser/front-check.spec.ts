@@ -184,7 +184,7 @@ for (const proxy of each) {
     expect(part(claims)).toMatchObject({ iss: hallkeep, host, name, sub: told(app, "hallkeep-person")[0] });
     const [id, short] = ["hallkeep-organization", "hallkeep-organization-name"].map((header) => told(app, header)[0]);
     expect(short).toMatch(/^[a-z0-9-]+$/);
-    expect(part(claims).organization).toEqual({ id, name: short });
+    expect(part(claims).organization).toEqual({ id, name: short, title: "Northwind Dental" });
 
     const all = await context.cookies(`https://${host}`);
     const cookie = await cookieOf(context);

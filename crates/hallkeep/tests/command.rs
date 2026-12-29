@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use support::authentik::an_authentik;
 use support::{ISSUER, Server, command};
 use tempfile::TempDir;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
@@ -1692,7 +1694,7 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
 #[tokio::test]
 async fn somebody_is_invited_and_let_go_with_the_command() {
     let server = Server::start().await;
-    server.set_up().await;
+    let (mut boss, _) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     owner.types("group add staff").good();
     let nobody = "person invite not-handed@example.com";
@@ -1781,6 +1783,62 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         said.contains(" --before\"") && !said.contains("GET"),
         "{said}"
     );
+    // On a date: first what would end then, and who can read the date, and nothing is set.
+    let at = OffsetDateTime::now_utc() + Duration::days(9);
+    let at = at.format(&Rfc3339).unwrap();
+    let day = &at[..10];
+    let later = format!("person end samira@example.com --on {at}");
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(!said.contains("can see this date"), "{said}");
+    // Whoever has a role reads the log, and so their own date.
+    owner
+        .types("person give-role samira@example.com auditor")
+        .good();
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("auditor here and can see this date"),
+        "{said}"
+    );
+    owner
+        .types("person take-role samira@example.com auditor")
+        .good();
+    let said = owner
+        .types(&format!("person end robin@example.com --on {at}"))
+        .bad(6, "last_owner");
+    assert!(said.contains("last"), "{said}");
+    // Also where nothing else that an agent does waits, its date does: a person sets this one.
+    let waits = owner.types(&format!("{later} --yes"));
+    assert_eq!(waits.exit, 9, "{}", waits.out);
+    let who = owner.types("person show samira@example.com --json").json();
+    assert_eq!(who["leaving"], Value::Null);
+    let path = format!(
+        "/api/v1/organizations/northwind-dental/people/{}/leaving",
+        who["id"].as_str().unwrap()
+    );
+    assert_eq!(boss.put(&path, &json!({ "at": at })).await.status, 200);
+    let shown = owner.types("person show samira@example.com").good();
+    let line = shown.lines().find(|line| line.contains("Leaves"));
+    assert!(
+        line.is_some_and(|line| line.contains(day) && line.contains("set person Robin Vega")),
+        "{shown}"
+    );
+    let list = owner.types("person list").good();
+    assert!(list.contains(&format!("; leaves {day}")), "{list}");
+    // Before it moves, and after, it says which date goes and who set it.
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("set person Robin Vega, and this takes its place"),
+        "{said}"
+    );
+    assert_eq!(owner.types("person stay samira@example.com").exit, 9);
+    assert_eq!(boss.delete(&path).await.status, 200);
+    owner
+        .types("person stay samira@example.com")
+        .bad(5, "no_leave_date");
+    let said = owner
+        .types("person end samira@example.com --on 2020-01-01T00:00:00Z --yes")
+        .bad(6, "leave_date_passed");
+    assert!(!said.contains("GET"), "{said}");
     // First it says what would end, and does nothing.
     let said = owner
         .types("person end samira@example.com")
@@ -2555,22 +2613,7 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     server.mail = Some(9);
     server.start_again();
     let owner = Someone::with(&server.base, &owner.set[1].1);
-    // An agent waits for a person there, also where it waits for nothing else.
-    let waits = owner.types(make);
-    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
-    // But for the app's own key, once a person has let it.
-    let asked = owner.types("app customers on wiki");
-    assert_eq!(asked.exit, 9, "{}", asked.out);
-    let page = support::link_in(&asked.out).unwrap();
-    let mut browser = server.browser();
-    browser.sign_in("/sign-in", &mut passkey).await;
-    let shown = browser.get(&page).await;
-    let seen = support::field(&shown.body, "seen");
-    let yes = format!("form={}&seen={seen}&answer=yes", shown.form_token());
-    assert_eq!(browser.submit(&page, yes).await.status, 303);
-    let made = owner.types("key create wiki-server --role admin --app wiki");
-    let app = Someone::with(&server.base, &key_in(&made.good()));
-    let said = app.types(make).good();
+    let said = owner.types(make).good();
     assert!(said.contains("Lakeside is made, with the id "), "{said}");
     assert!(!said.contains("/invitation/"), "{said}");
     owner.types(make).bad(6, "their_id_taken");
@@ -2588,10 +2631,30 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let said = owner.types("app customers list wiki --their-id shop-7");
     assert!(said.good().contains(&id));
     assert!(owner.types(list).good().contains(&id));
+
+    // The app's own key waits for a person, until one has let the app make its customers.
+    let made = owner.types("key create wiki-server --role admin --app wiki");
+    let app = Someone::with(&server.base, &key_in(&made.good()));
+    let add = |title: &str| {
+        let address = format!("{}@example.com", title.to_lowercase());
+        format!("app customers add wiki --title {title} --owner {address}")
+    };
+    let waits = app.types(&add("Harbour"));
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let asked = owner.types("app customers on wiki");
+    assert_eq!(asked.exit, 9, "{}", asked.out);
+    let page = support::link_in(&asked.out).unwrap();
+    let mut browser = server.browser();
+    browser.sign_in("/sign-in", &mut passkey).await;
+    let shown = browser.get(&page).await;
+    let seen = support::field(&shown.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", shown.form_token());
+    assert_eq!(browser.submit(&page, yes).await.status, 303);
+    app.types(&add("Corner")).good();
     let off = owner.types("app customers off wiki").good();
-    assert!(off.contains("Every agent asks a person"), "{off}");
-    let add = "app customers add wiki --title Harbour --owner kim@example.com";
-    assert_eq!(app.types(add).exit, 9);
+    let asks = "The key of Wiki asks a person before it makes a customer of it.";
+    assert!(off.contains(asks), "{off}");
+    assert_eq!(app.types(&add("Mill")).exit, 9);
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::caller::failed;
-use crate::customers::letter_to_owner;
+use crate::customers::{counted_address, letter_to_owner};
 use crate::description::Shape;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route, a_reference, page};
@@ -241,8 +241,10 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &app).await.map_err(failed)?;
     let (of, title) = (by.customer(), seen.title);
     let link = letter_to_owner(&call, of, &title, &app.title, &address).await?;
+    let address_mark = counted_address(&call.ring, by.owner(), by.app(), &address);
     let new = InvitesToApp {
         address,
+        address_mark,
         role,
         link,
     };

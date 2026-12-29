@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
+use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
     Acting, ActingForApp, Actor, AppId, ByName, ForCustomer, NotForCustomer, Once, OrganizationId,
     Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
@@ -88,6 +89,8 @@ pub struct Route<S> {
     pub answers: Shape,
     /// Whether it takes a configuration file. Its body is then read only for a few at a time.
     at_a_desk: bool,
+    /// Whether no agent can do it, so that none ever waits for a person to allow it.
+    for_people: bool,
     /// Whether the body may also be a picture file itself. It is read as the JSON that holds it.
     pub takes_picture: bool,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
@@ -199,6 +202,7 @@ impl<S: Storage> Route<S> {
             longest: LONGEST_BODY,
             answers,
             at_a_desk: false,
+            for_people: false,
             takes_picture: false,
             creates: false,
             versioned: false,
@@ -291,11 +295,22 @@ impl<S: Storage> Route<S> {
         }
     }
 
+    /// What only a person does. The handler turns agents away.
+    pub fn for_people(self) -> Self {
+        Self {
+            for_people: true,
+            ..self
+        }
+    }
+
     /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
     /// judged by what it does. A file is only planned at a desk. An app's server, at its customers, waits
     /// for nobody.
     pub fn can_wait(&self) -> bool {
-        self.method != Method::GET && !self.at_a_desk && self.for_customer().is_none()
+        self.method != Method::GET
+            && !self.at_a_desk
+            && !self.for_people
+            && self.for_customer().is_none()
     }
 
     /// What it does at a customer. None for every route that knows nothing of customers.
@@ -465,6 +480,7 @@ impl<S: Storage> Route<S> {
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -533,6 +549,7 @@ impl<S: Storage> Route<S> {
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -773,6 +790,7 @@ pub struct Call<S> {
     pub ring: Arc<KeyRing>,
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
+    pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,

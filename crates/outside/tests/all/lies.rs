@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use aws_lc_rs::signature::KeyPair;
 use hallkeep_outside::{
-    Answer, Asked, Fault, LONGEST_ANSWER, Login, MOST_KEYS, NotSent, OnlyWith, Request, Returned,
-    Sends,
+    Answer, Asked, Fault, Kind, LONGEST_ANSWER, Login, MOST_KEYS, NotSent, OnlyWith, Request,
+    Returned, Sends,
 };
 use serde_json::{Value, json};
 use time::Duration;
@@ -17,6 +17,7 @@ use crate::fake::{
     A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OF_A_CURVE, OF_ANOTHER_CURVE, Signs, THEIRS, US, ago,
     in_base64, seconds, shown, shown_of_a_curve,
 };
+use crate::github::{github, person};
 
 type Lie = fn(&mut Fake);
 
@@ -1069,7 +1070,6 @@ async fn how_somebody_signed_in_there_is_told_as_their_word() {
     assert_eq!(said.how().methods.len(), 20);
 }
 
-/// Lie 20.
 /// Refusal R54: a key that is longer than any that can sign is none.
 #[tokio::test]
 async fn a_key_that_is_too_long_is_passed_over() {
@@ -1092,9 +1092,8 @@ async fn a_key_that_is_too_long_is_passed_over() {
     assert!(fake.signs_in(&login, nothing()).await.is_ok());
 }
 
-/// Refusal R54: what a server sent is let go before it is asked for more.
-#[tokio::test]
-async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
+/// How much more memory there is at most while fifty at once ask this server, and each of them waits for all.
+async fn held_by_fifty(fake: Fake, login: fn() -> Login, ends: Option<Fault>) -> u64 {
     /// Answers when all fifty have asked, and measures just before it does.
     struct Slow {
         fake: Fake,
@@ -1109,21 +1108,6 @@ async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
             self.fake.send(request).await
         }
     }
-    let much = json!([vec![json!({ "": 0 }); 6_000], "a".repeat(180_000)]);
-    let mut fake = Fake::honest();
-    fake.document["more"] = much.clone();
-    // No key is known that signed this, so the keys are asked for once more while the answer is there.
-    let part = |part: Value| in_base64(part.to_string());
-    let token = format!(
-        "{}.{}.AAAA",
-        part(json!({ "alg": "RS256", "kid": "new" })),
-        part(json!({}))
-    );
-    let mut told = fake.exchanged.1.clone();
-    told["id_token"] = token.into();
-    told["more"] = much;
-    assert!(told.to_string().len() < LONGEST_ANSWER);
-    instead(&mut fake, TOKEN, 200, told.to_string());
     let slow = Arc::new(Slow {
         fake,
         most: AtomicU64::new(0),
@@ -1133,7 +1117,7 @@ async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
     for _ in 0..50 {
         let slow = slow.clone();
         all.spawn(async move {
-            let login = Fake::login();
+            let login = login();
             let server = login.look_up(&*slow, NOW).await.unwrap();
             let mut trip = slow.fake.goes(&login, server, nothing()).unwrap();
             let returned = Returned::read(&trip.query()).unwrap();
@@ -1141,11 +1125,51 @@ async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
                 .begun
                 .back(returned, &login, &trip.server, *BROWSER, NOW);
             let said = back.unwrap().finish(&*slow, &mut trip.server, NOW).await;
-            assert_eq!(said.unwrap_err(), Fault::NotSigned);
+            assert_eq!(said.err(), ends);
         });
     }
     all.join_all().await;
-    let more = slow.most.load(Ordering::Relaxed).saturating_sub(before);
+    slow.most.load(Ordering::Relaxed).saturating_sub(before)
+}
+
+/// As much as an answer may hold, of what takes the most room once it is read.
+fn much() -> Value {
+    json!([vec![json!({ "": 0 }); 6_000], "a".repeat(180_000)])
+}
+
+/// Refusal R54: what a server sent is let go before it is asked for more.
+#[tokio::test]
+async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
+    let mut fake = Fake::honest();
+    fake.document["more"] = much();
+    // No key is known that signed this, so the keys are asked for once more while the answer is there.
+    let part = |part: Value| in_base64(part.to_string());
+    let token = format!(
+        "{}.{}.AAAA",
+        part(json!({ "alg": "RS256", "kid": "new" })),
+        part(json!({}))
+    );
+    let mut told = fake.exchanged.1.clone();
+    told["id_token"] = token.into();
+    told["more"] = much();
+    assert!(told.to_string().len() < LONGEST_ANSWER);
+    instead(&mut fake, TOKEN, 200, told.to_string());
+    let more = held_by_fifty(fake, Fake::login, Some(Fault::NotSigned)).await;
+    assert!(more < 60, "{more} MiB");
+}
+
+/// The same at GitHub, which is asked for the addresses after it said who it is.
+#[tokio::test]
+async fn whoever_waits_for_github_holds_nothing_of_what_it_sent() {
+    let mut told = person();
+    told["more"] = much();
+    assert!(told.to_string().len() < LONGEST_ANSWER);
+    let mut fake = github(&told);
+    // Outright: it knows only the last one who set off, and these are fifty.
+    let token = fake.exchanged.1.to_string();
+    let exchange = "https://github.com/login/oauth/access_token";
+    instead(&mut fake, exchange, 200, token);
+    let more = held_by_fifty(fake, || Fake::login_with(Kind::GitHub), None).await;
     assert!(more < 60, "{more} MiB");
 }
 
@@ -1159,6 +1183,7 @@ fn mebibytes() -> u64 {
     said.trim().parse::<u64>().unwrap() / 1024
 }
 
+/// Lie 20.
 #[tokio::test]
 async fn an_answer_has_an_end() {
     let lies: &[(&str, Lie, Fault)] = &[

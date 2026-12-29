@@ -62,6 +62,7 @@ console/src/apps/as-text.ts: hallkeep app change ${app.name}
 console/src/apps/Connect.tsx: hallkeep app add ${app.name}
 console/src/apps/explaining.ts: --was ${one}
 console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} --id-there ID${had}
+console/src/apps/FromOther.tsx: hallkeep access list --app ${app.id}
 console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
@@ -106,7 +107,9 @@ crates/cli/src/problem.rs: hallkeep group show {group}
 crates/cli/src/problem.rs: hallkeep invitation send-again {id}
 crates/cli/src/problem.rs: hallkeep invitation show {id}
 crates/cli/src/problem.rs: hallkeep offer make {app}
+crates/cli/src/people.rs: hallkeep person stay {id}
 crates/cli/src/problem.rs: hallkeep person departure {person}
+crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}

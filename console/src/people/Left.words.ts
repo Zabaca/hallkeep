@@ -9,6 +9,7 @@ const parts: Record<string, string> = {
   requests: "what their agents still waited for",
   invitations: "which invitations they sent",
   files: "which files name them",
+  customers: "whether they keep an app as a customer",
 };
 
 /** What could not be read, in one sentence. Files that nobody knows about are told by their names. */
@@ -31,6 +32,7 @@ export const words = {
   ended: (when: string, by: string | undefined) =>
     by === undefined ? `Ended ${when}.` : `Ended ${when} by ${by}.`,
   you: "you",
+  onDate: (when: string) => `It was set to end ${when}.`,
   youOut: (organization: string) => `You are out of ${organization}.`,
   operator: "whoever runs Hallkeep",
   /** Where the headline would say what is true of whoever is gone, of someone who is back. */

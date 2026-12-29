@@ -93,6 +93,11 @@ impl Watched {
         self.allowed.is_some()
     }
 
+    /// Who said yes.
+    pub(crate) fn allowed_by(&self) -> Option<Actor> {
+        self.allowed.as_ref().map(|allowed| allowed.by)
+    }
+
     /// Where they were signed in who said yes.
     pub(crate) fn allowed_through(&self) -> Option<Through> {
         self.allowed.as_ref().map(|allowed| allowed.through)
@@ -735,11 +740,12 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         match who {
-            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::always_waits) => Ok(()),
-            Who::Agent { apps, .. } if self.makes_its_own_customer(&did, apps.as_ref()).await? => {
-                Ok(())
-            }
-            Who::Agent { .. } => {
+            Who::Agent { asks, apps } => {
+                let switch = self.the_apps_switch(&did, apps.as_ref()).await?;
+                // Where the switch says nothing, the organization does.
+                if switch.unwrap_or(!asks) && !did.events.iter().any(Event::always_waits) {
+                    return Ok(());
+                }
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())
             }
@@ -750,7 +756,10 @@ impl Tx<InOrganization> {
             } => {
                 // Whoever leaves by themselves may have ended the session that they do it with.
                 let leaves = |event: &Event| matches!(event, Event::MembershipEnded { member: who, .. } if who.id == member);
+                let is_a_date = risks.iter().all(|risk| *risk == Risk::ChangesLeaving)
+                    && !did.events.iter().any(Event::is_date_of_an_admin);
                 if did.events.iter().any(leaves)
+                    || is_a_date
                     || self.signed_in_lately(person, session, now).await?
                 {
                     return Ok(());
@@ -760,40 +769,42 @@ impl Tx<InOrganization> {
         }
     }
 
-    /// Whether this is an app's own key making a customer of that app, and nothing else that is risky, where a
-    /// person has let the app do that without asking. Never under an id that another customer had.
-    async fn makes_its_own_customer(
+    /// What the switch of an app says, where a key that names the app makes a customer of it: go on, or wait,
+    /// whatever its organization says of its agents, since such a key stands on a server that strangers reach.
+    /// None for everything else, and for every other agent. It does not speak for an id that another customer
+    /// had, which always waits.
+    async fn the_apps_switch(
         &mut self,
         did: &Did,
         apps: Option<&BTreeSet<AppId>>,
-    ) -> Result<bool> {
+    ) -> Result<Option<bool>> {
         let Some(named) = apps else {
-            return Ok(false);
+            return Ok(None);
         };
-        let mut made = None;
-        for event in &did.events {
-            match event {
-                Event::OrganizationMade {
-                    for_app: Some(app),
-                    had_by: None,
-                    ..
-                } if made.is_none() => made = Some(app.id),
-                other if other.risk().is_none() => {}
-                _ => return Ok(false),
-            }
-        }
-        let Some(app) = made.filter(|app| named.contains(app)) else {
-            return Ok(false);
+        let made = did.events.iter().find_map(|event| match event {
+            Event::OrganizationMade {
+                for_app: Some(app), ..
+            } if named.contains(&app.id) => Some(app.id),
+            _ => None,
+        });
+        let Some(app) = made else {
+            return Ok(None);
         };
         // Held until this is done, so that turning it off waits for it, or it sees that it is off.
-        let on = sqlx::query_scalar(
+        let on: bool = sqlx::query_scalar(
             "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2 FOR SHARE",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        Ok(on)
+        let risky = did.events.iter().filter(|event| event.risk().is_some());
+        // On, it lets through the making of one organization and nothing else that is risky.
+        Ok(if on && risky.count() > 1 {
+            None
+        } else {
+            Some(on)
+        })
     }
 
     /// Whether a person reads all that this does before it is done, or did.
@@ -2016,7 +2027,7 @@ impl Tx<InOrganization> {
             KeysOf::Person(id) => {
                 // So that one that is not there is not taken for one without keys. Who has left may
                 // have made some.
-                self.person_here(id).await?;
+                self.is_known(id).await?;
                 Some(id.as_uuid())
             }
         };

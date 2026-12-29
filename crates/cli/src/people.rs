@@ -12,9 +12,9 @@ use crate::departures::{before, departure};
 use crate::organization::{ItsVersion, given, some_of};
 use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
-use crate::run::{ALL, Done, Said, group_names, named, notes, person_among, person_id};
+use crate::run::{ALL, Done, Said, group_names, named, notes, person_among, person_id, whoever};
 use crate::server::{Ask, Server};
-use crate::shown::{items, pairs, table, text, time};
+use crate::shown::{items, joined, pairs, table, text, time};
 
 #[derive(Subcommand)]
 pub enum People {
@@ -81,15 +81,25 @@ pub enum Membership {
         #[command(flatten)]
         version: ItsVersion,
     },
-    /// End a person's place in the organization. As a member of it they are signed out of its apps, and keep no
-    /// access to them. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. Without --yes it
-    /// shows what would end, and changes nothing.
+    /// End a person's place in the organization. As a member of it they keep no access to its apps, and every
+    /// sign-in of theirs to them ends. An app that does not listen for sign-outs, or uses SAML, is told nothing: if
+    /// they are in it, they stay in until it ends that itself. Without --yes it shows what would end, and changes
+    /// nothing.
     End {
         /// Their email address or id
         person: String,
         /// You have looked at what ends with it
         #[arg(long)]
         yes: bool,
+        /// Not now but then, with its date and time zone, such as 2027-01-31T18:00:00+01:00. Hallkeep begins
+        /// to end it at that time, in your name; many at one moment take longer. Nobody tells them
+        #[arg(long, value_name = "TIME")]
+        on: Option<String>,
+    },
+    /// Take back the date on which a person was to leave.
+    Stay {
+        /// Their email address or id
+        person: String,
     },
     /// Show the report on somebody who left: what ended, whether each app was told, and what is left to do.
     Departure {
@@ -252,7 +262,26 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                 )
             }))
         }
-        Membership::End { person, yes } => {
+        Membership::End {
+            person,
+            yes,
+            on: Some(on),
+        } => leaves_on(server, person, on, *yes).await,
+        Membership::Stay { person } => {
+            let id = person_id(server, person).await?;
+            let ask = Ask::delete(&["people", &id, "leaving"]);
+            Ok(Said::new(server.ask(ask).await?, |date| {
+                format!(
+                    "They stay. They were to leave on {}, and that date is gone.",
+                    time(date, "/at")
+                )
+            }))
+        }
+        Membership::End {
+            person,
+            yes,
+            on: None,
+        } => {
             let id = person_id(server, person).await?;
             if !yes {
                 let would = server.ask(before(&id)).await?;
@@ -280,6 +309,52 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             Ok(Said::new(server.ask(ask).await?, departure))
         }
     }
+}
+
+/// Sets the date on which somebody leaves. Without `yes` it says what would end then, and who can read the date.
+async fn leaves_on(server: &Server, person: &str, on: &str, yes: bool) -> Done {
+    let id = person_id(server, person).await?;
+    let who = server.ask(Ask::get(&["people", &id])).await?;
+    // The date that they have already, if any, and whoever set it.
+    let was = time(&who, "/leaving/at");
+    let was = (!was.is_empty()).then(|| format!("{was}, set {}", whoever(&who, "/leaving/by")));
+    if !yes {
+        let would = server.ask(before(&id)).await?;
+        let roles = joined(&who, "/roles", "");
+        let to_leave = was.map_or_else(String::new, |was| {
+            format!(
+                " {} is to leave on {was}, and this takes its place.",
+                text(&who, "/name")
+            )
+        });
+        // Whoever has a role here reads people and the log, so also their own date.
+        let sees = if roles.is_empty() || roles == "member" {
+            String::new()
+        } else {
+            format!(
+                " {} has the role {roles} here and can see this date. Without --on they leave now.",
+                text(&who, "/name")
+            )
+        };
+        return Err(Problem::new(
+            Exit::Usage,
+            "not_sure",
+            format!("Nothing was changed. What would end is what they have today; what they get until then ends too.{to_leave}{sees}"),
+            "If that is what you want, say so with --yes.",
+        )
+        .with_departure(would));
+    }
+    let ask = Ask::put(&["people", &id, "leaving"], json!({ "at": on }));
+    let set = server.ask(ask).await.map_err(Problem::by_flags)?;
+    Ok(Said::new(set, move |date| {
+        let instead = was
+            .as_ref()
+            .map_or_else(String::new, |was| format!(", instead of {was}"));
+        format!(
+            "They leave on {}{instead}. Until then nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment. To take it back: \"hallkeep person stay {id}\".",
+            time(date, "/at")
+        )
+    }))
 }
 
 /// An invitation that was just made, with its link when that is to be passed on.

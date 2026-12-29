@@ -6,7 +6,7 @@ use hallkeep_core::{
     Actor, AppId, Customer, CustomerMaking, INVITATION_LASTS, Letter, Made, MailRoute, NewCustomer,
     NewLink, OrganizationId, Permission, Ref, Thing, Whose,
 };
-use hallkeep_keys::{RandomToken, TokenKind, letter};
+use hallkeep_keys::{KeyRing, Place, RandomToken, TokenKind, letter};
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -58,7 +58,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerMade>(),
             make,
         )
-        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent always waits for a person's word on this, whatever else it may do without one, but for the app's own key where a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters.")
+        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times about one app.")
         .takes::<CustomerToMake>()
         .creates(),
         Route::inside(
@@ -90,12 +90,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerMakingShown>(),
             let_it,
         )
-        .more("From then on a key that is good for this app alone, with the role admin, makes a new organization and invites whoever it names as its owner, at once. Every other agent still waits for a person, and so does this key where the id that the app gives was another customer's. A person says this who signed in just now. An agent always waits for such a person, whatever else it may do without one."),
+        .more("From then on a key that names this app, with the role admin, makes a new organization and invites whoever it names as its owner, at once. Until then such a key waits for a person, whatever its organization says of its agents. The switch says nothing of any other agent. An id that another customer had still waits. A person says this who signed in just now. An agent always waits for such a person, whatever else it may do without one."),
         Route::inside(
             Method::DELETE,
             MAKING,
             "stop_app_making_customers",
-            "Has every agent ask a person again before it makes a customer of an app.",
+            "Has an app's own key ask a person again before it makes a customer of the app.",
             Permission::ManageApps,
             Shape::of::<CustomerMakingShown>(),
             stop_it,
@@ -254,6 +254,19 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&found))
 }
 
+/// An address as the letters of one app to it are counted: a mark that only this server can make, so that
+/// whoever reads the database cannot try addresses against it.
+pub(crate) fn counted_address(
+    ring: &KeyRing,
+    organization: OrganizationId,
+    app: AppId,
+    address: &str,
+) -> [u8; 32] {
+    let place = Place::letters_to(organization, app);
+    // The same address however it is typed, as the database takes it elsewhere.
+    ring.mark(&place, address.to_ascii_lowercase().as_bytes())
+}
+
 /// A letter with the link by which somebody owns an organization that is being made. It goes by the
 /// installation's mail server: the new one has none, and the one that makes it has no business with its
 /// invitations.
@@ -315,11 +328,13 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         };
         (link, made.shown)
     };
+    let owner_mark = counted_address(&call.ring, call.by.organization(), app, &owner);
     let new = NewCustomer {
         id,
         app,
         title,
         owner,
+        owner_mark: Some(owner_mark),
         link,
         their_id,
         had_by,

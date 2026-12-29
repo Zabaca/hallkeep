@@ -235,6 +235,9 @@ pub struct NewCustomer {
     pub app: AppId,
     pub title: String,
     pub owner: String,
+    /// The owner's address as the letters of this app to it are counted: a mark that only this server can make.
+    /// None for the organization that people sign up into, which no key makes and which is not counted.
+    pub owner_mark: Option<[u8; 32]>,
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
@@ -255,16 +258,13 @@ pub struct CustomerMaking {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HadBy {
     pub customer: OrganizationId,
-    /// None as it is written down, and once it is removed for good.
+    /// What it was called when its yes was told (ADR 0002), and not what it calls itself now. None as it is
+    /// written down, once it is removed for good, and when nothing here says it any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// When it ended, of one that is removed for good.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "time::serde::rfc3339::option"
-    )]
-    pub gone_since: Option<OffsetDateTime>,
+    /// It is removed for good.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 impl HadBy {
@@ -273,7 +273,7 @@ impl HadBy {
         Self {
             customer,
             title: None,
-            gone_since: None,
+            gone: false,
         }
     }
 }
@@ -406,6 +406,8 @@ pub struct AppPeople {
 #[derive(Clone)]
 pub struct InvitesToApp {
     pub address: String,
+    /// The address as the letters of this app to it are counted, as in [`NewCustomer::owner_mark`].
+    pub address_mark: [u8; 32],
     /// The app's role, by its name or id.
     pub role: Option<Ref<RoleId>>,
     /// Used only for somebody who does not belong there yet.

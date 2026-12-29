@@ -941,7 +941,7 @@ mod tests {
             browser: BROWSER,
             person,
             means: NewMeans::Passkey(passkey.clone()),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let done = store.recover(&recovery, at).await;

@@ -1233,10 +1233,16 @@ fn without_what_is_new(text: &str) -> String {
         let digits = word.strip_suffix('Z');
         digits.is_some_and(|all| !all.is_empty() && all.bytes().all(|c| c.is_ascii_digit()))
     };
+    // The short name of a customer, `customer-6a1d2b3c4d5e`: the end of its id, which can have no digit.
+    let is_customer = |word: &str| {
+        let end = word.strip_prefix("customer-");
+        end.is_some_and(|end| end.len() == 12 && end.bytes().all(|c| c.is_ascii_hexdigit()))
+    };
     let is_new = |word: &str| {
         let digits = word.bytes().filter(u8::is_ascii_digit).count();
         let bare = word.trim_end_matches(|c| !in_a_word(c));
-        digits > 2 || word.len() > 40 || is_reference(bare) || ends_a_time(bare)
+        let is_made = is_reference(bare) || ends_a_time(bare) || is_customer(bare);
+        digits > 2 || word.len() > 40 || is_made
     };
     let words = text.split_inclusive(|c| !in_a_word(c));
     words
@@ -1252,6 +1258,15 @@ fn a_time_is_new_however_short_its_end_is() {
         let text =
             format!("\"joined\": \"2026-12-28T09:37:12{end}Z\", \"kept\": 12, \"by\": \"Zed\"");
         let left = "\"joined\": \"#, \"kept\": 12, \"by\": \"Zed\"";
+        assert_eq!(without_what_is_new(&text), left);
+    }
+}
+
+#[test]
+fn the_name_of_a_new_customer_is_new_also_without_a_digit() {
+    for name in ["customer-6a1d2b3c4d5e", "customer-ebfebdecfdab"] {
+        let text = format!("\"name\": \"{name}\", \"title\": \"customer-facing\"");
+        let left = "\"name\": \"#, \"title\": \"customer-facing\"";
         assert_eq!(without_what_is_new(&text), left);
     }
 }
@@ -1275,6 +1290,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
         DELETE FROM customer_letters;
+        DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
         DELETE FROM group_members WHERE membership_id = '{id}';
@@ -1283,11 +1299,14 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             name = 'shared', created_at = now() - interval '30 days', ended_at = NULL, last_ended_at = NULL, back_since = NULL,
             came_back_at = NULL, changed_at = NULL, changed_by_membership = NULL, changed_by_agent = NULL WHERE id = '{id}';
         {}
+        DELETE FROM known_elsewhere WHERE membership_id = '{id}';
+        INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+            VALUES ('{org}', '{id}', '{who}', 'authentik', 'shared there', 'shared', true);
         INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
-            VALUES (gen_random_uuid(), '{}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
+            VALUES (gen_random_uuid(), '{org}', '{}', '{id}', '{who}', now(), now() + interval '30 days')",
         if shown { &show } else { "" },
-        a.organization,
-        a.app.as_uuid()
+        a.app.as_uuid(),
+        org = a.organization,
     )
 }
 
@@ -1369,7 +1388,12 @@ async fn all_that_is_told(
                 admin = place.admin().await;
                 if let Some((path, body)) = &first {
                     let path = place.filled_in(path).await;
-                    let made = admin.post(&path, body).await;
+                    // A date is put there, and all else is posted.
+                    let made = if path.ends_with("/leaving") {
+                        admin.put(&path, body).await
+                    } else {
+                        admin.post(&path, body).await
+                    };
                     assert!(made.status < 300, "{path}: {}", made.body);
                 }
                 let at = place.filled_in(path).await;
@@ -1378,13 +1402,24 @@ async fn all_that_is_told(
                 } else {
                     let said = match *method {
                         "patch" => admin.patch(&at, &body).await,
+                        "put" => admin.put(&at, &body).await,
                         "delete" => admin.delete(&at).await,
                         _ => admin.post(&at, &body).await,
                     };
                     (said.status, said.body)
                 };
                 let what = format!("{method} {path} {body}, by an agent: {by_an_agent}");
-                assert!(status < 300 || status == 409, "{what}: {status} {said}");
+                // Some things only a person does, which an agent reads whoever it is about.
+                let is_for_people = by_an_agent && said.contains("\"for_people\"");
+                assert!(
+                    status < 300 || status == 409 || is_for_people,
+                    "{what}: {status} {said}"
+                );
+                if *path == "/api/v1/organizations/{organization}/not-come/letters" && !by_an_agent
+                {
+                    let said: Value = serde_json::from_str(&said).unwrap();
+                    assert_eq!(said["sent"][0]["id"], json!(id.to_string()), "{said}");
+                }
                 let page: Option<Value> = serde_json::from_str(&said).ok();
                 let page =
                     page.and_then(|said| said["approval"]["page"].as_str().map(str::to_owned));
@@ -1461,6 +1496,12 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
     all
 }
 
+fn in_a_month() -> Value {
+    let at = time::OffsetDateTime::now_utc() + time::Duration::days(30);
+    let format = &time::format_description::well_known::Rfc3339;
+    json!({ "at": at.format(format).unwrap() })
+}
+
 /// What is sent to a route that writes, when it is about a person, and what an admin does before that.
 fn about_a_person(
     method: &str,
@@ -1507,11 +1548,18 @@ fn about_a_person(
             .chain([(None, json!({ "name": "Another" }))])
             .collect(),
         ("delete", "/people/{person}") => vec![(None, nothing)],
+        ("put", "/people/{person}/leaving") => vec![(None, in_a_month())],
+        ("delete", "/people/{person}/leaving") => after(
+            "/api/v1/organizations/{organization}/people/{person}/leaving",
+            &in_a_month(),
+        ),
         ("post", "/people/{person}/recovery") => vec![(None, nothing)],
         ("delete", "/people/{person}/recovery") => after(
             "/api/v1/organizations/{organization}/people/{person}/recovery",
             &nothing,
         ),
+        // Only whoever was brought and has not come gets one, and that they are among these is asked below.
+        ("post", "/not-come/letters") => vec![(None, json!({ "people": [person] }))],
         ("post", "/people/{person}/roles") => vec![(None, role)],
         ("delete", "/people/{person}/roles/{inside_role}") => after(
             "/api/v1/organizations/{organization}/people/{person}/roles",
@@ -1572,6 +1620,7 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("patch" | "delete", "/apps/{app}/provisioning")
         | ("put" | "delete", "/look/picture" | "/look/picture-dark")
         | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (

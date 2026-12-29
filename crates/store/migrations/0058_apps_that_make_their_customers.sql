@@ -4,15 +4,17 @@ ALTER TABLE apps ADD COLUMN makes_customers boolean NOT NULL DEFAULT false;
 
 -- The letters that the organization of an app had written to owners of new customers and to whoever its apps' keys
 -- invited there, so that no more than a few go to one address in a day. Each customer counts its own letters and
--- begins at none, and its invitations stand behind its walls. The address is not here, only its hash.
+-- begins at none, and its invitations stand behind its walls. The address is not here: `address_mark` is a mark of it
+-- and of the app, made with the key ring, so that whoever reads the table cannot try addresses against it and each
+-- app is counted by itself.
 CREATE TABLE customer_letters (
     organization_id uuid NOT NULL REFERENCES organizations,
     id uuid NOT NULL DEFAULT gen_random_uuid(),
-    address bytea NOT NULL,
+    address_mark bytea NOT NULL,
     at timestamptz NOT NULL,
     PRIMARY KEY (organization_id, id)
 );
-CREATE INDEX customer_letters_to ON customer_letters (organization_id, address, at);
+CREATE INDEX customer_letters_to ON customer_letters (organization_id, address_mark, at);
 CREATE INDEX customer_letters_over ON customer_letters (at);
 
 ALTER TABLE customer_letters ENABLE ROW LEVEL SECURITY;

@@ -96,8 +96,9 @@ The same refusals for all five:
 
 - **Where:** `apps.makes_customers`, off.
 - **Who turns it on:** a person who manages the app's organization's apps and signed in lately: on the app's page, or `hallkeep app customers on`. An agent that asks waits for a person, also where the organization lets its agents do without that.
-- **On:** a key that names the app, with the role admin, makes a customer at once. Every other agent waits.
-- **Off:** every agent waits, the app's own key too, whatever the organization says of its agents. That makes "no key makes a customer without a yes" true (a row of `docs/later.md`).
+- **The switch speaks only for keys that name the app,** since such a key stands on a server that strangers reach. Every other agent, on or off, goes by what the organization says of its agents.
+- **On:** a key that names the app, with the role admin, makes a customer at once, but never under an id that another customer had.
+- **Off:** a key that names the app waits, whatever the organization says of its agents. That makes "no app's key makes a customer without a yes" true (a row of `docs/later.md`).
 - **Turning it off** changes nothing at customers that are there: the key goes on doing section 1 at them. Requests that wait stay. Anyone who manages the app may turn it off, an agent too.
 - **The page for that yes** says: "From then on the server of Notes makes new organizations and invites whoever it names as their owner, without asking you."
 - **The page for a yes to one customer** says that it is not made yet, and that its owner can change everything there and nothing here. The kept request holds the id of the customer to be made, written by the server, so the yes makes what was shown.
@@ -178,7 +179,7 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - **The owner's invitation carries the app,** and its page says who sees that they use it. Accepted or taken by signing up, the app is given once, with the invitation's role. It is given only while the app is still open there (refusal R62), and sent again the invitation still carries it.
 - **It counts for whoever it is to,** also one who is or was at the app's own organization: an invitation is an admin's word, as their yes to a request for access is.
 - With no mail server the link is handed to a person and never to a key (`no_mail_server`).
-- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids. An id that another customer had is no first one (`app_their_ids`, which keeps each id and whose it was, and nothing more of them): an agent waits and a person is refused once, and both read whose it was, or since when that one is gone. The person then says it (`had_by`, `--had-by`). The same customer gets its own again without either.
+- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids. An id that another customer had is no first one (`app_their_ids`, which keeps each id and whose it was, and nothing more of them): an agent waits and a person is refused once, and both read whose it was: by the name that its yes told this organization and not one it took since (ADR 0002), or that it is gone for good. The person then says it (`had_by`, which the command has no flag for: its key is always an agent's). The same customer gets its own again without either.
 - **A customer can call itself like any other organization,** so its invitations, by letter and on the page, say whose customer it is. The organization keeps which app and whose it was made for, also once the app is closed to it, and both empty when either is removed. The walls let what the two are called be read, and nothing else of them.
 - No customer is made for an app that is turned off (`customer_app_off`).
 
@@ -207,11 +208,10 @@ What differs from the paper, or it did not say:
 ## Result: 42e (2026-12-29)
 
 - **The switch** is `apps.makes_customers`, off (migration 0058). `GET`, `POST` and `DELETE /apps/{app}/customer-making`, and `hallkeep app customers on|off`. A person turns it on who signed in just now; an agent waits for such a person. Anyone who manages the app turns it off.
-- **Every agent that makes a customer waits,** also where its organization lets its agents do without. The one exception is judged where every change is weighed (`Tx::makes_its_own_customer`): a key that is good for named apps and names this one, the switch on, nothing else risky in the change, and no id that another customer had. The app's row is held meanwhile, so that turning the switch off waits.
-- **Five letters a day to one address** about an app's customers, from the organization of the app, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, which keeps a hash of the address for a day). Signing up neither counts nor is stopped: the person has shown the address, and it has limits of its own.
+- **It is judged where every change is weighed** (`Tx::the_apps_switch`): for a key that is good for named apps and names this one, the switch says whether making a customer goes on or waits, whatever the organization says. No id that another customer had goes on. The app's row is held meanwhile, so a switch that is turned off then is seen.
+- **Five letters a day to one address** about one app's customers, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, kept a day). The address is not kept, only a mark of it and of the app that is made with the key ring (`KeyRing::mark`). Each app is counted by itself, so a key learns nothing of another app's letters. With another ring key, the day's count begins again. The organization that people sign up into is not counted.
 
 **Not done, and weak.**
 
-- The console has no switch on the app's page yet.
-- No test turns the switch off while the app's key is making a customer.
-- With an address at its five, a key still tells whether it belongs at a customer already, since nothing is written to whoever does. The limit of the organization has had the same since 42d.
+- The console has no switch on the app's page yet (42f).
+- With an address at its five, a key can still tell whether it belongs at a customer already, since nothing is written to whoever does. The key reads the people of its customers anyway.

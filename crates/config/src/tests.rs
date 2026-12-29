@@ -316,6 +316,7 @@ fn what_does_not_go_with_saml_is_told_where_it_stands() {
         "needs_full_name",
         "roles",
         "access",
+        "look",
         "saml",
         // What a template is by decides it, and is told at "template" when it does not fit.
         "template",
@@ -869,6 +870,8 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         // Tables, whose own settings are looked at by themselves.
         "apps.*.saml",
         "apps.*.saml.naming",
+        "organization.look",
+        "apps.*.look",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {
