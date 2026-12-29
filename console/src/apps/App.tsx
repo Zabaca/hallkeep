@@ -18,6 +18,7 @@ import { Lately } from "./Lately.tsx";
 import { fresh, useMade } from "./made.ts";
 import { type OidcApp, usesOidc } from "./oidc.ts";
 import { Settings } from "./Settings.tsx";
+import { SignUpLine } from "./SignUp.tsx";
 import { Stopped } from "./Stopped.tsx";
 import { BySaml } from "./saml/BySaml.tsx";
 import { type Again, isIn, stageOf } from "./stage.ts";
@@ -260,6 +261,7 @@ const All = ({ read, app, front }: Parts) => {
         />
       )}
       {shown.map((part) => parts[part])}
+      <SignUpLine app={app.id} />
       {may && <AppLookLine app={app.id} />}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
