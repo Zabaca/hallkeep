@@ -52,6 +52,7 @@ impl Within {
         let method = match method {
             Method::Get => "GET",
             Method::Post => "POST",
+            Method::Put => "PUT",
             Method::Delete => "DELETE",
         };
         let mut request = Request::builder()
