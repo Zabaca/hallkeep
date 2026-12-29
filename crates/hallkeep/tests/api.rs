@@ -199,6 +199,8 @@ impl DrawsPreview for Draws {
 struct Asked {
     path: String,
     body: Option<Value>,
+    /// Where it does nothing without one.
+    version: Option<String>,
 }
 
 impl Api {
@@ -273,6 +275,25 @@ impl Api {
         self.key(of.organization, Role::Admin).await.1
     }
 
+    /// It was tried, the rules want no second step, and the admin is an owner. Says its version.
+    async fn can_be_turned_on(&self, login: &str) -> i64 {
+        let a = &self.fixture.a;
+        let ready = format!(
+            "UPDATE outside_logins SET disabled_at = now(), client_id = 'hallkeep' WHERE NOT by_saml;
+            INSERT INTO outside_secrets (organization_id, login_id, sealed)
+                SELECT organization_id, id, 'sealed' FROM outside_logins WHERE NOT by_saml
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE NOT by_saml;
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING",
+            a.organization, a.admin.membership, a.roles.owner
+        );
+        self.fixture.database.run(ready).await;
+        let version = format!("SELECT version::text FROM outside_logins WHERE id = '{login}'");
+        self.fixture.database.value(version).await.parse().unwrap()
+    }
+
     async fn console(&self, person: PersonId) -> As {
         let token = RandomToken::new(TokenKind::Session).unwrap();
         let now = OffsetDateTime::now_utc();
@@ -318,6 +339,9 @@ impl Api {
         let mut request = self.request(method, &asked.path, by);
         if let Some(body) = &asked.body {
             request = request.json(body);
+        }
+        if let Some(version) = &asked.version {
+            request = request.header("if-match", version);
         }
         self.send(request).await
     }
@@ -429,6 +453,7 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
     Asked {
         path,
         body: Some(body).filter(Value::is_object),
+        version: route.needs_version.then(|| etag(1)),
     }
 }
 
@@ -1302,6 +1327,44 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
     assert_eq!(taken, expected);
 }
 
+/// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
+/// asks a person for nothing before it has said so either.
+#[tokio::test]
+async fn one_is_turned_on_only_at_the_version_that_was_read() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let login = a.outside.id.to_string();
+    let version = api.can_be_turned_on(&login).await;
+    let path = format!("/api/v1/organizations/org-a/outside-logins/{login}/turn-on");
+    let owner = api.console(a.admin.person).await;
+    let turn_on = async |by: &As, version: Option<&str>| {
+        let asked = Asked {
+            path: path.clone(),
+            body: None,
+            version: version.map(str::to_owned),
+        };
+        api.ask(&Method::POST, &asked, by).await
+    };
+    for by in [&owner, &api.admin(a).await] {
+        for none in [None, Some("*")] {
+            let said = turn_on(by, none).await;
+            assert_eq!(said.status, 422, "{}", said.text);
+            let said = said.json();
+            assert_eq!(said["field"], "If-Match", "{said}");
+            assert_eq!(said["faults"][0]["code"], "field_missing", "{said}");
+        }
+        let old = turn_on(by, Some(&etag(version - 1))).await;
+        assert_eq!(
+            (old.status, old.problem().as_str()),
+            (412, "version_old"),
+            "{}",
+            old.text
+        );
+    }
+    let on = turn_on(&owner, Some(&etag(version))).await.good();
+    assert_eq!(on["enabled"], true, "{on}");
+}
+
 /// The console saves by the version, so that nobody undoes what another did meanwhile without
 /// knowing.
 #[test]
@@ -1594,8 +1657,17 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        if route.id == "turn_on_outside_login" {
+            let version = api.can_be_turned_on(&ids["outside_login"]).await;
+            right.version = Some(etag(version));
+        }
         if route.id == "turn_off_outside_login" {
-            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            // The admin is one again, whom others may end.
+            let on = format!(
+                "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml;
+                DELETE FROM membership_roles WHERE membership_id = '{}' AND role_id = '{}'",
+                a.admin.membership, a.roles.owner
+            );
             api.fixture.database.run(on).await;
         }
         // While somebody is connected to it, it stays.
@@ -1614,6 +1686,7 @@ async fn the_description_is_true() {
             | "write_to_not_come"
             | "set_leave_date"
             | "take_back_leave_date"
+            | "turn_on_outside_login"
             | "turn_off_outside_login" => &api.console(a.admin.person).await,
             _ => &admin,
         };

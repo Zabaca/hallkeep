@@ -41,11 +41,15 @@ pub async fn compared<S: Storage>(
     let stricter = fewer || (change.second_step == Some(true) && !now.second_step);
     let mut says = Vec::new();
     // Who may not change the rules is not told whom that would touch.
-    // Where a login is turned off with it, what that does has the counts of those whom it touches, which are others:
+    // Where a login is turned off or on with it, what that does has the counts of those whom it touches, which are others:
     // to the rules nobody has an outside login (`Weighing`).
     let mut events = approval.asked.events.iter();
-    let goes_with_a_login =
-        events.any(|event| matches!(event, Event::OutsideLoginTurnedOff { .. }));
+    let goes_with_a_login = events.any(|event| {
+        matches!(
+            event,
+            Event::OutsideLoginTurnedOff { .. } | Event::OutsideLoginTurnedOn { .. }
+        )
+    });
     if by.may(Permission::ChangeOrganization) && !goes_with_a_login {
         let touches = app
             .storage

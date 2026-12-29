@@ -1,5 +1,5 @@
 //! Coming in by an outside login (ticket 44, part 2a; refusal R60), through the pages and the database that Hallkeep
-//! has, with the made-up server of `outside_try`. No page and no address turns a login on yet, so these do it with SQL.
+//! has, with the made-up server of `outside_try`. Most turn it on with SQL, since who may do so is a test of its own.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -725,6 +725,160 @@ async fn a_login_that_changes_on_the_way_lets_nobody_in() {
         .await;
     let is_off = all.asks(&stranger(), &way(id), None).await;
     assert_eq!((is_off.status, &is_off.body), (404, &nobody.body));
+}
+
+/// Refusals R26 and R60: an agent that turns one on waits for an owner, who reads where it leads, who set it up and
+/// who tried it. An owner who came by an outside login alone is told what counts, and where to get it.
+#[tokio::test]
+async fn an_agent_turns_one_on_by_an_owners_yes_alone() {
+    let all = All::start().await;
+    let a = &all.fixture.a;
+    let ready = format!(
+        r#"DELETE FROM outside_people;
+        UPDATE memberships SET created_at = now() - interval '30 days';
+        UPDATE organizations SET rules = '{{"methods": ["passkey", "outside_login"], "second_step": false}}',
+            agents_need_approval = false;
+        INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        SELECT organization_id, '{}', id FROM roles
+        WHERE organization_id = '{}' AND key = 'owner'"#,
+        a.member.membership, a.organization
+    );
+    all.fixture.database.run(ready).await;
+    let (key, id) = (all.key().await, all.login.id);
+    let turns_on = async || {
+        let (_, is) = all.asks_api(&key, &format!("/{id}"), Value::Null).await;
+        let on = format!("outside-logins/{id}/turn-on");
+        all.asks_at(&key, &on, json!({}), Some(&is["version"]))
+            .await
+    };
+    let (status, said) = turns_on().await;
+    assert_eq!(
+        (status, &said["code"]),
+        (409, &json!("outside_login_not_tried")),
+        "{said}"
+    );
+    let admin = all.admin().await;
+    let query = all.goes(&admin).await;
+    assert_eq!(all.returns(&admin, &query).await.status, 200);
+    let (status, said) = turns_on().await;
+    assert_eq!(
+        (status, &said["code"]),
+        (202, &json!("waits_for_approval")),
+        "{said}"
+    );
+
+    let page = said["approval"]["page"].as_str().unwrap();
+    let owner = all.signed_in(a.member.session).await;
+    let asked = all.asks(&owner, page, None).await;
+    for told in [
+        "Let people in by the outside login",
+        "which leads to",
+        "as anybody who is connected, owners too",
+        "is asked for no second step",
+        "It was set up as it is by",
+        "and tried by",
+    ] {
+        assert!(asked.body.contains(told), "{told}: {}", asked.body);
+    }
+    // An admin finds out who can answer it, and answers it by no form of their own.
+    let theirs = all.asks(&admin, page, None).await;
+    assert!(!theirs.body.contains(r#"value="yes""#), "{}", theirs.body);
+    // Who reads the log alone reads no count of owners.
+    let waits = format!("approvals/{}", said["approval"]["id"].as_str().unwrap());
+    let reader = all.key_as("reader", Role::Auditor).await;
+    let (_, of_it) = all.asks_of(&reader, &waits, Value::Null).await;
+    let says = of_it["says"].to_string();
+    assert!(says.contains("is told to an admin"), "{says}");
+
+    let answer = |asked: &Page| {
+        let form = field(&asked.body, "form");
+        format!("form={form}&seen={}&answer=yes", field(&asked.body, "seen"))
+    };
+    let form = answer(&asked);
+    // By another one, which is on.
+    let by_outside = format!(
+        "SET session_replication_role = replica;
+        UPDATE session_proofs SET method = 'outside_login', outside_login_id = '{other}',
+            organization_id = '{}', outside_edition = (SELECT edition FROM outside_editions WHERE login_id = '{other}')
+        WHERE session_id = '{}'",
+        a.organization,
+        a.member.session.as_uuid(),
+        other = a.outside.id
+    );
+    all.fixture.database.run(by_outside).await;
+    let told = all.asks(&owner, page, None).await;
+    assert!(
+        told.body
+            .contains("Your outside login does not count for this"),
+        "{}",
+        told.body
+    );
+    let refused = all.asks(&owner, page, Some(form)).await;
+    assert!(
+        refused.body.contains("Nothing was changed"),
+        "{}",
+        refused.body
+    );
+    let (_, still) = all.asks_api(&key, &format!("/{id}"), Value::Null).await;
+    assert_eq!(still["enabled"], false);
+    // The way on is a page that has one also for whoever has nothing else.
+    let again = all.asks(&owner, &format!("{page}/sign-in"), None).await;
+    let to = location(&again).trim_start_matches(ISSUER).to_owned();
+    let sign_in = all.asks(&owner, &to, None).await;
+    for told in [
+        "sign in by something of your own",
+        "See how you get a passkey",
+        "/recover",
+    ] {
+        assert!(sign_in.body.contains(told), "{told}: {}", sign_in.body);
+    }
+
+    let by_passkey = format!(
+        "SET session_replication_role = replica;
+        UPDATE session_proofs SET method = 'passkey', outside_login_id = NULL, organization_id = NULL,
+            outside_edition = NULL WHERE session_id = '{}'",
+        a.member.session.as_uuid()
+    );
+    all.fixture.database.run(by_passkey).await;
+    let asked = all.asks(&owner, page, None).await;
+    let done = all.asks(&owner, page, Some(answer(&asked))).await;
+    assert!(done.status < 400, "{}: {}", done.status, done.body);
+    let (_, now) = all.asks_api(&key, &format!("/{id}"), Value::Null).await;
+    assert_eq!(now["enabled"], true, "{now}");
+    assert_eq!(noted(&all, "outside_login_turned_on").await, "1");
+    // And it lets in whoever is connected.
+    location(&connects(&all, &owner, "theirs").await);
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    let person = a.member.person.as_uuid().to_string();
+    assert_eq!(who(&all, &came).await, Some(person));
+}
+
+/// Whoever gets in by one account elsewhere alone reads so where they see it, with the way to a passkey.
+#[tokio::test]
+async fn whoever_has_one_way_in_alone_is_told_so() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let browser = all.signed_in(a.member.session).await;
+    location(&connects(&all, &browser, "theirs").await);
+    let only = "Nothing else of yours gets you in at";
+    let page = all.asks(&browser, "/ways-in", None).await;
+    assert!(!page.body.contains(only), "{}", page.body);
+    let nothing_else = format!(
+        "DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
+        a.member.person.as_uuid()
+    );
+    all.fixture.database.run(nothing_else).await;
+    // By another login they get in all the same.
+    let page = all.asks(&browser, "/ways-in", None).await;
+    assert!(!page.body.contains(only), "{}", page.body);
+    let off = format!(
+        "UPDATE outside_logins SET disabled_at = now() WHERE id <> '{}'",
+        all.login.id
+    );
+    all.fixture.database.run(off).await;
+    let page = all.asks(&browser, "/ways-in", None).await;
+    assert_eq!(page.body.matches(only).count(), 1, "{}", page.body);
+    assert!(page.body.contains("/passkeys/new"), "{}", page.body);
 }
 
 /// Refusals R26 and R51: an agent that turns one off waits for a person, who reads whom it shuts out. From their yes on

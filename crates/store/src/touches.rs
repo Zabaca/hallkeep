@@ -71,9 +71,8 @@ impl Store {
             let was = tx.rules(version).await?.rules;
             let (becomes, changes) = was.changed(change)?;
             if !changes.is_empty() {
-                tx = tx
-                    .leaves_someone_in(by, by.role(), &was, &becomes, now)
-                    .await?;
+                tx = tx.leaves_someone_in(by, &was, &becomes, now).await?;
+                tx.go_with_outside(&was, &becomes).await?;
             }
             // It asks about each person, which with a hundred thousand takes a small server longer than a list
             // may.
@@ -224,8 +223,10 @@ mod tests {
         touches.unwrap()
     }
 
-    /// Everybody in the fixture joined long ago, an organization that is as old.
-    const LONG_AGO: &str = "UPDATE memberships SET created_at = now() - interval '30 days';
+    /// Everybody in the fixture joined long ago, an organization that is as old, and nobody comes from outside: with a
+    /// login that is on no second step can be asked for.
+    const LONG_AGO: &str = "UPDATE outside_logins SET disabled_at = now();
+        UPDATE memberships SET created_at = now() - interval '30 days';
         UPDATE organizations SET created_at = now() - interval '30 days'";
 
     async fn joined_long_ago() -> Fixture {
@@ -1140,6 +1141,8 @@ mod tests {
     #[tokio::test]
     async fn five_thousand_people_are_weighed_soon() {
         let fixture = Fixture::create().await;
+        let off = "UPDATE outside_logins SET disabled_at = now()";
+        fixture.database.run(off).await;
         let a = &fixture.a;
         let change = RulesChange {
             second_step: Some(true),

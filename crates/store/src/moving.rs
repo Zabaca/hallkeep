@@ -329,7 +329,7 @@ impl Store {
                 Through::Session { person, session } => {
                     tx.signed_in_lately(person, session, now).await?
                 }
-                _ => false,
+                _ => Err(ApprovalFailure::ForPeople),
             };
             Ok((tx, MoveShown { of, lately, rules }))
         })
@@ -364,9 +364,7 @@ impl Store {
             if let Some(over) = over {
                 return Err(ApprovalFailure::NoLongerWaits(over).into());
             }
-            if !tx.signed_in_lately(person, session, now).await? {
-                return Err(ApprovalFailure::SignInAgain.into());
-            }
+            tx.signed_in_lately(person, session, now).await??;
             sqlx::query(
                 "UPDATE moves SET agreed_by = $3, agreed_at = $4
                 WHERE organization_id = $1 AND id = $2",
@@ -1785,7 +1783,7 @@ pub(crate) mod tests {
         let (shown, lately) = (page.of, page.lately);
         assert_eq!(
             (shown.print, shown.agreed.clone(), lately),
-            (PRINT, None, true)
+            (PRINT, None, Ok(()))
         );
         // The same for whoever brings it at the machine, in this organization and for its day.
         let kept = |to, at| store.move_kept(to, new.id, at);

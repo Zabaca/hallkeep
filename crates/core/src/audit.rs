@@ -9,9 +9,10 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
-    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
-    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
-    SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
+    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideBefore, OutsideLetIn,
+    OutsideLoginId, OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore,
+    SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -830,6 +831,14 @@ pub enum Event {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
     },
+    /// Whoever is connected to it comes in by it from then on, and whoever runs the other server as any of them.
+    OutsideLoginTurnedOn {
+        login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
+        /// For whoever says yes to an agent, and in no entry of the log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<Box<OutsideBefore>>,
+    },
     /// Nobody comes in by it from then on, and what it proved counts for nothing.
     OutsideLoginTurnedOff {
         login: Named<OutsideLoginId>,
@@ -1166,6 +1175,7 @@ impl Event {
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideLoginConnected { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
@@ -1294,6 +1304,7 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_login_turned_on",
         "outside_login_turned_off",
         "outside_login_connected",
         "outside_login_disconnected",
@@ -2393,6 +2404,22 @@ mod tests {
                     set_up: whole.clone(),
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideLoginTurnedOn {
+                    login: google.clone(),
+                    set_up: whole.clone(),
+                    before: Some(Box::new(OutsideBefore {
+                        set_up_by: None,
+                        tried_by: Some(Maker::Operator),
+                        tried_at: OffsetDateTime::UNIX_EPOCH,
+                        owners: None,
+                    })),
+                },
+                json!({
+                    "kind": "outside_login_turned_on", "login": named_google, "set_up": told_whole,
+                    "before": { "tried_by": "Operator", "tried_at": "1970-01-01T00:00:00Z" },
+                }),
             ),
             (
                 Event::OutsideLoginTurnedOff {

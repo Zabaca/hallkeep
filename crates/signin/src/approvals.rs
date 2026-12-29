@@ -417,8 +417,10 @@ impl<S: Storage> App<S> {
                 png.map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png)));
         }
         // Nobody says yes to what they have not seen.
-        let unshown = matches!(approval.can, CanAnswer::Yes | CanAnswer::SignInAgain)
-            && pictured.as_ref().is_some_and(|one| one.then.is_none());
+        let unshown = matches!(
+            approval.can,
+            CanAnswer::Yes | CanAnswer::SignInAgain | CanAnswer::SignInByOwnMeans
+        ) && pictured.as_ref().is_some_and(|one| one.then.is_none());
         let no_before = approval.said_no_before.as_deref().map(|no| {
             let who = match &no.by {
                 Some(by) if is_them(&by.id) => "You",

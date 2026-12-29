@@ -350,6 +350,17 @@ impl All {
 
     /// The same for anything else that the organization has.
     pub async fn asks_of(&self, key: &RandomToken, path: &str, body: Value) -> (u16, Value) {
+        self.asks_at(key, path, body, None).await
+    }
+
+    /// And at the version that was read.
+    pub async fn asks_at(
+        &self,
+        key: &RandomToken,
+        path: &str,
+        body: Value,
+        version: Option<&Value>,
+    ) -> (u16, Value) {
         let from = CameFrom([192, 0, 2, 1].into());
         let asked = Request::builder()
             .method(if body.is_null() { "GET" } else { "POST" })
@@ -361,6 +372,10 @@ impl All {
             .extension(ConnectedFrom(from.0))
             .header("authorization", format!("Bearer {}", key.expose()))
             .header("content-type", "application/json");
+        let asked = match version {
+            Some(version) => asked.header("if-match", format!("\"{version}\"")),
+            None => asked,
+        };
         let body = match body {
             Value::Null => Body::empty(),
             body => Body::from(body.to_string()),

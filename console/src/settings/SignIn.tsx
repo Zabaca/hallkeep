@@ -84,7 +84,7 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
       ],
     };
   };
-  // Another login is offered only where it was set already: it lets nobody in yet.
+  // Another login comes with one that is turned on, and goes with the last.
   const offered: Method[] = [
     "passkey",
     "password",

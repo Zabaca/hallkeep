@@ -134,15 +134,16 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
             "schema": what_it_takes(one.takes),
         }));
     }
-    let mut header = |name: &str, what: &str, example: &str| {
+    let mut header = |name: &str, required: bool, what: &str, example: &str| {
         all.push(json!({
-            "name": name, "in": "header", "required": false,
+            "name": name, "in": "header", "required": required,
             "description": what, "example": example, "schema": { "type": "string" },
         }));
     };
     if route.creates {
         header(
             "Idempotency-Key",
+            false,
             "Up to 200 letters, digits or signs, new for each new thing. Sending the same request again with the same key within a day creates nothing more, and answers with what was created, the header `Idempotent-Replay: true`, and no secret.",
             "6f1c1f9e-2f0b-4a53-9a52-0a4c8f3b7a11",
         );
@@ -150,6 +151,7 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
     if route.versioned {
         header(
             "If-Match",
+            route.needs_version,
             "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
             "\"3\"",
         );

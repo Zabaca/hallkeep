@@ -1135,11 +1135,10 @@ pub(crate) mod tests {
         .await;
     }
 
-    /// Refusal R60: in this version nobody turns a login on but by SQL, as somebody who runs the database. Nothing
-    /// that the program can say to it does. That none of its changes tries is held by
-    /// `changes::no_change_turns_an_outside_login_on`.
+    /// Refusal R60: the program turns no login on that was not tried as it is now, whatever it says to the database.
+    /// That only one of its changes does at all is held by `changes::one_change_turns_an_outside_login_on`.
     #[tokio::test]
-    async fn the_program_cannot_turn_a_login_on() {
+    async fn the_program_cannot_turn_on_what_was_not_tried() {
         const ON: &str = "SELECT count(*) FROM outside_logins WHERE disabled_at IS NULL";
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
@@ -1152,7 +1151,12 @@ pub(crate) mod tests {
             VALUES (gen_random_uuid(), '{}', 'google', 'Google')",
             a.organization
         );
-        for sql in ["UPDATE outside_logins SET disabled_at = NULL", new.as_str()] {
+        let tried_and_new = new
+            .replace("kind,", "tried_at, kind,")
+            .replace("'google'", "now(), 'google'");
+        let too_late = "UPDATE outside_logins SET disabled_at = NULL, tried_at = now(), client_id = 'another' WHERE NOT by_saml";
+        let on = "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml";
+        for sql in [on, &new, &tried_and_new, too_late] {
             let tried = store.in_organization(a.organization, |mut tx| async move {
                 let sql = AssertSqlSafe(sql.to_owned());
                 tx.connection().execute(sql).await.map_err(Error::from)?;
@@ -1165,11 +1169,16 @@ pub(crate) mod tests {
         assert_eq!(store.outside_way(a.outside.id).await, Ok(None));
         let of = WhoseLogins::Organization(a.organization);
         assert_eq!(store.outside_buttons(of).await, Ok(Vec::new()));
-        // And whoever runs the database can.
-        fixture
-            .database
-            .run("UPDATE outside_logins SET disabled_at = NULL")
-            .await;
+        // Once it was tried it can be on, and is not off by another secret.
+        let tried = "UPDATE outside_logins SET tried_at = now() WHERE NOT by_saml";
+        fixture.database.run(tried).await;
+        let turned_on = store.in_organization(a.organization, |mut tx| async move {
+            tx.connection().execute(on).await.map_err(Error::from)?;
+            let secret = "UPDATE outside_secrets SET sealed = 'another'";
+            tx.connection().execute(secret).await.map_err(Error::from)?;
+            Ok::<_, Error>((tx, ()))
+        });
+        assert_eq!(turned_on.await, Ok(()));
         assert!(store.outside_way(a.outside.id).await.unwrap().is_some());
     }
 

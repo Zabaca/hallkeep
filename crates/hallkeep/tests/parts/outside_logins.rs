@@ -11,12 +11,13 @@ POST   /api/v1/organizations/{organization}/outside-logins/metadata        chang
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-on change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
 ",
-    // While it is on, only its title changes.
+    // While it is on, only its title and its secret change.
     lacks: &["UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'"],
-    held: 5,
+    held: 6,
     ids: &[(
         "outside_login",
         "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
@@ -26,10 +27,12 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
         "add_outside_login Idempotency-Key",
         "change_outside_login If-Match",
         "remove_outside_login If-Match",
+        "turn_on_outside_login If-Match",
     ],
-    last: &["turn_off_outside_login", "remove_outside_login"],
+    last: &["turn_on_outside_login", "turn_off_outside_login", "remove_outside_login"],
     // Somebody is connected to the one that is there.
-    left: &["outside_login_was_used"],
+    // And the admin is no owner.
+    left: &["outside_login_was_used", "outside_login_by_owner"],
     entries: &[
         (
             "outside_login_added",
@@ -52,6 +55,11 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
                     "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_turned_on",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
         ),
         (
             "outside_login_added",
