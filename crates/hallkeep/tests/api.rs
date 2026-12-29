@@ -1079,6 +1079,8 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "people?search=%20",
         "groups?search=",
         "apps?search=a%00",
+        "apps?saml_id=",
+        "apps?saml_id=a%00",
         "audit-log?reference=7KQ2",
         "audit-log?reference=%27%20OR%201=1",
         "people?ended=yes",

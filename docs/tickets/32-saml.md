@@ -482,6 +482,33 @@ Built 2026-12-28, on 32e-4. Migration 0068, an index; 0035 stays empty.
 
 **Left:** asked by person and app about an app of another organization, it does not say what they would be called there. Explaining somebody who is in thousands of groups can take longer than a request may (`too_much_to_read`), as before.
 
+## Result of 32f, part two
+
+Built 2026-12-28, on part one. No migration.
+
+- **`hallkeep try APP`** prints `/saml/ORGANIZATION/try/APP` for an app with SAML, and with `--sent ADDRESS` the very request that the app sent by redirect. One that comes as a form (HTTP-POST) cannot be tried, and the page and `--help` say so.
+- **The page** has the first thing that is wrong with the request, with its code from the log and what would be right. If nothing is, it has the address that the answer goes to, what they would be called and of which kind, each attribute with its values, how they signed in as the app reads it, which parts are signed, and the fingerprint of the certificate that the app needs. Whether the app has that certificate and takes the answer is not known here, and it says so.
+- **Who gets in** stands apart for them and for others: no access, the app is off, the name is somebody else's, no address, too many groups, or not the way to sign in that the app asks for.
+- **It goes the way of a sign-in,** by the same functions, and ends before anything is written. An old request is judged as at the time that it names. The page says which time that is, and that nobody gets in if it is not when they tried it, since the app's clock is wrong then. One from the future is not taken.
+- **What mends a fault** is not on the page: it sends to `hallkeep explain` with the reference that the app itself gets, since how an app is set up is judged there.
+- **Whoever may not try** gets one page, whether there is such an app or not. Its words now say to look at the link, for both kinds of app.
+- **Whoever has to sign in first** comes back to the same request. It is kept for their browser alone, up to 8 KB; with a longer one they sign in and open the link once more.
+
+**Decided here**
+
+- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It has a made-up name and the date 1970, but the person's real groups and roles, and the organization's real key. An app that does not look at the clock would take it, so it never leaves the function that measures it. It is signed where all answers are, apart from the web threads, and the database is asked everything before that.
+- **It is said of the organization that they come through,** which the page names, for OpenID Connect too. A request by SAML names none, so it is the one where they have access: their name, their address and the rules are those of that one. Of several it is the app's own, or else the first that lets them in, and the page says that they are asked each time. An app that wants no page shown is told no then (`NoPassive`, `interaction_required`), and that is what it says. Who has access nowhere reads what the app's own organization would tell. Who may try is as before: only who looks after the app in its own organization.
+- **What `hallkeep explain` finds is offered only where they come through the app's own organization.** It is asked of that one, and would tell the others to give access here.
+- **IsPassive with ForceAuthn** is said to be wrong, without a code: the log has nothing against it, and nobody ever gets in.
+
+**For whoever joins an app's own key (32g-4) with this:** a trial has to show and to sign with the key of the app that is tried. It has one place, `Visiting::trial` in `crates/saml-sign-in/src/trial.rs`, where `open_with_certificate` gets the app's id as `open` does. An explanation measures in `is_too_much` of `crates/saml-sign-in/src/setup.rs`.
+
+**Tried:** each refusal of part one that can come by redirect, sent to the running program and then tried: the same code, and all tables as before (`saml::saml_explained::tried`). What a trial shows is held against the answer that the app then gets. Twelve lines were broken one at a time, and each was caught, and so were thirteen more after the first round.
+
+**Not checked:** a real app (32h's list). The page in a browser with the console's look, but for its layout. The mutants.
+
+**Left:** the console's own link for trying knows only OpenID Connect (32g).
+
 ## Result of 32e-2
 
 Built 2026-12-28. It came out as three parts: with metadata, people's ids and the whole command it would have been about 2,100 lines, and files come on top of that.
@@ -568,11 +595,29 @@ Built 2026-12-28, after 32h. No migration.
 - **An app that asked quietly reads the same page** where there is no turn, since an answer in its own terms would have to be signed as well.
 - **"Hallkeep cannot reach its database" is said only where nobody in this program heard from the database** while somebody waited. Otherwise it is "Hallkeep is doing as much as it can", also in the log.
 
-**Left where it is,** since it was measured to take little, or only an admin or an app with a good secret can ask for it: ID tokens, logout tokens, the token of a front check, our metadata, opening the key, and the answer about nobody that an explanation measures.
+**Left where it is,** since it was measured to take little, or only an admin or an app with a good secret can ask for it: ID tokens, logout tokens, the token of a front check, our metadata, opening the key, and the answer that an explanation measures.
 
 **Tried:** each line that decides whose turn it is, where it is signed, and that nothing is asked of the database after a signature was broken by hand, and a test was red each time.
 
 **Left:** in a crowd it is now a connection to the database that people wait for, for as long as a page waits for one. Whoever gets none reads that Hallkeep is doing as much as it can. Nothing was saved, and the same request works again.
+
+## Result of 32g-1
+
+Built 2026-12-28. Any app with SAML is added in the console, without a template and without the command.
+
+- **The picker** has "Any app with SAML" under "Any app with OpenID Connect". Whoever types a name that is not known is offered both.
+- **What goes into the app stands first** (`OurSide`): the metadata address, and in a fold the entity ID, the sign-in address and the certificate, to copy or as a file. It says that nothing is tested, confirmed or required there before the app is added here. The app's page has the same afterwards, open and with "it can be tried now" on the visit on which it was added, later in one line.
+- **Reading its metadata** fills the fields and says in sentences what was found, before anything is saved. What it does not say leaves the form as it was filled in. `readTheirs` and `OurKey` are shared with the forms of the templates.
+- **The same id** is asked about as soon as it is known, with neither answer chosen, and once more right before the app is added: `GET /apps?saml_id=` is new for that. An answer belongs to its id and goes when that is changed.
+- **Six settings under Advanced.** As usual an app is told the address as `email` and the name as `name`. The number that an app's metadata has for an address is shown, and kept as long as the address is the same.
+- **Hallkeep's own values in a field of the app** are named as such.
+- **For all pages:** a problem that no field is about says its reason. Before, "One thing is wrong with it" stood there alone.
+
+**Tried:** an app that python3-saml makes was added by the text of its metadata, by the link and by hand, and the same person got in each time (`console-saml-real.spec.ts`, which `scripts/test-saml` runs). At 360 and 1440 px, light and dark, by keyboard and with axe (`console-saml-any.spec.ts`). Eight deciding lines were broken one at a time, and a test was red for each.
+
+**Not checked:** Firefox and WebKit, also for saving the certificate as a file. A service on the internet.
+
+**Left:** the name typed in the picker is lost when the page is loaded again, unless it was changed in the form, as with any app with OpenID Connect. The API says of a list of addresses that one of them is none, and not which; the console finds that out by itself.
 
 ## 32g on paper
 

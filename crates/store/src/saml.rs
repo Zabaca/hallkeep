@@ -9,7 +9,7 @@ use hallkeep_core::{
     Ref, SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlIdWas, SamlNameFormat, SamlNameFrom,
     SamlNaming, SamlOpened, SamlOpening, SamlPersonId, SamlSetUp, SamlSignIn, SamlSigned,
-    SamlSource, SamlStop, SessionId, Thing, highest,
+    SamlSource, SamlStop, SamlWouldTell, SessionId, Thing, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -435,6 +435,39 @@ impl SamlApps for Store {
             opened => opened,
         }
     }
+
+    async fn saml_would_tell(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        owner: OrganizationId,
+        app: AppId,
+        through: OrganizationId,
+    ) -> Result<Option<SamlWouldTell>> {
+        let browser = Caller::SignedIn(session.as_uuid());
+        let (store, turn) = self.for_person(person, browser).await?;
+        let would = store.as_person(person, |tx| async move {
+            let mut there = tx.in_organization(owner).await?;
+            let app = there.saml_app(&Ref::Id(app)).await?;
+            let member = sqlx::query_scalar(
+                "SELECT id FROM memberships WHERE organization_id = $1 AND person_id = $2",
+            )
+            .bind(owner.as_uuid())
+            .bind(person.as_uuid())
+            .fetch_optional(there.connection())
+            .await?;
+            let member = member.ok_or_else(|| missing(Thing::Person))?;
+            let member = MembershipId::from_uuid(member);
+            let (there, would) = there.would_tell(&app, person, member, through).await?;
+            Ok((there.as_person(person).await?, would))
+        });
+        let would = would.await;
+        turn.done();
+        match would {
+            Err(Error::Management(Failure::NotFound(_) | Failure::Saml(_))) => Ok(None),
+            would => would.map(Some),
+        }
+    }
 }
 
 /// An app that was added or changed, for whoever says which others have its id: see [`Tx::tell_shared_ids`].
@@ -788,24 +821,47 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let person = PersonId::from_uuid(person);
         let app = self.saml_app(&Ref::Id(app)).await?;
+        let (tx, would) = self
+            .would_tell(&app, PersonId::from_uuid(person), member, here)
+            .await?;
+        Ok((tx, would.stop))
+    }
+
+    /// What one of the organization's own app would be told of a member who comes `through` this organization or
+    /// another, whatever the decision says of them.
+    async fn would_tell(
+        self,
+        app: &SamlApp,
+        person: PersonId,
+        member: MembershipId,
+        through: OrganizationId,
+    ) -> Result<(Self, SamlWouldTell)> {
+        let here = OrganizationId::from_uuid(self.organization());
         let mut tx = self.as_person(person).await?;
-        let profile = tx.profile(here, Some(app.app.id), Some(here)).await?;
+        let profile = tx.profile(here, Some(app.app.id), Some(through)).await?;
         let mut tx = tx.in_organization(here).await?;
         // A permanent id is made as they come, so nobody can have it yet.
         let is_made_then = app.connection.naming.from == SamlNameFrom::PermanentId;
-        let stop = match tx.called_at(&app, person, &profile).await? {
-            Called::So { .. } => None,
-            Called::NoAddress => (!is_made_then).then_some(SamlStop::AddressNeeded),
+        let (name, stop) = match tx.called_at(app, person, &profile).await? {
+            Called::So { name, .. } => (Some(name), None),
+            Called::NoAddress => (None, (!is_made_then).then_some(SamlStop::AddressNeeded)),
             Called::LikeAnother(name) => {
                 let had = tx.who_had_saml_name(app.app.id, &name, person.as_uuid());
                 let (mut was, elsewhere) = had.await?;
                 was.retain(|one| one.id != member);
-                Some(SamlStop::NameOfSomeoneElse { was, elsewhere })
+                (
+                    Some(name),
+                    Some(SamlStop::NameOfSomeoneElse { was, elsewhere }),
+                )
             }
         };
-        Ok((tx, stop))
+        let would = SamlWouldTell {
+            profile,
+            name,
+            stop,
+        };
+        Ok((tx, would))
     }
 }
 
