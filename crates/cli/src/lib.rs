@@ -7,6 +7,7 @@ mod approvals;
 mod asking;
 mod commands;
 mod config_files;
+mod customers;
 mod departures;
 mod explain;
 mod front_check;

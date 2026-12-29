@@ -755,6 +755,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("stop_sign_up", "As for letting them."),
     (
+        "make_customer",
+        "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
+    ),
+    (
+        "change_customer",
+        "As for making one: it is the app that keeps what it calls them.",
+    ),
+    (
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",
     ),

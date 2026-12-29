@@ -240,6 +240,20 @@ pub struct Invited {
     /// How the organization's pages look.
     pub look: Look,
     pub expires_at: OffsetDateTime,
+    /// The app that they have by joining, when the invitation brings one. They read who then sees that they
+    /// use it, before they join.
+    pub app: Option<InvitedTo>,
+    /// The app that the organization was made for, when it is a customer of one. A customer can call itself like
+    /// any other organization, so whoever is invited reads whose it is.
+    pub customer_of: Option<InvitedTo>,
+}
+
+/// An app, and whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedTo {
+    pub title: String,
+    /// The organization that the app belongs to.
+    pub owner_title: String,
 }
 
 impl Invited {
@@ -806,6 +820,8 @@ mod tests {
                     is_known: false,
                     has_left: false,
                     was_here: false,
+                    app: None,
+                    customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
                     look: Look::default(),
