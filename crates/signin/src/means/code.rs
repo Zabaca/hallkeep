@@ -38,9 +38,11 @@ pub async fn ask<S: Storage>(
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
     }
+    let asked = Asked::of(asked);
+    let way = app.at_sign_in(&here, &asked).await?;
     show(&AskCodePage {
-        frame: Frame::of(&here),
-        asked: Asked::of(asked),
+        frame: Frame::of(&here).on(way),
+        asked,
         address: After::address(after, &here),
         wrong: None,
     })
@@ -152,8 +154,9 @@ pub async fn asked<S: Storage>(
     let address = match typed_address(&typed.address) {
         Ok(address) => address,
         Err(message) => {
+            let way = app.at_sign_in(&here, &asked).await?;
             let page = AskCodePage {
-                frame: Frame::of(&here),
+                frame: Frame::of(&here).on(way),
                 asked,
                 address: typed.address.trim().to_owned(),
                 wrong: Some(message),
@@ -199,7 +202,8 @@ pub async fn page<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let mut page = page_of(&here, Asked::of(asked), id, None);
-    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    let way = app.at_sign_in(&here, &page.asked).await?;
+    page.frame.set_way(way);
     show(&page)
 }
 
@@ -254,7 +258,8 @@ pub async fn typed<S: Storage>(
         let whose = person.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let mut page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
-        page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+        let way = app.at_sign_in(&here, &page.asked).await?;
+        page.frame.set_way(way);
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -335,7 +340,8 @@ pub async fn verify_page<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let mut page = verify_page_of(&here, Asked::of(asked), id, None);
-    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    let way = app.on_the_way(&here, &page.asked).await?;
+    page.frame.set_way(way);
     show(&page)
 }
 
@@ -353,7 +359,8 @@ pub async fn verified<S: Storage>(
     let own = tried.filter(|tried| tried.person == Some(full.person()));
     let (Some(own), Some(right)) = (own, right) else {
         let mut page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
-        page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+        let way = app.on_the_way(&here, &page.asked).await?;
+        page.frame.set_way(way);
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;

@@ -48,6 +48,11 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
       [long("מרפאת שיניים בעמק הנהר התחתון"), long("يومية العيادة والسجلات")],
     ];
     await page.setViewportSize({ width: 360, height: 740 });
+    // With all the links that there can be, which stand above the last line.
+    await hallkeep.database`INSERT INTO looks
+      (organization_id, help_address, terms_address, privacy_address)
+      SELECT id, 'https://example.com/help', 'https://example.com/terms',
+        'https://example.com/privacy' FROM organizations`;
     for (const [organization, title] of titles) {
       await hallkeep.database`UPDATE organizations SET title = ${organization}`;
       await hallkeep.database`UPDATE apps SET title = ${title}`;
@@ -65,11 +70,70 @@ test("with the longest titles there can be, the passkey is still on a phone's fi
   });
 });
 
+test("with a look, the sign-in page takes its colour and reads in either theme", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  // Six pages, each read for what stands in somebody's way.
+  test.setTimeout(120_000);
+  await withApp(hallkeep, page, async (app) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    await hallkeep.database`INSERT INTO looks (organization_id, colour, help_address, terms_address)
+      SELECT id, '#000000', 'https://example.com/help', 'https://example.com/terms'
+      FROM organizations`;
+    await page.setViewportSize({ width: 360, height: 740 });
+    // As far from the usual one as a colour can be, and one that glares.
+    for (const colour of ["#ffffff", "#000000", "#39ff14"]) {
+      await hallkeep.database`UPDATE looks SET colour = ${colour}`;
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.goto(app.address);
+        const accent = await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+        );
+        expect(accent, colour).toBe(colour);
+        await expect(page.getByRole("link", { name: "Terms" })).toHaveAttribute(
+          "href",
+          "https://example.com/terms",
+        );
+        await expect(page.getByRole("link", { name: "Privacy" })).toHaveCount(0);
+        const button = await page.getByRole("button", { name: "Use your passkey" }).boundingBox();
+        expect(button?.y).toBeLessThan(660);
+        const found = (await new AxeBuilder({ page }).analyze()).violations;
+        expect(found, `${colour} in ${colorScheme}`).toEqual([]);
+      }
+    }
+  });
+});
+
+// Whoever may change an app chooses its links and can send anybody to sign out by way of it, so a page
+// that names Hallkeep alone has none of them.
+test("nobody is led away from a page that names Hallkeep alone", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await withApp(hallkeep, page, async () => {
+    await hallkeep.database`INSERT INTO looks (organization_id, app_id, colour, help_address)
+      SELECT organization_id, id, '#1a7f64', 'https://help.elsewhere.example/' FROM apps`;
+    const [app] = await hallkeep.database`SELECT id FROM apps`;
+    const other = await (await browser.newContext()).newPage();
+    await other.goto(`${hallkeep.address}/oauth/sign-out?client_id=${app?.id}`);
+    await expect(other.getByRole("heading", { level: 1 })).toHaveText("You are signed out");
+    await expect(other.locator(".links a")).toHaveCount(0);
+  });
+});
+
 test("no title can pass for Hallkeep's own words in the last line", async ({
   hallkeep,
   device: _,
   page,
 }) => {
+  // Ten pages.
+  test.setTimeout(120_000);
   await withApp(hallkeep, page, async (app) => {
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
@@ -105,6 +169,34 @@ test("no title can pass for Hallkeep's own words in the last line", async ({
         ground: false,
         edge: false,
       });
+    }
+
+    // A colour that an organization chooses leaves the words of the line, and the grounds of the
+    // titles, as they are without one.
+    const painted = () =>
+      page.locator("body").evaluate((body) =>
+        [body, ...body.querySelectorAll(".line, .line bdi")].map((one) => {
+          const { color, backgroundColor, boxShadow } = getComputedStyle(one);
+          return `${color} ${backgroundColor} ${boxShadow}`;
+        }),
+      );
+    await page.emulateMedia({ forcedColors: "none" });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await hallkeep.database`DELETE FROM looks`;
+      await page.goto(app.address);
+      const without = await painted();
+      for (const colour of ["#ffffff", "#000000", "#39ff14"]) {
+        await hallkeep.database`INSERT INTO looks (organization_id, colour)
+          SELECT id, ${colour} FROM organizations
+          ON CONFLICT (organization_id, app_id) DO UPDATE SET colour = excluded.colour`;
+        await page.goto(app.address);
+        const accent = await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+        );
+        expect(accent).toBe(colour);
+        expect(await painted(), `${colour} in ${colorScheme}`).toEqual(without);
+      }
     }
   });
 });
