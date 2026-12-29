@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, FileNames,
-    GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept, Named,
-    Part, Permission, PersonId, ReportLine, Reported, RequestLeft, RoleChange, SignInsLeft, Thing,
-    Through, Tick, Ticking,
+    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, Failure,
+    FileNames, GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept,
+    Named, OrganizationFailure, Part, Permission, PersonId, RefusedOne, ReportLine, Reported,
+    RequestLeft, RoleChange, SignInsLeft, Thing, Through, Tick, Ticking,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -21,12 +21,13 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::called::{Called, written};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::manage::missing;
 use crate::organization::{GrantRow, given, grants_sql};
 use crate::plans::broken;
 use crate::roles::{EndOf, KEYS_OF, KeyRow, Whom, lowered};
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::Ended;
 
 /// How long after the request the report is read at the latest: of the 15 seconds that a request has, what the
 /// writing does not need. Whoever ends a membership holds up every other change in the organization meanwhile.
@@ -68,6 +69,68 @@ impl Departures for Store {
                 asked,
             };
             tx.end(whom, of, now).await
+        })
+        .await
+    }
+
+    async fn end_memberships(
+        &self,
+        by: &Acting,
+        ids: &[MembershipId],
+        now: OffsetDateTime,
+    ) -> Result<Vec<Departure>> {
+        // The time for the reports is of all of them together: the end of each is what has to be done.
+        let asked = Instant::now();
+        let ids = once_each(ids);
+        let (ids, several) = (&ids, ids.len() > 1);
+        self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
+            let (mut ended, mut refused) = (Vec::new(), Vec::new());
+            for &id in ids {
+                // Whoever leaves by themselves is asked for no fresh sign-in, which would let the others
+                // through with them.
+                if several && by.actor() == Actor::Person(id) {
+                    let why = Failure::Organization(OrganizationFailure::OwnAmongOthers);
+                    let name = tx.member(id).await?.map(|whom| whom.name.name);
+                    refused.push(RefusedOne { id, name, why });
+                    continue;
+                }
+                let Some(whom) = tx.member(id).await? else {
+                    let why = missing(Thing::Person).into();
+                    refused.push(RefusedOne {
+                        id,
+                        name: None,
+                        why,
+                    });
+                    continue;
+                };
+                let name = whom.name.name.clone();
+                // Judged after those before them have ended, so that the last owner is kept.
+                let judged = tx.judge_whom(taking.role(), by, whom, RoleChange::End);
+                let whom = match judged.await {
+                    Ok(whom) => whom,
+                    Err(error @ (Error::NotAllowed(_) | Error::Management(_))) => {
+                        let why = error.into();
+                        let name = Some(name);
+                        refused.push(RefusedOne { id, name, why });
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                let of = EndOf {
+                    actor: by.actor(),
+                    through: by.through(),
+                    due: None,
+                    asked,
+                };
+                let (next, departure, _) = tx.end(whom, of, now).await?;
+                tx = next;
+                ended.push(departure);
+            }
+            // What was done above goes with the refusal.
+            if !refused.is_empty() {
+                return Err(Failure::NotAll(refused).into());
+            }
+            Ok((tx, ended, Ended::by_the_database()))
         })
         .await
     }
@@ -127,6 +190,12 @@ impl Departures for Store {
         })
         .await
     }
+}
+
+/// Each of a list once, where it first stands.
+pub(crate) fn once_each(ids: &[MembershipId]) -> Vec<MembershipId> {
+    let mut seen = BTreeSet::new();
+    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
 }
 
 /// What somebody has who is about to leave.
@@ -1261,13 +1330,18 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("tick", done).await;
     let done = store.tick(by, member, &line, false).await;
     walk.did("tick taking_back", done).await;
+    let shared = walk.side.shared.membership;
+    let done = store
+        .end_memberships(by, &[shared], OffsetDateTime::now_utc())
+        .await;
+    walk.did("end_memberships", done).await;
 }
 
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Doing, Given, InvitationId, Jobs, KeyId, Management, Met, NotAllowed, Organizations, Ref,
-        Role, Thing, Work,
+        ApprovalFailure, Doing, Given, Jobs, KeyId, Management, Met, NotAllowed, Organizations,
+        Ref, Role, Work,
     };
 
     use std::sync::Arc;
@@ -2018,6 +2092,140 @@ mod tests {
         let old = format!("DELETE FROM departures WHERE membership_id = '{me}'");
         fixture.database.run(old).await;
         assert_eq!(fixture.database.value(&kept).await, "0");
+    }
+
+    /// How many of this organization's three have ended.
+    async fn ended(fixture: &Fixture) -> String {
+        let a = &fixture.a;
+        let (one, two) = (a.admin.membership, a.member.membership);
+        let three = a.shared.membership;
+        let ended = format!(
+            "SELECT count(*) FROM memberships
+            WHERE ended_at IS NOT NULL AND id IN ('{one}', '{two}', '{three}')"
+        );
+        fixture.database.value(ended).await
+    }
+
+    /// How often the log says of this organization that a membership ended.
+    async fn ends_in_the_log(fixture: &Fixture) -> String {
+        let organization = fixture.a.organization;
+        let entries = format!(
+            "SELECT count(*) FROM audit_log
+            WHERE kind = 'membership_ended' AND organization_id = '{organization}'"
+        );
+        fixture.database.value(entries).await
+    }
+
+    fn refused(who: Result<Vec<Departure>>) -> Vec<(MembershipId, Failure)> {
+        match who {
+            Err(Error::Management(Failure::NotAll(all))) => {
+                all.into_iter().map(|one| (one.id, one.why)).collect()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn several_are_ended_as_one_change_each_with_a_report() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        let (member, shared) = (a.member.membership, a.shared.membership);
+        let before = ends_in_the_log(&fixture).await;
+        // Named twice, ended once.
+        let ids = [member, shared, member];
+        let reports = store.end_memberships(&by, &ids, now()).await.unwrap();
+        let of: Vec<_> = reports.iter().map(|report| report.person.id).collect();
+        assert_eq!(of, [member, shared]);
+        assert_eq!(ended(&fixture).await, "2");
+        for id in [member, shared] {
+            assert!(later(store, &by, id).await.left.is_some());
+        }
+        let entries: u32 = ends_in_the_log(&fixture).await.parse().unwrap();
+        assert_eq!(entries, before.parse::<u32>().unwrap() + 2);
+    }
+
+    #[tokio::test]
+    async fn where_one_of_a_list_cannot_be_ended_nobody_is() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (member, shared) = (a.member.membership, a.shared.membership);
+        let (by, admin) = (operator(a), a.admin.membership);
+        let not_here = Failure::NotFound(Thing::Person);
+        // One who is nowhere, and one of another organization: the two are not told apart.
+        let nobody = MembershipId::new();
+        let ids = [member, nobody, b.member.membership];
+        let said = refused(store.end_memberships(&by, &ids, now()).await);
+        let theirs = (b.member.membership, not_here.clone());
+        assert_eq!(said, [(nobody, not_here.clone()), theirs]);
+        // Nor does somebody of another organization reach anybody here.
+        let other = inside(store, b, &b.admin).await;
+        let said = refused(store.end_memberships(&other, &[member], now()).await);
+        assert_eq!(said, [(member, not_here.clone())]);
+
+        let before = ends_in_the_log(&fixture).await;
+        // Two owners are all that there are: one of them is the last.
+        store.give_role(&by, shared, Role::Owner).await.unwrap();
+        store.give_role(&by, admin, Role::Owner).await.unwrap();
+        let ids = [member, shared, admin];
+        let said = refused(store.end_memberships(&by, &ids, now()).await);
+        let last = Failure::NotAllowed(NotAllowed::LastOwner);
+        assert_eq!(said, [(admin, last)]);
+        assert_eq!(ended(&fixture).await, "0");
+        assert_eq!(ends_in_the_log(&fixture).await, before);
+    }
+
+    #[tokio::test]
+    async fn a_list_goes_no_further_than_the_role_of_whoever_sends_it() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (member, shared) = (a.member.membership, a.shared.membership);
+        let (by, admin) = (operator(a), a.admin.membership);
+        store.give_role(&by, shared, Role::Auditor).await.unwrap();
+        // Whoever may end nobody is told nothing about who is here.
+        let auditor = inside(store, a, &a.shared).await;
+        for ids in [[member, admin], [MembershipId::new(), MembershipId::new()]] {
+            let said = store.end_memberships(&auditor, &ids, now()).await;
+            assert_eq!(said, Err(Error::NotAllowed(NotAllowed::Permission)));
+        }
+        store.give_role(&by, shared, Role::Owner).await.unwrap();
+        let by_admin = inside(store, a, &a.admin).await;
+        let ids = [member, shared];
+        let said = refused(store.end_memberships(&by_admin, &ids, now()).await);
+        assert!(
+            matches!(said[..], [(one, Failure::NotAllowed(_))] if one == shared),
+            "{said:?}"
+        );
+        // Whoever sends it is not among others, since leaving asks for no fresh sign-in.
+        let ids = [member, admin];
+        let said = refused(store.end_memberships(&by_admin, &ids, now()).await);
+        let own = Failure::Organization(OrganizationFailure::OwnAmongOthers);
+        assert_eq!(said, [(admin, own)]);
+        assert_eq!(ended(&fixture).await, "0");
+        // Alone it is leaving.
+        let left = store.end_memberships(&by_admin, &[admin], now()).await;
+        assert_eq!(left.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_agent_waits_for_a_yes_to_the_whole_list() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (member, shared) = (a.member.membership, a.shared.membership);
+        let by = operator(a);
+        store.give_role(&by, shared, Role::Admin).await.unwrap();
+        let (agent, _) = agent(store, a, "helpdesk", [7; 32]).await;
+        let said = store
+            .end_memberships(&agent, &[member, shared], now())
+            .await;
+        let waits = matches!(
+            &said,
+            Err(Error::Management(Failure::Approval(
+                ApprovalFailure::Waits(_)
+            )))
+        );
+        assert!(waits, "{said:?}");
+        assert_eq!(ended(&fixture).await, "0");
     }
 
     #[tokio::test]

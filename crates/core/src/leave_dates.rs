@@ -45,6 +45,15 @@ pub trait LeaveDates: Storage {
         at: OffsetDateTime,
     ) -> impl Future<Output = Result<LeaveDate, Self::Error>> + Send;
 
+    /// The same date for several, as one change. All or none, as
+    /// [`end_memberships`](crate::Departures::end_memberships).
+    fn set_leave_dates(
+        &self,
+        by: &Acting,
+        ids: &[MembershipId],
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<(MembershipId, LeaveDate)>, Self::Error>> + Send;
+
     /// Takes it back, and answers with what it was.
     fn take_back_leave_date(
         &self,

@@ -563,9 +563,20 @@ pub const MOST_KEYS: u32 = 200;
 /// How many keys of one agent work at once. It needs two while it changes from one to the next.
 pub const MOST_KEYS_OF_AGENT: u32 = 10;
 
+/// One of a list that is refused, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedOne {
+    pub id: MembershipId,
+    /// None where nobody here has this id.
+    pub name: Option<String>,
+    pub why: Failure,
+}
+
 /// Why something was not done, or not answered. Unless it says so, nothing was changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
+    /// Some of a list are refused, so nothing was done with any.
+    NotAll(Vec<RefusedOne>),
     /// Not there, or another organization's. The two are not told apart.
     NotFound(Thing),
     NotAllowed(NotAllowed),

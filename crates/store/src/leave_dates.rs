@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, DateBefore, DateToKnow, Event, LeaveDate, LeaveDates, Maker,
-    MembershipId, Named, OrganizationFailure, OrganizationId, Permission, Role, RoleChange,
-    SAID_AHEAD, Standing, Through, highest,
+    Acting, Actor, AgentId, DateBefore, DateToKnow, Event, Failure, LeaveDate, LeaveDates, Maker,
+    MembershipId, Named, OrganizationFailure, OrganizationId, Permission, RefusedOne, Role,
+    RoleChange, SAID_AHEAD, Standing, Through, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::called::{Called, name_in};
+use crate::departures::once_each;
 use crate::error::{Error, Result};
 use crate::manage::TakingAway;
 use crate::roles::EndOf;
@@ -329,6 +330,34 @@ impl LeaveDates for Store {
         .await
     }
 
+    async fn set_leave_dates(
+        &self,
+        by: &Acting,
+        ids: &[MembershipId],
+        at: OffsetDateTime,
+    ) -> Result<Vec<(MembershipId, LeaveDate)>> {
+        let ids = &once_each(ids);
+        self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
+            let (mut dates, mut refused) = (Vec::new(), Vec::new());
+            for &id in ids {
+                match tx.set_date(&taking, by, id, at).await {
+                    Ok(date) => dates.push((id, date)),
+                    Err(error @ (Error::NotAllowed(_) | Error::Management(_))) => {
+                        let why = error.into();
+                        let name = tx.member(id).await?.map(|whom| whom.name.name);
+                        refused.push(RefusedOne { id, name, why });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            if !refused.is_empty() {
+                return Err(Failure::NotAll(refused).into());
+            }
+            Ok((tx, dates, Ended::no_access()))
+        })
+        .await
+    }
+
     async fn take_back_leave_date(&self, by: &Acting, id: MembershipId) -> Result<LeaveDate> {
         self.change(by, Permission::ManagePeople, |mut tx, _| async move {
             let was = tx.take_back_date(by, id).await?;
@@ -458,6 +487,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("set_leave_date", done).await;
     let done = store.take_back_leave_date(by, member).await;
     walk.did("take_back_leave_date", done).await;
+    let shared = walk.side.shared.membership;
+    let done = store.set_leave_dates(by, &[shared], at).await;
+    walk.did("set_leave_dates", done).await;
     // A date that has come, which the program ends by itself.
     let due = format!(
         "DELETE FROM leaving_dates;
@@ -685,6 +717,29 @@ mod tests {
         let back = store.take_back_leave_date(&lower, a.admin.membership).await;
         assert_eq!(back, refused(NotAllowed::AboveOwnRole));
         assert_eq!(dates(&fixture).await, "1");
+    }
+
+    #[tokio::test]
+    async fn a_date_for_a_list_is_set_for_all_or_for_nobody() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let (me, shared) = (a.member.membership, a.shared.membership);
+        let (nobody, at) = (MembershipId::new(), in_days(1));
+        let said = store.set_leave_dates(&admin, &[me, nobody], at).await;
+        let Err(Error::Management(Failure::NotAll(refused))) = said else {
+            panic!("{said:?}");
+        };
+        let of: Vec<_> = refused.iter().map(|one| (one.id, &one.why)).collect();
+        assert_eq!(of, [(nobody, &Failure::NotFound(Thing::Person))]);
+        assert_eq!(dates(&fixture).await, "0");
+        assert_eq!(entries(&fixture, "leave_date_set").await, "0");
+
+        let set = store.set_leave_dates(&admin, &[me, shared, me], at).await;
+        let of: Vec<_> = set.unwrap().iter().map(|one| (one.0, one.1.at)).collect();
+        assert_eq!(of, [(me, at), (shared, at)]);
+        assert_eq!(entries(&fixture, "leave_date_set").await, "2");
+        assert!(is_here(&fixture, me).await);
     }
 
     #[tokio::test]
