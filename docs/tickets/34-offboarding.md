@@ -55,6 +55,16 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `customer`.
 - *Measured:* about 10 ends a second on a machine with a load of 40 to 55: 5,000 due at one moment take 8 minutes. Killed midway, every end is whole, and the next start goes on with the rest.
 
+### 34a, ticks and print (migration 0072)
+
+- **A line that needs a person has a name** (`app:`, `key:`, `invitation:` or `file:` and which one) and is ticked by it: `PUT` and `DELETE /people/{person}/departure/ticks`, `hallkeep person tick` and `untick`, the tool `departure_report`, and a box on the person's page. Each tick and each taking back is one entry of the log, which keeps the line by its id alone, so that nothing in it outlasts the taking out of a name. The first tick stays as it is until it is taken back.
+- **Which apps need a person:** those that they used, or where nobody can say, and not those that they keep as a customer. 33's words for an account that Hallkeep closes are not among this yet: an account that is closed, with its sign-ins ended, has to be left out of `needs_a_person` when 33 writes that in the report.
+- **Keys are one line each,** also several of one agent, since each is made anew by itself.
+- **The two sentences** of `later.md` are in the report, the command, the tool and the page. What an invited person reads at the invitation is as it was.
+- **Print** is the report alone, every part of it open, black on white also where the screen is dark.
+- **On paper** a time has its date, and whoever did something is named: paper is read on another day and by somebody else.
+- **A report that could not be written is not ticked:** there is nothing to keep a tick at.
+
 ### 34e, the names (migration 0073)
 
 `GET` and `DELETE /people/{person}/name`, `hallkeep remove-name` for whoever runs Hallkeep, and in the console a section on the page of somebody who left. No tool and no key: an owner who is there.
@@ -67,6 +77,7 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **Which addresses apps were told of them through this organization goes too** (`told_addresses`, migration 0077): what is kept of each can be guessed, so their address would not be gone beside it. The function of 0073 removes these rows, as the person's own, and no new policy lets anybody read one. **Where they still belong elsewhere it is kept there,** since an account in an app that has the address can be the one that they use, and nothing else would say so: a change or a deletion of it goes on asking a person first. No organization can read it, and it goes with their name there, or with that organization. *Known:* whoever comes to another organization only after their name was taken out here, or whose other organization has ended and is brought back later, has no such row there until the app is told the address again.
 - **What can be altered, and by whom.** By the program: the membership's name, address, first and last name and external id; the name and address of the invitations that they accepted or were asked back with; and, only through `forget_in_the_log`, the columns `actor_name` and `details` of entries of the audit log and the column `report` of reports on those who left, in the organization that the transaction is in, for a membership that ended more than 30 days ago and is ended still.
 - **What cannot:** any other column of either table (the trigger refuses), an entry or a report of another organization (the function and the policies refuse), anything of somebody who is back, and no entry is added or removed by it. The program has no right to change either table itself. The owner of the tables, who runs the migrations, can turn any trigger off: no wall holds against that.
+- **An account of another server that they connected** (ticket 44, 0084) has an address of its own there. It goes from the entries about their accounts and from the account, whatever address it is.
 - **Not reached:** invitations from before they left that they never accepted, what the log says of those and of asking for them; an entry about somebody else that holds an address which was theirs; text that somebody typed, such as a reason; the person's sign-in to Hallkeep itself, which belongs to no organization; apps that keep a name by themselves.
 - **A row, not now:** a plan, an approval or a move that names them is itself kept up to about 30 days more, and goes by itself. What the audit log says of it stays as long as the log does, changed only as said above. The page, the command and the API say so.
 - *Later, not now:* a keyed print of the name in the place of the name, in what apps call somebody, would keep the newcomer out and leave no name.

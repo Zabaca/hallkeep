@@ -32,8 +32,11 @@ pub enum WhoseLogins {
 pub struct OutsideButton {
     pub login: OutsideLoginId,
     pub title: String,
-    /// The title of the organization that it belongs to.
+    /// The title of the organization that it belongs to. Another one can have the same.
     pub place: String,
+    /// The host of the server that it leads to. Many organizations can share one. None for Google and GitHub: no other login
+    /// is called that.
+    pub host: Option<String>,
 }
 
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
@@ -239,6 +242,15 @@ pub trait OutsidePeople: Storage {
         &self,
         person: PersonId,
     ) -> impl Future<Output = Result<Vec<ConnectedAccount>, Self::Error>> + Send;
+
+    /// Writes down for the login's organization that somebody who belongs there no more came by it. `reference` is
+    /// what they were shown.
+    fn outside_login_refused(
+        &self,
+        login: OutsideLogin,
+        person: PersonId,
+        reference: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down for the login's organization that nobody could come in by it, and why. `reference` is what they
     /// were shown.

@@ -3,7 +3,9 @@
 //! test wants it to, and signs with `aws-lc-rs` itself, so that nothing of what checks a token has made it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
@@ -26,6 +28,7 @@ use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
@@ -61,6 +64,11 @@ pub struct Theirs {
     /// What each browser was sent with, by its code.
     began: Mutex<HashMap<String, HashMap<String, String>>>,
     pub asked: Mutex<Vec<String>>,
+    /// How long each answer takes, in milliseconds.
+    pub takes: AtomicU64,
+    /// How many are asked for at this moment, and how many were at most.
+    now: AtomicUsize,
+    pub most: AtomicUsize,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -77,6 +85,9 @@ impl Theirs {
             who: Mutex::new(("Robin-0042".into(), "robin@northwind.example".into())),
             began: Mutex::default(),
             asked: Mutex::default(),
+            takes: AtomicU64::default(),
+            now: AtomicUsize::default(),
+            most: AtomicUsize::default(),
         }
     }
 
@@ -187,6 +198,19 @@ struct Asks(Arc<Theirs>);
 
 impl Sends for Asks {
     async fn send(&self, question: Question) -> Result<Answer, NotSent> {
+        let host = question.address.host_str().unwrap_or_default();
+        if host.starts_with("silent-") {
+            // As long as `outgoing` waits.
+            sleep(Duration::from_secs(10)).await;
+            return Err(NotSent::NoAnswer);
+        }
+        let takes = self.0.takes.load(Ordering::Relaxed);
+        if takes > 0 {
+            let now = self.0.now.fetch_add(1, Ordering::Relaxed) + 1;
+            self.0.most.fetch_max(now, Ordering::Relaxed);
+            sleep(Duration::from_millis(takes)).await;
+            self.0.now.fetch_sub(1, Ordering::Relaxed);
+        }
         let (status, said) = self.0.answer(&question)?;
         Ok(Answer {
             status,
@@ -221,7 +245,7 @@ pub struct Page {
 pub struct All {
     pub fixture: Fixture,
     pub ring: Arc<KeyRing>,
-    routes: TowerToHyperService<Router>,
+    pub routes: TowerToHyperService<Router>,
     api: TowerToHyperService<Router>,
     pub theirs: Arc<Theirs>,
     pub login: OutsideLoginSettings,
@@ -230,6 +254,11 @@ pub struct All {
 
 impl All {
     pub async fn start() -> Self {
+        Self::start_where(false).await
+    }
+
+    /// The same where the installation has a mail server, or none.
+    pub async fn start_where(sends_mail: bool) -> Self {
         let fixture = Fixture::create().await;
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let theirs = Arc::new(Theirs::new());
@@ -252,7 +281,10 @@ impl All {
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {
-            domains: hallkeep_sign_up::Domains::default(),
+            domains: hallkeep_sign_up::Domains {
+                throwaway: hallkeep_sign_up::Throwaway::with("thrown-away.example").unwrap(),
+                ..hallkeep_sign_up::Domains::default()
+            },
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.clone(), crate::outgoing::outgoing("")),
             sends: Asks(theirs.clone()),
@@ -263,7 +295,7 @@ impl All {
             Arc::default(),
             keys,
             ring.clone(),
-            false,
+            sends_mail,
             others,
         );
         let by = Acting::operator(fixture.a.organization);
@@ -348,9 +380,19 @@ impl All {
     }
 
     pub async fn asks(&self, browser: &Browser, path: &str, form: Option<String>) -> Page {
+        self.asks_from([192, 0, 2, 1], browser, path, form).await
+    }
+
+    pub async fn asks_from(
+        &self,
+        from: [u8; 4],
+        browser: &Browser,
+        path: &str,
+        form: Option<String>,
+    ) -> Page {
         let path = path.strip_prefix(ISSUER).unwrap_or(path);
         let session = browser.session.as_deref().unwrap_or("a=b");
-        let from = CameFrom([192, 0, 2, 1].into());
+        let from = CameFrom(from.into());
         let asked = Request::builder()
             .method(if form.is_some() { "POST" } else { "GET" })
             .uri(path)
@@ -371,7 +413,7 @@ impl All {
         }
     }
 
-    fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
+    pub fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
         format!("/outside/try/{}/{login}", side.organization)
     }
 
@@ -442,7 +484,7 @@ impl All {
     }
 
     /// Every row that there is, by its table.
-    async fn rows(&self) -> BTreeMap<String, String> {
+    pub async fn rows(&self) -> BTreeMap<String, String> {
         let tables = "SELECT string_agg(relname::text, ' ') FROM pg_class
             WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'";
         let mut rows = BTreeMap::new();
@@ -890,7 +932,7 @@ async fn the_page_of_a_try_says_what_is_missing_and_what_is_given_away() {
 
 /// Everything that is logged, at its most talkative.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(pub Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Log {
     fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {

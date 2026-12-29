@@ -61,6 +61,18 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  departure_ticked: sought(
+    "Something left to do was ticked",
+    "ticks",
+    "line ticked as done",
+    "lines ticked as done",
+  ),
+  departure_unticked: sought(
+    "A tick was taken back",
+    "ticks taken back",
+    "tick that was taken back",
+    "ticks that were taken back",
+  ),
   leave_date_set: sought(
     "A date of leaving was set",
     "dates of leaving",
@@ -245,9 +257,17 @@ export const kinds: Record<string, Kind> = {
     "Someone connected an account elsewhere",
     "google github openid sign in",
   ),
+  joined_by_outside_login: told(
+    "Someone new came by an outside login",
+    "google github openid joined",
+  ),
   outside_login_disconnected: told(
     "Someone took an account elsewhere off",
     "google github openid sign in",
+  ),
+  outside_login_refused: told(
+    "Someone who left came by an outside login",
+    "google github openid could not sign in ended",
   ),
   outside_login_failed: told(
     "An outside login let nobody in",

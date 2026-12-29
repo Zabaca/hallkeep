@@ -272,11 +272,14 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::Connected;
     use hallkeep_core::{
         Acting, Departures, Invitations, Management, MemberChange, MembershipId,
         OrganizationFailure, Organizations,
     };
-    use hallkeep_core::{CameAs, Connections, Mention, Ref, RequestFault, SamlApps};
+    use hallkeep_core::{
+        CameAs, Connections, Mention, Ref, ReportLine, RequestFault, SamlApps, Ticking,
+    };
     use serde_json::{Value, json};
     use sqlx::AssertSqlSafe;
     use time::OffsetDateTime;
@@ -285,7 +288,8 @@ mod tests {
     use super::*;
     use crate::error::Error;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Side, TestDatabase, TestLogin, open};
+    use crate::outside_people::tests::connects;
+    use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 
     const NAMES: [&str; 2] = ["Zyx Quill", "Zyx Vexley"];
     const ADDRESSES: [&str; 2] = ["zyx.quill@example.com", "zyx.vexley@example.com"];
@@ -624,6 +628,59 @@ mod tests {
                 AND strpos(details::text, '{word}') > 0"
         );
         fixture.database.value(&sql).await != "0"
+    }
+
+    /// An account of another server has an address that they never had as a member. It goes from what the log says of
+    /// their own accounts and from the account, and stays where it is somebody else's.
+    #[tokio::test]
+    async fn the_address_of_an_account_elsewhere_goes_with_the_name() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        fixture.database.run("DELETE FROM outside_people").await;
+        for (member, subject) in [(&a.member, "one"), (&a.admin, "two")] {
+            let done = connects(store, member, a.outside, subject).await;
+            assert_eq!(done, Connected::Done);
+        }
+        let taken_off = store.as_person(a.member.person, |mut tx| async move {
+            tx.take_accounts_off().await?;
+            Ok::<_, Error>((tx, ()))
+        });
+        taken_off.await.unwrap();
+        let says = |of: &Member| {
+            format!(
+                "SELECT string_agg(kind || ' ' || (details ->> 'address'), ', ' ORDER BY id) FROM audit_log
+                WHERE actor_id = '{}' AND details ? 'address'",
+                of.membership
+            )
+        };
+        let has = |of: &Member| {
+            format!(
+                "SELECT coalesce(address, 'none') || ' ' || subject FROM outside_people WHERE person_id = '{}'
+                    AND organization_id = '{}'",
+                of.person.as_uuid(),
+                a.organization
+            )
+        };
+        let before = fixture.database.value(says(&a.admin)).await;
+        assert!(before.contains("robin@example.com"), "{before}");
+        let who = left_long_ago(&fixture).await;
+        store.remove_name(&operator(a), who).await.unwrap();
+        assert_eq!(
+            fixture.database.value(says(&a.member)).await,
+            "outside_login_connected removed@invalid, outside_login_disconnected removed@invalid"
+        );
+        assert_eq!(fixture.database.value(has(&a.member)).await, "none one");
+        assert_eq!(fixture.database.value(says(&a.admin)).await, before);
+        assert_eq!(
+            fixture.database.value(has(&a.admin)).await,
+            "robin@example.com two"
+        );
+        // The first half does nothing by itself.
+        let half = format!(
+            "SELECT forget_what_they_were_called('{}', '{who}')",
+            a.organization
+        );
+        assert!(as_the_program(&fixture, half).await.is_err());
     }
 
     /// Asked back after they had left, by hand and by an agent, and they did not come. A report of another lists
@@ -1097,5 +1154,44 @@ mod tests {
                 "{organization}"
             );
         }
+    }
+
+    /// A line that was ticked stays in the log by its id alone. An address that the report says beside it
+    /// would outlast the taking out of the name.
+    #[tokio::test]
+    async fn a_ticked_line_leaves_no_address_in_the_log() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let asked = Uuid::now_v7();
+        let back = json!({ "invitation": asked, "address": ADDRESSES[1] });
+        wrote(&fixture, 2, "made", "invitation_made", &back).await;
+        let invitation = format!(
+            "INSERT INTO invitations (id, organization_id, address, name, role_id, token_hash, expires_at, revoked_at)
+            VALUES ('{asked}', '{}', '{}', 'Zyx Vexley', '{}', decode(repeat('ab', 32), 'hex'),
+                now() + interval '1 day', now())",
+            a.organization,
+            ADDRESSES[1],
+            a.roles.member.as_uuid()
+        );
+        fixture.database.run(invitation).await;
+        // Another who left had written it, so their report lists it.
+        let other = a.shared.membership;
+        store.end_membership(&by, other, now()).await.unwrap();
+        let listed = format!(
+            "SET session_replication_role = replica;
+            UPDATE departures SET report = jsonb_set(report, '{{invitations}}',
+                '[{{\"id\": \"{asked}\", \"address\": \"{}\"}}]')
+            WHERE membership_id = '{other}'",
+            ADDRESSES[1]
+        );
+        fixture.database.run(listed).await;
+        let line = ReportLine::read(&format!("invitation:{asked}")).unwrap();
+        let ticked = store.tick(&by, other, &line, true).await;
+        assert!(matches!(ticked, Ok(Ticking::Is(Some(_)))), "{ticked:?}");
+        store.remove_name(&by, who).await.unwrap();
+        assert_eq!(still_say(&fixture).await, Vec::<String>::new());
     }
 }

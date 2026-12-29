@@ -1215,6 +1215,7 @@ mod tests {
             sign_in: None,
             with: Vec::new(),
             not_kept: Vec::new(),
+            login: None,
         };
         let refused = Event::AppRefused {
             app: app(),

@@ -48,6 +48,7 @@ created_once      | siud |      |      |      |
 customer_letters  | siud |      |      |      |
 customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
+departure_ticks   | sid  |      |      |      |
 departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid

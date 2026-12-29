@@ -10,8 +10,9 @@ use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
     KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
-    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
-    SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
+    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, ReportLine, Role, SamlAppBefore,
+    SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -41,6 +42,30 @@ pub struct DateBefore {
     pub at: OffsetDateTime,
     #[serde(with = "Tagged")]
     pub by: Maker,
+}
+
+/// Which line of a report on somebody who left was ticked, by its id alone. The entry can outlast the taking
+/// out of a name, so it keeps nothing that the report says beside the id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TickedLine {
+    App { app: AppId },
+    Key { key: KeyId },
+    Invitation { invitation: InvitationId },
+    File { file: String },
+}
+
+impl From<&ReportLine> for TickedLine {
+    fn from(line: &ReportLine) -> Self {
+        match line {
+            ReportLine::App(app) => Self::App { app: *app },
+            ReportLine::Key(key) => Self::Key { key: *key },
+            ReportLine::Invitation(invitation) => Self::Invitation {
+                invitation: *invitation,
+            },
+            ReportLine::File(file) => Self::File { file: file.clone() },
+        }
+    }
 }
 
 /// Whoever did something, written as the API says who did: `kind`, and for a person or an agent `id` and `name`.
@@ -156,6 +181,9 @@ pub enum Event {
         /// is told of it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<Proven>,
+        /// The outside login of the organization that is in `with`, as it was called then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<Named<OutsideLoginId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         not_kept: Vec<NotKept>,
     },
@@ -218,6 +246,11 @@ pub enum Event {
     SignedUp {
         member: Named<MembershipId>,
         app: Mention<AppId>,
+    },
+    /// Somebody whom nobody had invited came by an outside login that lets in everybody, and belongs here since.
+    JoinedByOutsideLogin {
+        member: Named<MembershipId>,
+        login: Named<OutsideLoginId>,
     },
     /// Anybody can sign up to the app from then on, and belongs to this organization by it.
     SignUpTurnedOn {
@@ -322,6 +355,16 @@ pub enum Event {
         member: Named<MembershipId>,
         /// What apps call them stayed. Which names those are is not said.
         stays: bool,
+    },
+    /// Somebody ticked a line of the report on `member`, who left. It changes nothing but the report.
+    DepartureTicked {
+        member: Named<MembershipId>,
+        line: TickedLine,
+    },
+    /// The tick of a line was taken back.
+    DepartureUnticked {
+        member: Named<MembershipId>,
+        line: TickedLine,
     },
 
     GroupAdded {
@@ -865,10 +908,21 @@ pub enum Event {
     /// Whoever did this signs in by it from now on, with the account there that they came with.
     OutsideLoginConnected {
         login: Named<OutsideLoginId>,
+        /// Which account, by the address that the login's server gave for it. The organization set that server up, and
+        /// the page said that its admins read this. The account's id there is told to nobody.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
     },
     /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
     /// another organization and did not say that it is theirs.
     OutsideLoginDisconnected {
+        login: Named<OutsideLoginId>,
+        /// As in [`Event::OutsideLoginConnected`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+    },
+    /// Whoever did this came by it with their account, and was not let in: they belong to the organization no more.
+    OutsideLoginRefused {
         login: Named<OutsideLoginId>,
     },
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
@@ -1098,6 +1152,8 @@ impl Event {
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
+            | Self::DepartureTicked { .. }
+            | Self::DepartureUnticked { .. }
             | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -1108,6 +1164,7 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::CustomerMakingTurnedOn { .. }
@@ -1183,6 +1240,7 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. } => false,
         }
@@ -1207,6 +1265,8 @@ impl Event {
         "leave_date_taken_back",
         "leave_date_held",
         "name_removed",
+        "departure_ticked",
+        "departure_unticked",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1300,6 +1360,7 @@ impl Event {
         "account_stays",
         // 40
         "signed_up",
+        "joined_by_outside_login",
         // 43
         "look_changed",
         "organization_ended",
@@ -1312,6 +1373,7 @@ impl Event {
         "outside_login_turned_off",
         "outside_login_connected",
         "outside_login_disconnected",
+        "outside_login_refused",
         "outside_login_failed",
         // 41
         "sign_up_turned_on",
@@ -1534,6 +1596,7 @@ mod tests {
                     email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
+                    login: None,
                     not_kept: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
@@ -1546,10 +1609,11 @@ mod tests {
                     email: None,
                     sign_in: Some(id),
                     with: vec![totp],
+                    login: Some(google.clone()),
                     not_kept: vec![NotKept::Limits, NotKept::AttributeSet],
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": [],
-                    "sign_in": id, "with": [{ "second_step": "totp" }],
+                    "sign_in": id, "with": [{ "second_step": "totp" }], "login": named_google,
                     "not_kept": ["limits", "attribute_set"] }),
             ),
             (
@@ -1667,6 +1731,24 @@ mod tests {
                     stays: true,
                 },
                 json!({ "kind": "name_removed", "member": robin, "stays": true }),
+            ),
+            (
+                Event::DepartureTicked {
+                    member: member.clone(),
+                    line: TickedLine::File {
+                        file: "main.toml".to_owned(),
+                    },
+                },
+                json!({ "kind": "departure_ticked", "member": robin, "line": { "kind": "file", "file": "main.toml" } }),
+            ),
+            (
+                Event::DepartureUnticked {
+                    member: member.clone(),
+                    line: TickedLine::File {
+                        file: "main.toml".to_owned(),
+                    },
+                },
+                json!({ "kind": "departure_unticked", "member": robin, "line": { "kind": "file", "file": "main.toml" } }),
             ),
             (
                 Event::GroupAdded {
@@ -2355,6 +2437,13 @@ mod tests {
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
+            (
+                Event::JoinedByOutsideLogin {
+                    member: member.clone(),
+                    login: google.clone(),
+                },
+                json!({ "kind": "joined_by_outside_login", "member": robin, "login": named_google }),
+            ),
             // 44
             (
                 Event::LookChanged {
@@ -2433,14 +2522,24 @@ mod tests {
             (
                 Event::OutsideLoginConnected {
                     login: google.clone(),
+                    address: Some("robin@example.com".to_owned()),
                 },
-                json!({ "kind": "outside_login_connected", "login": named_google }),
+                json!({
+                    "kind": "outside_login_connected", "login": named_google, "address": "robin@example.com",
+                }),
             ),
             (
                 Event::OutsideLoginDisconnected {
                     login: google.clone(),
+                    address: None,
                 },
                 json!({ "kind": "outside_login_disconnected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginRefused {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_refused", "login": named_google }),
             ),
             (
                 Event::OutsideLoginFailed {

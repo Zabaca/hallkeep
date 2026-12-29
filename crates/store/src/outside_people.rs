@@ -5,9 +5,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, Connected, ConnectedAccount, Event,
-    FullySignedIn, MeansVersion, MembershipId, Named, NobodyCame, OrganizationId, OutsideAccount,
-    OutsideButton, OutsideLogin, OutsideLoginFailure, OutsideLoginId, OutsidePeople, OutsideWay,
-    PersonId, Place, UNKNOWN_LASTS, UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
+    FullySignedIn, Granted, MeansVersion, MembershipId, Named, NobodyCame, OrganizationId,
+    OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginFailure, OutsideLoginId,
+    OutsidePeople, OutsideWay, PersonId, Place, Proven, SignedInBy, UNKNOWN_LASTS, UnknownAccount,
+    WAITING_OF_A_NETWORK, WhoseLogins,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -61,20 +62,23 @@ impl Store {
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
                 format!(
-                    "SELECT l.organization_id, l.id, l.title::text AS title, o.title::text AS place
+                    "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, o.title::text AS place
                     FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
-                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL AND NOT l.by_saml
+                    ORDER BY l.id"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();
             for row in tx.of_each_organization(&organizations, shown).await? {
                 let (Called(title), Called(place)) = (row.try_get("title")?, row.try_get("place")?);
                 let login = OutsideLoginId::from_uuid(row.try_get("id")?);
+                let kind = crate::outside_settings::kind(&row)?;
                 let of = buttons.entry(row.try_get("organization_id")?);
                 let button = OutsideButton {
                     login,
                     title,
                     place,
+                    host: kind.host().map(str::to_owned),
                 };
                 of.or_default().push(button);
             }
@@ -373,8 +377,9 @@ impl OutsidePeople for Store {
             let done = tx.connect(login, account, address, now).await?;
             if done == Connected::Done {
                 let login = Named { id: login.id, name };
-                tx.record(Some(place), None, &Event::OutsideLoginConnected { login })
-                    .await?;
+                let address = address.map(str::to_owned);
+                let event = Event::OutsideLoginConnected { login, address };
+                tx.record(Some(place), None, &event).await?;
             }
             Ok((tx.enter(System::SignIn).await?, done))
         })
@@ -385,6 +390,44 @@ impl OutsidePeople for Store {
         self.as_person(person, |mut tx| async move {
             let accounts = tx.own_accounts().await?;
             Ok((tx, accounts))
+        })
+        .await
+    }
+
+    async fn outside_login_refused(
+        &self,
+        login: OutsideLogin,
+        person: PersonId,
+        reference: &str,
+    ) -> Result<()> {
+        let one = ToNote {
+            what: "outside_login_refused",
+            owner: Some(login.organization()),
+            app: None,
+            person: Some(person),
+            from: None,
+        };
+        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
+        self.as_person(person, |mut tx| async move {
+            let membership: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM memberships WHERE person_id = $1 AND organization_id = $2",
+            )
+            .bind(tx.person())
+            .bind(login.organization().as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let (mut tx, called) = tx.called(login.organization(), login.id).await?;
+            if let (Some(membership), Some(login_there)) = (membership, called) {
+                let place = Place {
+                    organization: login.organization(),
+                    membership: MembershipId::from_uuid(membership),
+                };
+                let event = Event::OutsideLoginRefused { login: login_there };
+                tx.record(Some(place), Some(reference), &event).await?;
+            }
+            Ok((tx, ()))
         })
         .await
     }
@@ -428,6 +471,43 @@ impl OutsidePeople for Store {
 }
 
 impl Tx<AsPerson> {
+    /// What this login of an organization is called, which a person does not read by themselves. None once it is
+    /// removed.
+    async fn called(
+        self,
+        organization: OrganizationId,
+        login: OutsideLoginId,
+    ) -> Result<(Self, Option<Named<OutsideLoginId>>)> {
+        let person = PersonId::from_uuid(self.person());
+        let mut there = self.in_organization(organization).await?;
+        let title: Option<Called> =
+            sqlx::query_scalar("SELECT title::text FROM outside_logins WHERE id = $1")
+                .bind(login.as_uuid())
+                .fetch_optional(there.connection())
+                .await?;
+        let named = title.map(|Called(name)| Named { id: login, name });
+        Ok((there.as_person(person).await?, named))
+    }
+
+    /// The outside login of the organization that somebody opens an app by, for its log.
+    pub(crate) async fn login_of(
+        self,
+        granted: &Granted,
+    ) -> Result<(Self, Option<Named<OutsideLoginId>>)> {
+        let organization = granted.place().organization;
+        let by = granted
+            .proofs()
+            .iter()
+            .find_map(|proof| match proof.proven {
+                Proven::SignIn(SignedInBy::OutsideLogin(login)) => Some(login),
+                _ => None,
+            });
+        match by {
+            Some(login) => self.called(organization, login.id).await,
+            None => Ok((self, None)),
+        }
+    }
+
     /// Their membership of it, if they belong there now.
     async fn belongs_at(&mut self, organization: OrganizationId) -> Result<Option<Place>> {
         let membership: Option<Uuid> = sqlx::query_scalar(
@@ -445,7 +525,7 @@ impl Tx<AsPerson> {
     }
 
     /// Each statement looks by itself whether the login stands, so that it cannot end between the look and the row.
-    async fn connect(
+    pub(crate) async fn connect(
         &mut self,
         login: OutsideLogin,
         account: &OutsideAccount,
@@ -559,8 +639,10 @@ impl Tx<AsPerson> {
             .bind(account.login.id.as_uuid())
             .execute(self.connection())
             .await?;
-        let login = account.login.clone();
-        let event = Event::OutsideLoginDisconnected { login };
+        let event = Event::OutsideLoginDisconnected {
+            login: account.login.clone(),
+            address: account.address.clone(),
+        };
         self.record(Some(account.place()), None, &event).await
     }
 
@@ -597,7 +679,7 @@ pub(crate) mod tests {
         OffsetDateTime::now_utc()
     }
 
-    fn account(subject: &str) -> OutsideAccount {
+    pub(crate) fn account(subject: &str) -> OutsideAccount {
         OutsideAccount {
             issuer: ISSUER.to_owned(),
             subject: subject.to_owned(),
@@ -609,7 +691,7 @@ pub(crate) mod tests {
         decided.await.unwrap().expect("they have just signed in")
     }
 
-    async fn came(store: &Store, login: OutsideLogin) -> UnknownAccount {
+    pub(crate) async fn came(store: &Store, login: OutsideLogin) -> UnknownAccount {
         let unknown = UnknownAccount {
             id: Uuid::now_v7(),
             browser: BROWSER,

@@ -53,6 +53,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("created_once", ITS_OWN),
     ("customer_letters", ITS_OWN),
     ("customers_by_sign_up", ITS_OWN),
+    ("departure_ticks", ITS_OWN),
     ("departure_apps", ITS_OWN),
     ("departures", ITS_OWN),
     ("group_members", ITS_OWN),

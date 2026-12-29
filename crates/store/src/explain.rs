@@ -2505,6 +2505,7 @@ mod tests {
             sign_in: None,
             with: with.clone(),
             not_kept: Vec::new(),
+            login: None,
         };
         let place = Place {
             organization: a.organization,

@@ -384,7 +384,15 @@ impl Api {
         for route in of_an_organization() {
             if route.method == Method::GET && route.id != "whoami" {
                 let asked = asked(&route, &ids, &ids["organization"]);
-                all.push(self.ask(&Method::GET, &asked, by).await.good());
+                let mut said = self.ask(&Method::GET, &asked, by).await.good();
+                // Reading is a use of the key, and is written down again after five minutes.
+                let items = said.get_mut("items").and_then(Value::as_array_mut);
+                for key in items.into_iter().flatten() {
+                    if let Some(used) = key.get_mut("last_used_at") {
+                        *used = Value::Null;
+                    }
+                }
+                all.push(said);
             }
         }
         all
@@ -1691,6 +1699,10 @@ async fn the_description_is_true() {
         ("organization_ended", json!({ "organization": wiki })),
         ("organization_brought_back", json!({ "organization": wiki })),
         ("signed_up", json!({ "member": robin, "app": wiki })),
+        (
+            "joined_by_outside_login",
+            json!({ "member": robin, "login": { "id": uuid::Uuid::nil(), "name": "Google" } }),
+        ),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
         (
@@ -4962,7 +4974,68 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     let without = json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" });
     apply(&without).await;
     let later = api.get(&after, &agent).await.good();
-    assert_eq!(later["files"], in_effect(&["main"]));
+    assert_eq!(later["files"][0]["file"], "main");
+    assert_eq!(later["files"].as_array().unwrap().len(), 1);
+    assert_eq!(later["files"][0]["line"], "file:main");
+
+    // What only a person can see is ticked by whoever may end people, and read by an auditor.
+    let ticks = format!("{member}/departure/ticks");
+    let line = later["apps"][0]["line"].as_str().unwrap().to_owned();
+    assert_eq!(line, format!("app:{}", a.app.as_uuid()));
+    let tick = json!({ "line": line });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(tick.clone()),
+            },
+            &auditor,
+        )
+        .await;
+    assert_eq!(refused.problem(), "not_permitted");
+    let none = json!({ "line": "app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(none),
+            },
+            &agent,
+        )
+        .await;
+    assert_eq!(refused.problem(), "departure_line_not_found");
+    let wrong = json!({ "line": "wiki" });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(wrong),
+            },
+            &agent,
+        )
+        .await;
+    assert_eq!(refused.problem(), "request_wrong");
+    let ticked = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(tick.clone()),
+            },
+            &agent,
+        )
+        .await
+        .good();
+    assert_eq!(ticked["ticked"]["by"]["kind"], "agent", "{ticked}");
+    let report = api.get(&after, &auditor).await.good();
+    assert_eq!(report["apps"][0]["ticked"], ticked["ticked"]);
+    assert_eq!(report["apps"][0]["account"], "by_hand");
+    let back = api.delete(&format!("{ticks}?line={line}"), &agent).await;
+    assert_eq!(back.good(), json!({ "line": line, "ticked": null }));
+    assert_eq!(api.get(&after, &auditor).await.good(), later);
     assert_eq!(
         (&later["files_unknown"], &later["unread"]),
         (&json!([]), &json!([]))
@@ -5028,7 +5101,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
 
 /// Files that name somebody by what was applied last.
 fn in_effect(files: &[&str]) -> Value {
-    let one = |file: &&str| json!({ "file": file, "in_effect": true, "planned_at": null });
+    let one = |file: &&str| json!({ "file": file, "in_effect": true, "planned_at": null, "line": null, "ticked": null });
     files.iter().map(one).collect()
 }
 

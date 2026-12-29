@@ -1658,7 +1658,7 @@ async fn whoever_asked_for_access_is_answered_with_the_command() {
     server.database.run(&sql).await;
     let all = "access-request decline --domain flood.example";
     let said = owner.types(&format!("{all} --app wiki")).good();
-    assert!(said.contains("Nobody who signed up"), "{said}");
+    assert!(said.contains("Nobody who came by themselves"), "{said}");
     let said = owner.types(&format!("{all} --app notes")).good();
     assert!(said.contains("The answer is no for 2 requests."), "{said}");
     let left = "SELECT string_agg(m.address, ' ' ORDER BY m.address) FROM access_requests r

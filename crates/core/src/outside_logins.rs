@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::looks_like::reads_as;
 use crate::manage::Setter;
 use crate::saml_keys::shown_fingerprint;
 use crate::{
@@ -102,11 +103,34 @@ impl OutsideKind {
             Self::OpenId { issuer } => host_in(issuer),
         }
     }
+
+    /// Where it is, unless it is one of those that everybody knows by their name.
+    pub fn host(&self) -> Option<&str> {
+        match self {
+            Self::Google | Self::GitHub => None,
+            Self::OpenId { issuer } => Some(host_in(issuer)),
+            Self::Saml(server) => server.sign_in.as_deref().map(host_in),
+        }
+    }
+
+    /// Whether a login of this kind may be called so. **The names Google and GitHub are theirs alone:** somebody who
+    /// reads one on a button believes it.
+    fn may_be_called(&self, title: &str) -> bool {
+        let known = [Self::Google, Self::GitHub];
+        title == self.usual_title()
+            || !known
+                .iter()
+                .any(|known| known != self && reads_as(title, known.usual_title()))
+    }
 }
 
 /// The host in an address, which says where it leads. Of one that a browser reads as it is written.
 pub fn host_in(address: &str) -> &str {
     let at = address.split_once("://").map_or(address, |(_, at)| at);
+    // One of numbers with colons stands in brackets, and ends there.
+    if at.starts_with('[') {
+        return at.split_inclusive(']').next().unwrap_or(at);
+    }
     at.split(['/', ':', '?', '#']).next().unwrap_or(at)
 }
 
@@ -187,6 +211,15 @@ impl TheirSaml {
         );
         set.maybe("name_attribute", &mut self.name_in, &change.name_in);
         Ok(())
+    }
+
+    /// Whether these name one as known that is not there any more. Somebody took it away meanwhile, and nobody puts it
+    /// back who did not know that.
+    pub fn lacks(&self, all: &[TheirCertificate]) -> bool {
+        let there = fingerprints(&self.certificates);
+        all.iter()
+            .filter(|one| one.added_at.is_some())
+            .any(|one| !there.contains(&shown_fingerprint(&one.fingerprint)))
     }
 
     /// These and no others, each once. Those that are there already come first, as they are.
@@ -381,6 +414,18 @@ impl OutsideLoginSettings {
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.text("title", &mut self.title, &change.title);
+        if change.title.is_some() && !self.kind.may_be_called(&self.title) {
+            return Err(OutsideLoginFailure::NameOfAnother);
+        }
+        // Some servers call the same person otherwise for each client. So whoever was ended would come as somebody that
+        // nobody knows, and everybody who comes is let in only once somebody has said so again.
+        let is_another = change.client_id.is_some()
+            && self.client_id.is_some()
+            && self.client_id != change.client_id
+            && matches!(self.kind, OutsideKind::OpenId { .. });
+        let lets_in = change
+            .lets_in
+            .or(is_another.then_some(LetsIn::HereOrInvited));
         if let OutsideKind::Saml(server) = &mut self.kind {
             server.apply(&change.saml, &mut set)?;
         }
@@ -390,12 +435,9 @@ impl OutsideLoginSettings {
             let only = only.as_ref();
             only.map_or_else(String::new, OnlyIf::in_a_line)
         });
-        set.set(
-            "lets_in",
-            &mut self.lets_in,
-            change.lets_in.as_ref(),
-            |who| who.as_str().to_owned(),
-        );
+        set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
+            who.as_str().to_owned()
+        });
         // What else there is says who is believed and who may come, and what they proved would end with it.
         if self.on && (change.secret.is_some() || changes.iter().any(|one| one.field != "title")) {
             return Err(OutsideLoginFailure::IsOn);
@@ -443,6 +485,8 @@ pub enum OutsideLoginFailure {
     /// GitHub signs nothing that could be asked for, Google only whose accounts it is, and whoever has SAML has a
     /// server of their own.
     CannotNarrow,
+    /// It would be called as Google or GitHub is, and leads somewhere else.
+    NameOfAnother,
     /// Only a server that speaks SAML has certificates here, and it alone has no client ID and no secret.
     OfAnotherKind,
     /// What a server calls itself was said once. Another one has other people, so it is another login.
@@ -599,6 +643,27 @@ pub trait OutsideLogins: Storage {
 mod tests {
     use super::*;
 
+    /// Whoever looks at it alone knows which server it is.
+    #[test]
+    fn the_host_in_an_address_is_whole() {
+        for (address, host) in [
+            ("https://sso.northwind.example/in", "sso.northwind.example"),
+            (
+                "https://evil.example:8443?sso.northwind.example",
+                "evil.example",
+            ),
+            (
+                "https://evil.example/https://sso.northwind.example",
+                "evil.example",
+            ),
+            ("https://203.0.113.7/in", "203.0.113.7"),
+            ("https://[2001:db8::1]/in", "[2001:db8::1]"),
+            ("https://[2001:db8::1]:8443/in", "[2001:db8::1]"),
+        ] {
+            assert_eq!(host_in(address), host);
+        }
+    }
+
     fn login(kind: OutsideKind) -> OutsideLoginSettings {
         OutsideLoginSettings::new(OutsideLoginId::new(), kind, OffsetDateTime::UNIX_EPOCH)
     }
@@ -678,6 +743,62 @@ mod tests {
         }
     }
 
+    /// Nobody is led elsewhere by a name that they know, however it is written.
+    #[test]
+    fn no_other_login_is_called_google_or_github() {
+        let called = |kind: OutsideKind, title: &str| {
+            let change = OutsideLoginChange {
+                title: Some(title.to_owned()),
+                ..OutsideLoginChange::default()
+            };
+            login(kind).apply(&change).map(drop)
+        };
+        let refused = Err(OutsideLoginFailure::NameOfAnother);
+        for title in [
+            "Google",
+            "google",
+            "GOOGLE",
+            "Google Workspace",
+            "Sign in with Google",
+            "G o o g l e",
+            "G\u{f6}ogle",
+            "G\u{43e}\u{43e}gle",
+            "\u{50c}\u{43e}\u{3bf}\u{261}\u{4cf}\u{435}",
+            "\u{ff27}\u{ff4f}\u{ff4f}\u{ff47}\u{ff4c}\u{ff45}",
+            "GoogIe",
+            "Goog|e",
+            "G00gle",
+            "Go\u{1d0f}gle",
+            "GitHub",
+            "Git Hub",
+            "G\u{456}tHub",
+            "GitH\u{fc}b",
+        ] {
+            assert_eq!(called(other(), title), refused, "{title}");
+        }
+        for title in [
+            "Northwind",
+            "Work account",
+            "Good people",
+            "Git server",
+            "Digit Hub",
+            "\u{412}\u{445}\u{43e}\u{434} \u{434}\u{43b}\u{44f} \u{441}\u{43e}\u{442}\u{440}\u{443}\u{434}\u{43d}\u{438}\u{43a}\u{43e}\u{432}",
+            "\u{793e}\u{54e1}\u{30ed}\u{30b0}\u{30a4}\u{30f3}",
+        ] {
+            assert_eq!(called(other(), title), Ok(()), "{title}");
+        }
+        // Each has its own name, and not the other's.
+        assert_eq!(called(OutsideKind::Google, "Google at work"), Ok(()));
+        assert_eq!(called(OutsideKind::Google, "GitHub"), refused);
+        // A server of one's own is called by its host, which says where it is.
+        let own = OutsideKind::OpenId {
+            issuer: "https://github.northwind.example/of/people".to_owned(),
+        };
+        assert_eq!(own.host(), Some("github.northwind.example"));
+        assert_eq!(called(own.clone(), "github.northwind.example"), Ok(()));
+        assert_eq!(called(own, "GitHub"), refused);
+    }
+
     /// Refusal R60: an account at Google or GitHub is something that everybody has.
     #[test]
     fn everybody_comes_in_only_where_everybody_is_somebodys() {
@@ -708,6 +829,33 @@ mod tests {
             ..OutsideLoginChange::default()
         };
         assert_eq!(google.apply(&wider).map(|_| 0), world);
+    }
+
+    /// Refusal R60: some servers call the same person otherwise for each client, so whoever was ended would come as
+    /// somebody new.
+    #[test]
+    fn another_client_id_lets_in_nobody_new_until_somebody_says_so() {
+        let with = |client_id: &str, lets_in| OutsideLoginChange {
+            client_id: Some(client_id.to_owned()),
+            lets_in,
+            ..OutsideLoginChange::default()
+        };
+        let everybody = Some(LetsIn::Everybody);
+        let mut login = login(other());
+        for (client_id, says, expected, changes) in [
+            ("first", everybody, LetsIn::Everybody, 2),
+            ("first", None, LetsIn::Everybody, 0),
+            ("second", None, LetsIn::HereOrInvited, 2),
+            ("third", everybody, LetsIn::Everybody, 2),
+            ("fourth", everybody, LetsIn::Everybody, 1),
+        ] {
+            let changed = login.apply(&with(client_id, says)).unwrap();
+            assert_eq!(
+                (login.lets_in, changed.len()),
+                (expected, changes),
+                "{client_id}"
+            );
+        }
     }
 
     fn certificate(of: u8, key: u8) -> TheirCertificate {

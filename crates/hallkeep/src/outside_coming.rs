@@ -2,10 +2,12 @@
 //! has, with the made-up server of `outside_try`. No page and no address turns a login on yet, so these do it with SQL.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hallkeep_core::{
-    CameFrom, Invitations, Mention, NewInvitation, NewLink, NobodyCame, Organizations,
-    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, Role, Sessions, SignedInBy,
+    Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
+    OrganizationId, Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginFailure,
+    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, Role, Sessions, SignedInBy,
     Visitor, Waiting,
 };
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
@@ -18,10 +20,10 @@ use uuid::Uuid;
 use crate::outside_try::{All, Browser, Does, ISSUER, Page, THEIRS, add, cookie, leads_nowhere};
 
 /// Everybody here has this address there, whoever they are.
-const ADDRESS: &str = "robin@northwind.example";
+pub const ADDRESS: &str = "robin@northwind.example";
 
 /// Turns it on for whoever may only be let in by it or by a passkey.
-async fn on(all: &All, login: OutsideLoginId) {
+pub async fn on(all: &All, login: OutsideLoginId) {
     let of = all.fixture.a.organization;
     let on = format!(
         "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{login}';
@@ -30,47 +32,47 @@ async fn on(all: &All, login: OutsideLoginId) {
     all.fixture.database.run(on).await;
 }
 
-async fn start() -> All {
+pub async fn start() -> All {
     let all = All::start().await;
     on(&all, all.login.id).await;
     all
 }
 
-fn stranger() -> Browser {
+pub fn stranger() -> Browser {
     Browser {
         known_by: cookie(TokenKind::Browser).0,
         session: None,
     }
 }
 
-fn way(login: OutsideLoginId) -> String {
+pub fn way(login: OutsideLoginId) -> String {
     format!("/outside/go/{login}")
 }
 
-fn location(page: &Page) -> &str {
+pub fn location(page: &Page) -> &str {
     assert_eq!(page.status, 303, "{}", page.body);
     page.headers["location"].to_str().unwrap()
 }
 
 /// Leaves by the link on the sign-in page, and gives what the other server sends them back with.
-async fn leaves(all: &All, browser: &Browser) -> String {
+pub async fn leaves(all: &All, browser: &Browser) -> String {
     leaves_by(all, browser, &way(all.login.id)).await
 }
 
-async fn leaves_by(all: &All, browser: &Browser, path: &str) -> String {
+pub async fn leaves_by(all: &All, browser: &Browser, path: &str) -> String {
     let page = all.asks(browser, path, None).await;
     all.there(location(&page))
 }
 
 /// Goes there and comes back as this account.
-async fn comes(all: &All, browser: &Browser, subject: &str, address: &str) -> Page {
+pub async fn comes(all: &All, browser: &Browser, subject: &str, address: &str) -> Page {
     all.theirs.is(subject, address);
     let query = leaves(all, browser).await;
     all.returns(browser, &query).await
 }
 
 /// The cookie of the session that a page gave.
-fn session_of(page: &Page) -> Option<String> {
+pub fn session_of(page: &Page) -> Option<String> {
     let name = cookie(TokenKind::Session).0;
     let name = name.split_once('=').unwrap().0;
     let set = page.headers.get_all("set-cookie").iter();
@@ -80,7 +82,7 @@ fn session_of(page: &Page) -> Option<String> {
 }
 
 /// Who is signed in with it.
-async fn who(all: &All, page: &Page) -> Option<String> {
+pub async fn who(all: &All, page: &Page) -> Option<String> {
     let session = session_of(page)?;
     let token = session.split_once('=').unwrap().1;
     let hash = TokenHash::of_presented(TokenKind::Session, token).unwrap();
@@ -92,7 +94,7 @@ async fn who(all: &All, page: &Page) -> Option<String> {
     Some(all.fixture.database.value(who).await)
 }
 
-fn field(body: &str, name: &str) -> String {
+pub fn field(body: &str, name: &str) -> String {
     let (_, value) = body
         .split_once(&format!("name=\"{name}\" value=\""))
         .unwrap_or_else(|| panic!("{name}: {body}"));
@@ -100,7 +102,7 @@ fn field(body: &str, name: &str) -> String {
 }
 
 /// Presses the button of a page about an account.
-async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
+pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
     let mut form = format!("form={}", field(body, "form"));
     if button == "connect" {
         form += &format!("&session={}", field(body, "session"));
@@ -110,7 +112,7 @@ async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str)
 }
 
 /// The page of an account that nobody here is known by, and its address.
-async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
+pub async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
     leads_nowhere(came);
     let at = location(came).to_owned();
     assert!(
@@ -123,14 +125,14 @@ async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
 }
 
 /// Connects an account to whoever is signed in in this browser.
-async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
+pub async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
     let came = comes(all, browser, subject, ADDRESS).await;
     let (at, page) = unknown(all, browser, &came).await;
     assert!(page.body.contains("Connect this People account to"));
     press(all, browser, &at, &page.body, "connect").await
 }
 
-async fn connected(all: &All) -> String {
+pub async fn connected(all: &All) -> String {
     let all_of =
         "SELECT coalesce(string_agg(subject || ' ' || person_id, ', ' ORDER BY subject), '')
         FROM outside_people WHERE issuer = 'https://login.northwind.example/of/people'";
@@ -138,7 +140,7 @@ async fn connected(all: &All) -> String {
 }
 
 /// How many entries of the log are of this kind.
-async fn noted(all: &All, kind: &str) -> String {
+pub async fn noted(all: &All, kind: &str) -> String {
     let count = format!("SELECT count(*) FROM audit_log WHERE kind = '{kind}'");
     all.fixture.database.value(count).await
 }
@@ -177,6 +179,15 @@ async fn an_account_signs_in_whoever_connected_it_and_no_address_does() {
     let done = press(&all, &one, &at, &page.body, "connect").await;
     assert_eq!(location(&done), format!("{ISSUER}/"));
     assert_eq!(noted(&all, "outside_login_connected").await, "1");
+    // Its admins read which account it is, as the page said.
+    assert!(
+        page.body
+            .contains("can read that you connected it, and this address"),
+        "{}",
+        page.body
+    );
+    let which = "SELECT details->>'address' FROM audit_log WHERE kind = 'outside_login_connected'";
+    assert_eq!(all.fixture.database.value(which).await, ADDRESS);
 
     let came = comes(&all, &stranger(), "two", ADDRESS).await;
     assert_eq!(who(&all, &came).await, None);
@@ -208,6 +219,101 @@ async fn an_account_signs_in_whoever_connected_it_and_no_address_does() {
         connected(&all)
             .await
             .starts_with(mine.split(',').next().unwrap())
+    );
+}
+
+/// Whoever signs in by it in a browser where they are signed in already keeps the passkey that they showed there, with its
+/// own time, and an app that asks for one from just now is content with both. Somebody else keeps nothing of it.
+#[tokio::test]
+async fn coming_by_it_leaves_what_they_showed_by_themselves() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let browser = all.signed_in(a.member.session).await;
+    location(&connects(&all, &browser, "members").await);
+    let left = async |page: &Page| {
+        let session = session_of(page).unwrap();
+        let token = session.split_once('=').unwrap().1;
+        let hash = TokenHash::of_presented(TokenKind::Session, token).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let session = all.fixture.store.session(*hash.as_bytes(), now).await;
+        let proofs = session.unwrap().unwrap().proofs.into_iter();
+        let mut proofs: Vec<_> = proofs
+            .map(|proof| (proof.proven.name(), now - proof.at < time::Duration::HOUR))
+            .collect();
+        proofs.sort_unstable();
+        proofs
+    };
+    let lately = "UPDATE session_proofs SET proven_at = now() - interval '2 hours'";
+    all.fixture.database.run(lately).await;
+    let came = comes(&all, &browser, "members", ADDRESS).await;
+    let both = [("outside_login", true), ("passkey", false)];
+    assert_eq!(left(&came).await, both);
+    // Once more by the same, which takes the place of its own older proof.
+    let browser = Browser {
+        session: session_of(&came),
+        ..browser
+    };
+    let came = comes(&all, &browser, "members", ADDRESS).await;
+    assert_eq!(left(&came).await, both);
+
+    let admin = all.signed_in(a.admin.session).await;
+    let came = comes(&all, &admin, "members", ADDRESS).await;
+    assert_eq!(left(&came).await, [("outside_login", true)]);
+}
+
+/// Two organizations have the same title, and a login that is called alike. The host says which server a button leads
+/// to, and no title says that it is Google's.
+#[tokio::test]
+async fn a_button_says_where_it_leads() {
+    let all = start().await;
+    let (a, b) = (&all.fixture.a, &all.fixture.b);
+    let twin = Acting::operator(b.organization);
+    let theirs = add(&all.fixture, &all.ring, &twin, "https://google.example/a").await;
+    let named = OutsideLoginChange {
+        title: Some("Google".to_owned()),
+        ..OutsideLoginChange::default()
+    };
+    let store = &all.fixture.store;
+    let refused = store
+        .change_outside_login(&twin, theirs.id, None, &named)
+        .await;
+    let refused: Failure = refused.map(drop).unwrap_err().into();
+    assert_eq!(
+        refused,
+        Failure::OutsideLogin(OutsideLoginFailure::NameOfAnother)
+    );
+
+    // As if it could be, in one of them.
+    let same = format!(
+        "UPDATE organizations SET title = 'Northwind Dental';
+        DELETE FROM outside_logins WHERE id NOT IN ('{}', '{}');
+        UPDATE outside_logins SET title = 'Google', disabled_at = NULL;",
+        all.login.id, theirs.id
+    );
+    all.fixture.database.run(same).await;
+    let button = async |of: OrganizationId| {
+        let page = all
+            .asks(&stranger(), &format!("/sign-in?through={of}"), None)
+            .await;
+        let (_, button) = page.body.split_once("Go on with ").unwrap();
+        button.split("</a>").next().unwrap().to_owned()
+    };
+    let (ours, twins) = (button(a.organization).await, button(b.organization).await);
+    assert_eq!(
+        ours,
+        "Google<small>At login.northwind.example, the login of Northwind Dental</small></span>"
+    );
+    assert_eq!(
+        twins,
+        "Google<small>At google.example, the login of Northwind Dental</small></span>"
+    );
+    // Google's own has a name that no other has.
+    let own = "SET session_replication_role = replica;
+        UPDATE outside_logins SET kind = 'google', issuer = NULL";
+    all.fixture.database.run(own).await;
+    assert_eq!(
+        button(a.organization).await,
+        "Google<small>The login of Northwind Dental</small></span>"
     );
 }
 
@@ -256,6 +362,7 @@ async fn whoever_was_ended_is_not_brought_back() {
     let a = &all.fixture.a;
     let ended = a.member.person.as_uuid();
     let browser = all.signed_in(a.member.session).await;
+    let key = all.key_as("reads", Role::Auditor).await;
     location(&connects(&all, &browser, "theirs").await);
     let end = format!(
         "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
@@ -267,9 +374,27 @@ async fn whoever_was_ended_is_not_brought_back() {
         assert_eq!(came.status, 403, "{}", came.body);
         leads_nowhere(&came);
         assert!(came.body.contains("You do not belong to"), "{}", came.body);
+        // Whoever they ask there finds what they read, with their name and the login, and with nothing of where else
+        // they are.
+        let number = "SELECT concat_ws(' ', reference, actor_id, details->'login'->>'name', details - 'login')
+            FROM audit_log WHERE kind = 'outside_login_refused' ORDER BY id DESC LIMIT 1";
+        let told = all.fixture.database.value(number).await;
+        let (reference, rest) = told.split_once(' ').unwrap();
+        assert!(came.body.contains(reference), "{told}: {}", came.body);
+        assert_eq!(rest, format!("{} People {{}}", a.member.membership));
+        let (_, found) = all
+            .asks_of(
+                &key,
+                &format!("audit-log?reference={reference}"),
+                Value::Null,
+            )
+            .await;
+        let sentence = found["items"][0]["sentence"].as_str().unwrap_or_default();
+        assert!(
+            sentence.contains("came by the outside login People, and was not let in"),
+            "{found}"
+        );
     }
-    let why = "SELECT details->>'why' FROM audit_log WHERE kind = 'sign_in_refused' ORDER BY id DESC LIMIT 1";
-    assert_eq!(all.fixture.database.value(why).await, "not_a_member");
     // Another account with the same address is only nobody's.
     let browser = stranger();
     let came = comes(&all, &browser, "another", ADDRESS).await;
@@ -303,6 +428,47 @@ async fn is_an_owner_with_a_password(all: &All) {
         a.member.membership, a.organization
     );
     all.fixture.database.run(own).await;
+}
+
+/// Whoever has an account at the other server and is nobody here is no reason to ask more for their network. Somebody
+/// who is let in is.
+#[tokio::test]
+async fn an_account_there_alone_makes_no_network_known() {
+    let all = Arc::new(start().await);
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    let from = [198, 51, 100, 7];
+    let back = async |subject: &str| {
+        all.theirs.is(subject, ADDRESS);
+        let browser = stranger();
+        let to = way(all.login.id);
+        let page = all.asks_from(from, &browser, &to, None).await;
+        let query = all.there(location(&page));
+        (browser, format!("/outside/back/{}?{query}", all.login.id))
+    };
+    for (subject, at_once) in [("nobodys", 3), ("theirs", 5)] {
+        let (browser, at) = back(subject).await;
+        let came = all.asks_from(from, &browser, &at, None).await;
+        assert_eq!(session_of(&came).is_some(), subject == "theirs");
+        let mut ready = Vec::new();
+        for _ in 0..5 {
+            ready.push(back("nobodys").await);
+        }
+        all.theirs.most.store(0, Ordering::Relaxed);
+        all.theirs.takes.store(500, Ordering::Relaxed);
+        let mut five = JoinSet::new();
+        for (browser, at) in ready {
+            let all = all.clone();
+            five.spawn(async move { all.asks_from(from, &browser, &at, None).await.status });
+        }
+        assert_eq!(five.join_all().await, [303; 5]);
+        all.theirs.takes.store(0, Ordering::Relaxed);
+        assert_eq!(
+            all.theirs.most.load(Ordering::Relaxed),
+            at_once,
+            "{subject}"
+        );
+    }
 }
 
 /// Refusal R60: somebody had a person's sign-in for a moment, and connected an account of their own. The person finds
@@ -728,17 +894,13 @@ async fn only_whoever_is_there_now_connects_an_account() {
     assert_eq!(all.asks(&member, &at, None).await.status, 404);
 }
 
-/// Somebody was on the way to an app when they left, in a browser that has a cookie of its own for that.
-#[tokio::test]
-async fn connecting_an_account_leads_on_to_the_app() {
-    let all = start().await;
-    let a = &all.fixture.a;
-    let member = all.signed_in(a.member.session).await;
-    let (_, token) = member.known_by.split_once('=').unwrap();
+/// Somebody is on the way to an app in this browser. Gives the request that says so.
+pub async fn on_the_way(all: &All, browser: &Browser) -> String {
+    let (_, token) = browser.known_by.split_once('=').unwrap();
     let hash = TokenHash::of_presented(TokenKind::Browser, token).unwrap();
     let request = PendingRequest {
         app: Some(Mention {
-            id: a.app,
+            id: all.fixture.a.app,
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         }),
@@ -752,13 +914,21 @@ async fn connecting_an_account_leads_on_to_the_app() {
         person: None,
     };
     let now = OffsetDateTime::now_utc();
-    let store = &all.fixture.store;
-    let kept = store.keep_request(visitor, &request, now).await.unwrap();
+    let kept = all.fixture.store.keep_request(visitor, &request, now).await;
+    kept.unwrap().to_string()
+}
+
+/// Somebody was on the way to an app when they left, in a browser that has a cookie of its own for that.
+#[tokio::test]
+async fn connecting_an_account_leads_on_to_the_app() {
+    let all = start().await;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    let kept = on_the_way(&all, &member).await;
     let page = format!("/sign-in?request={kept}");
     let page = all.asks(&member, &page, None).await.body;
     let (_, link) = page
         .split_once(&format!("href=\"{ISSUER}/outside/go/{}", all.login.id))
-        .expect("a link");
+        .unwrap_or_else(|| panic!("no link: {page}"));
     let link = format!("{}{}", way(all.login.id), link.split('"').next().unwrap());
     assert!(link.ends_with(&format!("?request={kept}")), "{link}");
     // Those of the organization that the app belongs to, and of no other.
@@ -768,15 +938,15 @@ async fn connecting_an_account_leads_on_to_the_app() {
     let query = leaves_by(&all, &member, &link).await;
     let came = all.returns(&member, &query).await;
     let (at, page) = unknown(&all, &member, &came).await;
-    let on_the_way = format!("{ISSUER}/oauth/authorize?request={kept}");
+    let to_app = format!("{ISSUER}/oauth/authorize?request={kept}");
     let done = press(&all, &member, &at, &page.body, "connect").await;
     assert_eq!(done.status, 200, "{}", done.body);
-    let going = format!("content=\"0;url={on_the_way}\"");
+    let going = format!("content=\"0;url={to_app}\"");
     assert!(done.body.contains(&going), "{}", done.body);
 
     let query = leaves_by(&all, &member, &link).await;
     let came = all.returns(&member, &query).await;
-    assert_eq!(location(&came), on_the_way);
+    assert_eq!(location(&came), to_app);
     // They came by it just now, so the page does not offer it again to whom that was not enough.
     let session = session_of(&came).unwrap();
     let member = Browser {
@@ -800,12 +970,20 @@ async fn a_sign_in_page_shows_the_logins_of_one_organization() {
     };
     assert!(!page("").await.contains("/outside/go/"));
     let of_a = page(&format!("?through={}", a.organization)).await;
-    let button =
-        |login, of| format!("<span>Go on with {login}<small>The login of {of}</small></span></a>");
-    assert!(of_a.contains(&button("People", "Organization a")), "{of_a}");
+    let button = |login, of| format!("<span>Go on with {login}<small>{of}</small></span></a>");
+    assert!(
+        of_a.contains(&button(
+            "People",
+            "At login.northwind.example, the login of Organization a"
+        )),
+        "{of_a}"
+    );
     let of_b = page(&format!("?through={}", b.organization)).await;
     assert!(!of_b.contains("People"), "{of_b}");
-    assert!(of_b.contains(&button("Google", "Organization b")), "{of_b}");
+    assert!(
+        of_b.contains(&button("Google", "The login of Organization b")),
+        "{of_b}"
+    );
     // Not where somebody changes how they sign in.
     let own = format!("?through={}&then=passkey", a.organization);
     assert!(!page(&own).await.contains("/outside/go/"));

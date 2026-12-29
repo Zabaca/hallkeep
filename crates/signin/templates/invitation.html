@@ -2,6 +2,9 @@
 {% macro sign_in(yes) %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
 </div>{% endmacro %}
+{% macro by_outside(yes) %}<div class="stack">{% for way in &outside %}<a class="b{% if yes && loop.first %} yes{% endif %}" href="{{ way.at }}"><span>Join with {{ way.button.title }}<small>{% include "outside_whose.html" %}</small></span></a>
+{% endfor %}</div>
+{% endmacro %}
 {% macro begin() %}{% if invited.takes_passkey() || !invited.takes_password() %}{% if !invited.takes_passkey() %}<p class="big">First make a passkey, which keeps your place here. {% if invited.wants_password() && !invited.by_mail %}{{ invited.to }} lets people in with a password. You can set one once {% if sends_mail %}a code by email{% else %}whoever runs Hallkeep{% endif %} has shown that this address is yours, because this link alone does not.{% else if invited.wants_code() %}{{ invited.to }} lets people in with a code by email, and asks you for one when you open an app.{% else %}{{ invited.to }} asks for its own sign-in when you open an app.{% endif %}</p>
 {% endif %}{% call make_passkey() %}{% endcall %}
 {% if invited.takes_password() %}<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password instead</a></p>
@@ -28,7 +31,15 @@
 {% call sign_in(true) %}{% endcall %}
 <p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I am new here, or cannot sign in that way any more</a></p>
 {% else %}{% if self.was_somebody() %}<p class="big">No app here will know you from before.</p>
-{% endif %}{% call begin() %}{% endcall %}
+{% endif %}{% if outside.is_empty() %}{% call begin() %}{% endcall %}
+{% else if invited.takes_passkey() || invited.takes_password() %}{% call begin() %}{% endcall %}
+{% call by_outside(false) %}{% endcall %}
+{% else %}{% call by_outside(true) %}{% endcall %}
+<details class="other">
+<summary>Make a passkey instead</summary>
+{% call begin() %}{% endcall %}
+</details>
+{% endif %}
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>

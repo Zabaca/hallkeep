@@ -53,9 +53,10 @@ pub fn is_entity_id(text: &str) -> bool {
     is_plain(text) && !text.contains(' ') && text.chars().count() <= LONGEST_URI
 }
 
-/// Whether it can be the id of a customer's own server. People are found by it, so it ends by bytes.
+/// Whether it can be the id of a customer's own server. People are found by it, so it ends by bytes. One with `{` in
+/// it has a place to fill in, as `https://sts.windows.net/{tenantid}/`, and is nobody's.
 pub fn is_their_id(text: &str) -> bool {
-    is_entity_id(text) && text.len() <= LONGEST_URI
+    is_entity_id(text) && text.len() <= LONGEST_URI && !text.contains(['{', '}'])
 }
 
 /// No more of it than a line in a log can have.
