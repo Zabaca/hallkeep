@@ -1,0 +1,202 @@
+// Apps that another organization opened to this one, and as what somebody is let in to an app.
+
+import type { Page } from "@playwright/test";
+import { ask, beside, held, northwind, title } from "./console.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
+
+/** Northwind with two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
+async function opened(hallkeep: Hallkeep, page: Page) {
+  const filled = await northwind(hallkeep, page);
+  await hallkeep.agentsWaitForNobody();
+  const here = (await ask(page, hallkeep, "GET", "")).id;
+  hallkeep.run("organization", "create", "Lakeside Software", "--owner", "june@example.com");
+  const theirs = () => hallkeep.manage("lakeside-software");
+  const ours = () => hallkeep.manage("northwind-dental");
+  theirs();
+  await hallkeep.agentsWaitForNobody();
+  const ids = new Map<string, string>();
+  const offers: string[] = [];
+  for (const [name, called] of [
+    ["notes", "Notes"],
+    ["rota", "Rota"],
+  ] as const) {
+    const back = `https://${name}.example.com/callback`;
+    ids.set(name, JSON.parse(hallkeep.run("app", "add", name, "--title", called, "--redirect", back, "--json")).id);
+    offers.push(JSON.parse(hallkeep.run("offer", "make", name, "--to", here, "--json")).id);
+  }
+  hallkeep.run("app-role", "add", "notes", "editor", "--title", "Editor");
+  hallkeep.run("app-role", "add", "notes", "viewer", "--title", "Viewer");
+  ours();
+  for (const offer of offers) hallkeep.run("offer", "accept", offer);
+  return { ...filled, notes: ids.get("notes") ?? "", theirs, ours };
+}
+
+const others = (page: Page) => page.getByRole("list", { name: "From other organizations" });
+const users = (page: Page) => beside(page).getByRole("list", { name: "Who can use it", exact: true });
+const offered = (page: Page) =>
+  beside(page).getByRole("list", { name: "People and groups who could be let in" });
+/** The button of the one of them who is called this. What was offered before it was typed goes meanwhile. */
+const letIn = (page: Page, who: string, label: string) =>
+  offered(page).getByRole("listitem").filter({ hasText: who }).getByRole("button", { name: label, exact: true });
+const find = (page: Page) => beside(page).getByLabel("Let someone in");
+
+test("an app of another organization is found, given with a role, taken away and given up", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, notes, theirs, ours } = await opened(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await expect(others(page).getByRole("listitem")).toHaveCount(2);
+  await others(page).getByRole("button", { name: /Notes/ }).click();
+  await expect(title(page)).toHaveText("Notes");
+  await expect(beside(page).getByText(/^Of Lakeside Software, open to you since/)).toBeVisible();
+  await expect(beside(page).getByText("Nobody can use Notes yet")).toBeVisible();
+
+  // Somebody by themselves with a role, and a group without one. Nothing of the first is lost by it.
+  await beside(page).getByRole("radio", { name: "Editor" }).check();
+  await find(page).fill("Ana");
+  await letIn(page, "Ana Duarte", "Let in as Editor").click();
+  await expect(users(page).getByRole("listitem")).toHaveText(/Ana Duarte as Editor/);
+  await find(page).fill("Ana");
+  await expect(beside(page).getByText("They have it as Editor already.")).toBeVisible();
+  // As something else they can still be let in.
+  await beside(page).getByRole("radio", { name: "Viewer" }).check();
+  await expect(letIn(page, "Ana Duarte", "Let in as Viewer")).toBeVisible();
+  await beside(page).getByRole("radio", { name: "Without a role" }).check();
+  await expect(beside(page).getByText("They can use it already.")).toBeVisible();
+  await find(page).fill("Front");
+  await letIn(page, "Front desk", "Let in").click();
+  await expect(users(page).getByRole("listitem")).toHaveCount(2);
+  const given = await ask<{ items: { role: string | null }[] }>(page, hallkeep, "GET", `/access?app=${notes}`);
+  expect(given.items.map((one) => one.role).sort()).toEqual(["editor", null]);
+
+  // The page of a person leads to it too, by the kind of link that every app has.
+  await page.goto(`${home}/apps?open=app.${notes}`);
+  await expect(title(page)).toHaveText("Notes");
+  await expect(beside(page).getByText("App from another organization")).toBeVisible();
+
+  // The other organization calls it something else, and turns it off.
+  theirs();
+  hallkeep.run("app", "change", "notes", "--title", "Notebook");
+  hallkeep.run("app", "change", "notes", "--enabled", "false");
+  ours();
+  await page.goto(`${home}/apps`);
+  const row = others(page).getByRole("button", { name: /Notebook/ });
+  await expect(row).toContainText("Turned off");
+  await row.click();
+  await expect(beside(page).getByText("Lakeside Software has turned Notebook off, so nobody gets in.")).toBeVisible();
+  await expect(users(page).getByRole("listitem")).toHaveCount(2);
+  theirs();
+  hallkeep.run("app", "change", "notes", "--enabled", "true");
+  ours();
+  await page.reload();
+
+  await beside(page).getByRole("button", { name: "Take access away from Ana Duarte as Editor" }).click();
+  await expect(users(page).getByRole("listitem")).toHaveCount(1);
+
+  // Who loses it is said by name before the yes, and the way out has the focus.
+  const trigger = beside(page).getByRole("button", { name: "Give Notebook up" });
+  await trigger.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Ana Duarte, Jonas Weber and Sam Whitlock can no longer use Notebook from here.");
+  await expect(dialog).toContainText("Lakeside Software would have to open Notebook to you again.");
+  await expect(dialog.getByRole("button", { name: "Keep Notebook" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(others(page).getByRole("listitem")).toHaveCount(2);
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Yes, give Notebook up" }).click();
+  await expect(others(page).getByRole("listitem")).toHaveCount(1);
+  await expect(beside(page)).toHaveCount(0);
+  await page.goto(`${home}/apps?open=app-from-other.${notes}`);
+  await expect(beside(page).getByText("This app is not open to you any more")).toBeVisible();
+});
+
+test("whoever only looks sees who has it, and no button", async ({ hallkeep, device: _, page }) => {
+  const { home, notes } = await opened(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/access", { app: notes, group: "front-desk", role: "editor" });
+  await hallkeep.database`
+    UPDATE membership_roles SET role_id = (
+      SELECT id FROM roles r WHERE key = 'auditor' AND r.organization_id IS NOT DISTINCT FROM
+        (SELECT organization_id FROM roles WHERE id = role_id))`;
+  await page.goto(`${home}/apps`);
+  await others(page).getByRole("button", { name: /Notes/ }).click();
+  await expect(users(page).getByRole("listitem")).toHaveText(/Front desk as Editor/);
+  await expect(find(page)).toHaveCount(0);
+  await expect(beside(page).getByRole("button", { name: /Take access|Give Notes up/ })).toHaveCount(0);
+});
+
+test("an organization that has only such apps is not told that it has none", async ({ hallkeep, device: _, page }) => {
+  const { home, apps } = await opened(hallkeep, page);
+  for (const id of apps.values()) hallkeep.run("app", "remove", id);
+  await page.goto(`${home}/apps`);
+  await expect(others(page).getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("No apps yet")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add an app" })).toBeVisible();
+});
+
+test("one of one's own asks as what, and by the keyboard alone", async ({ hallkeep, device: _, page }) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const wiki = `/apps/${apps.get("wiki")}`;
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  // One that knows no roles asks for none.
+  await expect(find(page)).toBeVisible();
+  await expect(beside(page).getByRole("group", { name: "Let them in as" })).toHaveCount(0);
+  for (const role of ["editor", "admin"]) {
+    await ask(page, hallkeep, "POST", `${wiki}/roles`, { name: role, title: role === "admin" ? "Admin" : "Editor" });
+  }
+  await page.reload();
+  await beside(page).getByRole("radio", { name: "Without a role" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(beside(page).getByRole("radio", { name: "Editor" })).toBeChecked();
+  await page.keyboard.press("Tab");
+  await expect(find(page)).toBeFocused();
+  await page.keyboard.type("Mina");
+  await expect(offered(page).getByRole("listitem")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  // The name of the person first, where it opens something.
+  if (!(await offered(page).getByRole("button", { name: "Let in as Editor" }).evaluate((one) => one === document.activeElement))) {
+    await page.keyboard.press("Tab");
+  }
+  await page.keyboard.press("Enter");
+  await expect(users(page)).toContainText("Mina Okafor as Editor");
+
+  // With many roles they are in a list that opens.
+  for (const role of ["one", "two", "three", "four"]) await ask(page, hallkeep, "POST", `${wiki}/roles`, { name: role, title: role });
+  await page.reload();
+  await beside(page).getByLabel("Let them in as").selectOption("Admin");
+  await find(page).fill("Mina");
+  await expect(letIn(page, "Mina Okafor", "Let in as Admin")).toBeVisible();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`every page at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+      const { home, notes, theirs } = await opened(hallkeep, page);
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      const at = `${width}-${colorScheme}`;
+      await page.goto(`${home}/apps`);
+      await others(page).scrollIntoViewIfNeeded();
+      await held(page, "others", at, true);
+      await page.goto(`${home}/apps?open=app-from-other.${notes}`);
+      await beside(page).getByRole("radio", { name: "Editor" }).check();
+      await held(page, "other-nobody", at, true);
+      for (const role of ["editor", "viewer"]) await ask(page, hallkeep, "POST", "/access", { app: notes, group: "front-desk", role });
+      await page.reload();
+      await beside(page).getByRole("radio", { name: "Editor" }).check();
+      await find(page).fill("Mina");
+      await expect(offered(page).getByRole("listitem")).toHaveCount(1);
+      await held(page, "other", at, true);
+      await beside(page).getByRole("button", { name: "Give Notes up" }).click();
+      await expect(page.getByRole("alertdialog")).toContainText("Ana Duarte");
+      await held(page, "other-give-up", at);
+      theirs();
+      hallkeep.run("app", "change", "notes", "--enabled", "false", "--title", "A notebook with an exceedingly long title".repeat(3));
+      await page.goto(`${home}/apps?open=app-from-other.${notes}`);
+      await expect(beside(page).getByText(/has turned .* off/)).toBeVisible();
+      await held(page, "other-off", at, true);
+    });
+  }
+}

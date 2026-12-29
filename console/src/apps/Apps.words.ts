@@ -9,6 +9,12 @@ export const words = {
   off: "Turned off",
   broken: "Does not work",
   nobody: "Nobody can use it",
+  others: {
+    title: "From other organizations",
+    /** What it was called when it opened the app. */
+    of: (owner: string | null) => (owner === null ? "Of another organization" : `Of ${owner}`),
+    command: "hallkeep app from-others",
+  },
   command: "hallkeep app list",
   file: "hallkeep export hallkeep.toml",
 } as const;
