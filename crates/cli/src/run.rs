@@ -18,7 +18,7 @@ use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
     approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
-    organization, people, saml, sign_up,
+    organization, outside, people, saml, sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -101,6 +101,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::FrontCheck(command) => front_check::run(server, command).await,
         Command::Look(command) => look::run(server, command).await,
         Command::Saml(command) => saml::run(server, command).await,
+        Command::Outside(command) => outside::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Asking(command) => asking::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
@@ -157,6 +158,10 @@ pub(crate) fn notes(answer: &Value) -> String {
             ),
             "secret_not_shown" if answer.get("oidc").is_some() => format!(
                 "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
+            ),
+            "not_tried" if answer.get("try_address").is_some() => format!(
+                "An owner or an admin opens {} in their browser, and goes there and back with an account of their own. An agent cannot.",
+                text(answer, "/try_address")
             ),
             "no_redirect_address" => format!(
                 "Put a front check before it with \"hallkeep front-check add {name} --host HOST\". If the app signs people in by itself, give where it takes them back with \"hallkeep app change {name} --redirect ADDRESS\"."
