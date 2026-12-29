@@ -3,10 +3,10 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, AppId, Customer, INVITATION_LASTS, Letter, Made, MailRoute, NewCustomer, NewLink,
-    OrganizationId, Permission, Ref, Thing, Whose,
+    Actor, AppId, Customer, CustomerMaking, INVITATION_LASTS, Letter, Made, MailRoute, NewCustomer,
+    NewLink, OrganizationId, Permission, Ref, Thing, Whose,
 };
-use hallkeep_keys::{RandomToken, TokenKind, letter};
+use hallkeep_keys::{KeyRing, Place, RandomToken, TokenKind, letter};
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -19,7 +19,7 @@ use crate::fields::{Read, wrong};
 use crate::invitations::write;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
-use crate::shown::{List, Note};
+use crate::shown::{List, Note, Short};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -29,6 +29,7 @@ pub const NAMES: &[(&str, &str)] = &[(
 )];
 
 const PATH: &str = "/apps/{app}/customers";
+const MAKING: &str = "/apps/{app}/customer-making";
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -57,7 +58,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerMade>(),
             make,
         )
-        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent always waits for a person's word on this, whatever else it may do without one. As many are written to in a day as the organization can send letters.")
+        .more("The owner has a link that works once and for seven days, and by joining has the app. They can change everything in that organization, and this one can change nothing there. The link is sent by the mail server of whoever runs Hallkeep. Without one it is in the answer, to be passed on, and only a person is handed it: with it, one could join as the owner. An agent waits for a person's word on this where its organization has its agents wait. A key that names the app waits whatever its organization says, until a person has let the app do it (\"let_app_make_customers\"). As many are written to in a day as the organization can send letters, and one address five times about one app.")
         .takes::<CustomerToMake>()
         .creates(),
         Route::inside(
@@ -71,7 +72,73 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("The first one is written at once. To change one that is there, or to take it off, say in \"in_place_of\" which it is now, so that of two who change it at once the second does not take the first's. An id that another customer of the app had is no first one: whoever gives it says in \"had_by\" whose it was, and an agent waits for a person's word. An agent waits for a person's word on that, whatever else it may do without one: the app finds its customer by this id, and with it all that it keeps of them.")
         .takes::<CustomerToChange>(),
+        Route::inside(
+            Method::GET,
+            MAKING,
+            "get_customer_making",
+            "Shows whether an app's own key makes customers of it without asking anybody.",
+            Permission::Read,
+            Shape::of::<CustomerMakingShown>(),
+            making,
+        ),
+        Route::inside(
+            Method::POST,
+            MAKING,
+            "let_app_make_customers",
+            "Lets an app's own key make customers of it without asking anybody.",
+            Permission::ManageApps,
+            Shape::of::<CustomerMakingShown>(),
+            let_it,
+        )
+        .more("From then on a key that names this app, with the role admin, makes a new organization and invites whoever it names as its owner, at once. Until then such a key waits for a person, whatever its organization says of its agents. The switch says nothing of any other agent. An id that another customer had still waits. A person says this who signed in just now. An agent always waits for such a person, whatever else it may do without one."),
+        Route::inside(
+            Method::DELETE,
+            MAKING,
+            "stop_app_making_customers",
+            "Has an app's own key ask a person again before it makes a customer of the app.",
+            Permission::ManageApps,
+            Shape::of::<CustomerMakingShown>(),
+            stop_it,
+        )
+        .more("Whatever was made stays, and the app's key goes on doing at those customers what it did. What waits for a yes goes on waiting."),
     ]
+}
+
+/// Whether an app's own key makes customers of it without asking anybody.
+#[derive(Serialize, ToSchema)]
+#[schema(as = CustomerMaking)]
+pub struct CustomerMakingShown {
+    app: Short,
+    #[schema(example = true)]
+    on: bool,
+}
+
+async fn making<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let is = call.storage.customer_making(&call.by, &app(&call)?).await;
+    Ok(made_by(is.map_err(failed)?))
+}
+
+async fn let_it<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let is = call
+        .storage
+        .set_customer_making(&call.by, &app(&call)?, true)
+        .await;
+    Ok(made_by(is.map_err(failed)?))
+}
+
+async fn stop_it<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let is = call
+        .storage
+        .set_customer_making(&call.by, &app(&call)?, false)
+        .await;
+    Ok(made_by(is.map_err(failed)?))
+}
+
+fn made_by(is: CustomerMaking) -> Answer {
+    Answer::of(&CustomerMakingShown {
+        app: Short::of(is.app, AppId::as_uuid),
+        on: is.on,
+    })
 }
 
 /// A customer of an app.
@@ -187,6 +254,19 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&found))
 }
 
+/// An address as the letters of one app to it are counted: a mark that only this server can make, so that
+/// whoever reads the database cannot try addresses against it.
+pub(crate) fn counted_address(
+    ring: &KeyRing,
+    organization: OrganizationId,
+    app: AppId,
+    address: &str,
+) -> [u8; 32] {
+    let place = Place::letters_to(organization, app);
+    // The same address however it is typed, as the database takes it elsewhere.
+    ring.mark(&place, hallkeep_sign_up::mailbox(address).as_bytes())
+}
+
 /// A letter with the link by which somebody owns an organization that is being made. It goes by the
 /// installation's mail server: the new one has none, and the one that makes it has no business with its
 /// invitations.
@@ -248,11 +328,13 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         };
         (link, made.shown)
     };
+    let owner_mark = counted_address(&call.ring, call.by.organization(), app, &owner);
     let new = NewCustomer {
         id,
         app,
         title,
         owner,
+        owner_mark: Some(owner_mark),
         link,
         their_id,
         had_by,

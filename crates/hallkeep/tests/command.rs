@@ -2661,7 +2661,7 @@ async fn a_printed_command_has_only_plain_words_in_it() {
 #[tokio::test]
 async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let mut server = Server::start().await;
-    server.set_up().await;
+    let (_, mut passkey) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     let add = "app add wiki --title Wiki --redirect https://wiki.example.com/callback";
     owner.types(add).good();
@@ -2693,6 +2693,30 @@ async fn an_apps_customers_are_made_found_and_named_with_the_command() {
     let said = owner.types("app customers list wiki --their-id shop-7");
     assert!(said.good().contains(&id));
     assert!(owner.types(list).good().contains(&id));
+
+    // The app's own key waits for a person, until one has let the app make its customers.
+    let made = owner.types("key create wiki-server --role admin --app wiki");
+    let app = Someone::with(&server.base, &key_in(&made.good()));
+    let add = |title: &str| {
+        let address = format!("{}@example.com", title.to_lowercase());
+        format!("app customers add wiki --title {title} --owner {address}")
+    };
+    let waits = app.types(&add("Harbour"));
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let asked = owner.types("app customers on wiki");
+    assert_eq!(asked.exit, 9, "{}", asked.out);
+    let page = support::link_in(&asked.out).unwrap();
+    let mut browser = server.browser();
+    browser.sign_in("/sign-in", &mut passkey).await;
+    let shown = browser.get(&page).await;
+    let seen = support::field(&shown.body, "seen");
+    let yes = format!("form={}&seen={seen}&answer=yes", shown.form_token());
+    assert_eq!(browser.submit(&page, yes).await.status, 303);
+    app.types(&add("Corner")).good();
+    let off = owner.types("app customers off wiki").good();
+    let asks = "The key of Wiki asks a person before it makes a customer of it.";
+    assert!(off.contains(asks), "{off}");
+    assert_eq!(app.types(&add("Mill")).exit, 9);
 }
 
 #[tokio::test]

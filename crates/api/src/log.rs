@@ -1744,6 +1744,14 @@ pub fn did(event: &Event) -> String {
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
         }
+        Event::CustomerMakingTurnedOn { app: one } => format!(
+            "let the app's own key make customers of {} without asking anybody",
+            app(one)
+        ),
+        Event::CustomerMakingTurnedOff { app: one } => format!(
+            "had the app's own key ask a person again before it makes a customer of {}",
+            app(one)
+        ),
         Event::CustomerInvited { app: one, customer } => format!(
             "invited somebody to the customer {} of {}",
             customer.title,

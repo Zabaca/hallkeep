@@ -1290,6 +1290,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
         DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
+        DELETE FROM customer_letters;
         DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1659,6 +1660,7 @@ fn about_a_person(
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
         )
+        | ("post" | "delete", "/apps/{app}/customer-making")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {

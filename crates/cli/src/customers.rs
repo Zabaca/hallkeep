@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::commands::Once;
 use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
-use crate::shown::{items, table, text, time};
+use crate::shown::{flag, items, table, text, time};
 
 #[derive(Subcommand)]
 pub enum CustomerCommand {
@@ -55,10 +55,40 @@ pub enum CustomerCommand {
         #[arg(long, value_name = "ID")]
         in_place_of: Option<String>,
     },
+    /// Let the app's own key make customers of it without asking anybody. An agent waits for a person's word.
+    /// The console has no switch for this yet: it is turned on and off here, or over the API.
+    On {
+        /// The app's short name or its id
+        app: String,
+    },
+    /// Have the app's own key ask a person again before it makes a customer of the app.
+    Off {
+        /// The app's short name or its id
+        app: String,
+    },
+}
+
+fn said_on(is: &Value) -> String {
+    let app = text(is, "/app/title");
+    if flag(is, "/on") {
+        format!(
+            "The key of {app} makes its customers without asking. It has to be a key that names this app, with the role admin."
+        )
+    } else {
+        format!("The key of {app} asks a person before it makes a customer of it.")
+    }
 }
 
 pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
     match command {
+        CustomerCommand::On { app } => {
+            let ask = Ask::post(&["apps", named(app)?, "customer-making"], json!({}));
+            Ok(Said::new(server.ask(ask).await?, said_on))
+        }
+        CustomerCommand::Off { app } => {
+            let ask = Ask::delete(&["apps", named(app)?, "customer-making"]);
+            Ok(Said::new(server.ask(ask).await?, said_on))
+        }
         CustomerCommand::List { app, their_id } => {
             let app = named(app)?;
             let customers =

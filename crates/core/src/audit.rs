@@ -268,6 +268,14 @@ pub enum Event {
     SignUpTurnedOff {
         app: Mention<AppId>,
     },
+    /// From then on a key that names the app makes a customer of it without asking anybody.
+    CustomerMakingTurnedOn {
+        app: Mention<AppId>,
+    },
+    /// The app's own key asks a person again before it makes a customer of the app.
+    CustomerMakingTurnedOff {
+        app: Mention<AppId>,
+    },
     /// Who can sign up is another one, or whether they wait, while it is on.
     SignUpChanged {
         app: Mention<AppId>,
@@ -1135,7 +1143,9 @@ impl Event {
             // 12
             | Self::RecoveryStopped { .. }
             // 41
-            | Self::SignUpTurnedOff { .. } => true,
+            | Self::SignUpTurnedOff { .. }
+            // 42e
+            | Self::CustomerMakingTurnedOff { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
@@ -1154,6 +1164,7 @@ impl Event {
             | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
             | Self::CustomerInvited { .. }
@@ -1368,6 +1379,8 @@ impl Event {
         // 42
         "customer_changed",
         "customer_invited",
+        "customer_making_turned_on",
+        "customer_making_turned_off",
     ];
 }
 
@@ -2591,6 +2604,14 @@ mod tests {
                     customer: organization(),
                 },
                 json!({ "kind": "customer_invited", "app": wiki, "customer": northwind }),
+            ),
+            (
+                Event::CustomerMakingTurnedOn { app: app.clone() },
+                json!({ "kind": "customer_making_turned_on", "app": wiki }),
+            ),
+            (
+                Event::CustomerMakingTurnedOff { app: app.clone() },
+                json!({ "kind": "customer_making_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

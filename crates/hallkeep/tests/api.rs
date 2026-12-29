@@ -701,6 +701,7 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
         app: a.app,
         title: "Lakeside Bakery".to_owned(),
         owner: "owner@example.com".to_owned(),
+        owner_mark: None,
         link: NewLink {
             hash: [7; 32],
             letter: None,
@@ -1637,6 +1638,7 @@ async fn the_description_is_true() {
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
             "let_people_sign_up"
+            | "let_app_make_customers"
             | "write_to_not_come"
             | "set_leave_date"
             | "take_back_leave_date"
