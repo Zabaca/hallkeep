@@ -735,7 +735,7 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         match who {
-            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::takes_over) => Ok(()),
+            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::always_waits) => Ok(()),
             Who::Agent { .. } => {
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())
@@ -1468,8 +1468,12 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
             }
         }
         // The short name of a customer is made of its id.
-        if matches!(event, Event::OrganizationMade { .. })
-            && let Some(organization) = details.get_mut("organization")
+        let named = match event {
+            Event::OrganizationMade { .. } => "organization",
+            Event::SignUpTurnedOn { .. } => "into",
+            _ => "",
+        };
+        if let Some(organization) = details.get_mut(named)
             && let Some(organization) = organization.as_object_mut()
         {
             organization.remove("name");
@@ -1515,6 +1519,12 @@ fn as_text(did: &Did) -> Result<String> {
         }
     }
     counted.push_str(rest);
+    // The short name of a customer is made of its id.
+    for event in &did.events {
+        if let Event::OrganizationMade { organization, .. } = event {
+            counted = counted.replace(&format!("\"{}\"", organization.name), "\"new name\"");
+        }
+    }
     Ok(counted)
 }
 

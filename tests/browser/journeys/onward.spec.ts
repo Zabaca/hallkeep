@@ -143,6 +143,37 @@ test("a code by mail leads on to the app", async ({ hallkeep, page }) => {
   await expect(hello(page)).toBeVisible();
 });
 
+test("signing up leads on to the app, and the digits alone do for whoever is known", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  const signUp = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/sign-up`;
+  const on = await page.request.post(signUp, {
+    headers: { origin: hallkeep.address },
+    data: { owner: ROBIN },
+  });
+  expect(on.ok(), await on.text()).toBe(true);
+  const sam = "sam@example.com";
+  const asks = async (letters: number) => {
+    await page.context().clearCookies();
+    await page.goto(app.address);
+    await follow(page, "Sign up");
+    await page.getByLabel("Your email address").fill(sam);
+    await page.keyboard.press("Enter");
+    await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(sam, letters));
+    await page.keyboard.press("Enter");
+  };
+  await asks(1);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What are you called?");
+  await expect(page.getByLabel("Your name")).toBeFocused();
+  await page.keyboard.type("Sam Ito");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+  await asks(2);
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+});
+
 test("showing an address leads on to an app that asks for no more", async ({ hallkeep, page }) => {
   const app = await begin(hallkeep, page, ["password"]);
   await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;

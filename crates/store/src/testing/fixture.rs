@@ -556,6 +556,14 @@ async fn side(
     )
     .await;
     serve(db, app, organization, organization).await;
+    // Off, and into an organization that was not made for it, so it takes nobody.
+    insert(
+        db,
+        sqlx::query("INSERT INTO sign_ups (organization_id, app_id, into_organization_id) VALUES ($1, $2, $1)")
+            .bind(organization.as_uuid())
+            .bind(app.as_uuid()),
+    )
+    .await;
     insert(
         db,
         sqlx::query("INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash, redirect_addresses) VALUES ($1, $2, $3, $4, '{https://wiki.example.com/callback}')")
