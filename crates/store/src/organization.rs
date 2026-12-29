@@ -2461,7 +2461,7 @@ pub(crate) mod tests {
                     credential: "{}".to_owned(),
                     name: "Phone".to_owned(),
                 }),
-                keeps_old: true,
+                keeps_old: Some(true),
                 letter: None,
             };
             // They are back in any case.
@@ -2511,7 +2511,7 @@ pub(crate) mod tests {
                 credential: "{}".to_owned(),
                 name: "Phone".to_owned(),
             }),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let mut other = fixture.database.superuser().await;

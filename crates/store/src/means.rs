@@ -633,11 +633,16 @@ impl Means for Store {
             let Some(found) = found.filter(|found| found.needs.is_none()) else {
                 return Ok((tx, None));
             };
+            // Whoever came as them since the page was made would otherwise stay, and nobody have asked.
+            let keeps_old = recovery.keeps_old;
+            let Some(keeps_old) = keeps_old.or_else(|| found.has_nothing_before().then_some(true))
+            else {
+                return Ok((tx, None));
+            };
             if !tx.use_recovery_link(&recovery.link, now).await? {
                 return Ok((tx, None));
             }
             let is_password = recovery.means.is_password();
-            let keeps_old = recovery.keeps_old;
             if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
@@ -822,6 +827,8 @@ impl Store {
             let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
             // Only by an admin's word. Whoever asks at the sign-in page can be anybody.
             let is_first = started.is_some() && tx.may_come_by_letter().await?;
+            // Whoever came since does not need it any more.
+            let found = found.filter(|_| is_first || !started.is_some_and(|by| by.unless_come));
             let to = found.map(|(address, Called(name))| ToRecover {
                 person,
                 address,
@@ -1707,6 +1714,7 @@ impl Tx<AsPerson> {
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
             opens: Vec::new(),
+            is_first: self.may_come_by_letter().await?,
             has,
         }))
     }

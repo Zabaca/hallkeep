@@ -76,15 +76,15 @@ export const words = {
   recovery: {
     title: "They cannot sign in",
     detail:
-      "First make sure that it is really them, for example by calling them. A link goes to their own address, if they have shown that it is theirs, and nobody here sees it. It works once, for an hour. Starting it says that you know it is them, and takes the place of their second step here.",
+      "First make sure that it is really them, for example by calling them. A link goes to their own address, if they have shown that it is theirs, and nobody here sees it. It works once, for an hour, or for seven days if they have never signed in here. Starting it says that you know it is them, and takes the place of their second step here.",
     send: (name: string) => `Send ${name} a recovery link`,
     sending: "Starting…",
     started: (when: string, by: string) => `A recovery was started ${when} by ${by}.`,
     until: (when: string) =>
       `The link works until ${when}. If the letter could not go at once, the time counts from when it goes.`,
-    // The same for everybody: who has shown no address is not said here.
+    // The same for everybody: who has shown no address, or is disabled, is not said here.
     noLetter:
-      "If no letter comes, whoever runs Hallkeep has to help them. Or an admin takes them out and invites them again: every app then takes them for somebody new.",
+      "If no letter comes, stop this one and send another. If the next one does not come either, whoever runs Hallkeep has to help, and can see whether they are disabled. Taking them out and inviting them again is the last way: every app then takes them for somebody new.",
     stop: "Stop it",
     stopping: "Stopping…",
     stopped:

@@ -68,18 +68,24 @@ pub struct RecoveryStarted {
     note: Note,
 }
 
+pub fn needs_mail_server<S>(call: &Call<S>) -> Result<(), Problem> {
+    if call.post.has_server() {
+        return Ok(());
+    }
+    Err(Problem::new(
+        Code::NoMailServer,
+        "Whoever runs Hallkeep has named no mail server, so no link can go out. Nothing was started. An organization's own mail server is never used for this, since an admin could read the link there.",
+        "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST. Without one they can make a link for an owner with \"hallkeep recover-owner\".",
+    ))
+}
+
 async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let person = call.id("person", MembershipId::from_uuid, Thing::Person)?;
-    if !call.post.has_server() {
-        return Err(Problem::new(
-            Code::NoMailServer,
-            "Whoever runs Hallkeep has named no mail server, so no link can go out. Nothing was started. An organization's own mail server is never used for this, since an admin could read the link there.",
-            "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST. Without one they can make a link for an owner with \"hallkeep recover-owner\".",
-        ));
-    }
+    needs_mail_server(&call)?;
     let job = recovery_started(StartedBy {
         organization: call.by.organization(),
         membership: person,
+        unless_come: false,
     });
     let now = OffsetDateTime::now_utc();
     let started = call
@@ -91,7 +97,7 @@ async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     // another organization.
     let note = Note::new(
         "letter_on_its_way",
-        "A letter with the link goes to their own address, if they have shown that it is theirs.",
+        "A letter with the link goes to their own address, if they have shown that it is theirs. Whoever has been disabled by whoever runs Hallkeep gets none, and that is not told here.",
         "Ask them to look at their email. If no letter comes, whoever runs Hallkeep has to help: for an owner with \"hallkeep recover-owner\", for anybody else with \"hallkeep vouch\" and their address, and then start this again. Or end their membership and invite them again: every app then takes them for somebody new.",
     );
     Ok(Answer::of(&RecoveryStarted {
