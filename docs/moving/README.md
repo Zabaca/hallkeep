@@ -202,7 +202,7 @@ It ends with 0 only when each app can be switched, and otherwise with 11, with t
 
 **If the app is open to other organizations too, it says so, also beside a yes.** Nobody there was looked at. And whoever opened it only through one of them can be known to it by another id already, also when they are a member here. It cannot say who, since an organization is not told who belongs to another one. So ask those organizations, or look in the app, before you switch it.
 
-**The id and the sign-in name are all that it compares.** An app that finds people by their address is told none from here until they have said that it is theirs.
+**The id and the sign-in name are all that it compares.** A few apps keep the address of their login too, and refuse everybody until that is changed: [what each app needs](#what-each-app-needs) says which. An app that finds people by their address is told none from here until they have said that it is theirs.
 
 Then it names whoever can open the app here and not there, with the reason. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, each with what to do next. Without the name of an app it goes through all of them, and through the groups.
 
@@ -219,6 +219,30 @@ For each app you change **three settings, once: the issuer, the client id and th
 3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
 4. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
 5. Let one person sign in who is no admin, and see that they find what is theirs.
+
+### What each app needs
+
+Each of these was moved there and back by this guide, with an authentik 2026.11: two people had something of theirs in it, found it again both times, and the app had as many accounts as before. They said yes when Hallkeep asked whether their address is theirs. Whoever says "Not now" there is told to the app without one, and some apps let nobody in then.
+
+| App | It knows people by | What you change | What else |
+|---|---|---|---|
+| Grafana 13.4 | the id that it is told | `client_id`, `client_secret`, and in place of the issuer `auth_url`, `token_url` and `api_url`, with `jwk_set_url` if you have set it | Nothing. If an id is wrong, it says "User sync failed" and lets nobody in |
+| Paperless-ngx 3.6 | the id, together with the `provider_id` of the connection | in `PAPERLESS_SOCIALACCOUNT_PROVIDERS`: `client_id`, `secret` and `server_url` | **Leave `provider_id` as it is,** also when it says "authentik": it stands in the redirect address too. If somebody is asked to complete a form with a new name, they must not: that makes a second account. Go back, and run `check` |
+| Vaultwarden 1.38 | the issuer and the id together | `SSO_AUTHORITY`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` | **It refuses everybody who was in it until its own link to the old login is changed,** and so again on the way back. See below |
+
+**Vaultwarden** says "Existing SSO user with same email", for a moment only; its log keeps it. `check` does not see this. There are two ways, and each was tried. The master passwords and all that is in the vaults stay as they are.
+
+- **On its admin page** (`/admin`, for which `ADMIN_TOKEN` has to be set): under Users, press "Delete SSO Association" for each person, after you have changed the three settings. It has you type each address. At their next sign-in it links them anew, by their address. So that has to be the same in Vaultwarden as at the login, the login has to say that it is verified, and `SSO_SIGNUPS_MATCH_EMAIL` must not be off. Hallkeep says so of an address once somebody has said that it is theirs. authentik says it only with a mapping of your own, so without one go back by the database. Do it for all at once, and let them sign in soon: until then the account goes to whoever comes with that address.
+- **In its database,** for many people. Stop Vaultwarden, keep a copy of the database, and change the issuer that stands before each id. authentik's issuer ends in a slash, and one more stands between it and the id:
+
+  ```sql
+  UPDATE sso_users SET identifier = replace(identifier,
+    'https://authentik.example.com/application/o/vaultwarden//', 'https://login.example.com/');
+  ```
+
+  For the way back, the same with the two changed for each other.
+
+For an app that is not in the table, look first whether it keeps the issuer beside the id, and let one person try who has little in it.
 
 An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 

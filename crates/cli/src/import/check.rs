@@ -765,7 +765,7 @@ fn whether_to_switch(app: &Value) -> String {
     let again = text(app, "/known_again");
     if may_be_switched(app) {
         return format!(
-            "As to whom it takes people for, it can be switched: of {} looked at, it is told the same id and sign-in name from here as from authentik. That is all that was compared. An app that finds people by their address is told none from here until they have said that it is theirs.",
+            "As to whom it takes people for, it can be switched: of {} looked at, it is told the same id and sign-in name from here as from authentik. That is all that was compared. What else some apps need before they let anybody in again is in docs/moving, under \"What each app needs\". An app that finds people by their address is told none from here until they have said that it is theirs.",
             match &*again {
                 "1" => "the 1 person".to_owned(),
                 all => format!("all {all} people"),
