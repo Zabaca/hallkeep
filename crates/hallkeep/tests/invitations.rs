@@ -3092,6 +3092,12 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
             "{had}: {}",
             page.body
         );
+        // What the yes is pressed on says what is done. Nothing is taken from anybody here.
+        assert!(
+            page.body.contains("to a new customer") && !page.body.contains("take access"),
+            "{had}: {}",
+            page.body
+        );
     }
     // The list of what waits says the ids too.
     let list = owner.get(&format!("{HERE}/approvals")).await.body;

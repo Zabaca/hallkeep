@@ -238,11 +238,9 @@ impl Event {
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
             // The app finds its customer by the id that it has for it, and with it all that it keeps of them. So
-            // one that is changed or taken off, and one that another customer had, say who is who.
-            Self::OrganizationMade {
-                had_by: Some(_), ..
-            }
-            | Self::CustomerChanged { was: Some(_), .. }
+            // one that is changed or taken off, and one that another customer had, say who is who. A new
+            // customer under such an id is left to open the app, as any other does: it waits all the same.
+            Self::CustomerChanged { was: Some(_), .. }
             | Self::CustomerChanged {
                 had_by: Some(_), ..
             } => Some(Risk::ChangesWhoIsWho),
@@ -1879,11 +1877,7 @@ mod tests {
             (renamed(None), None, admin),
             (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
             (had(renamed(None)), Some(Risk::ChangesWhoIsWho), admin),
-            (
-                had(customer(Some(app()))),
-                Some(Risk::ChangesWhoIsWho),
-                admin,
-            ),
+            (had(customer(Some(app()))), Some(Risk::OpensToOthers), admin),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),
