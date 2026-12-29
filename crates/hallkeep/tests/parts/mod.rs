@@ -3,6 +3,7 @@
 
 mod approvals;
 mod asking;
+mod customers;
 mod explain;
 mod front_check;
 mod mail_and_invitations;
@@ -55,6 +56,7 @@ impl Part {
 pub const PARTS: &[Part] = &[
     mail_and_invitations::PART,
     organization::PART,
+    customers::PART,
     front_check::PART,
     plans::PART,
     approvals::PART,

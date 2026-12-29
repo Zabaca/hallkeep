@@ -201,6 +201,12 @@ pub struct Details {
     /// The organization that whoever signs up to the app becomes a member of.
     #[schema(nullable = false)]
     into: Option<Short>,
+    /// The organization that was made for the app, of which the app's own id changed.
+    #[schema(nullable = false)]
+    customer: Option<Short>,
+    /// The app's own id for that customer. Left out when it has none any more.
+    #[schema(nullable = false)]
+    their_id: Option<String>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,

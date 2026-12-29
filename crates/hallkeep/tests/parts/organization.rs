@@ -124,10 +124,6 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
         ),
         (
-            "customer_changed",
-            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "customer": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "their_id": "acct-7" }"#,
-        ),
-        (
             "app_offer_answered",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "by": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "accepted": true }"#,
         ),
