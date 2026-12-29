@@ -1100,8 +1100,8 @@ fn few_go_into_an_organization_that_may_have_ended() {
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
-            // Whether somebody still uses an account in an app, so that it stays: a yes or no, and never through whom.
-            "settling::still_uses",
+            // Whether somebody still uses an account in an app, so that it stays: whether that is so or cannot be told, and never through whom.
+            "settling::still_use",
             "signin::turned_away",
             "tries::note_one",
         ]
