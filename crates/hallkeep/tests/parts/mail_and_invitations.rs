@@ -13,6 +13,9 @@ PATCH  /api/v1/organizations/{organization}/people/{person}               manage
 GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/departure     read_audit_log
+PUT    /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
+DELETE /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
+GET    /api/v1/organizations/{organization}/leaving                       read
 GET    /api/v1/organizations/{organization}/mail                          read
 PATCH  /api/v1/organizations/{organization}/mail                          change_organization
 POST   /api/v1/organizations/{organization}/mail/test                     change_organization

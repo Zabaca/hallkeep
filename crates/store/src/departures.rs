@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationFilter,
-    InvitationId, InvitationKind, InvitationLeft, Left, Maker, MembershipId, Mention, Named,
-    OrganizationId, Page, Part, Permission, PersonId, Reported, RoleChange, SignInsLeft, Through,
+    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationId,
+    InvitationLeft, Left, Maker, MembershipId, Mention, Named, Part, Permission, PersonId,
+    Reported, RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -51,23 +51,8 @@ impl Departures for Store {
     ) -> Result<Departure> {
         self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
             tx.person_now(id).await?;
-            let (tx, customer) = tx.customer_of(id).await?;
             // One who may not is refused by this.
-            let (mut tx, mut departure, ended) = tx.end_membership(&taking, by, id, now).await?;
-            keeps(&mut departure, &customer);
-            // They could come back at once by one that waited for them under this address.
-            let open = InvitationFilter {
-                state: Some(InvitationKind::Open),
-                address: Some(departure.address.clone()),
-            };
-            let first = Page {
-                after: None,
-                limit: 100,
-            };
-            for one in tx.invitations(&open, &first, now).await?.items {
-                tx.end_one(by, &one, now).await?;
-            }
-            Ok((tx, departure, ended))
+            tx.end_membership(&taking, by, id, now).await
         })
         .await
     }
@@ -81,9 +66,7 @@ impl Departures for Store {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_now(id).await?;
             let whom = tx.judge_change(by.role(), by, id, RoleChange::End).await?;
-            let (mut tx, customer) = tx.customer_of(id).await?;
-            let mut has = tx.what_ends(by, &whom, Done::Would).await?;
-            keeps(&mut has.departure, &customer);
+            let has = tx.what_ends(by.through(), &whom, Done::Would).await?;
             Ok((tx, has.departure))
         })
         .await
@@ -97,21 +80,10 @@ impl Departures for Store {
     ) -> Result<Reported> {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_here(id).await?;
-            let (mut tx, customer) = tx.customer_of(id).await?;
-            let mut reported = tx.departure_now(id).await?;
-            if let Reported::Of(report) = &mut reported {
-                keeps(report, &customer);
-            }
+            let reported = tx.departure_now(id).await?;
             Ok((tx, reported))
         })
         .await
-    }
-}
-
-/// Says of each app whether they keep it as a customer of it.
-fn keeps(departure: &mut Departure, customer: &BTreeSet<AppId>) {
-    for app in &mut departure.apps {
-        app.is_customer = customer.contains(&app.app.id);
     }
 }
 
@@ -144,7 +116,7 @@ impl Tx<InOrganization> {
     /// was made for it. It is read as the person, who sees all that they belong to, and no more than this is
     /// taken from it: whoever has an app may see who uses it at its customers, and nobody is told of any other
     /// organization of somebody (ADR 0002).
-    async fn customer_of(mut self, id: MembershipId) -> Result<(Self, BTreeSet<AppId>)> {
+    async fn customer_of(&mut self, id: MembershipId) -> Result<BTreeSet<AppId>> {
         let here = self.organization();
         let person: Uuid = sqlx::query_scalar(
             "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
@@ -153,11 +125,7 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let mut theirs = self
-            .anywhere()
-            .as_person(PersonId::from_uuid(person))
-            .await?;
-        let apps: Vec<Uuid> = sqlx::query_scalar(
+        let theirs = sqlx::query_scalar(
             "SELECT o.app_id FROM memberships m
             JOIN app_organizations o ON o.served_organization_id = m.organization_id
             WHERE m.person_id = $1 AND m.ended_at IS NULL AND o.organization_id = $2 AND o.made_for_app
@@ -166,15 +134,28 @@ impl Tx<InOrganization> {
                         AND (a.membership_id = m.id OR a.group_id IN (SELECT g.group_id FROM group_members g
                             WHERE g.organization_id = m.organization_id AND g.membership_id = m.id)))",
         )
-        .bind(theirs.person())
-        .bind(here)
-        .fetch_all(theirs.connection())
-        .await?;
-        let back = theirs
-            .anywhere()
-            .in_organization(OrganizationId::from_uuid(here))
-            .await?;
-        Ok((back, apps.into_iter().map(AppId::from_uuid).collect()))
+        .bind(person)
+        .bind(here);
+        let apps = self.ids_as(PersonId::from_uuid(person), theirs).await?;
+        Ok(apps.into_iter().map(AppId::from_uuid).collect())
+    }
+
+    /// Says of each app whether they keep it as a customer of it, as a part of the report with its own time.
+    async fn read_customers<'a>(
+        &mut self,
+        on: &mut Reading,
+        id: MembershipId,
+        apps: impl Iterator<Item = &'a mut AppLeft> + Send,
+    ) -> Result<()> {
+        if !self.begins(on, Part::Customers).await? {
+            return Ok(());
+        }
+        let read = self.customer_of(id).await;
+        let theirs = self.ends(on, Part::Customers, read).await?;
+        for app in apps {
+            app.is_customer = theirs.contains(&app.app.id);
+        }
+        Ok(())
     }
 
     async fn begin_reading(&mut self) -> Result<Reading> {
@@ -235,7 +216,12 @@ impl Tx<InOrganization> {
     }
 
     /// Everything that somebody has here, and that ends when they leave.
-    pub(crate) async fn what_ends(&mut self, by: &Acting, whom: &Whom, done: Done) -> Result<Has> {
+    pub(crate) async fn what_ends(
+        &mut self,
+        through: Through,
+        whom: &Whom,
+        done: Done,
+    ) -> Result<Has> {
         let id = whom.name.id;
         let mut reading = self.begin_reading().await?;
         let on = &mut reading;
@@ -293,6 +279,7 @@ impl Tx<InOrganization> {
                 apps.insert(app.app.id, app);
             }
         }
+        self.read_customers(on, id, apps.values_mut()).await?;
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         if let Some(owed) = owed
             && self.begins(on, Part::SignIns).await?
@@ -321,7 +308,7 @@ impl Tx<InOrganization> {
             invitations = self.ends(on, Part::Invitations, read).await?;
         }
         let (files, files_unknown) = self.read_files(on, id).await?;
-        let stops_asking_key = match by.through() {
+        let stops_asking_key = match through {
             Through::Key(key) => self.goes_back_to(key).await? == Some(id),
             Through::Session { .. } | Through::Machine => false,
         };
@@ -631,7 +618,8 @@ impl Tx<InOrganization> {
     /// Keeps the report, once the membership has ended.
     pub(crate) async fn save_departure(
         &mut self,
-        by: &Acting,
+        by: Actor,
+        due: Option<OffsetDateTime>,
         has: Has,
         now: OffsetDateTime,
     ) -> Result<Departure> {
@@ -643,7 +631,8 @@ impl Tx<InOrganization> {
         let mut departure = Departure {
             left: Some(Left {
                 at: now,
-                by: self.called(by.actor()).await?,
+                by: self.called(by).await?,
+                due,
                 kept_until: Some(now + self.log_is_kept_for().await?),
             }),
             is_here: false,
@@ -808,7 +797,10 @@ impl Tx<InOrganization> {
                 (None, None) => SignInsLeft::Unknown,
             };
         }
+        // It is looked up each time, and never kept.
+        self.read_customers(on, id, report.apps.iter_mut()).await?;
         report.unread.remove(&Part::Files);
+        report.unread.remove(&Part::Customers);
         report.unread.extend(reading.unread);
         Ok(Reported::Of(Box::new(report)))
     }
@@ -1565,6 +1557,31 @@ mod tests {
             (Some(true), &SignInsLeft::Unknown)
         );
         assert_eq!(wiki.access.len(), 1);
+    }
+
+    /// The look-up of what they keep as a customer has its time as every part has, and holds up no end.
+    #[tokio::test]
+    async fn an_end_goes_through_when_what_they_keep_as_a_customer_cannot_be_read() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        read_log(&fixture).await;
+        // Only the look-up reads in the person's own scope with the time of one part, and there it hangs.
+        let hang = "CREATE POLICY hangs ON hallkeep.memberships AS RESTRICTIVE FOR SELECT USING
+            (hallkeep.scope_person() IS NULL OR current_setting('statement_timeout') <> '1s'
+                OR pg_sleep(30)::text = '')";
+        fixture.database.run(hang).await;
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        assert_eq!(would.unread, [Part::Customers].into());
+        let ended = store.end_membership(&by, me, now()).await.unwrap();
+        assert_eq!(ended.unread, [Part::Customers].into());
+        // It is looked up each time that the report is read, and the report was kept without it.
+        fixture
+            .database
+            .run("DROP POLICY hangs ON hallkeep.memberships")
+            .await;
+        let later = later(store, &by, me).await;
+        assert_eq!(later.unread, BTreeSet::new());
     }
 
     #[tokio::test]
