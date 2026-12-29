@@ -112,7 +112,7 @@ test("two people have something in the app, which goes by authentik", async ({ b
   ];
   await starts();
   await addPeople(people);
-  const made = await addApp(app, { by: moved.known, back: moved.back, verified: moved.verified === true });
+  const made = await addApp(app, { by: moved.known, back: moved.back, verified: moved.verified === true, isPublic: moved.isPublic === true });
   const page = await (await browser.newContext(browserSettings)).newPage();
   there = await connection(page, `${authentik}/application/o/${app}/`, made.client_id, made.client_secret);
   await moved.connect(there);
@@ -163,7 +163,8 @@ test("they come to Hallkeep by the guide, with their ids", async ({ browser }) =
 
 test("moved to Hallkeep, the app knows them again", async () => {
   test.setTimeout(10 * 60_000);
-  const made = JSON.parse(hk("app", "new-secret", app, "--json"));
+  // One that has no secret gets none.
+  const made = JSON.parse(hk("app", moved.isPublic ? "show" : "new-secret", app, "--json"));
   here = await connection(owner.page, hallkeep, made.settings.client_id, made.settings.client_secret);
   if (moved.withoutPkce) hk("app", "change", app, "--pkce", "false");
   await moved.connect(here);
