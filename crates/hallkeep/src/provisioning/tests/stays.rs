@@ -340,6 +340,36 @@ async fn an_address_that_went_there_and_back_leaves_it_open_whose_an_account_is(
     }
 }
 
+/// An app that never says that it made an account.
+struct HadThem<'a>(&'a StandIn);
+
+impl Sends for HadThem<'_> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        let mut answer = self.0.send(request).await?;
+        if answer.status == 201 {
+            answer.status = 200;
+        }
+        Ok(answer)
+    }
+}
+
+/// Refusal R40. An app that is asked to make an account can answer with one that it had. That one is not known as made for
+/// anybody.
+#[tokio::test]
+async fn an_account_that_the_app_had_already_is_not_known_as_made() {
+    let made = "SELECT concat_ws(' ', count(account_id), count(made_id), count(made_at)) FROM app_accounts";
+    for (says_so, known) in [(true, "3 3 3"), (false, "3 0 0")] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        if says_so {
+            world.works(&peer).await;
+        } else {
+            world.works(&HadThem(&peer)).await;
+        }
+        assert_eq!(world.value(made).await, known);
+    }
+}
+
 /// Refusal R40. Kim's account becomes Robin's by a yes to the whole or by one of its own, and has our id for Robin from then
 /// on. It can be Kim's all the same: whoever says yes is told so, and it is not closed by itself when Robin leaves.
 #[tokio::test]

@@ -1166,6 +1166,14 @@ async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_accoun
     keep(Found::There("7")).await;
     assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
 
+    // Nor by somebody's word alone.
+    keep(Found::Made("7")).await;
+    let was = setup.read(robin.membership).await;
+    let store = setup.store();
+    let kept = store.keep_account(a.organization, a.app, &was.with, &was.known);
+    kept.await.unwrap();
+    assert_eq!(is_used(Some("7"), &[was_robins]).await, Unsure);
+
     // Nobody has shown that it is Robin's by now.
     shown("NULL").await;
     assert_eq!(is_used(Some("7"), &[was_robins]).await, Yes);
