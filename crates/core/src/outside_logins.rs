@@ -107,6 +107,10 @@ impl OutsideKind {
 /// The host in an address, which says where it leads. Of one that a browser reads as it is written.
 pub fn host_in(address: &str) -> &str {
     let at = address.split_once("://").map_or(address, |(_, at)| at);
+    // One of numbers with colons stands in brackets, and ends there.
+    if at.starts_with('[') {
+        return at.split_inclusive(']').next().unwrap_or(at);
+    }
     at.split(['/', ':', '?', '#']).next().unwrap_or(at)
 }
 
@@ -187,6 +191,15 @@ impl TheirSaml {
         );
         set.maybe("name_attribute", &mut self.name_in, &change.name_in);
         Ok(())
+    }
+
+    /// Whether these name one as known that is not there any more. Somebody took it away meanwhile, and nobody puts it
+    /// back who did not know that.
+    pub fn lacks(&self, all: &[TheirCertificate]) -> bool {
+        let there = fingerprints(&self.certificates);
+        all.iter()
+            .filter(|one| one.added_at.is_some())
+            .any(|one| !there.contains(&shown_fingerprint(&one.fingerprint)))
     }
 
     /// These and no others, each once. Those that are there already come first, as they are.
@@ -598,6 +611,27 @@ pub trait OutsideLogins: Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever looks at it alone knows which server it is.
+    #[test]
+    fn the_host_in_an_address_is_whole() {
+        for (address, host) in [
+            ("https://sso.northwind.example/in", "sso.northwind.example"),
+            (
+                "https://evil.example:8443?sso.northwind.example",
+                "evil.example",
+            ),
+            (
+                "https://evil.example/https://sso.northwind.example",
+                "evil.example",
+            ),
+            ("https://203.0.113.7/in", "203.0.113.7"),
+            ("https://[2001:db8::1]/in", "[2001:db8::1]"),
+            ("https://[2001:db8::1]:8443/in", "[2001:db8::1]"),
+        ] {
+            assert_eq!(host_in(address), host);
+        }
+    }
 
     fn login(kind: OutsideKind) -> OutsideLoginSettings {
         OutsideLoginSettings::new(OutsideLoginId::new(), kind, OffsetDateTime::UNIX_EPOCH)

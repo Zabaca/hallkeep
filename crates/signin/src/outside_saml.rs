@@ -62,9 +62,12 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
 /// **In front of `site::enter`,** which refuses what another site sends, and gives a browser that shows no cookie a
 /// new one. That would take the place of the one that the try waits for.
 pub fn route_for_strangers<S: Storage>() -> Router<App<S>> {
-    let taken = post(answer::<S>).layer(DefaultBodyLimit::max(LONGEST_FORM));
-    let taken = taken.fallback(async || Problem::Method);
-    Router::new().route("/outside/saml/{login}/answer", taken)
+    Router::new().route(
+        "/outside/saml/{login}/answer",
+        post(answer::<S>)
+            .fallback(async || Problem::Method)
+            .layer(DefaultBodyLimit::max(LONGEST_FORM)),
+    )
 }
 
 /// What answers are read with, as this copy has it.

@@ -223,5 +223,3 @@ ALTER TABLE outside_begun
         WHEN what = 'saml_answer' THEN num_nulls(state_hash, answers) = 0
             AND num_nonnulls(version, person_id, edition, browser_hash) = 0
         ELSE false END);
--- An answer is posted by whoever likes, with the login's id alone. Whether anybody waits there is asked first.
-CREATE INDEX outside_begun_saml ON outside_begun (login_id) WHERE by_saml;

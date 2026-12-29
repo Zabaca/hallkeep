@@ -380,6 +380,17 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
     );
     assert_eq!(all.fixture.database.value(of_login).await, "ttt");
 
+    // One that signed once is nothing to take out.
+    let signed = "UPDATE outside_certificates SET last_signed_at = now() - interval '9 days'";
+    all.fixture.database.run(signed).await;
+    let asked = saml.goes(&admin).await;
+    let to = saml.posted(&saml.says(&asked)).await;
+    let page = all.asks(&admin, &to, None).await.body;
+    assert!(
+        page.contains("Northwind works") && !page.contains("never signed"),
+        "{page}"
+    );
+
     // Whoever is known by an address is somebody else one day.
     for name in [
         "<saml:NameID>robin@northwind.example</saml:NameID>",
@@ -534,6 +545,10 @@ async fn no_refused_answer_changes_anything() {
             .status,
         404
     );
+
+    // Whoever opens the address by hand.
+    let opened = all.asks(&admin, &answers_at(saml.login.id), None).await;
+    assert_eq!(opened.status, 405, "{}", opened.body);
 
     assert_eq!(saml.waiting().await, waits);
     let after = all.rows().await;
@@ -813,6 +828,13 @@ async fn why_an_answer_was_refused_is_told_to_an_admin_alone() {
     );
 
     saml.goes(&admin).await;
+    // An auditor may read the organization, and still learns nothing here.
+    let (a, member_of) = (&all.fixture.a, all.fixture.a.member.membership);
+    let set = format!(
+        "UPDATE membership_roles SET role_id = '{}' WHERE membership_id = '{member_of}'",
+        a.roles.auditor
+    );
+    all.fixture.database.run(set).await;
     for who in [&nobody, &member, &of_b] {
         let page = all.asks(who, &own, None).await;
         assert_eq!((page.status, &page.body), (400, &nothing.body));

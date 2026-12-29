@@ -115,6 +115,11 @@ impl OutsideLogins for Store {
             .await?;
             let mut is = tx.outside_login(login).await?;
             expected(version, is.version)?;
+            if let (Some(server), Some(all)) = (is.kind.saml(), &change.saml.certificates)
+                && server.lacks(all)
+            {
+                return Err(Failure::VersionOld(is.version).into());
+            }
             let was = named(&is);
             let changes = is.apply(change)?;
             if changes.is_empty() {
@@ -741,6 +746,38 @@ mod tests {
         assert_eq!(ders(here.kind.saml().unwrap()), [1, 3]);
         let other = all.iter().find(|login| login.title == "Northwind").unwrap();
         assert_eq!(other.kind.saml().unwrap().certificates.len(), 1);
+    }
+
+    /// Refusal R68: whoever names a certificate as one that is there read that before somebody else took it away.
+    #[tokio::test]
+    async fn a_certificate_that_was_taken_away_meanwhile_does_not_come_back() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let by = inside(store, &fixture.a, &fixture.a.admin).await;
+        let new = NewOutsideLogin {
+            set: by_saml(sso()),
+            ..new_by_saml()
+        };
+        let made = store.add_outside_login(&by, &new, None, OffsetDateTime::now_utc());
+        let made = made.await.unwrap().into_inner();
+        let there = made.kind.saml().unwrap().certificates.clone();
+        let change = async |all: Vec<TheirCertificate>| {
+            let saml = by_saml(TheirSamlChange {
+                certificates: Some(all),
+                ..TheirSamlChange::default()
+            });
+            store.change_outside_login(&by, new.id, None, &saml).await
+        };
+        let taken = change(vec![there[0].clone()]).await.unwrap();
+        let both = change(vec![there[1].clone(), certificate(3)]).await;
+        assert_eq!(both, Err(Failure::VersionOld(taken.version).into()));
+        // The certificate itself, given anew, is somebody's word for it.
+        let anew = TheirCertificate {
+            added_at: None,
+            ..there[1].clone()
+        };
+        let is = change(vec![there[0].clone(), anew]).await.unwrap();
+        assert_eq!(is.kind.saml().unwrap().certificates.len(), 2);
     }
 
     /// Refusal R68: with two logins to one server, whoever sets up one could hold a name in it that is somebody

@@ -12,7 +12,7 @@ use time::Duration;
 pub enum Fault {
     // How it is set up here.
     #[error(
-        "The other server's id is empty, too long, or has letters that an id cannot have. Copy its entity ID from its settings, letter for letter."
+        "The other server's id is empty, too long, or has letters that an id cannot have. Copy its entity ID from its settings, letter for letter. Where it has {{ and }}, your company's own id belongs."
     )]
     UnfitIssuer,
     #[error(
