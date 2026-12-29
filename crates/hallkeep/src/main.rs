@@ -29,6 +29,10 @@ mod outgoing;
 #[cfg(test)]
 mod outside_coming;
 #[cfg(test)]
+mod outside_new;
+#[cfg(test)]
+mod outside_saml_try;
+#[cfg(test)]
 mod outside_try;
 mod owner_key;
 mod pages;

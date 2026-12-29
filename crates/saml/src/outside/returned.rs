@@ -89,6 +89,7 @@ fn said(read: Read, asked: String, login: &Login) -> Result<Said, Fault> {
     }
     let name = name(read.name, login)?;
     let is_address = name.is_address;
+    let format = name.format.as_deref().and_then(claimed);
     let mut addresses = values(&read.attributes, login.address_in.as_deref());
     let address = addresses.next();
     if addresses.next().is_some() {
@@ -119,6 +120,8 @@ fn said(read: Read, asked: String, login: &Login) -> Result<Said, Fault> {
         session_ends: read.session_ends,
         way: read.way.as_deref().and_then(claimed),
         certificate: Certificate::of(read.certificate),
+        format,
+        is_address,
     })
 }
 
@@ -139,6 +142,7 @@ fn claimed(text: &str) -> Option<Claimed<String>> {
 
 struct Plain {
     value: String,
+    format: Option<String>,
     is_address: bool,
 }
 
@@ -161,5 +165,6 @@ fn name(name: Option<Name>, login: &Login) -> Result<Plain, Fault> {
     Ok(Plain {
         value: name.value,
         is_address: format.is_some_and(is_address_format),
+        format: format.map(str::to_owned),
     })
 }

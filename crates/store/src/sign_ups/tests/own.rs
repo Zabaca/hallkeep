@@ -219,6 +219,12 @@ fn letter_to(address: &str, of: &Acting) -> NewInvitation {
 fn customer_by_letter(app: AppId, address: &str, of: &Acting) -> NewCustomer {
     let mut new = customer(app, 1);
     address.clone_into(&mut new.owner);
+    // A mark of its own for each address, as the key ring makes one.
+    let mut mark = [0; 32];
+    mark.iter_mut()
+        .zip(address.bytes())
+        .for_each(|(to, from)| *to = from);
+    new.owner_mark = Some(mark);
     new.link = letter_to(address, of).link;
     if let Some(letter) = &mut new.link.letter {
         letter.job.whose = Whose::Organization(new.id);

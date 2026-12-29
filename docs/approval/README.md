@@ -28,6 +28,9 @@ A key for named apps still reads all that its role reads.
 | change the sign-in rules | everyone gets in by them |
 | open an app to another organization, or turn it on again there | their people get in |
 | accept an app from another organization | its owner learns who your people are |
+| turn signing up on for an app, or let more people sign up to it | people from outside get in |
+| make a customer of an app (a key that names the app does it at once where a person has turned that on) | somebody from outside is brought in |
+| turn on that an app's own key makes its customers without asking | from then on nobody is asked |
 | send people who open an app to a host that it did not have, once somebody was given the app | whoever has that place can act as them |
 | change someone's address, or start a recovery for them | with the two together, somebody else gets in as them |
 | give an app that more than ten people have another secret, another key for its proxy or only new addresses, or end its front check | nobody can sign in to it until it has been told |

@@ -187,7 +187,7 @@ async fn no_invitation_hides_another() {
         offered
     };
     // The same by others. Letters are sent for the installation, and this one says nothing of who asked for it.
-    let mut invites = async |many: std::ops::Range<u32>| {
+    let invites = async |many: std::ops::Range<u32>| {
         for one in many {
             let by = own.makes(&format!("other{one}@example.com")).await;
             for address in [ROBIN, B] {
@@ -408,6 +408,7 @@ async fn an_invitation_of_the_apps_key_leads_nobody_back_who_was_ended() {
     let invites = async |address: &str| {
         let new = InvitesToApp {
             address: address.to_owned(),
+            address_mark: [address.as_bytes()[0]; 32],
             role: None,
             link: NewLink {
                 hash: *uuid::Uuid::now_v7()

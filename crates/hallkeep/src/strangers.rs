@@ -379,6 +379,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.presses("sign-in")]),
     ),
     (
+        "signin \"/invitation/{link}/by/{login}\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.opens(&format!("/invitation/{link}/by/{}", Uuid::now_v7()))
+        }]),
+    ),
+    (
         "signin \"/invitation/{link}/join\"",
         Ok(&[|they| they.presses("join")]),
     ),
@@ -757,6 +764,52 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/outside/account/{id}/new\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/account/{}/new", Uuid::now_v7())),
+            |they| {
+                let path = format!("/outside/account/{}/new", Uuid::now_v7());
+                they.fills_in(&path, &they.an_address())
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/new/{code}\"",
+        Ok(&[
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.opens(&format!("/outside/account/{id}/new/{code}"))
+            },
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&format!("/outside/account/{id}/new/{code}"), "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/join\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/account/{}/join", Uuid::now_v7())),
+            |they| {
+                let path = format!("/outside/account/{}/join", Uuid::now_v7());
+                they.fills_in(&path, "name=Robin")
+            },
+        ]),
+    ),
+    (
+        "signin \"/outside/account/{id}/join/{code}\"",
+        Ok(&[
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.opens(&format!("/outside/account/{id}/join/{code}"))
+            },
+            |they| {
+                let (id, code) = (Uuid::now_v7(), Uuid::now_v7());
+                they.fills_in(&format!("/outside/account/{id}/join/{code}"), "name=Robin")
+            },
+        ]),
+    ),
+    (
         "signin \"/outside/back/{login}\"",
         Ok(&[
             |they| they.opens(&format!("/outside/back/{}", Uuid::now_v7())),
@@ -901,6 +954,34 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
             |they| they.opens(&they.saml),
             |they| they.opens(&format!("/saml/{}", Uuid::now_v7())),
             |they| they.opens("/saml/northwind"),
+        ]),
+    ),
+    (
+        "signin \"/outside/saml/{login}/answer\"",
+        Ok(&[
+            |they| {
+                they.fills_in(
+                    &format!("/outside/saml/{}/answer", Uuid::now_v7()),
+                    "SAMLResponse=YQ==",
+                )
+            },
+            |they| they.fills_in("/outside/saml/northwind/answer", "SAMLResponse=YQ=="),
+        ]),
+    ),
+    (
+        "signin \"/outside/saml/{login}/no\"",
+        Ok(&[|they| {
+            they.opens(&format!(
+                "/outside/saml/{}/no?why=not_signed",
+                Uuid::now_v7()
+            ))
+        }]),
+    ),
+    (
+        "signin \"/outside/answer/{value}\"",
+        Ok(&[
+            |they| they.opens(&format!("/outside/answer/{}", token(TokenKind::Code))),
+            |they| they.opens("/outside/answer/a"),
         ]),
     ),
     (

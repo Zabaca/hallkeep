@@ -189,7 +189,7 @@ impl NamePage {
 }
 
 /// What somebody is there with this role, where that is more than belonging to it.
-fn invited_as(role: Role) -> Option<&'static str> {
+pub fn invited_as(role: Role) -> Option<&'static str> {
     match role {
         Role::Member => None,
         Role::Auditor => Some("an auditor"),
@@ -244,16 +244,32 @@ impl<S: Storage> App<S> {
         ]
     }
 
+    /// Refuses an address that is thrown away.
+    pub fn is_kept(&self, address: String) -> Result<String, Cow<'static, str>> {
+        match self.domains.throwaway.has(&address) {
+            true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
+            false => Ok(address),
+        }
+    }
+
+    /// The letter came to somebody who wanted it, which is told once.
+    pub async fn letter_was_wanted(&self, here: &Here, address: &str, app: Uuid) {
+        let mailbox = mailbox(address);
+        for attempt in Self::letter_of(here, &mailbox, &app) {
+            self.storage.it_worked(attempt).await;
+        }
+    }
+
     /// Counted before the address is looked at, and for every address alike. As all of them or none: whoever is told
     /// that no letter goes out has used up none of theirs. Not by session: whoever signs up has
     /// none, and one that is there makes no difference.
-    async fn may_be_written_to(
+    pub async fn may_be_written_to(
         &self,
         here: &Here,
         address: &str,
-        takes: &TakesPeople,
+        app: Uuid,
     ) -> Result<(), Problem> {
-        let (mailbox, app) = (mailbox(address), takes.app.id.as_uuid());
+        let mailbox = mailbox(address);
         let mut attempts = vec![here.attempt_of_nobody(Try::SignUpFrom, None)];
         if let Some(domain) = self.domains.shared.counted(address) {
             attempts.push(here.attempt_of_nobody(Try::SignUpDomain, Some(domain.as_bytes())));
@@ -287,10 +303,26 @@ impl<S: Storage> App<S> {
         address: &str,
         is_invited: bool,
     ) -> Result<SignedUp, Problem> {
+        let is_new = matches!(signs_up.who, WhoSignsUp::New { .. });
+        let done = self.storage.sign_up(signs_up, now());
+        let is_in = |done: &SignedUp| matches!(done, SignedUp::Joined(_));
+        self.takes_a_place(here, address, is_new, is_invited, done, is_in)
+            .await
+    }
+
+    /// The same for whatever makes them belong there, which `done` does and `is_in` says of.
+    pub async fn takes_a_place<T>(
+        &self,
+        here: &Here,
+        address: &str,
+        is_new: bool,
+        is_invited: bool,
+        done: impl Future<Output = Result<T, S::Error>>,
+        is_in: impl Fn(&T) -> bool,
+    ) -> Result<T, Problem> {
         self.may_try(here.attempt_of_nobody(Try::SignUp, None))
             .await?;
         let (domain, mailbox) = (self.domains.shared.counted(address), mailbox(address));
-        let is_new = matches!(signs_up.who, WhoSignsUp::New { .. });
         let mailbox = is_new.then_some(mailbox.as_str());
         let of_them = [
             (Try::SignUpOfDomain, domain),
@@ -301,8 +333,8 @@ impl<S: Storage> App<S> {
             .filter_map(|(what, of)| Some(here.attempt_of_nobody(what, Some(of?.as_bytes()))))
             .collect();
         self.may_all(&of_them).await?;
-        let done = self.storage.sign_up(signs_up, now()).await;
-        if !matches!(done, Ok(SignedUp::Joined(_))) {
+        let done = done.await;
+        if !done.as_ref().is_ok_and(is_in) {
             for one in of_them {
                 self.storage.it_worked(one).await;
             }
@@ -448,10 +480,7 @@ async fn asked<S: Storage>(
     let asked = only_the_way(&asked);
     let takes = app.signs_up_to(&here, &asked).await?;
     let address = typed_address(&typed.address);
-    let address = address.and_then(|address| match app.domains.throwaway.has(&address) {
-        true => Err(format!("{}. {}", THROWN_AWAY.title, THROWN_AWAY.detail).into()),
-        false => Ok(address),
-    });
+    let address = address.and_then(|address| app.is_kept(address));
     let address = match address {
         Ok(address) => address,
         Err(message) => {
@@ -465,7 +494,8 @@ async fn asked<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    app.may_be_written_to(&here, &address, &takes).await?;
+    app.may_be_written_to(&here, &address, takes.app.id.as_uuid())
+        .await?;
     let to = CodeFor::SignUp;
     let id = app.send_code(&here, &address, to, None, Some(takes.app.id), &[]);
     let id = id.await?;
@@ -551,14 +581,11 @@ async fn typed<S: Storage>(
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
-    // The letter came to somebody who wanted it, which is told once. What the network has used stays used.
-    if came != (CameTo::SignUp { is_first: false }) {
-        let (mailbox, app_id) = (mailbox(&tried.address), tried.app.map(AppId::as_uuid));
-        if let Some(app_id) = app_id {
-            for attempt in App::<S>::letter_of(&here, &mailbox, &app_id) {
-                app.storage.it_worked(attempt).await;
-            }
-        }
+    // What the network has used stays used.
+    if came != (CameTo::SignUp { is_first: false })
+        && let Some(app_id) = tried.app.map(AppId::as_uuid)
+    {
+        app.letter_was_wanted(&here, &tried.address, app_id).await;
     }
     match came {
         CameTo::SignIn(person, version) => {

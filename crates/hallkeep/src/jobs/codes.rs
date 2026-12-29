@@ -27,6 +27,7 @@ pub async fn send(with: &With, id: Uuid) -> Result<(), NotDone> {
 fn letter(code: &CodeToSend, digits: &str) -> Mail {
     let (subject, text) = match (code.purpose, code.is_taken) {
         (CodeFor::SignUp, _) => return to_sign_up(code, digits),
+        (CodeFor::Join, _) => return to_join(code, digits),
         (CodeFor::Verify, _) => (
             "Your code",
             "Type these digits on the page that asked for them, to show that this address is yours. They work for ten minutes.\n\nIf you did not ask for them, do nothing.",
@@ -44,15 +45,30 @@ fn letter(code: &CodeToSend, digits: &str) -> Mail {
     written(code, digits, subject.to_owned(), text.to_owned())
 }
 
+const TYPE: &str = "They work once, for ten minutes, and only in the browser you asked from.\n\nNobody will ever ask you for them. If you did not ask for them, do nothing.";
+
+/// What it is called was chosen by whoever manages it, and the letter comes from Hallkeep.
+fn to(title: Option<&str>) -> String {
+    let title = title.filter(|title| !could_be_a_link(title));
+    title.map(|title| format!(" {title}")).unwrap_or_default()
+}
+
+/// To whoever comes by an outside login and says that they are new. It is the same whoever has the address: the page
+/// says who is known once the digits have come back.
+fn to_join(code: &CodeToSend, digits: &str) -> Mail {
+    let to = to(code.joins.as_deref());
+    let text = format!("Type these digits on the page that asked for them, to join{to}. {TYPE}");
+    written(code, digits, format!("Your code to join{to}"), text)
+}
+
 /// To whoever asked to sign up to an app. The page said the same as to everyone, so only this says who is known.
 fn to_sign_up(code: &CodeToSend, digits: &str) -> Mail {
     let signs_up = code.signs_up.as_ref();
-    // What an app is called was chosen by whoever manages it, and the letter comes from Hallkeep.
-    let to = signs_up.map(|one| one.to.as_str());
-    let to = to.filter(|title| !could_be_a_link(title));
-    let to = to.map(|title| format!(" to {title}")).unwrap_or_default();
+    let to = match to(signs_up.map(|one| one.to.as_str())) {
+        title if title.is_empty() => title,
+        title => format!(" to{title}"),
+    };
     let is_known = signs_up.is_some_and(|one| one.is_known);
-    const TYPE: &str = "They work once, for ten minutes, and only in the browser you asked from.\n\nNobody will ever ask you for them. If you did not ask for them, do nothing.";
     let (subject, text) = match (is_known, code.is_taken) {
         (false, _) => (
             format!("Your code to sign up{to}"),
@@ -107,6 +123,7 @@ mod tests {
                 is_taken,
                 has_somebody: true,
                 signs_up: None,
+                joins: None,
             };
             let mail = letter(&code, "123456");
             assert_eq!(mail.code.is_some(), is_taken);
@@ -130,6 +147,7 @@ mod tests {
                         to: to.to_owned(),
                         is_known,
                     }),
+                    joins: None,
                 };
                 letter(&code, "123456")
             };
@@ -142,5 +160,28 @@ mod tests {
             let mail = of("Free money at evil.example");
             assert!(!format!("{}{}", mail.subject, mail.text).contains("evil"));
         }
+    }
+
+    #[test]
+    fn a_letter_to_somebody_who_joins_names_the_organization_and_nobody() {
+        let of = |title: &str, has_somebody| {
+            let code = CodeToSend {
+                to: "robin@example.com".to_owned(),
+                purpose: CodeFor::Join,
+                sealed: Vec::new(),
+                expires_at: OffsetDateTime::UNIX_EPOCH,
+                is_taken: true,
+                has_somebody,
+                signs_up: None,
+                joins: Some(title.to_owned()),
+            };
+            letter(&code, "123456")
+        };
+        let mail = of("Northwind", false);
+        assert!(mail.text.contains("to join Northwind."), "{}", mail.text);
+        assert!(mail.code.is_some() && mail.link.is_none());
+        assert_eq!(mail.text, of("Northwind", true).text);
+        let mail = of("Free money at evil.example", false);
+        assert!(!format!("{}{}", mail.subject, mail.text).contains("evil"));
     }
 }

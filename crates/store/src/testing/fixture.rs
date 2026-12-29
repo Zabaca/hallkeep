@@ -678,6 +678,8 @@ async fn side(
         };
         insert(db, sqlx::query(sql).bind(of).bind(id).bind(to)).await;
     }
+    let ticked = "INSERT INTO departure_ticks (organization_id, departure_id, line) VALUES ($1, $2, 'file:main.toml')";
+    insert(db, sqlx::query(ticked).bind(id).bind(left)).await;
 
     // Proven by a login of this organization's own, which counts nowhere else.
     let login = OutsideLoginId::new();
@@ -804,6 +806,7 @@ async fn side(
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO app_access_taken (organization_id, app_id, membership_id) VALUES ($1, $2, $7)",
+        "INSERT INTO customer_letters (organization_id, address_mark, at) VALUES ($1, $8, now())",
         "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id) VALUES ($1, $2, 'acct-1', gen_random_uuid())",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
