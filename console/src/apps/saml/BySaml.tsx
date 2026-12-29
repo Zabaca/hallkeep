@@ -18,12 +18,20 @@ import { keepTold, type Told, toldOf } from "../told.ts";
 import { useUsers } from "../use-users.ts";
 import { Who } from "../Who.tsx";
 import { words } from "./BySaml.words.ts";
+import { CalledBefore } from "./CalledBefore.tsx";
+import { Change } from "./Change.tsx";
+import { unusualIn } from "./changing.ts";
 import { EnterThere } from "./EnterThere.tsx";
 import { OurKey } from "./OurKey.tsx";
 import { OurValues } from "./OurSide.tsx";
+import { SameIds } from "./SameIds.tsx";
+import { Standing } from "./Standing.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Saml = NonNullable<AppInFull["saml"]>;
+
+/** Of the connection. What an app is told of people is one of them, and so are its certificates. */
+const SETTINGS = 8;
 
 /**
  * The page of an app that uses SAML: what to put into it where it was added on this visit, who may open
@@ -46,7 +54,7 @@ export const BySaml = ({
   return (
     <>
       {app.set_by_file !== null && <p>{appWords.file(app.set_by_file)}</p>}
-      {!app.enabled && <Off read={read} app={app} may={may} />}
+      {app.enabled ? <Standing app={app} /> : <Off read={read} app={app} may={may} />}
       {told?.sharedId !== undefined && (
         <SharedId read={read} app={app} told={told} shared={told.sharedId} may={may} />
       )}
@@ -72,6 +80,7 @@ export const BySaml = ({
         step={undefined}
         calm={false}
       />
+      <CalledBefore app={app} />
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>
           <Lately app={app.id} />
@@ -80,10 +89,16 @@ export const BySaml = ({
       <GeneralSettings
         read={read}
         app={app}
+        more={{ count: SETTINGS, unusual: unusualIn(saml), draft: `saml.${app.id}` }}
         end={may && <Ends read={read} app={app} users={users} />}
       >
         <Section title={words.title}>
-          <Values label={words.label} of={ready(connectionOf(saml))} />
+          {told?.sharedId === undefined && <SameIds read={read} app={app} may={may} />}
+          {may ? (
+            <Change key={app.id} read={read} app={app} saml={saml} />
+          ) : (
+            <Values label={words.label} of={ready(connectionOf(saml))} />
+          )}
         </Section>
       </GeneralSettings>
     </>
