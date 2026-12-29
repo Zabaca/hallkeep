@@ -76,6 +76,7 @@ function list(count: number) {
       signed_up: [] as unknown[],
       before: [] as string[],
       logins: [] as string[],
+      wrote_logins: [] as string[],
     },
     apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
     let_past: [] as unknown[],
@@ -93,6 +94,7 @@ function odd() {
   all.changed.signed_up = [changed(8, 20)];
   all.changed.before = [id(9), id(10)];
   all.changed.logins = [id(8), id(9), id(10)];
+  all.changed.wrote_logins = [id(8)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   all.came_before = [
@@ -246,6 +248,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();
+      await expect(page.getByText("wrote this sign-in name themselves").first()).toBeVisible();
       await look("move-odd-open");
       await page.getByRole("button", { name: "Yes, copy 12 people" }).click();
       await page.getByText("said yes just now").waitFor();
