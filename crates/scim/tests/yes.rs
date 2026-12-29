@@ -391,15 +391,17 @@ async fn a_yes_does_nothing_to_what_is_somebody_elses_by_then() {
                     let says_whose = by == By::ExternalId;
                     let is_done = match (doing, since) {
                         (_, Since::Nothing) | (Doing::Open, Since::IsClosed) => true,
-                        // What is deleted does not come back.
+                        (Doing::Close, Since::IsGone) => true,
+                        // What is deleted does not come back, so anything else about it is a reason not to.
+                        (Doing::Close, _) if closing == Closing::Delete => false,
                         (Doing::Close, Since::IsKims | Since::HasKims | Since::HasKimsToo) => {
-                            says_whose && closing == Closing::Deactivate
+                            says_whose
                         }
                         (Doing::Close, Since::UserName) | (Doing::Keep, Since::HasKimsToo) => {
                             says_whose
                         }
                         (Doing::Keep, Since::UserName) => says_whose && !ways.keeps_user_name,
-                        (Doing::Close, Since::Name | Since::IsClosed | Since::IsGone) => true,
+                        (Doing::Close, Since::Name | Since::IsClosed) => true,
                         _ => false,
                     };
                     tried += 1;
@@ -427,19 +429,18 @@ async fn a_yes_does_nothing_to_what_is_somebody_elses_by_then() {
 #[tokio::test]
 async fn an_account_that_says_only_a_name_is_closed_under_that_name() {
     let robin = has(ROBIN, "Robin Vega");
-    let different = Err(Fault::Different);
     for (more, since, expected) in [
-        (json!({}), "Robin Vega", Ok(None)),
-        (json!({}), "Kim Lee", different.clone()),
+        (json!({}), "Robin Vega", Err(Fault::NotTaken)),
+        (json!({}), "Kim Lee", Err(Fault::Different)),
         (
             json!({ "emails": [{ "value": ROBIN }] }),
             "Kim Lee",
-            Ok(None),
+            Err(Fault::NotTaken),
         ),
-        (json!({ "userName": "robin" }), "Kim Lee", Ok(None)),
+        (json!({ "userName": "robin" }), "Kim Lee", Ok(())),
     ] {
         let peer = StandIn::new(STRICT);
-        let app = app(&peer, &Ways::default(), Closing::Delete);
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
         let bare = json!({ "displayName": "Robin Vega", "active": true });
         let at = peer.put_there(with(bare, more)).await;
         let mut gone = left(&robin);
@@ -447,8 +448,9 @@ async fn an_account_that_says_only_a_name_is_closed_under_that_name() {
         let close = app.look_up(&peer, &gone, &nobody(), NOW).await.unwrap();
         assert!(matches!(close, Step::Close { .. }) && close.waits_for_a_person());
         peer.alter(&at, json!({ "displayName": since })).await;
-        assert_eq!(take(&app, &peer, &gone, &close).await, expected);
-        assert_eq!(peer.all().await.len(), usize::from(expected == different));
+        // This app was asked to close it, and does that for none without a user name.
+        let done = take(&app, &peer, &gone, &close).await;
+        assert_eq!(done.map(|_| ()), expected);
     }
 }
 

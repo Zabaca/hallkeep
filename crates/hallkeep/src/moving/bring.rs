@@ -143,8 +143,14 @@ struct Done {
     need_a_letter: Vec<Named>,
     /// Those who wrote the sign-in name themselves that they have there and here.
     wrote_login: Vec<Named>,
+    /// So many of whom nobody can say whether they did, and who are here with it.
+    may_have_written: usize,
+    /// The page that the owner said yes to does not name all of those.
+    not_on_the_page: bool,
     /// Those who have another sign-in name there by now than the one that was kept when they came.
     other_login: Vec<Named>,
+    /// Those who are disabled there or gone.
+    gone: Vec<Named>,
 }
 
 impl Done {
@@ -227,8 +233,8 @@ pub async fn bring(
         );
         let named = done.left_out.iter().map(Named::json).collect();
         let mut words = list("Not brought:", &done.left_out);
-        if !done.other_login.is_empty() {
-            words += &format!("\n\n{}", other_logins(&done));
+        for more in other_logins(&done) {
+            words += &format!("\n\n{more}");
         }
         return Err(problem.naming("not_brought", named, words));
     }
@@ -242,7 +248,7 @@ pub async fn bring(
         by: (id, print),
         agreed: &agreed,
         now: &now,
-        other_logins: done.other_login.len(),
+        other_logins: done.other_login.len() + done.gone.len(),
         wrote_logins: done.wrote_login.len(),
     };
     let mut kept = Vec::new();
@@ -267,7 +273,9 @@ pub async fn bring(
             "not_brought": named(&done.left_out),
             "need_a_letter": named(&done.need_a_letter),
             "wrote_sign_in_name_themselves": named(&done.wrote_login),
+            "may_have_written_sign_in_name": done.may_have_written,
             "other_sign_in_name": named(&done.other_login),
+            "gone_there": named(&done.gone),
             "not_read_of": named(&not_read_of),
             "folder": files.map(|files| files.folder.display().to_string()),
             "files": files.map(|files| &files.names),
@@ -414,20 +422,33 @@ impl MoveIn<'_> {
                     && let Some(why) = keeps_login(id_there, here, &tried)
                 {
                     done.other_login.push(Named::keeps_login(person, here, why));
-                } else if self.now.changed.wrote_logins.contains(id_there)
-                    && (came.contains(id_there) || person.here != HereAlready::No)
-                {
-                    done.wrote_login.push(Named::wrote_login(person));
+                } else if came.contains(id_there) || person.here != HereAlready::No {
+                    let named = |list: &MoveList| {
+                        list.changed.logins.contains(id_there)
+                            && !list.changed.wrote_logins.contains(id_there)
+                    };
+                    if self.now.changed.wrote_logins.contains(id_there) {
+                        done.wrote_login.push(Named::wrote_login(person));
+                    } else if named(self.now) {
+                        done.may_have_written += 1;
+                        done.not_on_the_page |= !named(self.agreed);
+                    }
                 }
             }
-            done.other_login
-                .extend(self.now.came_before.iter().map(Named::who_came_before));
+            for one in &self.now.came_before {
+                let all = match one.login {
+                    Some(_) => &mut done.other_login,
+                    None => &mut done.gone,
+                };
+                all.push(Named::who_came_before(one));
+            }
         }
         for all in [
             &mut done.left_out,
             &mut done.need_a_letter,
             &mut done.wrote_login,
             &mut done.other_login,
+            &mut done.gone,
         ] {
             all.sort_by(Named::in_order);
         }
@@ -681,14 +702,35 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
         let title = "Wrote the sign-in name themselves that they have in authentik:";
         said.push(list(title, &done.wrote_login));
     }
-    if !done.other_login.is_empty() {
-        said.push(other_logins(done));
+    if done.may_have_written > 0 {
+        let who = match done.may_have_written {
+            1 => "Of 1 person nobody can say whether they".to_owned(),
+            more => format!("Of {more} people nobody can say whether they"),
+        };
+        let page = if done.not_on_the_page {
+            "A new page names them: give the same command without --move."
+        } else {
+            "The page that the owner read names them."
+        };
+        said.push(format!(
+            "{who} wrote the sign-in name themselves that they have in authentik. {page} Look whether it is their own before you switch an app that is told one."
+        ));
     }
+    said.extend(other_logins(done));
     said
 }
 
-fn other_logins(done: &Done) -> String {
-    list("Have another sign-in name there by now:", &done.other_login)
+/// Those who are here with a sign-in name that is not the one there.
+fn other_logins(done: &Done) -> impl Iterator<Item = String> {
+    let all = [
+        ("Have another sign-in name there by now:", &done.other_login),
+        (
+            "Are here, and are disabled in authentik or gone from it:",
+            &done.gone,
+        ),
+    ];
+    let all = all.into_iter().filter(|(_, who)| !who.is_empty());
+    all.map(|(title, who)| list(title, who))
 }
 
 /// It is so for everybody, and not for one person.

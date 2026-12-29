@@ -83,6 +83,18 @@ pub struct InvitedThere {
     pub name: Option<String>,
 }
 
+/// What stands between somebody who is known and signing up to an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsWhoTheyAre {
+    MaySignUp,
+    /// See [`crate::SignedUp::GoesByOwner`].
+    GoesByOwner,
+    /// They belong there already.
+    BelongsThere,
+    /// They did, and an admin there invites them, or they stay out.
+    WasThere,
+}
+
 /// What the store does for sign-up. That somebody belongs to an organization in the end is
 /// [`Customers::sign_up`](crate::Customers::sign_up).
 pub trait SignUps: Storage {
@@ -91,6 +103,16 @@ pub trait SignUps: Storage {
         &self,
         app: AppId,
     ) -> impl Future<Output = Result<Option<TakesPeople>, Self::Error>> + Send;
+
+    /// Whether somebody can sign up to an app as who they are, where people come into this organization. To be
+    /// asked only for a session with a sign-in of its own
+    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)).
+    fn as_who_they_are(
+        &self,
+        person: PersonId,
+        app: AppId,
+        into: OrganizationId,
+    ) -> impl Future<Output = Result<AsWhoTheyAre, Self::Error>> + Send;
 
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(

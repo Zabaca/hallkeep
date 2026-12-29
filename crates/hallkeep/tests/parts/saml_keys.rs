@@ -89,6 +89,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
                 "had_by": { "id": "{id}", "name": "Kim Lee" },
                 "beside": [{ "id": "{id}", "name": "Sam Lind" }] }"#,
         ),
+        (
+            "account_deletion_sent",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" }, "account": "7", "agreed": false }"#,
+        ),
     ],
     ..Part::NONE
 };

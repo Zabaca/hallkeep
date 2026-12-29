@@ -22,7 +22,12 @@
 //! together, and an answer takes the id from there.
 //!
 //! **What an app signs is checked only over the address of a redirect.** Checking a signature inside
-//! a document from outside is what most faults in SAML were about, and ADR 0009 leaves it out.
+//! a document from outside is what most faults in SAML were about, and ADR 0009 leaves it out for apps.
+//!
+//! # The other way round
+//!
+//! [`outside`] is for a customer whose own login server speaks SAML: there Hallkeep is the app, and reads what
+//! that server signed. It shares nothing with the above but the library and the certificates.
 //!
 //! Only `library.rs` touches the library that makes and reads the documents.
 
@@ -34,6 +39,7 @@ pub mod fuzz;
 mod key;
 mod library;
 mod metadata;
+pub mod outside;
 mod request;
 mod text;
 

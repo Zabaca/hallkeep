@@ -296,12 +296,12 @@ impl Reading {
 
     /// Whether the log says that they wrote what they sign in as.
     fn is_known_to_have_written(&self, id: TheirPerson) -> bool {
-        self.changed.signed_up.contains_key(&id) || self.wrote(id).login == ByLog::Changed
+        self.wrote(id).has_login_they_wrote
     }
 
     /// Or may have, for all that the log tells.
     fn wrote_login(&self, id: TheirPerson, person: &Person) -> bool {
-        self.is_known_to_have_written(id)
+        self.changed.signed_up.contains_key(&id)
             || self.wrote(id).login != ByLog::Same
             || self.was_before(id, person)
     }

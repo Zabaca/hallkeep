@@ -108,7 +108,7 @@ The pages are made by the server, so nobody sees a page before it knows its app.
 
 - **Colour:** `<link rel="stylesheet" href="/assets/{version}/look/1a7f64.css">`, after `tokens.css`. The sheet is a sum on the colour in its address (`accent_for`): no database, no walls, kept for ever.
 - **Pictures:** `<picture>` with a `prefers-color-scheme` source, from `/look/picture/{organization}/{hash}.png`, with `width` and `height` so that nothing jumps. `image/png`, `nosniff`, `default-src 'none'`. A browser may keep it for a day; after a change the page names another address. A picture that no look names any more is removed with that change, and its address says 404.
-- **Policy:** the sign-in pages gain `img-src 'self'`. Nothing inline, as before.
+- **Policy:** the sign-in pages gain `img-src 'self'`. Nothing inline, as before, but the picture that waits on the page of one approval, which alone also has `data:`.
 - **Cost:** nothing without a look. With one, a sheet of some 300 bytes and a picture of at most 200 KB, each fetched once. Measured in 43c and 43d.
 
 ### Setting it
@@ -190,3 +190,24 @@ Each can go to `main` alone. A second language is not in it.
 **Decided.** A colour is kept as the accent that it comes to, written `#rrggbb`. A link opens where the page is, and tells where it came from to nobody. A page that sets up somebody's own passkey, password or second step takes the look of an app that is being opened, and never that of the only organization, since it is also reached from "how you sign in". A test sign-in signs in before the app is looked up, so those pages look as a sign-in for no app does.
 
 **Left.** Pictures (43d); the line of text, a configuration file and agents' plans (43e: until then a file holds no look, `LEFT_OUT` in `shape.rs`); the console form (43f).
+
+## Result of 43d (2026-12-28): pictures
+
+**What works.** An organization, and each of its apps, has a picture and one for dark screens: `PUT` and `DELETE` on `/look/picture` and `/look/picture-dark` under an organization and under `/apps/{app}`, the file as the body or `{"picture": base64}`, and `hallkeep look picture FILE [--dark] [--app NAME]` and `look remove-picture`. It stands on the question side of the sign-in page and of its steps, of an invitation and join, of going on, choosing an organization and signing out, above the name, at most 240 by 72 and on a phone beside the name at most 144 by 40. It is given out at `/look/picture/{organization}/{hash}.png` to anybody, as `image/png` under `default-src 'none'; sandbox`, kept a day. An agent's picture waits for a person, whose page shows the one that is there and the one asked for.
+
+**How large.** At most 512 KB sent (WebP 128 KB), 1024 a side, 200 KB kept. A logo of 480 by 144 with a soft ground is kept at 3 KB. A page loads one of the two, once a day.
+
+**Built.** The EXIF turn and the 200 KB in `hallkeep-look`; the pictures in `store/src/looks.rs` (table of 0054, no new migration); the routes in `api/src/looks.rs`, where a route can say that its body may be a picture file, which is read as the JSON that holds it, so that approvals and replays go on as they were; `signin` `picture.rs` and `place.html`; `img-src 'self'` on the sign-in pages. A picture is drawn one at a time, in the line of its caller and organization, and an organization sends at most 30 in an hour (counted by each copy of the server on its own, as letters are).
+
+**Found on the way.** The page of somebody's apps and the one that asks about signing out read the whole look as a person, who cannot see pictures: with a picture set they failed. It reads the colour alone now.
+
+**Decided.** Setting a picture is a command of its own, `look picture`, not a flag of `look set`: one command stays one request, with one version and one yes. The page of somebody's apps shows no picture. A picture for dark screens alone is shown on dark screens alone. The same file sent twice is one picture.
+
+**With real files** (a turned photo, a wide logo, a transparent one, at 360 px): the photo stands upright. A photo at a phone's own size is refused, and so is one of 600 by 800 and 42 KB as a JPEG: drawn anew as a PNG it is over 200 KB. One of 300 by 400 is taken. The refusal says so, and to send a photo of some 300 by 400; the limits of a file are said only to one that may be over them. Making it smaller ourselves is not done.
+
+**A yes sees all of it.** Writing in the colour of a light ground is an empty strip there and is read on a dark screen. So the page where a person answers shows each picture that is not the one for dark screens on both grounds, and as large as anybody will see it, on a phone too. Zoomed in on a phone, the name goes under the picture where no room is left beside it. The page holds the picture that is asked for in itself, so it is drawn once for each load and no picture that failed to come is asked about: where it cannot be drawn, the page says so and offers no yes. There is no address of its own for a picture that waits.
+
+**Ended.** Nothing of the look of an organization that has ended is shown or given out, its pictures included, and a page of a sign-in that was begun before takes no other organization's look.
+
+**Not looked at.** A picture with a wide gamut. The pages with a picture were walked once by hand in Firefox and WebKit; the journeys that stay run in Chromium.
+

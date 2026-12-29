@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Makes the answers of a customer's SAML server that Hallkeep has to refuse, and some that it has to take.
 
-    tests/saml/hostile/make.py        writes answers/*.xml, answers/cases.json and the certificates
+    tests/saml/hostile/make.py          writes answers/*.xml, answers/cases.json and the certificates
+    tests/saml/hostile/make.py --list   writes answers/cases.json alone, and leaves the answers as they are
+    tests/saml/hostile/make.py --more   as --list, and writes the answers by the newest key, which it makes anew
 
 Needs Python and openssl, and none of what is judged with it. It writes canonical XML itself, so that what
 is signed is the text as it stands here. The keys are made anew each time and thrown away.
 
 Robin is whom the customer's server signed. Olive is an owner, whom nobody signed: whoever reads her in one
 of these has been deceived.
+
+`refuses` is what is wrong with an answer. It was written before there was code to read one, and the code is held
+against it: it is never changed to fit. `says` is what Hallkeep says first, and SAYS has those where that is
+another word.
 """
 
 import base64
@@ -17,6 +23,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -41,6 +48,33 @@ THEM = "https://sso.northwind.example/metadata"
 ASKED = "_asked-1"
 ROBIN = "robin@northwind.example"
 OLIVE = "olive@northwind.example"
+# A case that names no certificate goes by the one in `given`.
+AFTER = "northwind-after.pem"
+
+# Often two things are wrong at once, and one of them is found first. Each of these is true of the answer as well.
+SAYS = {
+    # The signature on the one read is good. What is wrong is that there is another one.
+    "wrapped-3": "one-assertion",
+    # Nobody signed the one that stands where it is read.
+    "in-advice": "signature",
+    "signature-under-xml-xmlns": "signature",
+    # There is no one signature over what the answer says, or it is over two things.
+    "two-signed": "signature",
+    "two-references": "signature",
+    # What is signed stands in something that is no SAML answer, and nobody signed that.
+    "another-namespace": "signature",
+    "another-root": "signature",
+    # The way of signing that they name is not one that we take, so nothing is looked up or counted.
+    "covers-another-site": "algorithm",
+    "covers-a-file": "algorithm",
+    "name-left-out": "algorithm",
+    "a-program-in-it": "algorithm",
+    # A namespace that is no whole address, which the reader does not take from anybody.
+    "void-digest": "form",
+    "void-signature": "form",
+    # A form that is right, around a name that is none.
+    "no-name": "name",
+}
 
 
 def b64(raw):
@@ -123,7 +157,7 @@ def response(inside, ID="_response-1", destination=BACK_TO, asked=ASKED, issuer=
             f'<samlp:Status><samlp:StatusCode Value="{status}"></samlp:StatusCode></samlp:Status>{inside}</samlp:{root}>')
 
 
-def cases(theirs, before, stranger):
+def cases(theirs, before, stranger, after):
     """Each is a name, what it is, how it has to end, and the text."""
     all_cases = []
 
@@ -167,6 +201,42 @@ def cases(theirs, before, stranger):
     lines = "\n".join(re.findall(".{1,76}", re.search("<ds:SignatureValue>(.*?)<", ok)[1]))
     takes("good-lines", "The signature stands in lines, as many servers write it",
           one(re.sub("<ds:SignatureValue>.*?<", lambda _: f"<ds:SignatureValue>\n{lines}\n<", ok)))
+
+    # OpenSAML, and so Shibboleth and others, names prefixes in the signature (InclusiveNamespaces). The namespaces
+    # of those are signed wherever they are declared, also outside of the assertion and where only a value uses them.
+    # A list that is signed with the default namespace says "#default".
+    xs = ' xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+    text_of = lambda declares: (f'<saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue{declares} xmlns:xsi='
+                                f'"http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">{ROBIN}</saml:AttributeValue>'
+                                "</saml:Attribute></saml:AttributeStatement>")
+
+    def listed(what_stands, what_is_signed, in_reference="", in_list="", around="", list_declares=""):
+        """The prefixes that the reference names and those that the list of what is signed names."""
+        names = lambda prefixes: f'<ec:InclusiveNamespaces xmlns:ec="{EXC}" PrefixList="{prefixes}"></ec:InclusiveNamespaces>' if prefixes else ""
+        step = f'<ds:Transform Algorithm="{EXC}">{names(in_reference)}</ds:Transform>'
+        info = signed_info(reference("#_assertion-1", what_is_signed, transforms=(ENVELOPED, step)))
+        info = info.replace("</ds:CanonicalizationMethod>", names(in_list) + "</ds:CanonicalizationMethod>")
+        value = after.sign(info.replace(f'<ds:SignedInfo xmlns:ds="{DS}">', f'<ds:SignedInfo xmlns:ds="{DS}"{list_declares}>'))
+        return one(what_stands.replace(HOLE, signature(info, value, after.certificate)), declares=around)
+
+    def takes_newest(name, what, text):
+        takes(name, what, text)
+        all_cases[-1][2]["certificate"] = AFTER
+
+    typed = assertion(attributes=text_of(""))
+    saml_ns = f' xmlns:saml="{SAML}"'
+    with_xs = bare(typed).replace(saml_ns, saml_ns + xs, 1)
+    takes_newest("good-prefix-list", "The signature names a prefix that is declared outside of the assertion",
+                 listed(typed, with_xs, in_reference="xs", around=xs))
+    takes_newest("good-prefix-list-of-the-list", "The same for the list of what is signed",
+                 listed(typed, bare(typed), in_list="xs", around=xs, list_declares=xs))
+    takes_newest("good-prefix-list-twice", "Both of them name it", listed(typed, with_xs, "xs", "xs", xs, xs))
+    inside = assertion(attributes=text_of(xs))
+    takes_newest("good-prefix-list-inside", "The prefix is declared where it is used, in the assertion",
+                 listed(inside, bare(inside), in_reference="xs"))
+    nobodys = ' xmlns="https://northwind.example/"'
+    takes_newest("good-prefix-list-default", "The signature names the default namespace too, which is declared outside",
+                 listed(typed, with_xs.replace(saml_ns, nobodys + saml_ns, 1), in_reference="xs #default", around=nobodys + xs))
 
     # --- The eight ways of wrapping (Somorovsky and others, 2012, as SAML Raider numbers them) ----
     empty_whole = whole.replace(whole_signature, "")
@@ -224,6 +294,9 @@ def cases(theirs, before, stranger):
             one(re.sub("<ds:SignatureValue>.*?<", "<ds:SignatureValue><", ok)))
     refuses("altered-name", "signature", "Another name after signing", one(ok.replace(ROBIN, OLIVE)))
     refuses("altered-around", "signature", "The answer is signed, and its assertion was changed", whole.replace(ROBIN, OLIVE))
+    refuses("altered-prefix", "signature", "A prefix that the signature names stands for something else, outside of the assertion",
+            listed(typed, with_xs, in_reference="xs", around=xs.replace("XMLSchema", "Other")))
+    all_cases[-1][2]["certificate"] = AFTER
     digest_of_evil = b64(hashlib.sha256(same.encode()).digest())
     refuses("altered-digest", "signature", "Another name, with the right digest for it",
             one(re.sub("<ds:DigestValue>.*?<", f"<ds:DigestValue>{digest_of_evil}<", ok).replace(ROBIN, OLIVE)))
@@ -375,22 +448,33 @@ def cases(theirs, before, stranger):
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
-    for old in OUT.iterdir():
-        old.unlink()
+    # The keys are thrown away, so other answers would not be the ones that were judged.
+    more = sys.argv[1:] == ["--more"]
+    everything = not sys.argv[1:]
+    assert everything or more or sys.argv[1:] == ["--list"], __doc__
+    if everything:
+        OUT.mkdir(exist_ok=True)
+        for old in OUT.iterdir():
+            old.unlink()
     with tempfile.TemporaryDirectory() as folder:
-        keys = [Key(pathlib.Path(folder), name) for name in ("northwind", "northwind-before", "stranger")]
+        keys = [Key(pathlib.Path(folder), name) for name in ("northwind", "northwind-before", "stranger", "northwind-after")]
         listed = []
         for name, what, ends, text in cases(*keys):
             assert HOLE not in text, name
-            (OUT / f"{name}.xml").write_text(text, encoding="utf-8", newline="")
+            if everything or more and ends.get("certificate") == AFTER:
+                (OUT / f"{name}.xml").write_text(text, encoding="utf-8", newline="")
+            # One that is read as what was signed is not refused, and nothing is said of it.
+            if "refuses" in ends and "or_reads" not in ends:
+                ends["says"] = SAYS.get(name, ends["refuses"])
             listed.append({"name": name, "what": what, **ends})
         for key in keys:
             name = pathlib.Path(key.pem).name
-            (OUT / name).write_text(pathlib.Path(key.pem).read_text())
+            if everything or more and name == AFTER:
+                (OUT / name).write_text(pathlib.Path(key.pem).read_text())
     names = [case["name"] for case in listed]
     # Also where capitals and small letters are one, as on a Mac.
     assert len({name.lower() for name in names}) == len(names)
+    assert SAYS.keys() <= set(names)
     # Two are no files. The same answer twice, and a good one with a megabyte of spaces in it, are made by the test.
     given = {"at": AT, "us": US, "back_to": BACK_TO, "them": THEM, "asked": ASKED, "nobody_signed": OLIVE, "certificate": "northwind.pem"}
     (OUT / "cases.json").write_text(json.dumps({"given": given, "cases": listed}, indent=1, ensure_ascii=False) + "\n")

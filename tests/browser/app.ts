@@ -18,6 +18,18 @@ interface Begun {
   nonce: string;
 }
 
+/** Whoever is here belongs to another organization by now than the one that the apps are from. */
+export async function everybodyFromElsewhere(hallkeep: Hallkeep) {
+  await hallkeep.database.unsafe(`SET session_replication_role = replica;
+    INSERT INTO organizations (id, name, title, rules)
+      SELECT md5('bakery')::uuid, 'lakeside-bakery', 'Lakeside Bakery', rules
+      FROM organizations WHERE name = 'northwind-dental';
+    DELETE FROM access;
+    DELETE FROM membership_roles;
+    UPDATE memberships SET organization_id = md5('bakery')::uuid;
+    SET session_replication_role = origin`);
+}
+
 /** Another organization that the same person belongs to, and through which the app is open too. */
 export async function anotherOrganization({ database: db }: Hallkeep) {
   const id = crypto.randomUUID();

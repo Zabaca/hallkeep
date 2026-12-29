@@ -169,8 +169,13 @@ impl Authentik {
             }
             let fields: BTreeSet<_> = saves.iter().flat_map(|save| save.wrote.keys()).collect();
             let any = fields.iter().map(|field| by_log(field, saves, before, is));
+            let mut logins = saves
+                .iter()
+                .filter_map(|save| save.wrote.get(&Field::Login));
             let wrote = Wrote {
                 login,
+                has_login_they_wrote: login == ByLog::Changed
+                    && logins.any(|one| one.as_str() == Some(&*is.known_as.login)),
                 address,
                 upn: of(Field::upn()),
                 any: any.max().unwrap_or_default(),
