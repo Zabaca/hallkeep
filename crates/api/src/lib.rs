@@ -20,6 +20,7 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
+use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
     Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management, Means, Organizations,
@@ -96,6 +97,7 @@ pub trait Storage:
     + SamlApps
     + SamlLogins
     + OutsideLogins
+    + Provisioning
     + Clone
     + 'static
 {
@@ -125,6 +127,7 @@ impl<S> Storage for S where
         + SamlApps
         + SamlLogins
         + OutsideLogins
+        + Provisioning
         + Clone
         + 'static
 {
@@ -138,6 +141,8 @@ struct App<S> {
     post: Arc<dyn Postbox>,
     /// What knows SAML, and reaches the metadata of apps.
     saml: Arc<dyn SamlSetup>,
+    /// What knows SCIM, and reaches apps.
+    provisioning: Arc<dyn AppSetup>,
     tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
@@ -190,6 +195,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         saml_keys::routes(),
         saml::routes(),
         outside_logins::routes(),
+        provisioning::routes(),
     ]
     .into_iter()
     .flatten()
@@ -229,6 +235,7 @@ impl<S: Storage> Api<S> {
         ring: Arc<KeyRing>,
         post: Arc<dyn Postbox>,
         saml: Arc<dyn SamlSetup>,
+        provisioning: Arc<dyn AppSetup>,
     ) -> Self {
         Self {
             app: Arc::new(App {
@@ -236,6 +243,7 @@ impl<S: Storage> Api<S> {
                 ring,
                 post,
                 saml,
+                provisioning,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),
                 callers: limits::Callers::default(),
