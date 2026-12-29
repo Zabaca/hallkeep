@@ -534,7 +534,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Tried:** 32 guards were taken out one at a time. 27 made a test fail, and for the other five there is a test now.
 
-**Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1d there is no way to give one, which the connection itself says.
+**Known then:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1d there is no way to give one, which the connection itself says.
 
 ## Result of 33e-1c
 
@@ -562,5 +562,28 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
-- Where it cannot be told whether an account is still used, a yes can still give it to somebody else here, while the words speak only of turning it off.
+- Where it cannot be told whether an account is still used, a yes can still give it to somebody else here. Whoever is asked is told to look first (33e-1d).
 - A yes to the question of whoever left can turn off an account that somebody here is asked about. That can be undone in the app.
+
+## Result of 33e-1d, first half
+
+**There is:** four routes at `/apps/{app}/provisioning`. POST `/workspace` says whose the workspace is, or takes that back. GET `/waiting` lists whose accounts wait for a person, and POST `/waiting/yes` says yes to some of them by name. POST `/preview/{preview}/yes` says yes to a whole preview, or to its deletions. All of them take `manage_apps`. The console and the command have none of it yet (33g-1, 33e-2).
+
+**Decided here**
+
+- **Whoever says whose the workspace is sends the number that they have read** (`closed_when_said`), and with another number nothing is said (`question_outdated`). It counts whoever waits for nothing else, also those whom the app did not turn off after a yes. It says "up to", since whoever has the app elsewhere is among them and keeps their account.
+- **An agent's word on it always waits for a person,** as with a whole preview, also where agents do everything else at once. The person reads the same sentence, and the number.
+- **It can be taken back,** and then no yes from before counts any more, since each was given to accounts that were thought to be nobody else's. That another token or address took it back is in the log with that change.
+- **A yes to turning off stays one.** Where it was given before the word on the workspace and is done after it, the account is turned off, and not deleted, also in an app that deletes. Whoever has chosen that accounts are deleted reads that such a one stays in the app, turned off.
+- **What a yes would mean** (`answer`) is null wherever no yes is taken, and then the reason says what is to be done in the app, and nothing of a yes.
+- **The reason that is a question's own comes before the general one,** that Hallkeep cannot see whether the account is still used. Before both come that somebody still uses it, and that it can be somebody else's. Where an account goes to somebody else here, it is said to look first whether anybody still works with it.
+- **Who may say it** is the lowest role that reaches everybody whom the question names (`needs_role`), also as they were when they left. An admin who cannot reads whom to ask.
+- **An agent sees who waits and what a yes would mean,** and nothing that the app says. It can send a yes with `read`, which a person then allows, and is shown the account.
+- **A file has none of the four** (`LEFT_OUT`): each is a yes to what somebody has read, once.
+
+**Tried:** @@GUARDS@@
+
+**Known**
+
+- The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
+- "It is not theirs" is the second half.

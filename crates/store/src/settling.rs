@@ -300,7 +300,6 @@ impl Tx<InOrganization> {
         account: &AccountThere<'_>,
     ) -> Result<(Self, StillUsed)> {
         let (tx, still_have) = self.who_has_without(app, members).await?;
-        // Of whoever cannot be told from somebody who uses it, no address says more.
         let of_members = still_have.into_iter().map(|(_, is)| is).max();
         let of_members = of_members.unwrap_or(StillUsed::No);
         tx.or_used_by_an_address(app, own, of_members, account)

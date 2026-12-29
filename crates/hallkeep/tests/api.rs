@@ -5772,6 +5772,20 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
             assert!(!fix.to_lowercase().contains("yes"), "{fix}");
         }
     }
+    // The account goes to somebody else here, who gets all that is in it.
+    let theirs = json!({ "step": { "unclear": { "somebody_elses": { "who": { "member": admin.to_string() }, "account": account } } } });
+    let first_look = "Look in the app first whether anybody still works with it";
+    for is_said in [false, true] {
+        run(format!(
+            "UPDATE provisioning SET own_workspace = {is_said};
+            UPDATE app_accounts SET waits = '{theirs}', seen = '{{ \"should\": \"have\" }}' WHERE membership_id = '{robin}'"
+        ))
+        .await;
+        let one = first().await;
+        assert_eq!(one["answer"], "hand_over", "{one}");
+        let fix = one["step"]["why"]["fix"].as_str().unwrap();
+        assert_eq!(fix.contains(first_look), !is_said, "{fix}");
+    }
     // Once it is said whose the workspace is, nothing else is to be looked at. And nothing is deleted before that.
     run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
     run(format!(

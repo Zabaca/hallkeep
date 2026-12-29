@@ -1269,12 +1269,19 @@ impl WaitingShown {
             .and_then(whose_it_is)
             .or_else(|| one.comes_after.then(asked_of_another));
         let last = one.used.and_then(if_nothing_else);
+        // Somebody else gets what was theirs, with all that is in it.
+        let looks_first = last.is_some() && answer.is_some() && one.had_by.is_some();
         let names = one.others.iter().chain(&one.had_by).chain([&one.member]);
         let step = one.waits.and_then(|kept| told.waits(&kept));
         let step = step.map(|step| StepShown::of(step, names, answer.is_some()));
         Self {
             step: step.map(|step| StepShown {
-                why: first.or(step.why).or(last),
+                why: first
+                    .or_else(|| {
+                        step.why
+                            .map(|why| if looks_first { look_first(why) } else { why })
+                    })
+                    .or(last),
                 ..step
             }),
             person: person(one.member),
@@ -1474,6 +1481,15 @@ fn asked_of_another() -> Note {
         "Somebody who can open the app is asked whether this account is theirs.",
         "Answer that question first. Hallkeep then looks at this account once more.",
     )
+}
+
+/// The same for an account that goes to somebody else here.
+fn look_first(why: Note) -> Note {
+    let fix = format!(
+        "{} Look in the app first whether anybody still works with it: Hallkeep cannot see that.",
+        why.fix
+    );
+    Note { fix, ..why }
 }
 
 fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {

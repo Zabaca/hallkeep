@@ -215,7 +215,7 @@ impl Tx<InOrganization> {
     /// Whether somebody still uses the account that each of these questions is about. Those who can open the app here get what
     /// is theirs, so of whoever is asked about it is asked only when they are to have none.
     ///
-    /// Everybody whom the questions name is asked about at once: that reads all who are known in the app.
+    /// Everybody whom the questions name is asked about at once, each once.
     async fn ask_which_are_still_used(
         self,
         app: AppId,
