@@ -59,7 +59,7 @@ fn kept_as(organization: OrganizationId, picture: &NewPicture) -> PictureOf {
     }
 }
 
-fn look_of(row: &PgRow) -> Result<Look> {
+pub(crate) fn look_of(row: &PgRow) -> Result<Look> {
     Ok(Look {
         picture: picture_of(row, "picture", "picture_sides")?,
         picture_dark: picture_of(row, "picture_dark", "dark_sides")?,
@@ -136,6 +136,13 @@ impl Tx<InOrganization> {
             .map(Option::unwrap_or_default)
     }
 
+    /// What is set for the organization itself, and for each of its apps.
+    pub(crate) async fn every_look(&mut self) -> Result<Vec<PgRow>> {
+        let query = format!("SELECT looks.app_id, {COLUMNS} FROM looks WHERE organization_id = $1");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query)).bind(self.organization());
+        Ok(rows.fetch_all(self.connection()).await?)
+    }
+
     async fn look_now(&mut self, app: Option<&Ref<AppId>>) -> Result<LookNow> {
         let own = self.look_set(None).await?;
         let Some(app) = app else {
@@ -160,7 +167,7 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn change_look(
+    pub(crate) async fn change_look(
         &mut self,
         by: &Acting,
         app: Option<&Ref<AppId>>,

@@ -249,6 +249,85 @@ async fn a_line_of_text_is_quoted_on_the_question_side_under_whose_it_is() {
 }
 
 #[tokio::test]
+async fn a_file_sets_a_look_and_an_agents_waits_as_it_does_by_hand() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    app(&mut owner, "Wiki").await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let plans = format!("{here}/plans");
+    let file = |text: &str| json!({ "file": "hallkeep.toml", "text": text });
+
+    // A line that could be followed is refused where it stands.
+    let bad = "[organization.look]\nline = \"See help.example.com\"\n";
+    let refused = owner.post(&plans, &file(bad)).await;
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    assert!(
+        refused.body.contains("organization.look.line"),
+        "{}",
+        refused.body
+    );
+
+    let text = format!(
+        "[organization.look]\ncolour = \"#1A7F64\"\nline = \"Welcome back.\"\nhelp_address = \"{HELP}\"\n\
+         [apps.wiki.look]\nterms_address = \"{TERMS}\"\n"
+    );
+    let plan = owner.post(&plans, &file(&text)).await;
+    assert_eq!(plan.status, 200, "{}", plan.body);
+    let id = plan.json()["id"].as_str().unwrap().to_owned();
+    let applied = owner.post(&format!("{plans}/{id}/apply"), &json!({})).await;
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    let is = owner.get(&format!("{here}/apps/wiki/look")).await.json();
+    assert_eq!(is["set"]["terms_address"], TERMS);
+    assert_eq!(is["shown"]["line"], "Welcome back.");
+    assert_eq!(is["shown"]["colour"], "#1a7f64");
+    // Once done, the same file asks for nothing.
+    let again = owner.post(&plans, &file(&text)).await;
+    assert_eq!(again.json()["changes"], json!([]), "{}", again.body);
+    let export = owner.get(&format!("{here}/export")).await;
+    for part in [
+        "[organization.look]",
+        "line = \\\"Welcome back.\\\"",
+        "[apps.wiki.look]",
+    ] {
+        assert!(export.body.contains(part), "{part}: {}", export.body);
+    }
+
+    // An agent that applies a file with another line waits for a person, who reads it.
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let made = owner.post(&format!("{here}/keys"), &key).await;
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let http = reqwest::Client::new();
+    let asks = async |path: String, body: Value| {
+        let request = http
+            .post(format!("{}{path}", server.base))
+            .bearer_auth(&key);
+        let answer = request.json(&body).send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+    let other = "[organization.look]\nline = \"Ask the front desk.\"\n";
+    let (status, plan) = asks(plans.clone(), file(other)).await;
+    assert_eq!(status, 200, "{plan}");
+    let id = plan["id"].as_str().unwrap();
+    let (status, said) = asks(format!("{plans}/{id}/apply"), json!({})).await;
+    assert_eq!(status, 202, "{said}");
+    assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    let guest = server.browser().get("/sign-in").await;
+    assert!(!guest.body.contains("front desk"), "{}", guest.body);
+    let path = said["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(support::ISSUER).unwrap();
+    let page = owner.get(path).await;
+    assert!(page.body.contains("Ask the front desk."), "{}", page.body);
+
+    // Empty text takes a part away, which waits for nobody.
+    let gone = "[organization.look]\nline = \"\"\n";
+    let (_, plan) = asks(plans.clone(), file(gone)).await;
+    let id = plan["id"].as_str().unwrap();
+    let (status, said) = asks(format!("{plans}/{id}/apply"), json!({})).await;
+    assert_eq!(status, 200, "{said}");
+}
+
+#[tokio::test]
 async fn an_invitation_and_my_apps_look_as_their_organization() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;

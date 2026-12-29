@@ -869,6 +869,8 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         // Tables, whose own settings are looked at by themselves.
         "apps.*.saml",
         "apps.*.saml.naming",
+        "organization.look",
+        "apps.*.look",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {

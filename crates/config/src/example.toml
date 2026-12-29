@@ -10,6 +10,14 @@ name = "example"                   # Which organization this is for. Alone it is
 title = "Example"                  # What people read, on the sign-in page too.
 audit_kept_days = 365              # 30 to 3660. Shorter takes an owner and --allow-remove.
 
+# How the sign-in pages look. Pictures are not in a file: see "hallkeep look picture".
+[organization.look]
+colour = "#1a7f64"                 # "" for none, as for each of these.
+line = "Welcome back. Lost? Ask the front desk."   # Nothing in it that could be a link or a number.
+help_address = "https://example.com/help"
+terms_address = "https://example.com/terms"
+privacy_address = "https://example.com/privacy"
+
 [rules]                            # What everyone needs to sign in to anything here.
 methods = ["passkey", "password"]  # Also "email_code" and "outside_login".
 second_step = true                 # Whether a password or an emailed code needs one.
@@ -62,6 +70,13 @@ access = [
     "robin@example.com",
     { to = "platform", role = "admin" },
 ]
+
+[apps.grafana.look]                # What stands here goes before the organization's, part by part.
+colour = "#2b5fd9"
+line = "The charts of the whole company."
+help_address = "https://example.com/charts/help"
+terms_address = ""
+privacy_address = ""
 
 [apps.grafana.roles]               # What the app knows people as, and what each is called.
 admin = "Admin"
