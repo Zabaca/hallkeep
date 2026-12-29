@@ -602,3 +602,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `a_login_that_changes_at_that_very_moment_leaves_no_proof` holds a lock until it has seen who waits, with the usual limits, and was red once at a load of about 45 | `testing::patient` | PR 218 |
 | Turning sign-up off at an app whose organization for it is gone writes `sign_up_turned_off` to the log, though it was off already | Look at `into_organization_id` too before it is written | ticket 41, part 6 |
 | `hallkeep app customers add` has no `--had-by`: that somebody else had the name before can be said by the API and in the console alone | The flag | PR 214 |
+| A customer's SAML server can say when it wants a sign-in to end (`SessionNotOnOrAfter`); it is passed over, and our own rules say how long one lasts | End it then, if a customer asks | 45 |
