@@ -24,7 +24,7 @@ use crate::site::Here;
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, frame_for, invited_as, now, only_the_way};
+use super::{IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, frame_for, invited_as, now, only_the_way, way_to};
 
 const AT: &str = "/sign-up/as-i-am";
 
@@ -138,6 +138,7 @@ impl Known {
         Joins {
             at: AT.to_owned(),
             to: self.takes.into_title.clone(),
+            way: way_to(&self.takes),
             fields,
         }
     }
@@ -366,8 +367,7 @@ pub async fn page_again<S: Storage>(
         Err(instead) => return Ok(instead),
     };
     is_same(&known.session, &sent.session)?;
-    let by = frame_for(&here, &known.takes).line.by;
-    let frame = Frame::without_script(&here).by(by);
+    let frame = Frame::without_script(&here).on(way_to(&known.takes));
     let keeps = sent.ticked.keeps();
     let (typed, _) = Typed::read(&sent.given_name, &sent.family_name);
     if !known.asks.joins.opens.is_empty() && !known.asks.joins.is_unseen(&keeps) {
@@ -525,7 +525,11 @@ pub async fn finish<S: Storage>(
     };
     let takes = app.signs_up_to(&here, &asked).await?;
     let passkeys = &here.site.passkeys;
-    let passkey = passkeys.read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    let title = "First passkey".to_owned();
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, title);
+    let passkey = passkey.await?;
     // The browser can have changed hands between the two steps.
     if PersonId::from_uuid(person) != full.person() {
         return Err(Problem::from(&SOMEONE_ELSE));

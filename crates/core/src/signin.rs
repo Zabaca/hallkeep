@@ -5,6 +5,7 @@ use std::future::Future;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::Look;
 use crate::{
     AppId, FullySignedIn, MeansVersion, Mention, OrganizationId, PersonId, RequestId, Role,
     Session, Storage, Takes,
@@ -64,6 +65,8 @@ pub struct Home {
     pub recovered_at: Option<OffsetDateTime>,
     /// The addresses that apps are not told yet.
     pub to_show: Vec<ToShow>,
+    /// How the page looks: as their organization's do, when they are in one.
+    pub look: Look,
 }
 
 /// An address that an organization shows of somebody, and that nothing has shown to be theirs, or that they

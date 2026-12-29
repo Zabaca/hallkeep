@@ -27,7 +27,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, show, show_as};
+use crate::pages::{Frame, Way, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -222,6 +222,7 @@ pub struct Joins {
     pub at: String,
     /// The organization's title.
     pub to: String,
+    pub way: Way,
     /// What the page's address holds, to go back with the button.
     pub fields: Vec<(&'static str, String)>,
 }
@@ -419,6 +420,7 @@ async fn page_again<S: Storage>(
     }
     if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
+        let frame = frame.looking(&page.invited.look);
         return show(&JoinPage {
             frame,
             typed: parts,
@@ -435,6 +437,10 @@ fn by_link(link: &str, invited: Invited) -> Joins {
     Joins {
         at: format!("/invitation/{link}"),
         to: invited.to,
+        way: Way {
+            by: None,
+            look: invited.look,
+        },
         fields: Vec::new(),
     }
 }
@@ -482,7 +488,7 @@ async fn shown<S: Storage>(
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
         return show(&InvitationPage {
-            frame,
+            frame: frame.looking(&invited.look),
             link,
             name,
             typed,
@@ -532,7 +538,7 @@ pub fn stops_page<S: Storage>(
     let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
     StopsPage {
         typed,
-        frame,
+        frame: frame.on(to.way.clone()),
         joins: to,
         session: session.id.as_uuid().to_string(),
         fields: fields(joins, keeps),
@@ -555,7 +561,7 @@ async fn join_page<S: Storage>(
 ) -> Result<JoinPage, Problem> {
     let home = app.storage.home(session).await;
     Ok(JoinPage {
-        frame: Frame::of(here),
+        frame: Frame::of(here).looking(&invited.look),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
@@ -843,7 +849,11 @@ async fn finish<S: Storage>(
     }
     let person = PersonId::from_uuid(person);
     let passkeys = &here.site.passkeys;
-    let passkey = passkeys.read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    let title = "First passkey".to_owned();
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, title);
+    let passkey = passkey.await?;
     let Some(name) = name else {
         let full = fresh_to_change(&app, &here).await?;
         // The browser can have changed hands between the two steps.
@@ -894,7 +904,7 @@ async fn password_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let (_, invited) = with_password(&app, &here, &link).await?;
     show(&JoinPasswordPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).looking(&invited.look),
         link,
         name: invited.name.clone().unwrap_or_default(),
         address: invited.address.clone(),
@@ -930,7 +940,7 @@ async fn password<S: Storage>(
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
-            frame: Frame::of(&here),
+            frame: Frame::of(&here).looking(&invited.look),
             link: link.clone(),
             name: typed.name.trim().to_owned(),
             address: invited.address.clone(),

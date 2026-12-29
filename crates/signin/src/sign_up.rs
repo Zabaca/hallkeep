@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::invitations::Typed;
 use crate::means::NO_MAIL;
 use crate::means::code::{Address, After, Digits, and_after, wrong_digits};
-use crate::pages::{AskedBy, CodePage, Frame, Wrong, show, show_as};
+use crate::pages::{AskedBy, CodePage, Frame, Way, Wrong, show, show_as};
 use crate::problem::{Held, Problem, Told};
 use crate::setup::{typed_address, typed_title};
 use crate::sign_in::Asked;
@@ -332,21 +332,22 @@ async fn asked<S: Storage>(
 
 /// Its last line says what they sign up to, and whose it is.
 fn frame_for(here: &Here, takes: &TakesPeople) -> Frame {
-    Frame::of(here).by(Some(AskedBy {
-        app: takes.app.title.clone(),
-        owner: takes.owner_title.clone(),
-    }))
+    Frame::of(here).on(way_to(takes))
 }
 
-fn digits_page_of(
-    here: &Here,
-    by: Option<AskedBy>,
-    asked: Asked,
-    id: Uuid,
-    wrong: Option<Wrong>,
-) -> CodePage {
+fn way_to(takes: &TakesPeople) -> Way {
+    Way {
+        by: Some(AskedBy {
+            app: takes.app.title.clone(),
+            owner: takes.owner_title.clone(),
+        }),
+        ..Way::default()
+    }
+}
+
+fn digits_page_of(here: &Here, way: Way, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
-        frame: Frame::of(here).by(by),
+        frame: Frame::of(here).on(way),
         purpose: CodeFor::SignUp,
         to: here.typed_by(id.as_bytes()),
         send_to: format!("/sign-up/{id}"),
@@ -364,8 +365,8 @@ async fn digits_page<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
-    let by = app.on_the_way(&here, &asked).await?;
-    show(&digits_page_of(&here, by, asked, id, None))
+    let way = app.on_the_way(&here, &asked).await?;
+    show(&digits_page_of(&here, way, asked, id, None))
 }
 
 async fn typed<S: Storage>(
@@ -399,8 +400,8 @@ async fn typed<S: Storage>(
         let whose = whose.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let wrong = Some(wrong_digits(Some(reference)));
-        let by = app.on_the_way(&here, &asked).await?;
-        let page = digits_page_of(&here, by, asked, id, wrong);
+        let way = app.on_the_way(&here, &asked).await?;
+        let page = digits_page_of(&here, way, asked, id, wrong);
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -472,7 +473,7 @@ async fn join<S: Storage>(
     };
     if typed.passkey.is_some() {
         return show(&NamePage {
-            frame: Frame::without_script(&here).by(page.frame.line.by),
+            frame: Frame::without_script(&here).on(way_to(&page.takes)),
             asked,
             name: name.clone(),
             typed: parts_typed,

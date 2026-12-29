@@ -43,10 +43,14 @@ impl Back<'_> {
         }
 
         let id_token = answer.text("id_token").ok_or(Fault::Nobody)?;
-        let signed = server.signed(id_token, sends, now).await?;
+        let id_token = Zeroizing::new(id_token.to_owned());
+        // What they sent is let go before anything more is asked, here and below.
+        drop(answer);
+        let signed = server.signed(&id_token, sends, now).await?;
         let judged = token::judge(&signed, self.login, &self.begun, access_token.shown(), now)?;
         let (who, how, signed_in_at) = judged;
         let mut claims = Claims::of(&signed);
+        drop(signed);
         // A strict server says no more in the token than who it is (OpenID Connect Core, 5.4).
         let claims = match &server.userinfo {
             Some(at) if claims.name.is_none() || claims.addresses.is_empty() => {
@@ -162,6 +166,9 @@ async fn github(login: &Login, sends: &impl Sends, token: Secret) -> Result<Said
     let person = Object::read(&answer.body).ok_or(Fault::Unreadable)?;
     let number = person.get("id").and_then(Value::as_u64);
     let number = number.filter(|number| *number > 0).ok_or(Fault::Nobody)?;
+    let name = person.text("name").and_then(claimed);
+    drop(person);
+    drop(answer);
     let addresses = async {
         let request = of_the_person(at(GITHUB_ADDRESSES)?, token, GITHUB_ACCEPTS);
         let answer = ask(sends, request).await?.told()?;
@@ -180,10 +187,7 @@ async fn github(login: &Login, sends: &impl Sends, token: Secret) -> Result<Said
                 .collect(),
         )
     };
-    let claims = addresses.await.map(|addresses| Claims {
-        name: person.text("name").and_then(claimed),
-        addresses,
-    });
+    let claims = addresses.await.map(|addresses| Claims { name, addresses });
     Ok(Said {
         came_back_to: login.returns_to().clone(),
         who: Outsider {

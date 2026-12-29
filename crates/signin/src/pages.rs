@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession,
-    OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
+    AskedState, CodeFor, Has, Home, Look, Method, Next, OfApp, OwnAddress, OwnKey, OwnMeans,
+    OwnSession, OwnSessions, RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -32,16 +32,16 @@ pub struct Line {
 }
 
 impl Line {
-    /// The line of a page on the way to `app`, which belongs to `owner`.
-    pub fn to(issuer: &str, app: &str, owner: Option<String>) -> Self {
-        let by = owner.map(|owner| AskedBy {
-            app: app.to_owned(),
-            owner,
-        });
-        Self {
-            by,
-            ..Self::at(issuer)
-        }
+    /// The line and the look of a page on the way to `app`, of which `of` says whose it is.
+    pub fn and_look(issuer: &str, app: &str, of: Option<OfApp>) -> (Self, Look) {
+        let Way { by, look } = Way::to(app, of);
+        (
+            Self {
+                by,
+                ..Self::at(issuer)
+            },
+            look,
+        )
     }
 
     pub fn at(issuer: &str) -> Self {
@@ -60,6 +60,28 @@ pub struct AskedBy {
     pub owner: String,
 }
 
+/// Where a page of the way in leads, and how it looks.
+#[derive(Clone, Debug, Default)]
+pub struct Way {
+    /// The app that asked for the sign-in, when one did.
+    pub by: Option<AskedBy>,
+    pub look: Look,
+}
+
+impl Way {
+    /// The way to `app`, of which `of` says whose it is and how it looks.
+    pub fn to(app: &str, of: Option<OfApp>) -> Self {
+        let Some(OfApp { owner, look }) = of else {
+            return Self::default();
+        };
+        let app = app.to_owned();
+        Self {
+            by: Some(AskedBy { app, owner }),
+            look,
+        }
+    }
+}
+
 /// What every page has.
 pub struct Frame {
     /// The version in the addresses of the styles and the script.
@@ -73,6 +95,9 @@ pub struct Frame {
     pub script_lost: bool,
     /// Drawn on the pages that are a question and its answer.
     pub line: Line,
+    /// None of it on a page that decides about Hallkeep itself, and none on a page that says what went
+    /// wrong.
+    pub look: Look,
 }
 
 impl Frame {
@@ -84,13 +109,25 @@ impl Frame {
             form: here.form_token(),
             script_lost: false,
             line: Line::at(&here.site.issuer),
+            look: Look::default(),
         }
     }
 
-    /// The same page on the way to the app that `by` says, when it says one.
-    pub fn by(mut self, by: Option<AskedBy>) -> Self {
-        self.line.by = by;
+    /// The same page on `way`.
+    pub fn on(mut self, way: Way) -> Self {
+        self.set_way(way);
         self
+    }
+
+    /// The same page with a look and no app: an invitation shows that of whoever invites.
+    pub fn looking(mut self, look: &Look) -> Self {
+        self.look = look.clone();
+        self
+    }
+
+    pub fn set_way(&mut self, way: Way) {
+        self.line.by = way.by;
+        self.look = way.look;
     }
 
     /// For the page that answers a [`Posted`](crate::steps::Posted) form whose button needed it.
@@ -696,6 +733,7 @@ impl NoAccessPage {
 pub struct ChoosePage {
     pub assets: &'static str,
     pub line: Line,
+    pub look: Look,
     /// The app's title.
     pub app: String,
     /// The title of each organization, and where choosing it leads.
@@ -703,18 +741,19 @@ pub struct ChoosePage {
 }
 
 impl ChoosePage {
-    /// `owner` is the organization that the app belongs to, and `issuer` this server's address.
+    /// `of` says whose the app is and how it looks, and `issuer` is this server's address.
     pub fn answer(
         issuer: &str,
         app: String,
-        owner: Option<String>,
+        of: Option<OfApp>,
         choices: Vec<(String, String)>,
     ) -> Response {
         let assets = assets::version();
-        let line = Line::to(issuer, &app, owner);
+        let (line, look) = Line::and_look(issuer, &app, of);
         let page = show(&Self {
             assets,
             line,
+            look,
             app,
             choices,
         });
@@ -808,6 +847,7 @@ mod tests {
             form: String::new(),
             script_lost: false,
             line: Line::at(""),
+            look: Look::default(),
         }
     }
 
@@ -829,6 +869,7 @@ mod tests {
             can_ask: true,
             sends_mail: false,
             home: Home {
+                look: hallkeep_core::Look::default(),
                 recovered_at: None,
                 to_show: vec![],
                 name: "Robin".to_owned(),

@@ -400,9 +400,9 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let (issuer, request) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={request}");
-                let owner = self.storage.owner_of(app).await;
-                let owner = owner.map_err(Failed::stored::<S>)?;
-                let choosing = Choosing::of(issuer.to_string(), title, owner, choices, &go_on);
+                let of = self.storage.of_app(app).await;
+                let of = of.map_err(Failed::stored::<S>)?;
+                let choosing = Choosing::of(issuer.to_string(), title, of, choices, &go_on);
                 Ok(self.pages.choose(choosing))
             }
         }
