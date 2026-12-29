@@ -465,3 +465,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A role that an invitation brings and that is removed meanwhile: the invitation still gives the app, without a role, while `access` goes with its role. No route writes such a role yet | Decide with 42d | PR 214 |
 | Offering an app to an organization again answers the same, whether or not that organization has ended meanwhile | Weigh it against R53, with 42f | PR 178 |
 | Where people can sign up to an app: somebody whose own company gave them the app, and does not take their outside login for it, reads "You do not have access to Notes" and no longer that it asks for another way to sign in. The button leads the right way | Say both, with 44's part 2 | PR 210 |
+| `vouch` prints the organizations of whom it takes an address from, and not whether they are an only owner there, which the README tells the operator to look at | Say the role | PR 216 |
