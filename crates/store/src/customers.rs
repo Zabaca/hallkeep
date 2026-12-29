@@ -4,18 +4,20 @@
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
     Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Event, ForCustomer,
-    FullySignedIn, Holder, InvitesToApp, MembershipId, InvitationFailure, InvitationId, KeyId, Listed, Made, Mention,
-    Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role,
-    RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToJoin, WhoSignsUp,
+    FullySignedIn, Holder, InvitationFailure, InvitationId, InvitesToApp, KeyId, Listed, Made,
+    MembershipId, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission,
+    PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through,
+    ToJoin, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp};
-use crate::manage::{listed, mention, missing, rows_of};
+use crate::manage::{id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
 
 /// What an address that was shown brings in an organization.
@@ -36,6 +38,32 @@ struct ForApp {
 }
 
 impl Customers for Store {
+    async fn app_the_key_names(
+        &self,
+        owner: OrganizationId,
+        key: KeyId,
+        app: &Ref<AppId>,
+    ) -> Result<Option<AppId>> {
+        self.in_organization(owner, |mut tx| async move {
+            let (id, name) = id_and_name(app, AppId::as_uuid);
+            let found: Option<Uuid> = sqlx::query_scalar(
+                "SELECT a.id FROM keys k
+                JOIN key_apps n ON n.organization_id = $1 AND n.key_id = k.id
+                JOIN apps a ON a.organization_id = $1 AND a.id = n.app_id
+                WHERE k.organization_id = $1 AND k.id = $2 AND k.only_named_apps
+                    AND (a.id = $3 OR a.name = $4)",
+            )
+            .bind(tx.organization())
+            .bind(key.as_uuid())
+            .bind(id)
+            .bind(name)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, found.map(AppId::from_uuid)))
+        })
+        .await
+    }
+
     async fn seen_by_app(&self, by: &ActingForApp) -> Result<CustomerSeen> {
         self.at_one_moment(by.customer(), |mut tx| async move {
             let seen = tx.seen_by_app(by.app()).await?;

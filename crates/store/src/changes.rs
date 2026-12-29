@@ -424,7 +424,8 @@ fn changes_in(text: &str) -> Vec<String> {
     };
     let mut found = functions_with(text, changes);
     // These two are what the others are made with.
-    found.retain(|function| !["change", "take_away", "change_for_app"].contains(&function.as_str()));
+    found
+        .retain(|function| !["change", "take_away", "change_for_app"].contains(&function.as_str()));
     found
 }
 

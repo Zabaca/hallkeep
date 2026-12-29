@@ -392,7 +392,11 @@ impl Tx<InOrganization> {
         .bind(by.customer().as_uuid())
         .fetch_one(self.connection())
         .await?;
-        mention(&row, ["id", "name", "title"], hallkeep_core::OrganizationId::from_uuid)
+        mention(
+            &row,
+            ["id", "name", "title"],
+            hallkeep_core::OrganizationId::from_uuid,
+        )
     }
 
     /// The letters that the app's keys cause count with the customers that were made today, in the app's

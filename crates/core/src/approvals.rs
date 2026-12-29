@@ -1540,6 +1540,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }
     }
 
@@ -1690,6 +1691,7 @@ mod tests {
                 groups,
                 by_hand: true,
                 handed: true,
+                by_app: None,
             },
             other => other,
         };
@@ -2262,6 +2264,7 @@ mod tests {
                 groups: Vec::new(),
                 by_hand: false,
                 handed: false,
+                by_app: None,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));

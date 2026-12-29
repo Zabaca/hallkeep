@@ -201,9 +201,12 @@ pub struct Details {
     /// The organization that whoever signs up to the app becomes a member of.
     #[schema(nullable = false)]
     into: Option<Short>,
-    /// The organization that was made for the app, of which the app's own id changed.
+    /// The organization that was made for the app, of which the app's own id changed, or to which its key invited.
     #[schema(nullable = false)]
     customer: Option<Short>,
+    /// In a customer's log, the app whose key did it.
+    #[schema(nullable = false)]
+    by_app: Option<Short>,
     /// The app's own id for that customer. Left out when it has none any more.
     #[schema(nullable = false)]
     their_id: Option<String>,
@@ -715,6 +718,14 @@ fn with(role: &Option<String>) -> String {
     role.map_or_else(String::new, |role| format!(" with the role {role}"))
 }
 
+/// In a customer's log, that the app's key did it, which is no agent of that organization.
+fn asked_by(by_app: &Option<Mention<AppId>>) -> String {
+    let by_app = by_app.as_ref();
+    by_app.map_or_else(String::new, |app| {
+        format!(", by the key of the app {}", app.title)
+    })
+}
+
 /// What an agent asked for, with whom or what it is about.
 fn asked_for(what: &str, about: &Gravest) -> String {
     let Gravest {
@@ -1015,20 +1026,28 @@ pub fn did(event: &Event) -> String {
                 app(one)
             )
         }
-        Event::AccessGiven { app: one, to, role } => {
-            format!("gave {} access to {}{}", holder(to), app(one), with(role))
+        Event::AccessGiven {
+            app: one,
+            to,
+            role,
+            by_app,
+        } => {
+            let gave = format!("gave {} access to {}{}", holder(to), app(one), with(role));
+            format!("{gave}{}", asked_by(by_app))
         }
         Event::AccessTaken {
             app: one,
             from,
             role,
+            by_app,
         } => {
-            format!(
+            let took = format!(
                 "took access to {}{} from {}",
                 app(one),
                 with(role),
                 holder(from)
-            )
+            );
+            format!("{took}{}", asked_by(by_app))
         }
         Event::AgentAdded {
             agent,
@@ -1261,8 +1280,14 @@ pub fn did(event: &Event) -> String {
         Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
-        Event::InvitationMade { address, role, .. } => {
-            format!("invited {address} with the role {}", role.as_str())
+        Event::InvitationMade {
+            address,
+            role,
+            by_app,
+            ..
+        } => {
+            let role = role.as_str();
+            format!("invited {address} with the role {role}{}", asked_by(by_app))
         }
         Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
         // Whoever did it is who joined.
@@ -1319,6 +1344,11 @@ pub fn did(event: &Event) -> String {
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
         }
+        Event::CustomerInvited { app: one, customer } => format!(
+            "invited somebody to the customer {} of {}",
+            customer.title,
+            app(one)
+        ),
         Event::CustomerChanged {
             app: one,
             customer,
@@ -1915,6 +1945,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: None,
+                    by_app: None,
                 },
                 "ops gave the group Staff access to the app Wiki.",
             ),
@@ -1923,6 +1954,7 @@ mod tests {
                     app: app.clone(),
                     from: Holder::Group(group),
                     role: Some("editor".to_owned()),
+                    by_app: None,
                 },
                 "ops took access to the app Wiki with the role editor from the group Staff.",
             ),

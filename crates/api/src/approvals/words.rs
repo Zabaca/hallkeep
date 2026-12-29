@@ -973,13 +973,15 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
         ),
-        Event::AccessGiven { app, to, role } => format!(
+        Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
             holder(to),
             of(app),
             with(role.as_ref())
         ),
-        Event::AccessTaken { app, from, role } => format!(
+        Event::AccessTaken {
+            app, from, role, ..
+        } => format!(
             "Take access to the app {}{} from {}.",
             of(app),
             with(role.as_ref()),
@@ -2039,6 +2041,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }];
         assert_eq!(
             title(&asked),

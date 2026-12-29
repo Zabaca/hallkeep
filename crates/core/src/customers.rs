@@ -11,9 +11,9 @@ use time::OffsetDateTime;
 
 use crate::{
     Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, Keeps, KeyId, KeyRefused,
-    KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts, NewLink, NewMeans, NewPasskey, Once,
-    OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, Through, ToJoin,
-    decide_key,
+    KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts, NewLink, NewMeans,
+    NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules,
+    ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -400,6 +400,14 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         id: OrganizationId,
         their_id: Option<&str>,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
+
+    /// The app that this names, when this key of the organization is one for named apps and names it.
+    fn app_the_key_names(
+        &self,
+        owner: OrganizationId,
+        key: KeyId,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<Option<AppId>, Self::Error>> + Send;
 
     /// The customer as the app's key sees it.
     fn seen_by_app(
