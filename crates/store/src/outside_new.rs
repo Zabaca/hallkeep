@@ -351,7 +351,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let unknown = crate::outside_people::tests::came(store, login).await;
     let shown = tests::shows(walk.fixture, &unknown, "outside-new@example.com").await;
     // Whoever is new stands on what waits for them, so here that is what has ended.
-    let ends = "UPDATE outside_begun SET expires_at = now() WHERE what = 'unknown'";
+    let ends =
+        "UPDATE outside_begun SET expires_at = now() - interval '1 minute' WHERE what = 'unknown'";
     let ends = if stands_no_more { ends } else { "SELECT 1" };
     walk.prepare(ends.to_owned()).await;
     let done = tests::joins(store, &unknown, "outside-new", JoinsBy::Digits(shown)).await;
@@ -560,7 +561,7 @@ pub(crate) mod tests {
         moved.browser = [9; 32];
         let done = joins(store, &moved, "kims", JoinsBy::Digits(shown)).await;
         assert_eq!(done, Ok(Err(StaysOut::Over)));
-        let over = "UPDATE outside_begun SET expires_at = now() WHERE what = 'unknown'";
+        let over = "UPDATE outside_begun SET expires_at = now() - interval '1 minute' WHERE what = 'unknown'";
         fixture.database.run(over).await;
         let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
         assert_eq!(done, Ok(Err(StaysOut::Over)));

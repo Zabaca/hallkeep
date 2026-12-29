@@ -229,7 +229,7 @@ async fn digits_bring_in_no_other_account_and_no_other_browser() {
     let page = joins(&all, &stranger(), &to).await;
     assert_eq!(page.status, 404, "{}", page.body);
     let past =
-        "UPDATE email_codes SET shown_until = now() - interval '1 second' WHERE purpose = 'join'";
+        "UPDATE email_codes SET shown_until = now() - interval '1 minute' WHERE purpose = 'join'";
     change(&all, past).await;
     let page = joins(&all, &browser, &to).await;
     assert_eq!(page.status, 410, "{}", page.body);
@@ -458,7 +458,7 @@ async fn an_invitation_that_is_over_brings_nobody_in() {
     let form = format!("form={}&name=Kim", field(&page.body, "form"));
     change(
         &all,
-        "UPDATE invitations SET expires_at = now() - interval '1 second'",
+        "UPDATE invitations SET expires_at = now() - interval '1 minute'",
     )
     .await;
     let done = all.asks(&browser, &to, Some(form)).await;
