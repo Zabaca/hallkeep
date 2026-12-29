@@ -160,6 +160,8 @@ export const kinds: Record<string, Kind> = {
   session_ended: told("A session ended"),
   passkey_added: told("A passkey was added"),
   organization_made: told("An organization was made", "customer"),
+  organization_ended: told("The organization was ended"),
+  organization_brought_back: told("The organization was brought back"),
   signed_up: told("Someone signed up to an app", "joined"),
   recovery_link_made: told("A recovery link was made"),
   app_request_refused: told("An app asked wrongly"),

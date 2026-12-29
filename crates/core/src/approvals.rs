@@ -81,6 +81,8 @@ pub enum Risk {
     /// A date on which somebody leaves is set, moved or taken back. A hundred of them take nothing from
     /// anybody on the day on which they are set, so no other rule would stop an agent.
     ChangesLeaving,
+    /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
+    EndsOrganization,
 }
 
 impl Risk {
@@ -106,6 +108,7 @@ impl Risk {
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
             Self::ChangesLeaving => "changes_leaving",
+            Self::EndsOrganization => "ends_organization",
         }
     }
 }
@@ -234,6 +237,7 @@ impl Event {
                 changes.then_some(Risk::MakesKey)
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
+            Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
@@ -303,6 +307,7 @@ impl Event {
             | Self::AppOpened { .. }
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOff { .. }
@@ -603,6 +608,7 @@ impl Event {
             | Self::LeaveDateSet { roles, .. }
             | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
+            Self::OrganizationEnded { .. } => true,
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }

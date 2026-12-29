@@ -553,6 +553,8 @@ async fn no_route_reaches_another_organization() {
             assert_eq!(said.status, 404, "{place}: {}", said.text);
             let code = said.problem();
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
+        } else if route.id == "end_organization" {
+            assert_eq!(said.problem(), "ended_by_owner", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -1515,6 +1517,11 @@ async fn the_description_is_true() {
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
+        // The one thing that no key does. `ending.rs` does it as an owner.
+        if route.id == "end_organization" {
+            assert_eq!(said.json()["code"], "ended_by_owner");
+            continue;
+        }
         assert_eq!(
             said.status,
             if route.creates { 201 } else { 200 },
@@ -1556,6 +1563,8 @@ async fn the_description_is_true() {
             "organization_made",
             json!({ "organization": wiki, "for_app": wiki }),
         ),
+        ("organization_ended", json!({ "organization": wiki })),
+        ("organization_brought_back", json!({ "organization": wiki })),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
@@ -5321,4 +5330,44 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
         .await
         .good();
     assert_eq!(looked(&off), (Value::Null, json!(false)));
+}
+
+/// Refusal: whoever says no to an offer of an organization that has ended since hears what they hear about an offer that
+/// nobody made, and not that it has ended. So does whoever says yes.
+#[tokio::test]
+async fn an_answer_to_an_offer_of_one_that_has_ended_does_not_tell_that_it_has() {
+    const THERE: &str = "/api/v1/organizations/org-b";
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (ours, theirs) = (api.admin(a).await, api.admin(b).await);
+    api.post(APPS, wiki2(), &ours).await.good();
+    let to = json!({ "to": b.organization });
+    let offers = format!("{APPS}/notes/offers");
+    let offer = api.post(&offers, to, &ours).await.good();
+    let operator = hallkeep_core::Acting::operator(a.organization);
+    let ended = api.fixture.store.end_organization(&operator, "org-a").await;
+    ended.unwrap();
+
+    let nobodys = uuid::Uuid::now_v7().to_string();
+    let log = format!("{THERE}/audit-log");
+    let logged = api.get(&log, &theirs).await.good();
+    let answers = async |offer: &str| {
+        let one = format!("{THERE}/offers/{offer}");
+        let yes = format!("{one}/accept");
+        let yes = api.post(&yes, json!({}), &theirs).await;
+        let no = api.delete(&one, &theirs).await;
+        [yes, no].map(|said| {
+            let code = said.problem();
+            let mut text = said.json();
+            text.as_object_mut().unwrap().remove("reference");
+            (said.status, code, text.to_string().replace(offer, ""))
+        })
+    };
+    let expected = answers(&nobodys).await;
+    assert_eq!(expected[1].0, 404);
+    let id = offer["id"].as_str().unwrap();
+    // Twice: a no that was refused leaves nothing behind that a second one would find gone.
+    assert_eq!(answers(id).await, expected);
+    assert_eq!(answers(id).await, expected);
+    assert_eq!(api.get(&log, &theirs).await.good(), logged);
 }

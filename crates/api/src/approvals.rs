@@ -167,6 +167,8 @@ pub enum RiskShown {
     ChangesApproval,
     /// A date on which somebody leaves is set, moved or taken back.
     ChangesLeaving,
+    /// The organization ends. No key does that, whoever says yes to it.
+    EndsOrganization,
 }
 
 impl From<Risk> for RiskShown {
@@ -192,6 +194,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,
             Risk::ChangesLeaving => Self::ChangesLeaving,
+            Risk::EndsOrganization => Self::EndsOrganization,
         }
     }
 }

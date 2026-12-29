@@ -42,21 +42,25 @@ $$;
 CREATE TRIGGER leaves_no_date AFTER UPDATE OF ended_at ON memberships FOR EACH ROW
     WHEN (OLD.ended_at IS DISTINCT FROM NEW.ended_at) EXECUTE FUNCTION leaves_no_date();
 
--- What came with the end of organizations (0050) gave each table that was there then its two policies for
--- removal. On a new database that runs before this one, so it is done for this table here; on a database
--- that has this one first, 0050 finds it. That the dates of an organization end with it is 0050's to see to.
-DO $$
+-- A date ends with its organization, and one that is brought back has none. 0050 ends what else is under way.
+CREATE FUNCTION no_date_in_an_ended_organization() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF to_regclass('hallkeep.organization_ends') IS NULL THEN
-        RETURN;
-    END IF;
-    CREATE POLICY removal_reads ON hallkeep.leaving_dates FOR SELECT
-        USING (hallkeep.scope_purpose() = 'removal' AND organization_id IN (SELECT organization_id
-            FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
-                AND ended_at < now() - interval '30 days 1 hour'));
-    CREATE POLICY removal_removes ON hallkeep.leaving_dates FOR DELETE
-        USING (hallkeep.scope_purpose() = 'removal' AND organization_id IN (SELECT organization_id
-            FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
-                AND ended_at < now() - interval '30 days 1 hour'));
+    DELETE FROM hallkeep.leaving_dates WHERE organization_id = NEW.organization_id;
+    RETURN NULL;
 END
 $$;
+CREATE TRIGGER ends_dates AFTER INSERT ON organization_ends
+    FOR EACH ROW WHEN (NEW.taken_back_at IS NULL) EXECUTE FUNCTION no_date_in_an_ended_organization();
+
+-- The two policies for removal, as 0050 asks of every table of an organization.
+CREATE POLICY removal_reads ON leaving_dates FOR SELECT
+    USING (scope_purpose() = 'removal' AND organization_id IN (SELECT organization_id
+        FROM organization_ends WHERE taken_back_at IS NULL
+            AND ended_at < now() - interval '30 days 1 hour'));
+CREATE POLICY removal_removes ON leaving_dates FOR DELETE
+    USING (scope_purpose() = 'removal' AND organization_id IN (SELECT organization_id
+        FROM organization_ends WHERE taken_back_at IS NULL
+            AND ended_at < now() - interval '30 days 1 hour'));
+-- Whoever set a date can be removed: these find what points to them.
+CREATE INDEX leaving_dates_set_by_membership ON leaving_dates (organization_id, set_by_membership);
+CREATE INDEX leaving_dates_set_by_agent ON leaving_dates (organization_id, set_by_agent);

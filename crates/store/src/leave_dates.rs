@@ -342,7 +342,8 @@ impl LeaveDates for Store {
                 .await
             {
                 Ok(true) => ended += 1,
-                Ok(false) => {}
+                // The organization ended since the list was read, and its dates with it.
+                Ok(false) | Err(Error::Ended) => {}
                 Err(error) => failed = Some(error),
             }
         }
@@ -701,5 +702,35 @@ mod tests {
         assert_eq!(count().await, Ok(0));
         come(&fixture, a.member.membership, "1 second").await;
         assert_eq!(count().await, Ok(1));
+    }
+
+    #[tokio::test]
+    async fn a_date_ends_with_its_organization_and_one_brought_back_has_none() {
+        let fixture = fixture().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        for side in [a, b] {
+            let admin = inside(store, side, &side.admin).await;
+            let me = side.member.membership;
+            store.set_leave_date(&admin, me, in_days(1)).await.unwrap();
+        }
+        let operator = Acting::operator(a.organization);
+        let name = format!(
+            "SELECT name FROM organizations WHERE id = '{}'",
+            a.organization
+        );
+        let name = fixture.database.value(name).await;
+        store.end_organization(&operator, &name).await.unwrap();
+        // The other one keeps its date.
+        assert_eq!(dates(&fixture).await, "1");
+        // Also one that the program had read as due before the organization ended.
+        assert_eq!(
+            store.end_by_date(a.organization, a.member.membership).await,
+            refused(Error::Ended)
+        );
+        assert!(store.bring_back(&operator).await.unwrap().is_some());
+        assert_eq!(dates(&fixture).await, "1");
+        come(&fixture, b.member.membership, "1 second").await;
+        assert_eq!(store.end_who_is_due().await, Ok(1));
+        assert!(is_here(&fixture, a.member.membership).await);
     }
 }

@@ -9,6 +9,7 @@ PATCH  /api/v1/organizations/{organization}                               change
 GET    /api/v1/organizations/{organization}/rules                         read
 PATCH  /api/v1/organizations/{organization}/rules                         change_organization
 POST   /api/v1/organizations/{organization}/rules/touches                 change_organization
+POST   /api/v1/organizations/{organization}/end                           change_organization
 POST   /api/v1/organizations/{organization}/people/{person}/roles         manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/roles/{inside_role} manage_people
 GET    /api/v1/organizations/{organization}/apps/{app}/roles              read
@@ -85,6 +86,8 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage
         // An offer is answered once, and an app takes its roles and its offers along.
         "offer_not_found",
         "app_not_found",
+        // An admin is no owner.
+        "ended_by_owner",
     ],
     entries: &[
         (
