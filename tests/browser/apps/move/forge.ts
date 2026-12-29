@@ -60,7 +60,7 @@ export async function forge(browser: Browser, app: string, at: { sources: string
     },
     leaves: async (page) => {
       await page.goto(`${appUrl}/repo/create`);
-      await page.getByLabel(/^Repository name/i).fill("boats");
+      await page.locator('input[name="repo_name"]').fill("boats");
       await page.locator('input[name="private"]').check({ force: true });
       await page.getByRole("button", { name: /^Create repository$/i }).click();
       await page.waitForURL(`${appUrl}/kim/boats`);
