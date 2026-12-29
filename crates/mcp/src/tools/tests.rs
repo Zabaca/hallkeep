@@ -42,6 +42,7 @@ impl Fake {
             let method = match ask.method {
                 Method::Get => "GET",
                 Method::Post => "POST",
+                Method::Put => "PUT",
                 Method::Delete => "DELETE",
             };
             let mark = if query.is_empty() { "" } else { "?" };
@@ -540,6 +541,49 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         let gone = call(sent(ID, true)).await.unwrap_err();
         assert_eq!(gone["code"], "person_left");
     }
+}
+
+#[tokio::test]
+async fn a_date_of_leaving_is_set_and_taken_back_and_never_with_an_end_at_once() {
+    let fake = Fake::new(|ask| {
+        Ok(match (ask.method, ask.path.len()) {
+            (Method::Put | Method::Delete, _) => json!({ "at": "2027-01-31T17:00:00Z" }),
+            (_, 1) => json!({ "items": [{ "id": ID }] }),
+            _ => json!({ "id": ID }),
+        })
+    });
+    let at = "2027-01-31T18:00:00+01:00";
+    let set = fake.call("person_leaves", json!({ "person": ID, "on": at }));
+    assert_eq!(set.await.unwrap()["leaves_on"], "2027-01-31T17:00:00Z");
+    let stays = fake.call("person_leaves", json!({ "person": ID, "stays": true }));
+    assert_eq!(
+        stays.await.unwrap()["was_to_leave_on"],
+        "2027-01-31T17:00:00Z"
+    );
+    let asked = fake.asked();
+    assert!(
+        asked.contains(&format!("PUT people/{ID}/leaving")),
+        "{asked:?}"
+    );
+    assert!(
+        asked.contains(&format!("DELETE people/{ID}/leaving")),
+        "{asked:?}"
+    );
+    for two in [
+        json!({ "person": ID, "on": at, "now": true }),
+        json!({ "person": ID, "on": at, "stays": true }),
+        json!({ "person": ID, "stays": true, "now": true }),
+    ] {
+        let refused = fake.call("person_leaves", two.clone()).await.unwrap_err();
+        assert!(refused["code"].to_string().contains("value_wrong"), "{two}");
+    }
+    assert_eq!(
+        fake.asked()
+            .iter()
+            .filter(|one| one.starts_with("DELETE people"))
+            .count(),
+        1
+    );
 }
 
 #[test]

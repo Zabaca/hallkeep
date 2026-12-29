@@ -707,6 +707,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("end_saml_key", "It ends for good, and is done once."),
     ("read_saml_metadata", "It only looks."),
+    (
+        "change_provisioning",
+        "It takes a token that the app is tried with at once, so it is done by hand.",
+    ),
+    (
+        "remove_provisioning",
+        "It leaves accounts open that nothing here closes after, so it is done by hand.",
+    ),
     ("check_saml_change", "It only looks."),
     (
         "set_saml_person_id",
@@ -784,6 +792,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "end_membership",
         "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "set_leave_date.at",
+        "A file says how things are to be. A date is one act on one person, and is over when it has come.",
+    ),
+    (
+        "take_back_leave_date",
+        "Nobody stays because a line is missing in a file.",
     ),
     (
         "change_mail",

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { useFieldProblem } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import "./apps.css";
 
 export interface Option<T extends string> {
   id: T;

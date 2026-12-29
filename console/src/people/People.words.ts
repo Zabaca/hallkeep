@@ -31,6 +31,8 @@ export const words = {
   you: "You",
   left: "Left",
   leftToday: "Left today",
+  leaves: (day: string) => `Leaves ${day}`,
+  wasToLeave: (day: string) => `Was to leave ${day}`,
   withLeft: "Also show who has left",
   member: "Member",
 } as const;

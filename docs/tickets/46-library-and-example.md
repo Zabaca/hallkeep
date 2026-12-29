@@ -99,3 +99,61 @@ Signing in and being asked which customer; the notes of one and never the other'
 - **An access token and the answer about a token (introspection) have `"organization": { "id": "..." }`,** and neither the roles nor what the organization is called, which can change (ADR 0007). So `check` in the library can give the organization, and `who` is for roles.
 - **A token from before has none.** Hallkeep itself never reads it there, so such a token goes on working, at a copy of either version. The answer about it names the organization all the same, since that comes from the decision.
 - **The OpenID Foundation's suite** finds nothing new: 84 modules, all as `conformance/expected.json` says, which did not change. It looks at which claims the ID token and userinfo have, and not into the access token.
+
+## Result of 46b-1 (2026-12-29)
+
+**The library knows customers.** `session.organization`, `session.roles` and `session.hasRole`, `session(request, { organization })`, going over to another organization, signing up, and in an API `check` with the organization and `who` with the roles as they are now. The comment on `sub` says that it is the same at every organization, and the README begins its part on customers with that.
+
+**Decided while building**
+
+- **The organization is asked for in `session` itself,** and the answer to another one is an error and not null: null would send somebody to sign in who is signed in. `problem(error, request)` makes the page, with the button to go over.
+- **Going over is `POST /auth/switch`,** held as signing out is. Where they are now stays until they are back, and then that sign-in is given back to Hallkeep.
+- **A link that names an organization** signs in whoever is not signed in, and shows somebody who is at another one the page with the button.
+- **The app names its roles** (`roles: ["editor"]`), which makes a wrong one an error in the types and when it runs. One that Hallkeep tells and the app does not name is left out without a word: it may be newer than the app.
+- **The access token cannot be seen when a session is copied,** so it does not end up in a page by mistake.
+- **`check` asks nobody and `who` asks userinfo.** A token that names no organization is refused, so the library needs a Hallkeep with the change above.
+
+**What the reading of 46a left** is done: 503 when the keys cannot be read, so that Hallkeep tells of the sign-out again; a path to come back to of 2,000 letters at most; a secret with fewer than 16 different bytes, a `path` or `afterSignOut` that is no path of the app and a store without `delete` are refused at the start; a store that is behind is told of at the sign-in and at a refresh, as far as one process can see it; faults of the settings go to the log and not to the visitor; and what somebody had to guess in the README.
+
+**Found on the way:** a refresh wrote back a token that was used up when another process of the app had refreshed meanwhile, between the token and userinfo. Half a minute later that would have signed the person out. It keeps what the other one wrote.
+
+**Weak**
+
+- An app that names no organization in its addresses gets no help from this: `session(request)` alone says who is there now.
+- A store can be behind only for other copies of the app, as Workers KV is. One process does not see that.
+- Whoever goes over loses what they typed in the form that was turned away, but for the browser's way back.
+
+### The reading of 46b-1 (2026-12-29)
+
+Two readers: one tried to mix customers up, with an app written by the README alone; the other looked at refreshes, the store and what fails.
+
+- **A role that was taken away went on while userinfo failed,** five minutes at a time: the new token was kept with the old roles before Hallkeep had said who they are now. It is kept as half known, and until the other half is there every request asks, and nobody gets the old roles.
+- **A used token was still put back,** at the first of the two writes, when another process had gone on meanwhile. Both writes look first, and so does a second try after a lost answer.
+- **`{ organization: undefined }` turned the guard off without a word.** It is an error now, in `session`, `refresh`, `check` and `who`.
+- **A path to come back to** is measured as it is kept: 2,000 backslashes made a cookie that browsers drop.
+- The page for somebody at another organization says where its button leads. The README says that a thing is looked for by its id and the organization's together, that a page's script needs the organization in its addresses too, and how an app keeps a sister host out of its own forms.
+
+**Left open, decided by the lead:** a question that reaches Hallkeep late, after another process has gone on twice, ends the sign-in, since the store has no lock. The README says to call `refresh` before what cannot be undone and not for every request.
+
+## Result of 46b-2 (2026-12-29)
+
+**`examples/app/try` starts Notes,** on the Hallkeep of `scripts/demo`, with Lakeside Bakery and Harbor Books in it, and prints a link for each person. It shows what is listed above under "What the example shows", and its README has five things to try and a table of what to take from it. One test in a browser goes through all of it with the real program (`tests/browser/library/notes.spec.ts`, in `scripts/test-js`). It fills Hallkeep with the script that `try` uses, so that this cannot break unseen.
+
+**Decided while building**
+
+- **One role, `editor`,** and not two as in the paper: whoever has the app without it reads. A second role would have asked for a page for somebody with neither.
+- **The role goes by a group, Editors.** Then a customer's owner gives and takes it in the console, by putting somebody into the group.
+- **Removing a note asks Hallkeep first** (`refresh`), since it cannot be undone. Writing one goes by the session, which can be five minutes old.
+- **Notes is at `127.0.0.1` and Hallkeep at `localhost`,** because a browser keeps cookies by the name and not by the port.
+- `scripts/demo` lets Hallkeep reach `127.0.0.0/8`, or it could not tell Notes that somebody signed out. Its browser is in a file of its own now, for both scripts that fill one.
+
+**Missing, named and not built**
+
+1. **A customer's owner does not see an app that was opened to them in their console:** "No apps yet". `GET .../apps` lists only those that belong to the organization. So who may open it is said with `hallkeep access` or the API alone, and the owner has to be told of the app's id.
+2. **The console lets somebody in to an app without asking for a role,** also where the app has roles.
+
+**Added after it, with a Hallkeep that struggles:** the test takes a role away while Hallkeep gives new tokens and does not say who somebody is. Nothing is removed, no page has the old role, and once Hallkeep is well the page has no form. This found that Notes told whoever had lost it altogether that they read; they are asked to sign in now.
+
+**Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
+
+**The reading of 46b-2:** Ctrl-C ended Hallkeep with Notes when `try` had started both, and all that was made was lost: `scripts/demo` starts it in a process group of its own now. Notes no longer shows whoever asks the words of an error, and answers 400 to a form that it cannot read. The README's fourth step begins at the bakery and says what June chooses.
