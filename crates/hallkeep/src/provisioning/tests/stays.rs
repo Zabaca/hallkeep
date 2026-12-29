@@ -1493,6 +1493,32 @@ async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspac
     }
 }
 
+/// Refusal R40. Somebody has said yes to turning an account off, and before that is done it is said that the workspace is the
+/// organization's alone, in an app that deletes. The yes is carried out, and what was agreed to is all that is done.
+#[tokio::test]
+async fn a_yes_to_turning_off_deletes_nothing_once_it_is_said_whose_the_workspace_is() {
+    let (peer, world, id) = all_have_one(STRICT, Closes::Delete).await;
+    world.said_whose(false).await;
+    world.kim_leaves(false).await;
+    world.hours(&peer).await;
+    let asked = world.asked().await;
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    let app = world.app();
+    let said = world
+        .store()
+        .say_whose_workspace(&world.by, &app, None, Some(0));
+    said.await.unwrap();
+    for _ in 0..2 {
+        world.hours(&peer).await;
+        world.is_a_day_later().await;
+        world.is_night(&peer).await;
+    }
+    let all = peer.all().await;
+    assert!(all.iter().any(|one| one["id"] == id.as_str()));
+    assert!(!is_open(&peer, &id).await);
+    assert_eq!(world.waits().await, []);
+}
+
 impl World {
     /// The app is taken off and connected again at this place, and somebody says yes to what usually is done.
     async fn is_connected_anew(&self, peer: &StandIn, quirks: Quirks) {

@@ -43,15 +43,31 @@ fn connection(row: &PgRow) -> Result<Connection> {
     })
 }
 
-/// Whether somebody waits for nothing but that it cannot be told whether their account is still used. How `Waits` of the crate
-/// `scim` is written, and the same as `was_only_whether_used` of the program, which reads it.
+/// The step that waits, also where the app refused it or did not do it for a day.
+macro_rules! step_of {
+    () => {
+        "coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}')"
+    };
+}
+
+/// Whether somebody waits for nothing but that it cannot be told whether their account is still used. Also one whom the app
+/// did not turn off when somebody had said yes: it is told to again. How `Waits` of the crate `scim` is written, and the same
+/// as `was_only_whether_used` of the program, which reads it.
 macro_rules! waits_only_for_whose {
     () => {
-        "coalesce(waits #>> '{step,close,how}' = 'deactivate'
-            AND (waits #>> '{step,close,account,is_open}')::boolean
-            AND (waits #>> '{step,close,by}' = 'external_id'
-                OR waits #>> '{step,close,by}' <> 'address' AND waits #> '{step,close,strange}' = '[]')
-            AND seen ->> 'should' = 'have_none', false)"
+        concat!(
+            "coalesce(",
+            step_of!(),
+            " #>> '{close,how}' = 'deactivate' AND (",
+            step_of!(),
+            " #>> '{close,account,is_open}')::boolean AND (",
+            step_of!(),
+            " #>> '{close,by}' = 'external_id' OR ",
+            step_of!(),
+            " #>> '{close,by}' <> 'address' AND ",
+            step_of!(),
+            " #> '{close,strange}' = '[]') AND seen ->> 'should' = 'have_none', false)"
+        )
     };
 }
 

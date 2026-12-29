@@ -616,6 +616,9 @@ impl<S: Sends> Accounts<'_, S> {
         // Of an account that cannot be told from that of whoever had their address before.
         let mut is_unsure;
         (found, is_unsure) = Box::pin(self.or_turned_off(person.id, found)).await?;
+        if let Some(off) = agreed.and_then(|yes| leaving::only_turned_off(yes, &found)) {
+            (found, is_unsure) = (off, true);
+        }
         let mut others = Vec::new();
         for one in &asked {
             let step = Box::pin(app.look_at(self.sends, one, &among, now())).await?;

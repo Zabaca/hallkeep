@@ -770,7 +770,8 @@ impl ProvisioningShown {
             }
         };
         if !is.own_workspace {
-            notes.push(not_said_whose(is.closed_when_said, at));
+            let deletes = is.connection.closing == Closing::Delete;
+            notes.push(not_said_whose(is.closed_when_said, deletes, at));
         }
         Self {
             app: Short::of(is.app, AppId::as_uuid),
@@ -788,17 +789,23 @@ impl ProvisioningShown {
     }
 }
 
-/// What is said for as long as nobody has said whose the workspace is, with how many wait for that.
-fn not_said_whose(many: u32, at: &str) -> Note {
+/// What is said for as long as nobody has said whose the workspace is, with how many wait for that. Whoever has chosen that
+/// accounts are deleted is told that these are not.
+fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
     let wait = match many {
         0 => String::new(),
         1 => " One account waits for that.".to_owned(),
         many => format!(" {many} accounts wait for that."),
     };
+    let stay = if deletes {
+        " One that is turned off by a yes until then stays in the app turned off, also after that."
+    } else {
+        ""
+    };
     Note::new(
         "workspace_not_said",
         format!(
-            "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{wait}"
+            "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{stay}{wait}"
         ),
         format!(
             "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them."

@@ -5421,8 +5421,15 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(used).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "still_used");
-    let elsewhere = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
-    api.fixture.database.run(elsewhere).await;
+    // That nobody can see whether it is still used comes after them.
+    let perhaps = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
+    api.fixture.database.run(perhaps).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "strange_address");
+    let nothing_else =
+        "UPDATE provisioning_steps SET step = jsonb_set(step, '{step,matched,strange}', '[]')
+        WHERE step #> '{step,matched}' IS NOT NULL";
+    api.fixture.database.run(nothing_else).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "may_still_be_used");
     // That is all that is said: neither that another organization has the app, nor where.

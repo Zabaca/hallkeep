@@ -1583,6 +1583,11 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     ] {
         waits(kim.membership, json!({ "step": step })).await;
         assert_eq!(read().await.closed_when_said, only_that, "{step}");
+        for undone in ["refused", "given_up"] {
+            let one = json!({ undone: { "why": "The app says no.", "step": step } });
+            waits(kim.membership, one).await;
+            assert_eq!(read().await.closed_when_said, only_that, "{undone} {step}");
+        }
     }
     let only_that = closes("deactivate", "external_id", true, json!([]));
     waits(kim.membership, json!({ "step": only_that })).await;
