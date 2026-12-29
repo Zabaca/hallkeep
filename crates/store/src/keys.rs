@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::called::name_in;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::manage::{each, listed, missing, role_in, rows_of, sorted};
 use crate::scope::{InOrganization, Mode, System, Tx};
 use crate::turns::Caller;
@@ -207,7 +207,12 @@ impl KeyStorage for Store {
                     let found = tx.key_rows(&[&hash[..]]).await?;
                     Ok((tx, found.into_iter().next().map(|(_, key)| key)))
                 });
-                let found = found.await;
+                let found = match found.await {
+                    // It is remembered here from before that, and is no key any more, as for whoever asks
+                    // for it anew.
+                    Err(Error::Ended) => Ok(None),
+                    found => found,
+                };
                 turn.done();
                 if let Ok(key) = &found {
                     self.known.learn(hash, key.as_ref());

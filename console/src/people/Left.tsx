@@ -61,7 +61,7 @@ export const Left = ({ person }: { person: Person }) => {
       ) : (
         <>
           {headline}
-          <p>{words.ownStays(organization.title)}</p>
+          <p>{words.ownStays}</p>
           <p>{words.closed}</p>
         </>
       )}
@@ -102,7 +102,7 @@ export const OnlyReport = ({ report, self = false }: { report: Departure; self?:
       <p className="told-large">
         {self ? words.youOut(organization.title) : words.noMore(organization.title)}
       </p>
-      {!self && <p>{words.ownStays(organization.title)}</p>}
+      {!self && <p>{words.ownStays}</p>}
       <div className="waiting ask">
         <p>
           <b>{words.only}</b>
@@ -147,7 +147,7 @@ const Written = ({ person }: { person: Person }) => {
           ? words.back(back.back_since === null ? undefined : moment(back.back_since))
           : words.noMore(organization.title)}
       </Headline>
-      {back?.is_here === false && <p>{words.ownStays(organization.title)}</p>}
+      {back?.is_here === false && <p>{words.ownStays}</p>}
       <Loaded of={departure.load} what={words.hand.title}>
         {(report) => <Report report={report} />}
       </Loaded>
@@ -172,6 +172,8 @@ const Report = ({ report }: { report: Departure }) => {
     app.account !== "by_hand";
   const used = apps.filter(isUsed);
   const unused = apps.filter((app) => !isUsed(app));
+  // Why an account is to be removed, where one is: not where they keep it as a customer.
+  const removes = used.some((app) => app.account === "by_hand");
   const agents = agentsOf(report);
   // Null only when the log could not be read at all, and then no app is said to be unused.
   const since = report.log_since === null ? "" : afterUntil(report.log_since);
@@ -201,6 +203,7 @@ const Report = ({ report }: { report: Departure }) => {
       <Section title={words.hand.title}>
         {used.length > 0 ? (
           <div className="waiting ask">
+            {removes && <p>{words.hand.same}</p>}
             <Lines label={words.hand.title}>
               {used.map((app) => (
                 <li key={app.id} className="outcome">
@@ -219,8 +222,7 @@ const Report = ({ report }: { report: Departure }) => {
                 </li>
               ))}
             </Lines>
-            {/* Why the account is to be removed. */}
-            <p>{words.ownPassword}</p>
+            {removes && <p>{words.ownPassword}</p>}
           </div>
         ) : (
           <p>{partly ? words.hand.noneUnread : words.hand.none}</p>
@@ -228,6 +230,7 @@ const Report = ({ report }: { report: Departure }) => {
         {unused.length > 0 && (
           <details className="more">
             <summary>{words.hand.unused(unused.length, used.length > 0, since)}</summary>
+            <p>{words.hand.same}</p>
             <Lines label={words.hand.title}>
               {unused.map((app) => (
                 <li key={app.id} className="outcome">
@@ -277,7 +280,7 @@ const Report = ({ report }: { report: Departure }) => {
         )}
         {now < until && <p>{words.until(clockTime(new Date(until)))}</p>}
         <p className="soft small">
-          {words.unseen} {used.length === 0 && words.ownPassword}{" "}
+          {words.unseen} {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
           {report.kept_until !== null &&
             words.kept(dayName(new Date(report.kept_until), new Date()))}
         </p>
@@ -340,12 +343,15 @@ const OpenApp = ({ app }: { app: LeftApp }) =>
   );
 
 const todoFor = (app: LeftApp): string => {
+  if (app.account === "customer") return words.hand.customer;
   if (app.account !== "by_hand") return words.hand.look;
   return app.last_opened_at === null ? words.hand.removeIf : words.hand.remove;
 };
 
 /** How this app learns that they are out. */
 const noticeOf = (app: LeftApp): string => {
+  // Their sign-ins as a member end as all do, and as a customer they sign in again.
+  if (app.account === "customer") return "";
   const gone =
     app.is_here === true
       ? ""

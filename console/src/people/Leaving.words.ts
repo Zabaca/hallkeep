@@ -14,6 +14,8 @@ const them = {
     noApps: "They can open no app.",
     appsUnread: "Hallkeep could not read what they can open.",
     signIns: "Their sign-ins to apps, with what renews them.",
+    customer: (apps: string) =>
+      `They are a customer of ${apps} as well. They keep that, and the account that they have there.`,
     roles: (roles: string) => `Their role ${roles} in Hallkeep.`,
     keys: (agents: string) => `Keys that they made stop working: those of ${agents}.`,
     requests: (n: number, agents: string) =>
@@ -30,7 +32,7 @@ const them = {
   hand: {
     title: "Left for you",
     accounts:
-      "Removing their accounts inside apps: the report lists them. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept them.",
+      "Removing their accounts inside apps: the report lists them. If they have an app through another organization too, it is the same account. Ask them before you remove it. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept them.",
     keys: (agents: string) => `Making new keys for what runs with those of ${agents}.`,
     files: (files: string) =>
       `Taking them out of ${files}: its next plan is refused while it names them.`,
@@ -58,6 +60,8 @@ const you: typeof them = {
     noApps: "You can open no app.",
     appsUnread: "Hallkeep could not read what you can open.",
     signIns: "Your sign-ins to apps, with what renews them.",
+    customer: (apps) =>
+      `You are a customer of ${apps} as well. You keep that, and the account that you have there.`,
     roles: (roles) => `Your role ${roles} in Hallkeep.`,
     keys: (agents) => `Keys that you made stop working: those of ${agents}.`,
     requests: (n, agents) => them.once.requests(n, agents),
@@ -71,7 +75,7 @@ const you: typeof them = {
   hand: {
     title: "Left for somebody else",
     accounts:
-      "Somebody has to remove your accounts inside apps. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept you.",
+      "Somebody has to remove your accounts inside apps. Where you have an app through another organization too, it is the same account. Say so before it is removed. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept you.",
     keys: (agents) => `Somebody has to make new keys for what runs with those of ${agents}.`,
     files: (files) =>
       `Somebody has to take you out of ${files}: its next plan is refused while it names you.`,
