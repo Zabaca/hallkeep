@@ -39,7 +39,7 @@ use crate::log::Exports;
 use crate::mail::Tests;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::secrets::Secrets;
-use crate::{App, Storage, approvals, json, me, plans, rules};
+use crate::{App, Storage, approvals, json, looks, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
@@ -365,7 +365,15 @@ impl<S: Storage> Route<S> {
             } else {
                 self.longest
             };
-            let bytes = whole(body, longest).await?;
+            let bytes = whole(body, longest)
+                .await
+                .map_err(|problem| match is_file {
+                    true => Problem {
+                        fix: looks::to_do(picture::Refused::TooManyBytes).to_owned(),
+                        ..problem
+                    },
+                    false => problem,
+                })?;
             let body = match is_file {
                 // From here on it is like any other body: also one that waits for a person.
                 true => Map::from_iter([("picture".to_owned(), STANDARD.encode(&bytes).into())]),

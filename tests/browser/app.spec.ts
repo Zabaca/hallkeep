@@ -157,8 +157,8 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
     for (const width of [360, 1440]) {
       await page.setViewportSize({ width, height: 740 });
       await page.goto(approval.page);
-      const now = page.getByRole("img", { name: "The picture that is shown now" });
-      const then = page.getByRole("img", { name: "The picture that would be shown" });
+      const now = page.getByRole("img", { name: "The picture that is shown now", exact: true });
+      const then = page.getByRole("img", { name: "The picture that would be shown", exact: true });
       await expect.poll(() => now.evaluate(drawn)).toBe(240);
       await expect.poll(() => then.evaluate(drawn)).toBe(1024);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -169,6 +169,14 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
           return image.getBoundingClientRect().right > (box?.right ?? 0);
         });
         expect(spills, `${width}`).toBe(false);
+        // A yes shows the picture as every screen will: on the light ground and on the dark one, and
+        // on a phone as large as on a desk.
+        const grounds = await one
+          .locator("xpath=ancestor::dd")
+          .locator(".shown")
+          .evaluateAll((all) => all.map((box) => getComputedStyle(box).colorScheme));
+        expect(grounds, `${width}`).toEqual(["light", "dark"]);
+        expect((await one.boundingBox())?.width, `${width}`).toBeCloseTo(240, 0);
       }
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
       await shot(page, `approval-${width}`);
@@ -211,6 +219,8 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
     }
 
     // Whatever shape it has, neither side of it is squeezed, and on a phone the name is next to it.
+    // With a short name again: a long one is cut short here on purpose.
+    await hallkeep.database`UPDATE organizations SET title = 'Northwind Dental'`;
     await page.emulateMedia({ colorScheme: "light" });
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(`${hallkeep.address}/apps`);
@@ -228,6 +238,14 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
       const name = await page.locator(".brand .place").boundingBox();
       expect((name?.x ?? 0) - box.x - box.width).toBeLessThanOrEqual(16);
       await shot(page, `sign-in-${wide}x${high}`);
+      // Zoomed in, the name goes under the picture where no room is left beside it.
+      await page.setViewportSize({ width: 180, height: 740 });
+      const cut = await page
+        .locator(".brand .place")
+        .evaluate((place) => place.scrollWidth > place.clientWidth || place.scrollHeight > place.clientHeight);
+      expect(cut, `${wide}x${high}`).toBe(false);
+      await shot(page, `zoomed-${wide}x${high}`);
+      await page.setViewportSize({ width: 360, height: 740 });
     }
   });
 });

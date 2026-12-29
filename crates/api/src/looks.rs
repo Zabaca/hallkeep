@@ -9,7 +9,7 @@ use hallkeep_config::values;
 use hallkeep_core::{
     Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Ref, Thing,
 };
-use hallkeep_look::picture::{self, Picture};
+use hallkeep_look::picture::{self, Picture, Refused};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -414,12 +414,27 @@ async fn draw(desks: &Desks, by: &Acting, sent: Vec<u8>) -> Result<Picture, Prob
     let place = desks.drawing.place(by).await?;
     let (_, drawn) = apart(place, move || picture::clean(&sent)).await?;
     drawn.map_err(|refused| {
+        let to_do = to_do(refused);
         Problem::new(
             Code::PictureRefused,
             format!("{refused} Nothing was changed."),
-            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400.",
+            to_do,
         )
     })
+}
+
+/// What to do about a file that is not taken. The limits of a file are said only to one that may be
+/// over them.
+pub(crate) fn to_do(refused: Refused) -> &'static str {
+    match refused {
+        Refused::TooManyBytes | Refused::TooWide => {
+            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400."
+        }
+        Refused::TooDetailed => "Of a photo, send one of some 300 by 400.",
+        Refused::TooManyWebpBytes => "Save it as PNG and send that.",
+        Refused::OtherKind | Refused::Animated => "Send a still PNG, JPEG or WebP picture.",
+        Refused::Broken => "Save it again and send that.",
+    }
 }
 
 async fn made<S: Storage>(call: Call<S>, change: LookChange) -> Result<Answer, Problem> {

@@ -872,6 +872,29 @@ noscript .trouble {
   padding-top: var(--space-3);
   border-top: 1px solid var(--rule);
 }
+/* What a person says yes to: each picture on every ground that it will stand on, and as large as
+   anybody will see it, also on a phone. Small print that shows to others shows here. */
+.pictured {
+  margin: var(--space-5) 0 0;
+}
+.pictured dt {
+  margin-top: var(--space-3);
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+.pictured dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+.pictured .shown {
+  flex: 0 1 calc(15rem + 2 * var(--space-2) + 2px);
+}
+.pictured .look-picture {
+  max-width: min(15rem, 100%);
+  max-height: 4.5rem;
+}
 /* A picture on the ground that it is made for. */
 .shown {
   display: block;
@@ -981,10 +1004,12 @@ noscript .trouble {
   }
   /* Beside the name, so that the answer stays near. */
   .brand {
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: center;
   }
+  /* Under the picture where no room is left beside it, so that it is never cut away. */
   .brand .place {
+    flex: 1 1 6rem;
     min-width: 0;
   }
   .look-picture {

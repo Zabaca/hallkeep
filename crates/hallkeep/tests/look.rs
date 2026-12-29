@@ -561,9 +561,14 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
         ("image/png", huge, "body_too_long"),
         ("image/png", vec![0; 800 * 1024], "body_too_long"),
     ] {
+        // The limits of a file are said to one that is over them, and what a photo may be with them.
+        let over = sent.len() > 512 * 1024;
         let said = owner.put_file(&own, kind, sent).await;
         assert!((400..500).contains(&said.status), "{kind}: {}", said.body);
         assert_eq!(said.json()["code"], code, "{kind}: {}", said.body);
+        let to_do = said.json()["fix"].as_str().unwrap().to_owned();
+        assert_eq!(to_do.contains("1024"), over, "{kind}: {}", said.body);
+        assert_eq!(to_do.contains("300 by 400"), over, "{kind}: {}", said.body);
     }
     let said = owner.put(&own, &json!({ "picture": "not base64!" })).await;
     assert_eq!(said.json()["field"], "picture", "{}", said.body);
