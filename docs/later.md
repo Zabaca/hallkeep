@@ -429,3 +429,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving in, the command: whoever has no id because authentik does not say one, and whoever has none since no more can be kept, is counted and not named; the page names them | Names, as on the page | PR 204 |
 | Moving in, the page after two people's ids were swapped: it says that Kim's is not right any more, and below it what authentik tells today as "Kim is login2 in Wiki" | Say of the lower one that it is today's | PR 204 |
 | `ids_that_are_kept_are_not_said_to_be_missing` was red once on a busy Mac, at a page without a form field (`support/mod.rs:663`), green in 8 runs since. The cause is not known | Whoever sees it red again keeps the page | PR 204 |
+| Trying SAML: an app that asks quietly is told no in cases where the page says of the others that they read a page | Say what the app is told | PR 200 |
