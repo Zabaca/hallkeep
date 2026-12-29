@@ -51,7 +51,8 @@ export function page(issuer: string, title: string, body: Html, status = 200): R
     status,
     headers: {
       "content-type": "text/html; charset=utf-8",
-      // It is somebody's at one customer, so nothing on the way keeps it for the next who asks.
+      // It is somebody's at one customer, so nothing on the way keeps it for the next who asks. A browser
+      // still may, for its button Back: see back.js.
       "cache-control": "no-store",
       "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_IS}'; script-src 'self'; connect-src 'self'; form-action 'self' ${new URL(issuer).origin}; base-uri 'none'; frame-ancestors 'none'`,
       "referrer-policy": "same-origin",
@@ -83,7 +84,7 @@ export function board({ session, notes, counted, paths, wrong, typed = "" }: Sho
     mayWrite &&
     html`<form method="post" action="${paths.notes}/${note.id}/remove"><button aria-label="Remove the note: ${note.text.slice(0, 80)}">Remove</button></form>`
   }<p>${note.text}</p><small>${note.by.name}, ${note.at.toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`;
-  return html`<header><p><b>${organization.title}</b><br><small>${person.name}, ${mayWrite ? "who writes and removes notes here" : "who reads the notes here"}</small></p>
+  return html`<script src="/back.js" data-who="${person.sub}"></script><header><p><b>${organization.title}</b><br><small>${person.name}, ${mayWrite ? "who writes and removes notes here" : "who reads the notes here"}</small></p>
 <form method="post" action="${paths.change}"><button>Change organization</button></form>
 <form method="post" action="${paths.signOut}"><button>Sign out</button></form></header>
 <main><h1>Notes of ${organization.title}</h1>
