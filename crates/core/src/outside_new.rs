@@ -7,7 +7,8 @@
 use time::OffsetDateTime;
 
 use crate::{
-    InvitedThere, NameParts, OutsideAccount, PersonId, ShownCode, Storage, UnknownAccount,
+    InvitedThere, MeansVersion, NameParts, OutsideAccount, PersonId, ShownCode, Storage,
+    UnknownAccount,
 };
 
 /// What lets somebody new in besides the account.
@@ -43,8 +44,17 @@ pub enum MayJoin {
         address: String,
         /// What an invitation says that is taken with it.
         invited: Option<InvitedThere>,
+        /// The account is theirs from before, and they come back as who they were.
+        is_back: bool,
     },
     No(StaysOut),
+}
+
+/// Who somebody is once they have joined, for the session that begins then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoinedAs {
+    pub person: PersonId,
+    pub version: MeansVersion,
 }
 
 /// Why somebody does not join. Nothing was changed.
@@ -60,7 +70,7 @@ pub enum StaysOut {
     NotOpen,
     /// Somebody signs in here with the address, or the account was somebody's who still belongs there.
     IsKnown,
-    /// The account was somebody's who does not belong there any more.
+    /// The account was somebody's who does not belong there any more, and it alone does not bring them back.
     HasLeft,
     /// Somebody belonged there with the address, or does and has not shown it.
     WasThere,
@@ -89,10 +99,13 @@ pub trait OutsideNew: Storage {
 
     /// Makes a person who belongs to the login's organization and is connected to the account, and uses up `unknown`,
     /// the digits and the invitation: all of it or nothing. Whoever is not invited is a plain member with no app.
+    ///
+    /// Whoever was ended there, is invited again and has nothing but this account comes back as the person they were.
+    /// Whoever has anything else signs in with that: a login that its organization runs takes nothing of theirs away.
     fn join_by_account(
         &self,
         unknown: &UnknownAccount,
         new: &NewByAccount<'_>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Result<(), StaysOut>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Result<JoinedAs, StaysOut>, Self::Error>> + Send;
 }

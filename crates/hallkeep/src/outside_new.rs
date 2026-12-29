@@ -510,73 +510,139 @@ fn form_of(page: &Page) -> String {
     format!("form={}", field(&page.body, "form"))
 }
 
-/// Whoever had nothing but the login, was ended and is invited again does what the page that turns the account away
-/// says: they come back as who they were by a code to their address, where somebody here takes codes, and as somebody
-/// new by the link anywhere.
-#[tokio::test]
-async fn whoever_had_only_the_login_and_is_invited_back_comes_in_as_the_page_says() {
-    for takes_codes in [true, false] {
-        let all = start().await;
-        let methods = if takes_codes { r#", "email_code""# } else { "" };
-        let rules = format!(
-            r#"UPDATE organizations SET rules = '{{"methods": ["passkey", "outside_login"{methods}], "second_step": false}}'"#
-        );
-        change(&all, &rules).await;
-        let browser = stranger();
-        let at = new(&all, &browser, "kims", ADDRESS).await;
-        let to = shows(&all, &browser, &at, NEW).await;
-        let kim = who(&all, &joins(&all, &browser, &to).await).await;
-        let member = format!("SELECT id FROM memberships WHERE address = '{NEW}'");
-        let member = all.fixture.database.value(member).await;
-        let end = hallkeep_store::testing::end_membership;
-        let member = hallkeep_core::MembershipId::from_uuid(member.parse().unwrap());
-        end(&all.fixture.store, &all.by, member).await.unwrap();
+/// Somebody who joined by the login with `kims` and nothing else, and was ended. Gives who they are.
+async fn ended(all: &All, takes_codes: bool) -> Option<String> {
+    let methods = if takes_codes { r#", "email_code""# } else { "" };
+    let rules = format!(
+        r#"UPDATE organizations SET rules = '{{"methods": ["passkey", "outside_login"{methods}], "second_step": false}}'"#
+    );
+    change(all, &rules).await;
+    let browser = stranger();
+    let at = new(all, &browser, "kims", ADDRESS).await;
+    let to = shows(all, &browser, &at, NEW).await;
+    let kim = who(all, &joins(all, &browser, &to).await).await;
+    let member = format!("SELECT id FROM memberships WHERE address = '{NEW}'");
+    let member = all.fixture.database.value(member).await.parse().unwrap();
+    let member = hallkeep_core::MembershipId::from_uuid(member);
+    let end = hallkeep_store::testing::end_membership;
+    end(&all.fixture.store, &all.by, member).await.unwrap();
+    kim
+}
 
-        let link = invited(&all, NEW, true).await;
-        let browser = stranger();
+/// Whoever had nothing but the login, was ended and is invited again opens the invitation with it and is who they
+/// were: from its page, and by the way there that a sign-in begins. By a link that was passed on by hand they show the
+/// address first.
+#[tokio::test]
+async fn whoever_is_invited_back_opens_the_invitation_with_their_account() {
+    for by_mail in [true, false] {
+        let all = start().await;
+        let kim = ended(&all, false).await;
         let came = comes(&all, &stranger(), "kims", ADDRESS).await;
         assert_eq!(came.status, 403, "{}", came.body);
-        let says = "I am new here, or cannot sign in that way any more";
+        let says = "Join with People";
         assert!(came.body.contains(says), "{}", came.body);
-        let by_code = came
-            .body
-            .contains("Sign in there by a code to your email address");
-        assert_eq!(by_code, takes_codes, "{}", came.body);
+
+        let link = invited(&all, NEW, by_mail).await;
+        let browser = stranger();
         let page = all.asks(&browser, &link, None).await;
+        assert!(page.body.contains("If that was you"), "{}", page.body);
+        assert!(page.body.contains(says), "{}", page.body);
+        let (at, page) = comes_invited(&all, &browser, &link, "kims").await;
+        let to = if by_mail {
+            location(&page).to_owned()
+        } else {
+            shows(&all, &browser, &at, NEW).await
+        };
+        let page = all.asks(&browser, &to, None).await;
+        assert_eq!(page.status, 200, "{}", page.body);
         assert!(
-            page.body.contains(&format!("{link}?new\">{says}</a>")),
+            page.body.contains("come back as who you were"),
             "{}",
             page.body
         );
+        assert!(!page.body.contains("Your name"), "{}", page.body);
+        let before = people(&all).await;
+        let form = form_of(&page);
+        let done = all.asks(&browser, &to, Some(form)).await;
+        assert_eq!(who(&all, &done).await, kim, "{}", done.body);
+        assert_eq!(people(&all).await, before);
+        let is = format!(
+            "SELECT string_agg(r.key || ' ' || m.name, ',') FROM memberships m
+            JOIN membership_roles mr ON mr.membership_id = m.id JOIN roles r ON r.id = mr.role_id
+            WHERE m.address = '{NEW}' AND m.ended_at IS NULL"
+        );
+        assert_eq!(all.fixture.database.value(is).await, "auditor Kim Lind");
+        // And from then on without an invitation.
+        let again = comes(&all, &stranger(), "kims", ADDRESS).await;
+        assert_eq!(who(&all, &again).await, kim, "{}", again.body);
+    }
+}
+
+/// Refusal R60: an invitation that is not for them, or that is over, brings back nobody by their account. The page says
+/// what does, and that works: as who they were by a code to their address, where somebody here takes codes, and as
+/// somebody new by the link anywhere.
+#[tokio::test]
+async fn whoever_is_not_brought_back_by_the_account_reads_what_does_it() {
+    for takes_codes in [true, false] {
+        let all = start().await;
+        let kim = ended(&all, takes_codes).await;
+        let link = invited(&all, "robin@example.com", true).await;
+        let browser = stranger();
+        let (_, page) = goes_invited(&all, &browser, &link, "kims").await;
+        let to = location(&page).to_owned();
+        let page = all.asks(&browser, &to, None).await;
+        assert_eq!(page.status, 403, "{}", page.body);
+        let done = all.asks(&browser, &to, Some("form=".to_owned())).await;
+        assert!(done.status >= 400, "{}", done.body);
+        let says = "I am new here, or cannot sign in that way any more";
+        assert!(page.body.contains(says), "{}", page.body);
+        let by_code = "Sign in there by a code to your email address";
+        assert_eq!(page.body.contains(by_code), takes_codes, "{}", page.body);
+        // An admin finds it in the log by the number on the page.
+        let number = "SELECT reference FROM audit_log WHERE kind = 'outside_login_refused' ORDER BY id DESC LIMIT 1";
+        let number = all.fixture.database.value(number).await;
+        assert!(page.body.contains(&number), "{number}: {}", page.body);
+
+        let link = invited(&all, NEW, true).await;
+        let browser = stranger();
+        let page = all.asks(&browser, &link, None).await;
+        let new = format!("{link}?new\">{says}</a>");
+        assert!(page.body.contains(&new), "{}", page.body);
         let new = all.asks(&browser, &format!("{link}?new"), None).await;
         assert!(new.body.contains("Make your passkey"), "{}", new.body);
 
         // What the first button leads to has no outside login, and a code only where somebody here takes one.
-        let form = format!("form={}", field(&page.body, "form"));
-        let sent = all
-            .asks(&browser, &format!("{link}/sign-in"), Some(form))
-            .await;
+        let sent = format!("{link}/sign-in");
+        let sent = all.asks(&browser, &sent, Some(form_of(&page))).await;
         let page = all.asks(&browser, location(&sent), None).await;
         assert!(!page.body.contains("/outside/go/"), "{}", page.body);
-        assert_eq!(
-            page.body.contains("/sign-in/code?"),
-            takes_codes,
-            "{}",
-            page.body
-        );
-        if !takes_codes {
-            continue;
-        }
+        let offers = page.body.contains("/sign-in/code?");
+        assert_eq!(offers, takes_codes, "{}", page.body);
         let (_, request) = location(&sent).split_once("request=").unwrap();
-        let form = format!("{}&request={request}&address={NEW}", form_of(&page));
-        let asked = all.asks(&browser, "/sign-in/code", Some(form)).await;
-        let (to, _) = location(&asked).split_once('?').unwrap();
-        let code = to.rsplit('/').next().unwrap();
-        // The letter is written by a job.
-        let right = digits(&all, code).await;
-        let form = format!("{}&request={request}&code={right}", form_of(&page));
-        let shown = all.asks(&browser, to, Some(form)).await;
-        assert_eq!(who(&all, &shown).await, kim, "{}", shown.body);
+        if takes_codes {
+            let form = format!("{}&request={request}&address={NEW}", form_of(&page));
+            let asked = all.asks(&browser, "/sign-in/code", Some(form)).await;
+            let (to, _) = location(&asked).split_once('?').unwrap();
+            // The letter is written by a job.
+            let right = digits(&all, to.rsplit('/').next().unwrap()).await;
+            let form = format!("{}&request={request}&code={right}", form_of(&page));
+            let shown = all.asks(&browser, to, Some(form)).await;
+            assert_eq!(who(&all, &shown).await, kim, "{}", shown.body);
+        }
+
+        // Taken back while they were on their way there.
+        let browser = stranger();
+        let out = format!("{link}/by/{}", all.login.id);
+        let out = all.asks(&browser, &out, None).await;
+        all.theirs.is("kims", ADDRESS);
+        let query = leaves_by(&all, &browser, location(&out)).await;
+        change(&all, "UPDATE invitations SET revoked_at = now()").await;
+        let came = all.returns(&browser, &query).await;
+        assert!(came.status >= 400, "{}: {}", came.status, came.body);
+        let is_out = format!(
+            "SELECT count(*) FROM memberships WHERE address = '{NEW}' AND ended_at IS NULL"
+        );
+        assert_eq!(all.fixture.database.value(is_out).await, "0");
     }
 }
 

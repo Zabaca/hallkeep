@@ -8,12 +8,12 @@ use hallkeep_core::{
     FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo, INVITATION_LASTS, Invitation,
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
     InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_OF_ONE_OWN_CUSTOMER,
-    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
-    NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
-    NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfApp, OfLink, Once, Opens,
-    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, RoleId, Rules,
-    SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite,
-    still_invites, within_makers,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, MeansVersion, Member, MemberChange,
+    MembershipId, Mention, NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey,
+    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfApp,
+    OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, RoleId,
+    Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest,
+    may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -1510,6 +1510,35 @@ impl Tx<InOrganization> {
         let name = new.name.to_owned();
         let tx = tx.in_organization(here).await?;
         Ok((tx, Some(Named { id, name })))
+    }
+
+    /// Has somebody who was ended here belong here again, by an account that is all they have. As with
+    /// [`Self::settle`], whoever else is signed in as them is out.
+    pub(crate) async fn comes_back(
+        self,
+        person: PersonId,
+        place: MembershipId,
+        used: &Used,
+        parts: NameParts,
+        now: OffsetDateTime,
+    ) -> Result<(Self, MeansVersion)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut own = self.as_person(person).await?;
+        if own.end_other_sessions(None, now).await? {
+            own.record(None, None, &Event::SignedOutElsewhere).await?;
+        }
+        own.gives(&used.address).await?;
+        let version = own.means_version().await?;
+        let name = match &used.name {
+            Some(name) => name.clone(),
+            None => own.name().await?,
+        };
+        let mut joining = own.joining(here, person).await?;
+        joining.begin_again(place, &name, used).await?;
+        joining.set_name_parts(place, &parts).await?;
+        let mut tx = joining.in_organization(here).await?;
+        tx.use_up(used, Named { id: place, name }, now).await?;
+        Ok((tx, version))
     }
 
     /// Before somebody who signs in here already belongs to this organization too: what they do not say is theirs
