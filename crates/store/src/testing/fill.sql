@@ -22,6 +22,7 @@ BEGIN
                     WHEN 'uuid' THEN 'uuidv7()'
                     WHEN 'int2' THEN quote_ident(a.attname)
                     WHEN 'int4' THEN quote_ident(a.attname)
+                    WHEN 'bool' THEN quote_ident(a.attname)
                     WHEN 'bytea' THEN 'pg_catalog.sha256(uuidv7()::text::bytea)'
                     ELSE format('left(''x'' || n || ''-'' || %I, 40)', a.attname) END)
             END, ', ')

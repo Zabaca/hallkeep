@@ -1,12 +1,14 @@
-//! An organization's outside logins, as an admin sets them up and turns them off (ticket 44). None can be turned on
-//! yet, and trying one is a page of its own: that takes a person with a browser.
+//! An organization's outside logins, as an admin sets them up and turns them off (tickets 44 and 45). None can be turned
+//! on yet, and trying one is a page of its own: that takes a person with a browser.
 
 use axum::http::Method;
 use hallkeep_config::values::uuid;
 use hallkeep_core::{
-    AgentId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN, Made, NewOutsideLogin,
-    OnlyIf, OutsideKind, OutsideLetIn, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId,
-    OutsideLoginSettings, Permission, SealedOutsideSecret, outside_returns_to, outside_tried_at,
+    AgentId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN, MOST_THEIR_CERTIFICATES,
+    Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn, OutsideLoginChange,
+    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, SamlSetup,
+    SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, host_in, outside_returns_to,
+    outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -25,6 +27,7 @@ use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
+use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
 use crate::shown::Note;
 use crate::{Storage, rules};
 
@@ -55,10 +58,22 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             add,
         )
-        .more("The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that.")
+        .more("The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. It is the same with SAML: give the other server `saml.our_id`, where our metadata is, and then set `issuer` and `saml` here. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that.")
         .takes::<OutsideLoginToAdd>()
         .creates()
         .tells_version(),
+        Route::inside(
+            Method::POST,
+            "/outside-logins/metadata",
+            "read_outside_login_metadata",
+            "Shows what the metadata of another login server says, and saves nothing.",
+            Permission::ChangeOrganization,
+            Shape::of::<TheirMetadataShown>(),
+            metadata,
+        )
+        .more("For a login by SAML. Nothing shows that it is your own server's, and whoever wrote it could come in as anybody who uses the login. So look at `sign_in_host` first, then set the login up with what is here. An address is asked once, by Hallkeep itself, over https and in public networks, unless whoever runs it allows others.")
+        .takes::<MetadataToRead>()
+        .longest(LONGEST_METADATA_BODY),
         Route::inside(
             Method::GET,
             "/outside-logins/{outside_login}",
@@ -78,7 +93,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. While people sign in by it, only its title changes.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -127,6 +142,8 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
+    /// Any that speaks SAML, by its issuer. This version keeps how one is set up, and nobody can try it yet.
+    Saml,
 }
 
 /// Whom it brings in.
@@ -187,7 +204,8 @@ struct OutsideLoginShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
     kind: KindShown,
-    /// The other server by its own name for itself, letter for letter. Null for Google and GitHub.
+    /// The other server by its own name for itself, letter for letter. Null for Google and GitHub, and with SAML until
+    /// it is set.
     #[schema(required = true, example = json!(null))]
     issuer: Option<String>,
     /// What it is called on the button.
@@ -215,6 +233,9 @@ struct OutsideLoginShown {
     #[schema(required = true)]
     only_with: Option<OnlyWithShown>,
     lets_in: LetsInShown,
+    /// What only a login by SAML has. Null for the others.
+    #[schema(required = true)]
+    saml: Option<BySamlShown>,
     /// Whether people sign in by it.
     #[schema(example = false)]
     enabled: bool,
@@ -231,6 +252,72 @@ struct OutsideLoginShown {
     version: i64,
     /// What is to be done.
     notes: Vec<Note>,
+}
+
+/// What both sides of a login by SAML know of each other.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginSaml)]
+struct BySamlShown {
+    /// What Hallkeep is called at the other server, for this login alone. Our metadata is at the same address, and many
+    /// servers read it from there. Where it asks for one thing at a time, `return_address` is where answers go.
+    #[schema(
+        example = "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+    )]
+    our_id: String,
+    /// Where people sign in at the other server. Null until it is set.
+    #[schema(required = true, example = "https://sso.northwind.example/sign-in")]
+    sign_in_address: Option<String>,
+    /// Its host alone, which says whose it is.
+    #[schema(required = true, example = "sso.northwind.example")]
+    sign_in_host: Option<String>,
+    /// When it was set.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
+    sign_in_set_at: Option<OffsetDateTime>,
+    /// The attribute that holds the email address of whoever comes, by the name that the other server gives it.
+    #[schema(required = true, example = "mail")]
+    address_attribute: Option<String>,
+    /// The one that holds their name.
+    #[schema(required = true, example = "displayName")]
+    name_attribute: Option<String>,
+    /// What answers are taken by, the oldest first. Whoever has the key to one of them can come in as anybody who uses
+    /// this login.
+    certificates: Vec<TheirCertificateShown>,
+}
+
+/// A certificate that the other server signs with.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginCertificate)]
+struct TheirCertificateShown {
+    /// SHA-256 over it, by which one is told from another.
+    #[schema(example = "AB:CD:EF")]
+    fingerprint: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2032-01-09T12:00:00Z")]
+    ends_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
+    added_at: Option<OffsetDateTime>,
+    /// When an answer was last taken by it. Null when none ever was.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true, example = json!(null))]
+    last_signed_at: Option<OffsetDateTime>,
+}
+
+/// What the metadata of another login server says that a login by SAML needs.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginMetadata)]
+struct TheirMetadataShown {
+    /// What it calls itself.
+    #[schema(example = "https://sso.northwind.example/metadata")]
+    issuer: String,
+    #[schema(example = "https://sso.northwind.example/sign-in")]
+    sign_in_address: String,
+    /// Look at this: is it your company's?
+    #[schema(example = "sso.northwind.example")]
+    sign_in_host: String,
+    /// Those that it says it signs with.
+    certificates: Vec<CertificateShown>,
 }
 
 /// What to do beside turning it off.
@@ -298,10 +385,11 @@ struct ConnectedShown {
 #[allow(dead_code, reason = "it describes what `add` reads")]
 struct OutsideLoginToAdd {
     kind: KindShown,
-    /// Needed for `open_id`, and for nothing else: what the other server calls itself, letter for letter.
+    /// What the other server calls itself, letter for letter. Needed for `open_id`. With `saml` it can be given later,
+    /// and once. No other kind has it.
     #[schema(max_length = 2048, nullable = false)]
     issuer: Option<String>,
-    /// What it is called on the button. Without it, the server's name.
+    /// What it is called on the button. Without it, the server's name. Needed for `saml`.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
     #[schema(max_length = 2048, nullable = false)]
@@ -319,6 +407,30 @@ struct OutsideLoginToAdd {
     /// Without it, `here_or_invited`.
     #[schema(nullable = false)]
     lets_in: Option<LetsInShown>,
+    /// For `saml` alone.
+    #[schema(nullable = false)]
+    saml: Option<BySamlToSet>,
+}
+
+/// What Hallkeep has to know of a server that speaks SAML. `POST .../outside-logins/metadata` reads all but the two
+/// attributes from what that server says of itself.
+#[derive(ToSchema)]
+#[schema(as = OutsideLoginSamlToSet)]
+#[allow(dead_code, reason = "it describes what `add` and `change` read")]
+struct BySamlToSet {
+    /// Where people sign in there, by redirect. It begins with https://.
+    #[schema(max_length = 1024, nullable = false)]
+    sign_in_address: Option<String>,
+    /// All that it signs with, and no others: each in PEM, or by its fingerprint when the login has it already. Take
+    /// them from the server's own settings, not from a message.
+    #[schema(max_items = 10, nullable = false)]
+    certificates: Option<Vec<String>>,
+    /// The attribute that holds the email address of whoever comes. Null for none.
+    #[schema(max_length = 256)]
+    address_attribute: Option<String>,
+    /// The one that holds their name. Null for none.
+    #[schema(max_length = 256)]
+    name_attribute: Option<String>,
 }
 
 /// What to change of an outside login.
@@ -328,6 +440,9 @@ struct OutsideLoginToAdd {
 struct OutsideLoginToChange {
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
+    /// For `saml` alone, and once: what the other server calls itself, letter for letter.
+    #[schema(max_length = 2048, nullable = false)]
+    issuer: Option<String>,
     #[schema(max_length = 2048, nullable = false)]
     client_id: Option<String>,
     /// It is kept sealed, and never shown again.
@@ -340,15 +455,23 @@ struct OutsideLoginToChange {
     only_with: Option<OnlyWithShown>,
     #[schema(nullable = false)]
     lets_in: Option<LetsInShown>,
+    /// For `saml` alone.
+    #[schema(nullable = false)]
+    saml: Option<BySamlToSet>,
 }
 
 fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     let organization = call.organization();
     let mut notes = Vec::new();
     if !login.on {
+        let detail = if login.kind.saml().is_some() {
+            "Nobody can sign in with it, or try it: this version of Hallkeep only keeps how a login by SAML is set up."
+        } else {
+            "Nobody can sign in with it: this version of Hallkeep can only try an outside login."
+        };
         notes.push(Note::new(
             "only_to_try",
-            "Nobody can sign in with it: this version of Hallkeep can only try an outside login.",
+            detail,
             "Nothing is to be done about that.",
         ));
     }
@@ -356,7 +479,9 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         "\"PATCH /api/v1/organizations/{organization}/outside-logins/{}\"",
         login.id
     );
-    if login.client_id.is_none() || !login.has_secret {
+    if let OutsideKind::Saml(server) = &login.kind {
+        notes.extend(to_do(server, found_at(&login.kind), &at));
+    } else if login.client_id.is_none() || !login.has_secret {
         notes.push(Note::new(
             "client_missing",
             "The client ID or the secret that the other server gives out is not here yet.",
@@ -371,10 +496,20 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     }
     let only = login.only.as_ref();
     let who_could_come = who_could_come(&login.kind, only);
-    let (kind, issuer) = match login.kind {
+    let origin = &call.issuer;
+    let issuer = login.kind.issuer().map(str::to_owned);
+    let return_address = match login.kind {
+        OutsideKind::Saml(_) => outside_saml_answers_at(origin, login.id),
+        _ => outside_returns_to(origin, login.id),
+    };
+    let (kind, saml) = match login.kind {
         OutsideKind::Google => (KindShown::Google, None),
         OutsideKind::GitHub => (KindShown::GitHub, None),
-        OutsideKind::OpenId { issuer } => (KindShown::OpenId, Some(issuer)),
+        OutsideKind::OpenId { .. } => (KindShown::OpenId, None),
+        OutsideKind::Saml(server) => {
+            let shown = BySamlShown::of(server, outside_saml_id(origin, login.id));
+            (KindShown::Saml, Some(shown))
+        }
     };
     let (only_domain, only_with) = match (kind, login.only) {
         (KindShown::Google, Some(only)) => (Some(only.is), None),
@@ -388,8 +523,8 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         kind,
         issuer,
         title: login.title,
-        return_address: outside_returns_to(&call.issuer, login.id),
-        try_address: outside_tried_at(&call.issuer, call.by.organization(), login.id),
+        return_address,
+        try_address: outside_tried_at(origin, call.by.organization(), login.id),
         client_id: login.client_id,
         has_secret: login.has_secret,
         only_domain,
@@ -398,12 +533,59 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             LetsIn::HereOrInvited => LetsInShown::HereOrInvited,
             LetsIn::Everybody => LetsInShown::Everybody,
         },
+        saml,
         enabled: login.on,
         who_could_come,
         tried_at: login.tried_at,
         version: login.version,
         notes,
     }
+}
+
+impl BySamlShown {
+    fn of(server: TheirSaml, our_id: String) -> Self {
+        let each = server.certificates.into_iter();
+        let certificates = each.map(|one| TheirCertificateShown {
+            fingerprint: shown_fingerprint(&one.fingerprint),
+            ends_at: one.ends_at,
+            added_at: one.added_at,
+            last_signed_at: one.last_signed_at,
+        });
+        Self {
+            our_id,
+            sign_in_host: server.sign_in.as_deref().map(|at| host_in(at).to_owned()),
+            sign_in_address: server.sign_in,
+            sign_in_set_at: server.sign_in_set_at,
+            address_attribute: server.address_in,
+            name_attribute: server.name_in,
+            certificates: certificates.collect(),
+        }
+    }
+}
+
+/// What a login by SAML lacks, and which of its certificates count as one.
+fn to_do(server: &TheirSaml, found_at: &str, at: &str) -> Vec<Note> {
+    let mut notes = Vec::new();
+    let is_whole = server.issuer.is_some() && server.sign_in.is_some();
+    if !is_whole || server.certificates.is_empty() {
+        notes.push(Note::new(
+            "server_missing",
+            "What the other server calls itself, the address where people sign in there, or a certificate that it signs with is not here yet.",
+            format!("{found_at} Then give \"issuer\", and \"sign_in_address\" and \"certificates\" in \"saml\", with {at}."),
+        ));
+    }
+    for (first, one) in server.certificates.iter().enumerate() {
+        let mut others = server.certificates.iter().skip(first + 1);
+        if let Some(other) = others.find(|other| other.key == one.key) {
+            let [one, other] = [one, other].map(|one| shown_fingerprint(&one.fingerprint));
+            notes.push(Note::new(
+                "same_key",
+                format!("The certificates {one} and {other} have one key, so whoever has it comes in by either."),
+                "That is usual when a server makes its certificate anew. When somebody else may have the key, take both out.",
+            ));
+        }
+    }
+    notes
 }
 
 async fn list<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -416,6 +598,7 @@ async fn list<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         (KindShown::Google, OutsideKind::Google),
         (KindShown::GitHub, OutsideKind::GitHub),
         (KindShown::OpenId, another),
+        (KindShown::Saml, OutsideKind::Saml(TheirSaml::default())),
     ];
     let told = |(shown, kind): (KindShown, OutsideKind)| KindTold {
         kind: shown,
@@ -493,11 +676,73 @@ struct Sent {
     secret: Option<String>,
     only: Option<Option<OnlyIf>>,
     lets_in: Option<LetsIn>,
+    saml: TheirSamlChange,
+}
+
+/// What reads a certificate as somebody pasted it.
+type ReadsCertificate<'a> = &'a dyn Fn(&str) -> Result<TheirCertificate, String>;
+
+/// What it says of a server that speaks SAML, but for what that one calls itself. A certificate that the login has
+/// already is known by its fingerprint.
+fn by_saml(
+    body: &mut Fields,
+    had: &[TheirCertificate],
+    reads: ReadsCertificate<'_>,
+) -> TheirSamlChange {
+    let certificate = |value: &Value| {
+        let text = text(value)?;
+        let is_it = |one: &&TheirCertificate| shown_fingerprint(&one.fingerprint) == text.trim();
+        if let Some(one) = had.iter().find(is_it) {
+            return Ok(one.clone());
+        }
+        reads(text).or_else(|why| {
+            wrong(
+                why,
+                "Give the certificate itself, in PEM, with its first and its last line. A fingerprint is enough only for one that this login has.",
+            )
+        })
+    };
+    let fewer = "Leave out those that the server no longer uses.";
+    body.part("saml", |saml| TheirSamlChange {
+        issuer: None,
+        sign_in: saml.may("sign_in_address", rules::link_address),
+        certificates: saml.may("certificates", |value| {
+            each(value, MOST_THEIR_CERTIFICATES, fewer, certificate)
+        }),
+        address_in: saml.may_end("address_attribute", plain),
+        name_in: saml.may_end("name_attribute", plain),
+    })
+}
+
+/// Says of each field that only another kind of login has it.
+fn not_of_this_kind(body: &mut Fields, kind: &OutsideKind) {
+    let (fields, detail): (&[&str], _) = if kind.saml().is_some() {
+        let detail = "A server that speaks SAML gives out no client ID and no secret.";
+        (&["client_id", "client_secret"], detail)
+    } else {
+        (&["saml"], "Only a server that speaks SAML has this.")
+    };
+    for field in fields {
+        if body.has(field) {
+            body.fault(field, detail, "Leave it out.");
+        }
+    }
 }
 
 /// Reads all of it, whatever the kind is, so that whoever sent something for another kind learns that and not that
 /// there is no such field. Null takes a condition away, where there can be one already.
-fn read(body: &mut Fields, kind: Option<&OutsideKind>, is_new: bool) -> Sent {
+fn read(
+    body: &mut Fields,
+    kind: Option<&OutsideKind>,
+    is_new: bool,
+    reads: ReadsCertificate<'_>,
+) -> Sent {
+    if let Some(kind) = kind {
+        not_of_this_kind(body, kind);
+    }
+    let had = kind.and_then(OutsideKind::saml);
+    let had = had.map_or(&[][..], |server| &server.certificates);
+    let saml = by_saml(body, had, reads);
     let of_company = |is: String| OnlyIf {
         claim: GOOGLE_COMPANY.to_owned(),
         is,
@@ -514,15 +759,16 @@ fn read(body: &mut Fields, kind: Option<&OutsideKind>, is_new: bool) -> Sent {
     let with = only_with(body, is_new);
     let is_google = matches!(kind, Some(OutsideKind::Google));
     if has_domain && kind.is_some() && !is_google {
-        let fix = "Leave it out. Another server that speaks OpenID Connect is narrowed with \"only_with\", and GitHub cannot be.";
+        let fix = "Leave it out. Another server that speaks OpenID Connect is narrowed with \"only_with\", and no other can be.";
         body.fault(
             "only_domain",
             "Only Google says of which company an account is.",
             fix,
         );
     }
-    if has_with && matches!(kind, Some(OutsideKind::Google | OutsideKind::GitHub)) {
-        let fix = "Leave it out. Google is narrowed with \"only_domain\", and GitHub cannot be.";
+    let takes_claims = matches!(kind, None | Some(OutsideKind::OpenId { .. }));
+    if has_with && !takes_claims {
+        let fix = "Leave it out. Google is narrowed with \"only_domain\", and no other can be.";
         body.fault(
             "only_with",
             "This server signs nothing that could be asked for.",
@@ -539,6 +785,7 @@ fn read(body: &mut Fields, kind: Option<&OutsideKind>, is_new: bool) -> Sent {
             with
         },
         lets_in: body.may("lets_in", lets_in),
+        saml,
     }
 }
 
@@ -551,13 +798,8 @@ fn judge(kind: &OutsideKind, sent: &Sent, returns_to: &str) -> Vec<Fault> {
     // What stands in where nothing was sent.
     const FITS: &str = "a";
     let whole = |only: Option<&OnlyIf>, id: &str, secret: &str| {
-        Login::new(
-            Kind::of(kind, only),
-            id,
-            Secret::new(secret),
-            returns_to.clone(),
-        )
-        .err()
+        let kind = Kind::of(kind, only)?;
+        Login::new(kind, id, Secret::new(secret), returns_to.clone()).err()
     };
     let only = sent.only.as_ref().and_then(Option::as_ref);
     let of_only = match kind {
@@ -580,10 +822,24 @@ fn judge(kind: &OutsideKind, sent: &Sent, returns_to: &str) -> Vec<Fault> {
     .collect()
 }
 
-/// The crate's own words are for whoever set it up already: what is wrong, and then what to do.
 fn unfit(field: &str, why: Unfit) -> Fault {
-    let said = why.to_string();
-    let (detail, fix) = said.split_once(". ").unwrap_or((&said, "Give another."));
+    in_two(field, &why.to_string())
+}
+
+/// The same for a server that speaks SAML.
+fn judge_saml(sent: &TheirSamlChange, setup: &dyn SamlSetup) -> Vec<Fault> {
+    let unfit = setup.unfit_of_theirs(sent).into_iter();
+    unfit
+        .map(|one| match one.field {
+            "issuer" => in_two(one.field, &one.detail),
+            field => in_two(&format!("saml.{field}"), &one.detail),
+        })
+        .collect()
+}
+
+/// The crates' own words are for whoever set it up already: what is wrong, and then what to do.
+fn in_two(field: &str, said: &str) -> Fault {
+    let (detail, fix) = said.split_once(". ").unwrap_or((said, "Give another."));
     let detail = format!("{}.", detail.trim_end_matches('.'));
     Fault::new(field, Code::ValueWrong, detail, fix)
 }
@@ -605,6 +861,7 @@ fn sealed<S>(
         secret: sent.secret.map(seal).transpose()?,
         only: sent.only,
         lets_in: sent.lets_in,
+        saml: sent.saml,
     })
 }
 
@@ -623,11 +880,15 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         "google" => Ok(KindShown::Google),
         "github" => Ok(KindShown::GitHub),
         "open_id" => Ok(KindShown::OpenId),
+        "saml" => Ok(KindShown::Saml),
         _ => wrong(
             "There is no such kind of outside login.",
-            "Give google, github, or open_id for any other that speaks OpenID Connect.",
+            "Give google, github, open_id for any other that speaks OpenID Connect, or saml.",
         ),
     });
+    if matches!(kind, Some(KindShown::Saml)) {
+        body.has_to_be_there("title", "\"Northwind\"");
+    }
     if matches!(kind, Some(KindShown::OpenId)) {
         body.has_to_be_there("issuer", "\"https://login.example.com\"");
     }
@@ -639,16 +900,26 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Leave it out, or give open_id as the kind for another server.",
         );
     }
+    let mut calls_itself = None;
     let kind = match (kind, issuer) {
+        (Some(KindShown::Saml), issuer) => {
+            calls_itself = issuer;
+            Some(OutsideKind::Saml(TheirSaml::default()))
+        }
         (Some(KindShown::Google), _) => Some(OutsideKind::Google),
         (Some(KindShown::GitHub), _) => Some(OutsideKind::GitHub),
         (Some(KindShown::OpenId), Some(issuer)) => Some(OutsideKind::OpenId { issuer }),
         _ => None,
     };
-    let sent = read(&mut body, kind.as_ref(), true);
+    let mut sent = read(&mut body, kind.as_ref(), true, &|text| {
+        call.saml.their_certificate(text)
+    });
+    sent.saml.issuer = calls_itself;
     let (sent, kind) = body.done(kind.map(|kind| (sent, kind)))?;
     let id = OutsideLoginId::new();
-    refused(judge(&kind, &sent, &outside_returns_to(&call.issuer, id)))?;
+    let returns_to = outside_returns_to(&call.issuer, id);
+    refused(judge(&kind, &sent, &returns_to))?;
+    refused(judge_saml(&sent.saml, &*call.saml))?;
     let new = NewOutsideLogin {
         id,
         set: sealed(&call, id, sent)?,
@@ -685,12 +956,26 @@ async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    // Which server it is never changes, so it is the same when the change is made.
+    // Which kind it is never changes, nor what the server calls itself once that was said, so it is the same when the
+    // change is made.
     let OutsideLoginSettings { id, kind, .. } = there(&call).await?;
     let mut body = std::mem::take(&mut call.body);
-    let sent = read(&mut body, Some(&kind), false);
+    if body.has("issuer") && kind.saml().is_none() {
+        body.fault(
+            "issuer",
+            "Which server a login leads to never changes.",
+            "Leave it out. For another server, add another login.",
+        );
+    }
+    let calls_itself = body.may("issuer", plain);
+    let mut sent = read(&mut body, Some(&kind), false, &|text| {
+        call.saml.their_certificate(text)
+    });
+    sent.saml.issuer = calls_itself;
     let sent = body.done(Some(sent))?;
-    refused(judge(&kind, &sent, &outside_returns_to(&call.issuer, id)))?;
+    let returns_to = outside_returns_to(&call.issuer, id);
+    refused(judge(&kind, &sent, &returns_to))?;
+    refused(judge_saml(&sent.saml, &*call.saml))?;
     let change = sealed(&call, id, sent)?;
     let done = call
         .storage
@@ -698,6 +983,34 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let login = done.await.map_err(failed)?;
     let version = login.version;
     Ok(Answer::of(&shown(&call, login)).at_version(version))
+}
+
+async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too.";
+    let (field, metadata) = sent_metadata(&mut call, FIX).await?;
+    let is_wrong = |why: String| Fault::new(field, Code::ValueWrong, why, FIX);
+    let said = call.saml.read_theirs(&metadata).map_err(is_wrong)?;
+    let (Some(issuer), Some(sign_in_address)) = (said.issuer, said.sign_in) else {
+        return Err(Problem::failed("metadata was read without what it says"));
+    };
+    // What could not be saved is told now.
+    if let Err(why) = hallkeep_config::values::link_address(&sign_in_address) {
+        let why = format!(
+            "Its address where people sign in cannot be used. {}",
+            why.detail
+        );
+        return Err(is_wrong(why).into());
+    }
+    let each = said.certificates.iter();
+    let certificates: Result<Vec<_>, _> = each
+        .map(|one| call.saml.certificate_text(&one.der).map(Into::into))
+        .collect();
+    Ok(Answer::of(&TheirMetadataShown {
+        issuer,
+        sign_in_host: host_in(&sign_in_address).to_owned(),
+        sign_in_address,
+        certificates: certificates.map_err(Problem::failed)?,
+    }))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -804,6 +1117,32 @@ impl From<OutsideLoginFailure> for Problem {
                 "Somebody is connected to it, or an agent that it let in goes on, and they are found by it. Nothing was removed.",
                 "It is off and lets nobody in, so it can stay. \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\" lists them.",
             ),
+            OutsideLoginFailure::IsConnected => Self::new(
+                Code::OutsideLoginWasUsed,
+                "Somebody is connected to it, or an agent that it let in goes on. With another certificate or another address, somebody else could come in as them. Nothing was changed.",
+                "Nothing is to be done about that: this version of Hallkeep changes neither once somebody is connected.",
+            ),
+            OutsideLoginFailure::AnotherServer => Fault::new(
+                "issuer",
+                Code::ValueWrong,
+                "What this server calls itself was set already, and people are known by it.",
+                "Leave it out. For another server, or when it was wrong, add another login.",
+            )
+            .into(),
+            OutsideLoginFailure::SameServer => Fault::new(
+                "issuer",
+                Code::ValueWrong,
+                "Another outside login of this organization leads to this server already.",
+                "Use that one. \"GET /api/v1/organizations/{organization}/outside-logins\" lists it.",
+            )
+            .into(),
+            OutsideLoginFailure::OfAnotherKind => Fault::new(
+                "kind",
+                Code::ValueWrong,
+                "Only another kind of outside login has some of this.",
+                "Give a client ID and a secret for OpenID Connect and GitHub, and \"saml\" for a server that speaks SAML.",
+            )
+            .into(),
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
                 "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. It stays on.",
@@ -827,7 +1166,7 @@ impl From<OutsideLoginFailure> for Problem {
                 "only_with",
                 Code::ValueWrong,
                 "This server signs nothing that could be asked for.",
-                "For Google, name your company's domain in \"only_domain\". GitHub cannot be narrowed.",
+                "For Google, name your company's domain in \"only_domain\". GitHub and a server that speaks SAML cannot be narrowed.",
             )
             .into(),
         }
@@ -844,7 +1183,9 @@ mod tests {
 
     fn faults(kind: OutsideKind, sent: Value) -> Vec<String> {
         let mut body = Fields::of(sent.as_object().unwrap().clone());
-        let sent = read(&mut body, Some(&kind), true);
+        let sent = read(&mut body, Some(&kind), true, &|_| {
+            Err("No. Not one.".to_owned())
+        });
         let faults = match body.done(Some(sent)) {
             Ok(sent) => judge(&kind, &sent, BACK),
             Err(problem) => problem.faults,
@@ -917,11 +1258,89 @@ mod tests {
                 "lets_in",
             ),
             (OutsideKind::Google, json!({ "enabled": true }), "enabled"),
+            (at(good), json!({ "saml": {} }), "saml"),
+            (saml(), json!({ "client_id": "hallkeep" }), "client_id"),
+            (
+                saml(),
+                json!({ "client_secret": "hunter2" }),
+                "client_secret",
+            ),
+            (
+                saml(),
+                json!({ "only_domain": "northwind.example" }),
+                "only_domain",
+            ),
+            (
+                saml(),
+                json!({ "only_with": { "claim": "a", "is": "b" } }),
+                "only_with",
+            ),
         ] {
             assert_eq!(faults(kind, sent.clone()), [field], "{sent}");
         }
         let company = json!({ "only_domain": "Northwind.Example", "lets_in": "everybody" });
         assert_eq!(faults(OutsideKind::Google, company), nothing);
+    }
+
+    fn saml() -> OutsideKind {
+        OutsideKind::Saml(TheirSaml::default())
+    }
+
+    /// Refusal R68: people type their password at this address, so whoever reads it has to see where it leads.
+    #[test]
+    fn an_address_by_saml_that_looks_like_another_is_refused() {
+        let nothing: [&str; 0] = [];
+        let sent = |sent: Value| faults(saml(), json!({ "saml": sent }));
+        let good = json!({
+            "sign_in_address": "https://sso.northwind.example/in?of=people",
+            "address_attribute": "mail",
+            "name_attribute": null,
+        });
+        assert_eq!(sent(good), nothing);
+        for bad in [
+            "http://sso.northwind.example/in",
+            "https://3405803783/in",
+            "https://sso.northwind.example@evil.example/in",
+            "https://SSO.northwind.example/in",
+            "https://sso.northwind%2eexample/in",
+            "https://sso.northwind.example\\@evil.example/in",
+            "sso.northwind.example",
+        ] {
+            let found = sent(json!({ "sign_in_address": bad }));
+            assert_eq!(found, ["saml.sign_in_address"], "{bad}");
+        }
+        let many = json!({ "certificates": vec!["a"; 11] });
+        assert_eq!(sent(many), ["saml.certificates"]);
+        let one = json!({ "certificates": ["a key"], "x": 1 });
+        assert_eq!(sent(one), ["saml.certificates[0]", "saml.x"]);
+    }
+
+    #[test]
+    fn two_certificates_with_one_key_are_said_to_be_one() {
+        let one = |of: u8, key: u8| TheirCertificate {
+            der: vec![of],
+            fingerprint: [of; 32],
+            key: [key; 32],
+            ends_at: OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        };
+        let told = |certificates| {
+            let server = TheirSaml {
+                issuer: Some("https://sso.northwind.example".to_owned()),
+                sign_in: Some("https://sso.northwind.example/in".to_owned()),
+                certificates,
+                ..TheirSaml::default()
+            };
+            let notes = serde_json::to_value(to_do(&server, "", "")).unwrap();
+            let codes = notes.as_array().unwrap().iter();
+            codes
+                .map(|note| note["code"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(told(vec![one(1, 1), one(2, 2)]), [""; 0]);
+        assert_eq!(told(vec![one(1, 1), one(2, 2), one(3, 1)]), ["same_key"]);
+        assert_eq!(told(Vec::new()), ["server_missing"]);
     }
 
     #[test]

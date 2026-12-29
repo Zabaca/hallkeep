@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
-use hallkeep_core::provisioning::{AppSetup, Provisioning};
+use hallkeep_core::provisioning::{AppSetup, Previews, Provisioning};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, DrawsPreview,
     Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing,
@@ -103,6 +103,7 @@ pub trait Storage:
     + SamlLogins
     + OutsideLogins
     + Provisioning
+    + Previews
     + Clone
     + 'static
 {
@@ -135,6 +136,7 @@ impl<S> Storage for S where
         + SamlLogins
         + OutsideLogins
         + Provisioning
+        + Previews
         + Clone
         + 'static
 {
@@ -230,6 +232,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         saml_keys::NAMES,
         customers::NAMES,
         outside_logins::NAMES,
+        provisioning::NAMES,
     ]
     .into_iter()
     .flatten()

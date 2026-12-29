@@ -19,9 +19,9 @@ use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, BegunOutside, BegunTry, CameFrom, Failure, LetsIn, OrganizationId, OutsideKind,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, Permission, Try,
-    outside_returns_to, outside_tried_at,
+    Acting, BegunOutside, BegunTry, CameFrom, Failure, LetsIn, OrganizationId, OutsideLoginFailure,
+    OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, Permission, Try, outside_returns_to,
+    outside_tried_at,
 };
 use hallkeep_keys::{Sealed, outside_begun_place, outside_secret_place};
 use hallkeep_outside::{
@@ -58,6 +58,13 @@ static NOT_TO_TRY: Told = Told {
     code: "outside_login_not_to_try",
     title: "There is no outside login here that you can try",
     detail: "It is tried by an owner or an admin of the organization that it belongs to, signed in as that organization asks for. If you are one of them, look at the address: \"try_address\" of the login has the right one.",
+};
+
+static NO_SAML_YET: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "outside_login_not_to_try_yet",
+    title: "A login by SAML cannot be tried yet",
+    detail: "This version of Hallkeep keeps how it is set up, and nobody goes there with it, not to try it either.",
 };
 
 static BUSY: Told = Told {
@@ -345,7 +352,9 @@ pub fn whole<S: Storage>(
     let secret = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let returns_to = outside_returns_to(&here.site.issuer, settings.id);
     let returns_to = Url::parse(&returns_to).map_err(Problem::failed)?;
-    let kind = Kind::of(&settings.kind, settings.only.as_ref());
+    let Some(kind) = Kind::of(&settings.kind, settings.only.as_ref()) else {
+        return Ok(None);
+    };
     let login = Login::new(kind, client_id, Secret::new(secret), returns_to);
     Ok(Some(login))
 }
@@ -359,6 +368,7 @@ impl<S: Storage> App<S> {
             return Err((&NOT_TO_TRY).into());
         };
         match self.storage.outside_login_to_try(by, id).await {
+            Ok(login) if login.settings.kind.saml().is_some() => Err((&NO_SAML_YET).into()),
             Ok(login) => Ok(login),
             Err(error) if S::outage(&error).is_some() => Err(Problem::stored::<S>(error)),
             Err(error) => match error.into() {
@@ -428,10 +438,7 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         whoever_runs_it: WHOEVER_RUNS_IT,
         title: settings.title,
     };
-    let entered = match settings.kind {
-        OutsideKind::OpenId { issuer } => Some(issuer),
-        OutsideKind::Google | OutsideKind::GitHub => None,
-    };
+    let entered = settings.kind.issuer().map(str::to_owned);
     match found {
         None => {}
         Some(Ok(server)) => {
@@ -698,6 +705,8 @@ mod tests {
 
     use serde_json::json;
 
+    use hallkeep_core::OutsideKind;
+
     use super::*;
 
     /// Answers as it is told to, and counts how often it was asked.
@@ -763,7 +772,8 @@ mod tests {
     fn set_up(kind: OutsideKind) -> (OutsideLoginSettings, Login) {
         let now = OffsetDateTime::now_utc();
         let back = Url::parse("https://login.example.com/outside/back").unwrap();
-        let used = Login::new(Kind::of(&kind, None), "us", Secret::new("secret"), back);
+        let of = Kind::of(&kind, None).unwrap();
+        let used = Login::new(of, "us", Secret::new("secret"), back);
         let settings = OutsideLoginSettings::new(OutsideLoginId::new(), kind, now);
         (settings, used.unwrap())
     }

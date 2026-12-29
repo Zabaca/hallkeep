@@ -125,6 +125,13 @@ BEGIN
     -- Which addresses the apps were told of them through this organization. What is kept of each can be guessed, so
     -- it goes too. No policy lets anybody read it for this: a row is seen as the person's own, and only theirs.
     PERFORM set_config('hallkeep.person', gone.person_id::text, true);
+    -- Where they still belong elsewhere, an account that has the address can be the one that they use, and nothing else
+    -- says so. It is kept there from now on, and goes with their name or with the organization there.
+    INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address, since)
+        SELECT m.organization_id, m.id, m.person_id, t.app_id, t.address, t.since
+        FROM told_addresses t JOIN memberships m ON m.person_id = t.person_id AND m.ended_at IS NULL
+        WHERE t.person_id = gone.person_id AND t.organization_id = organization AND t.membership_id = membership
+        ON CONFLICT DO NOTHING;
     DELETE FROM told_addresses t WHERE t.person_id = gone.person_id AND t.organization_id = organization
         AND t.membership_id = membership;
     PERFORM set_config('hallkeep.person', person_before, true);
