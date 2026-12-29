@@ -119,12 +119,15 @@ pub fn metadata(sent: &str) {
     }
 }
 
-/// The login that the answers of `tests/saml/hostile` are for. Its private key was thrown away.
+/// The login that the answers of `tests/saml/hostile` are for. The private keys were thrown away.
 static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
-    let pem = include_str!("../../../tests/saml/hostile/answers/northwind.pem");
+    let pems = [
+        include_str!("../../../tests/saml/hostile/answers/northwind.pem"),
+        include_str!("../../../tests/saml/hostile/answers/northwind-after.pem"),
+    ];
     Login::new(SetUp {
         them: "https://sso.northwind.example/metadata",
-        certificates: Certificate::from_text(pem).into_iter().collect(),
+        certificates: pems.into_iter().flat_map(Certificate::from_text).collect(),
         us: "https://login.example.com/outside/7/metadata",
         back_to: "https://login.example.com/outside/7/answer",
         address_in: Some("email"),
@@ -135,7 +138,7 @@ static LOGIN: LazyLock<Result<Login, Fault>> = LazyLock::new(|| {
 /// 2027-01-10T12:01:00Z.
 const THEN: i64 = 1_799_582_460;
 
-/// All whom that key ever signed. Olive is not among them.
+/// All whom those keys ever signed. Olive is not among them.
 const SIGNED: [&str; 4] = [
     "robin@northwind.example",
     "kim@northwind.example",
@@ -151,7 +154,7 @@ pub fn answer(sent: &str) -> bool {
     let now = OffsetDateTime::from_unix_timestamp(THEN).unwrap_or(OffsetDateTime::UNIX_EPOCH);
     let read = |posted: &str| {
         let returned = Returned::read(posted, login.ok()?, now).ok()?;
-        // The other one that the key signed an answer to.
+        // The other one that a key signed an answer to.
         assert!(["_asked-1", "_asked-2"].contains(&returned.asked()));
         returned.of("_asked-1").ok()
     };
@@ -290,9 +293,9 @@ mod tests {
 
     #[test]
     fn the_answers_that_are_altered_here_are_taken_as_they_are() {
-        // Seven good ones, and six with a comment, CDATA or an instruction in them.
+        // Twelve good ones, and six with a comment, CDATA or an instruction in them.
         let taken = ANSWERS.iter().filter(|one| answer(one)).count();
-        assert_eq!(taken, 13);
+        assert_eq!(taken, 18);
     }
 
     proptest! {

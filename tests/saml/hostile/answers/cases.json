@@ -45,6 +45,36 @@
    "takes": "robin@northwind.example"
   },
   {
+   "name": "good-prefix-list",
+   "what": "The signature names a prefix that is declared outside of the assertion",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-of-the-list",
+   "what": "The same for the list of what is signed",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-twice",
+   "what": "Both of them name it",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-inside",
+   "what": "The prefix is declared where it is used, in the assertion",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
+   "name": "good-prefix-list-default",
+   "what": "The signature names the default namespace too, which is declared outside",
+   "takes": "robin@northwind.example",
+   "certificate": "northwind-after.pem"
+  },
+  {
    "name": "wrapped-1",
    "what": "The signed answer inside the signature of a forged one",
    "refuses": "signature",
@@ -210,6 +240,13 @@
    "name": "altered-around",
    "what": "The answer is signed, and its assertion was changed",
    "refuses": "signature",
+   "says": "signature"
+  },
+  {
+   "name": "altered-prefix",
+   "what": "A prefix that the signature names stands for something else, outside of the assertion",
+   "refuses": "signature",
+   "certificate": "northwind-after.pem",
    "says": "signature"
   },
   {

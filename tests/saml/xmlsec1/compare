@@ -26,6 +26,6 @@ while read -r name element; do
   cmp /tmp/hashed /tmp/read || fail "hashed something else than was read of $name.xml"
   count=$((count + 1))
 done <taken
-# Seven good ones, thirteen hostile ones that speak of nobody else, and eight of real servers.
-[ "$count" -eq 28 ] || fail "$count answers were taken, and not 28"
+# Twelve good ones, thirteen hostile ones that speak of nobody else, and eight of real servers.
+[ "$count" -eq 33 ] || fail "$count answers were taken, and not 33"
 echo "xmlsec1: of $count answers it hashed the very bytes that were read"

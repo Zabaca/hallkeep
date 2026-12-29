@@ -31,7 +31,10 @@ fn cases() -> Vec<Case> {
     let sent = of_ours.join("../../tests/saml/sent");
     let (all, real) = (list(&hostile), list(&sent));
     let of = |folder: &Path, case: &Value, given: &Value| {
-        let given = |name: &str| given[name].as_str().unwrap().to_owned();
+        let given = |name: &str| {
+            let own = case.get(name).unwrap_or(&given[name]);
+            own.as_str().unwrap().to_owned()
+        };
         let name = case["name"].as_str().unwrap().to_owned();
         let document = std::fs::read(folder.join(format!("{name}.xml"))).unwrap();
         let pem = std::fs::read_to_string(folder.join(given("certificate"))).unwrap();

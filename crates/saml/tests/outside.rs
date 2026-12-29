@@ -56,7 +56,8 @@ fn word(why: Fault) -> &'static str {
 }
 
 fn judge(of: &str, case: &Value, given: &Value) {
-    let given = |name: &str| given[name].as_str().unwrap();
+    // Some are signed by another key than the rest.
+    let given = |name: &str| case.get(name).unwrap_or(&given[name]).as_str().unwrap();
     let certificate = String::from_utf8(file(of, given("certificate"))).unwrap();
     let login = Login::new(SetUp {
         them: given("them"),
@@ -147,6 +148,11 @@ every_answer!(
         good_letters,
         good_written_otherwise,
         good_lines,
+        good_prefix_list,
+        good_prefix_list_of_the_list,
+        good_prefix_list_twice,
+        good_prefix_list_inside,
+        good_prefix_list_default,
         wrapped_1,
         wrapped_2,
         wrapped_3,
@@ -175,6 +181,7 @@ every_answer!(
         signature_empty,
         altered_name,
         altered_around,
+        altered_prefix,
         altered_digest,
         digest_in_a_comment,
         two_signed_infos,
