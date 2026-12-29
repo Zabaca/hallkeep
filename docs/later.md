@@ -430,3 +430,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving in, the page after two people's ids were swapped: it says that Kim's is not right any more, and below it what authentik tells today as "Kim is login2 in Wiki" | Say of the lower one that it is today's | PR 204 |
 | `ids_that_are_kept_are_not_said_to_be_missing` was red once on a busy Mac, at a page without a form field (`support/mod.rs:663`), green in 8 runs since. The cause is not known | Whoever sees it red again keeps the page | PR 204 |
 | Trying SAML: an app that asks quietly is told no in cases where the page says of the others that they read a page | Say what the app is told | PR 200 |
+| The page of an app: while its parts are still coming in, "who may open it" moves what is under it by up to 360 px, so a click with the mouse in that moment can be lost, or hit something else | Room is kept for what is still coming | PR 213 |
