@@ -112,6 +112,11 @@ crates/cli/src/problem.rs: hallkeep group show {group}
 crates/cli/src/problem.rs: hallkeep invitation send-again {id}
 crates/cli/src/problem.rs: hallkeep invitation show {id}
 crates/cli/src/problem.rs: hallkeep offer make {app}
+crates/cli/src/problem.rs: hallkeep outside-login let-in {login}
+crates/cli/src/problem.rs: hallkeep outside-login remove {login}
+crates/cli/src/problem.rs: hallkeep outside-login set {login}
+crates/cli/src/problem.rs: hallkeep outside-login show {login}
+crates/cli/src/problem.rs: hallkeep outside-login turn-off {login}
 crates/cli/src/people.rs: hallkeep person stay {id}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person end {person}
@@ -146,6 +151,11 @@ crates/mcp/src/requests.rs: hallkeep app new-secret {app}
 crates/mcp/src/requests.rs: hallkeep app opened-to {app}
 crates/mcp/src/requests.rs: hallkeep front-check new-key {app}
 crates/mcp/src/requests.rs: hallkeep offer make {app}
+crates/mcp/src/requests.rs: hallkeep outside-login let-in {login}
+crates/mcp/src/requests.rs: hallkeep outside-login remove {login}
+crates/mcp/src/requests.rs: hallkeep outside-login set {login}
+crates/mcp/src/requests.rs: hallkeep outside-login show {login}
+crates/mcp/src/requests.rs: hallkeep outside-login turn-off {login}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
