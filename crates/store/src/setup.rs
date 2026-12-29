@@ -889,6 +889,7 @@ mod tests {
         AppSessionId, OrganizationId, PersonId, ProofRow, Proven, SecondStep, Sessions, SignedInBy,
         decide_again,
     };
+    use sqlx::migrate::Migration;
     use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1369,17 +1370,13 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
-        migrate_only(|one| one < version, url).await;
+        migrate_only(|one| one.version < version, url).await;
     }
 
-    async fn migrate_only(which: impl Fn(i64) -> bool, url: &str) {
+    async fn migrate_only(which: impl Fn(&Migration) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut before = migrations();
-        before.migrations = before
-            .iter()
-            .filter(|one| which(one.version))
-            .cloned()
-            .collect();
+        before.migrations = before.iter().filter(|one| which(one)).cloned().collect();
         connection
             .execute("CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp")
             .await
@@ -1401,8 +1398,9 @@ mod tests {
             let database = TestDatabase::create_for(&login).await;
             let url = database.url_as(&login);
             if is_last {
-                // 0067 came with it, and 0066 after it.
-                migrate_only(|one| ![50, 66, 67].contains(&one), &url).await;
+                // It makes this function. Whatever asks it came to main with it or after it.
+                let is_after = |one: &Migration| one.sql.as_str().contains("is_to_be_removed");
+                migrate_only(|one| !is_after(one), &url).await;
                 let table = "SET search_path = hallkeep;
                     CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
                     CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
