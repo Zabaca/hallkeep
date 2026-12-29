@@ -203,5 +203,7 @@ Each can go to `main` alone. A second language is not in it.
 
 **Decided.** Setting a picture is a command of its own, `look picture`, not a flag of `look set`: one command stays one request, with one version and one yes. The page of somebody's apps shows no picture. A picture for dark screens alone is shown on dark screens alone. The same file sent twice is one picture.
 
-**Not looked at.** Firefox and WebKit: the journeys ran in Chromium. A picture with a wide gamut.
+**Ended.** Nothing of the look of an organization that has ended is shown or given out, its pictures included, and a page of a sign-in that was begun before takes no other organization's look.
+
+**Not looked at.** A picture with a wide gamut. The pages with a picture were walked once by hand in Firefox and WebKit; the journeys that stay run in Chromium.
 
