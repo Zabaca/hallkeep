@@ -535,3 +535,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | What an app calls somebody who left is kept as it is, so that nobody new comes into their account there | A keyed print of the name in place of the name would keep them out as well, and say nothing | 34e |
 | The library: several `refresh()` at one moment for one person, over several copies of an app, can still sign that person out when one question is late (8 of 10 with it 400 ms late on purpose; `session()` alone only at the five minutes) | A lock in the store that the app gives, or Hallkeep milder with a used token within the 30 seconds | PR 229 |
 | The library: when giving back the sign-in that is left hangs, whoever goes over to another customer waits 10 s | Give it back behind them | PR 229 |
+| Signing up: whoever has many /48s of IPv6 counts as many sites (26 use up the letters of one app, 83 those of all) | Count by the network's owner, if it is ever seen | PR 224 |
