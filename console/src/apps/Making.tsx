@@ -1,14 +1,17 @@
-import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain } from "../api/read.ts";
+import { readAgain, useRead } from "../api/read.ts";
 import { ActionButton } from "../kit/Button.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { words } from "./Making.words.ts";
 
-type Is = Answer<"get", "/apps/{app}/customer-making">;
-
 /** Whether the app's own key makes customers of it without asking anybody. */
-export const Making = ({ read, app, title }: { read: Read<Is>; app: string; title: string }) => {
+export const useMaking = (app: string) => {
+  const read = useRead("/apps/{app}/customer-making", { app });
+  return { read, app, on: read.load.state === "ready" && read.load.value.on };
+};
+
+export const Making = ({ of, title }: { of: ReturnType<typeof useMaking>; title: string }) => {
+  const { read, app } = of;
   const api = useApi();
   const may = useOrganization().may("manage_apps");
   const say = async (made: ReturnType<typeof api.remove<"/apps/{app}/customer-making">>) => {
@@ -16,7 +19,7 @@ export const Making = ({ read, app, title }: { read: Read<Is>; app: string; titl
     readAgain();
   };
   return (
-    <>
+    <div className="stack-tight named">
       <h3>{words.heading}</h3>
       <Loaded of={read.load} what={words.what}>
         {(is) =>
@@ -48,6 +51,6 @@ export const Making = ({ read, app, title }: { read: Read<Is>; app: string; titl
           )
         }
       </Loaded>
-    </>
+    </div>
   );
 };

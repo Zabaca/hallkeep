@@ -63,7 +63,7 @@ const Invite = () => {
         <Field {...adding.field("address")} label={words.address} />
       </SavingForm>
       {made !== undefined && (
-        <div role="status">
+        <div className="named" role="status">
           <p>{made.link === null ? words.sent(made.address) : words.pass(made.address)}</p>
           {made.link !== null && (
             <div className="secret-value">

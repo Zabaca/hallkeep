@@ -6,13 +6,14 @@ import { useOpen } from "../frame/use-open.ts";
 import { Button, buttonClass } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { words } from "./Organization.words.ts";
+import "../apps/apps.css";
 
 export default function Organization() {
   const organization = useOrganization();
   const { show } = useOpen();
   return (
     <Page title={words.title}>
-      <div className="stack-tight">
+      <div className="stack-tight named">
         <PageHead title={organization.title} />
         {organization.may("change_organization") && (
           <Section title={words.name}>
