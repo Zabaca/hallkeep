@@ -837,7 +837,7 @@ impl Tx<AsPerson> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -878,9 +878,30 @@ mod tests {
         }
     }
 
+    /// Somebody opens an app in a browser, as far as the code for it.
+    pub(crate) async fn opened(
+        store: &Store,
+        app: AppId,
+        member: &Member,
+        through: Option<OrganizationId>,
+    ) -> Result<CodeIssued> {
+        let code = new_code(Uuid::now_v7().as_bytes()[15], None);
+        let granted = granted_through(store, app, member, through).await;
+        store.issue_code(granted, &code, now()).await
+    }
+
     async fn granted(store: &Store, app: AppId, member: &Member) -> Granted {
+        granted_through(store, app, member, None).await
+    }
+
+    async fn granted_through(
+        store: &Store,
+        app: AppId,
+        member: &Member,
+        through: Option<OrganizationId>,
+    ) -> Granted {
         let (person, session) = (member.person, member.session);
-        let decision = decide_access(store, person, app, None, session, now()).await;
+        let decision = decide_access(store, person, app, through, session, now()).await;
         match decision.unwrap() {
             Decision::Granted(granted) => granted,
             other => panic!("{other:?}"),
