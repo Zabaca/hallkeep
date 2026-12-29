@@ -395,7 +395,10 @@ mod tests {
                 whose: Whose::Nobody,
                 app: None,
                 key: job.to_string(),
-                work: Work::SendCode { code: code.id },
+                work: Work::SendCode {
+                    code: code.id,
+                    signs_up: true,
+                },
                 sealed: None,
             };
             let store = &self.fixture.store;

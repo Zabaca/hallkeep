@@ -51,6 +51,16 @@ const WAITING_LETTER: &str = "j.done_at IS NULL AND j.kind IN ('send_code', 'sen
 /// How many letters get their turn at once. It is far more than are asked for in a second, and little enough
 /// for one statement.
 const TURNS_AT_ONCE: i64 = 5000;
+/// The turns of letters to people who sign up begin here, so they are behind all others. No other gets as far.
+const SIGN_UPS_FROM: i64 = 1 << 40;
+/// The four kinds of turns: of letters that were never tried and that were, first for all others and then for people
+/// who sign up. `last_turns.tried` says which, and each has its part of the index.
+const KINDS_OF_TURNS: [(i32, i64, i64); 4] = [
+    (0, 0, SIGN_UPS_FROM),
+    (1, 0, SIGN_UPS_FROM),
+    (0, SIGN_UPS_FROM, i64::MAX),
+    (1, SIGN_UPS_FROM, i64::MAX),
+];
 /// Held by the copy of the program that gives turns, until it has taken its letters.
 const TURNS_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('turns of letters', 0))";
 
@@ -202,11 +212,12 @@ impl Jobs for Store {
     async fn take_letters(
         &self,
         new: usize,
+        of_sign_ups: usize,
         again: usize,
         now: OffsetDateTime,
     ) -> Result<Vec<Job>> {
         self.system(System::Jobs, |mut tx| async move {
-            let rows = tx.take_in_turn(new, again, now).await?;
+            let rows = tx.take_in_turn(new, of_sign_ups, again, now).await?;
             let line = |name: &str| {
                 let kind = name.split(' ').next().unwrap_or_default().to_owned();
                 Some(Line {
@@ -527,6 +538,7 @@ impl Tx<System> {
     async fn take_in_turn(
         &mut self,
         new: usize,
+        of_sign_ups: usize,
         again: usize,
         now: OffsetDateTime,
     ) -> Result<Vec<PgRow>> {
@@ -538,18 +550,33 @@ impl Tx<System> {
             WHERE id = ANY (ARRAY(
                 SELECT j.id FROM jobs j
                 WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.tried = $4 AND j.next_at <= $1
+                    AND j.turn >= $5 AND j.turn < $6
                 ORDER BY j.turn, j.next_at, j.id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
                 refusals, unsure, created_at, line"
         );
         let mut rows = Vec::new();
-        for (tried, most) in [(0_i32, new), (1, new.saturating_add(again))] {
+        let [others, others_again, sign_ups, sign_ups_again] = KINDS_OF_TURNS;
+        let all = new.saturating_add(again);
+        for ((tried, from, until), most) in [
+            (others, new.saturating_sub(of_sign_ups)),
+            (sign_ups, new),
+            // What nobody who signs up has taken.
+            (others, new),
+            (others_again, all),
+            (sign_ups_again, all),
+        ] {
             let left = most.saturating_sub(rows.len());
+            if left == 0 {
+                continue;
+            }
             let taken = sqlx::query(AssertSqlSafe(sql.clone()))
                 .bind(now)
                 .bind(i64::try_from(left).unwrap_or(i64::MAX))
                 .bind(TAKEN_FOR)
-                .bind(tried);
+                .bind(tried)
+                .bind(from)
+                .bind(until);
             rows.extend(taken.fetch_all(self.connection()).await?);
         }
         // One that nobody answered the last time is being tried, so that its next pause is longer.
@@ -572,14 +599,22 @@ impl Tx<System> {
             .execute(self.connection())
             .await?;
         sqlx::query(TURNS_LOCK).execute(self.connection()).await?;
+        let (tried, from): (Vec<_>, Vec<_>) =
+            KINDS_OF_TURNS.iter().map(|one| (one.0, one.1)).unzip();
+        let until: Vec<_> = KINDS_OF_TURNS.iter().map(|one| one.2).collect();
         // What is left of each kind of turns when nothing waits is over as well.
         let first = format!(
             "SELECT (SELECT j.turn FROM jobs j
                 WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.tried = own.tried
+                    AND j.turn >= own.since AND j.turn < own.until
                 ORDER BY j.turn LIMIT 1)
-            FROM (VALUES (0), (1)) AS own (tried) ORDER BY own.tried"
+            FROM unnest($1::integer[], $2::bigint[], $3::bigint[]) WITH ORDINALITY
+                AS own (tried, since, until, kind) ORDER BY own.kind"
         );
         let first: Vec<Option<i64>> = sqlx::query_scalar(AssertSqlSafe(first))
+            .bind(&tried)
+            .bind(&from)
+            .bind(&until)
             .fetch_all(self.connection())
             .await?;
         sqlx::query(
@@ -590,18 +625,20 @@ impl Tx<System> {
         .await?;
         let give = format!(
             "WITH new AS MATERIALIZED (
-                SELECT j.id, j.tried, j.came_from, j.next_at FROM jobs j
+                SELECT j.id, j.came_from, j.next_at,
+                    j.tried + CASE WHEN j.data @> '{{\"signs_up\": true}}' THEN 2 ELSE 0 END AS kind FROM jobs j
                 WHERE {WAITING_LETTER} AND j.turn IS NULL AND j.next_at <= $1
                 ORDER BY j.next_at, j.id LIMIT $3 FOR NO KEY UPDATE SKIP LOCKED),
             given AS MATERIALIZED (
-                SELECT new.id, new.tried, new.came_from,
-                    greatest(last.turn + 1, ($2::bigint[])[new.tried + 1], 1) - 1 + row_number() OVER (
-                        PARTITION BY new.tried, new.came_from ORDER BY new.next_at, new.id) AS turn
+                SELECT new.id, new.kind, new.came_from,
+                    greatest(last.turn + 1, ($2::bigint[])[new.kind + 1], ($4::bigint[])[new.kind + 1] + 1) - 1
+                        + row_number() OVER (
+                            PARTITION BY new.kind, new.came_from ORDER BY new.next_at, new.id) AS turn
                 FROM new LEFT JOIN last_turns last
-                    ON last.tried = new.tried AND last.came_from = new.came_from),
+                    ON last.tried = new.kind AND last.came_from = new.came_from),
             kept AS (
                 INSERT INTO last_turns (tried, came_from, turn)
-                SELECT tried, came_from, max(turn) FROM given GROUP BY tried, came_from
+                SELECT kind, came_from, max(turn) FROM given GROUP BY kind, came_from
                 ON CONFLICT (tried, came_from) DO UPDATE SET turn = excluded.turn)
             UPDATE jobs SET turn = given.turn FROM given
             WHERE jobs.id = given.id AND jobs.id = ANY (ARRAY(SELECT id FROM given))"
@@ -610,6 +647,7 @@ impl Tx<System> {
             .bind(now)
             .bind(&first)
             .bind(TURNS_AT_ONCE)
+            .bind(&from)
             .execute(self.connection())
             .await?;
         Ok(())
@@ -918,6 +956,7 @@ mod tests {
     use hallkeep_core::{Acting, Management, Ref};
 
     use crate::testing::Fixture;
+    use crate::tries::site;
 
     /// Work waits from when the database says it was queued, and its clock can be a little ahead.
     fn now() -> OffsetDateTime {
@@ -1915,21 +1954,83 @@ mod tests {
         // Nothing else takes them.
         assert!(store.take_jobs(&nothing(), now()).await.unwrap().is_empty());
 
-        let first = store.take_letters(4, 0, now()).await.unwrap();
+        let first = store.take_letters(4, 0, 0, now()).await.unwrap();
         let expected = [flood[0], second[0], third[0], flood[1]];
         assert_eq!(ids(&first), BTreeSet::from(expected));
-        let next = store.take_letters(4, 0, now()).await.unwrap();
+        let next = store.take_letters(4, 0, 0, now()).await.unwrap();
         let expected = [flood[2], second[1], flood[3], flood[4]];
         assert_eq!(ids(&next), BTreeSet::from(expected));
         // Whoever is there has all the places.
-        let rest = store.take_letters(10, 0, now()).await.unwrap();
+        let rest = store.take_letters(10, 0, 0, now()).await.unwrap();
         assert_eq!(ids(&rest), flood[5..15].iter().copied().collect());
+    }
+
+    /// Asks for a letter to somebody who signs up, from a network.
+    async fn sign_up_from(store: &Store, network: u8, count: usize) -> Vec<JobId> {
+        let from = &site(Some(CameFrom(IpAddr::from([198, 51, 100, network]))));
+        let mut asked = Vec::new();
+        for _ in 0..count {
+            let id = JobId::new();
+            let job = &NewJob {
+                id,
+                whose: Whose::Nobody,
+                app: None,
+                key: id.to_string(),
+                work: Work::SendCode {
+                    code: id.as_uuid(),
+                    signs_up: true,
+                },
+                sealed: None,
+            };
+            let queued = store.system(System::SignIn, |mut tx| async move {
+                tx.queue_from(job, from).await?;
+                Ok((tx, ()))
+            });
+            queued.await.unwrap();
+            asked.push(id);
+        }
+        asked
+    }
+
+    /// Refusal: however many sign up, whoever is known here and signs in with a code has the places that are theirs.
+    #[tokio::test]
+    async fn letters_to_people_who_sign_up_take_no_place_from_those_who_sign_in() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let mut flood = Vec::new();
+        for network in 0..40 {
+            flood.extend(sign_up_from(store, network, 3).await);
+        }
+        let own = ask_from(store, 200, 1).await;
+        let four = |of_sign_ups| store.take_letters(4, of_sign_ups, 0, now());
+        let first = ids(&four(1).await.unwrap());
+        assert!(first.contains(&own[0]), "it waited");
+        assert_eq!(first.len(), 4, "what nobody else wants is theirs");
+        assert_eq!(first.iter().filter(|one| flood.contains(one)).count(), 3);
+
+        // The other way round they go on, one in each four, and by turns.
+        ask_from(store, 201, 30).await;
+        let late = sign_up_from(store, 202, 1).await;
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let taken = ids(&four(1).await.unwrap());
+            seen.push(
+                taken
+                    .iter()
+                    .filter(|one| flood.contains(one) || late.contains(one))
+                    .count(),
+            );
+        }
+        assert_eq!(seen, [1; 6]);
+        // Whoever comes later goes before the second letter of each network that was there, of which 80 wait.
+        let next = ids(&store.take_letters(60, 0, 0, now()).await.unwrap());
+        assert!(next.contains(&late[0]));
     }
 
     /// In which second a letter is taken, when so many are taken in each.
     async fn second_of(store: &Store, own: JobId, most: usize) -> usize {
         for second in 1..=100 {
-            if ids(&store.take_letters(most, 0, now()).await.unwrap()).contains(&own) {
+            if ids(&store.take_letters(most, 0, 0, now()).await.unwrap()).contains(&own) {
                 return second;
             }
         }
@@ -1977,7 +2078,7 @@ mod tests {
             for network in 0..6 {
                 ask_from(store, network, 1).await;
             }
-            let taken = ids(&store.take_letters(2, 0, now()).await.unwrap());
+            let taken = ids(&store.take_letters(2, 0, 0, now()).await.unwrap());
             own.retain(|one| !taken.contains(one));
             // Seven networks, two letters a second: a round is over in four.
             assert!(second < 5 + 4 || own.len() < 2, "second {second}");
@@ -2007,14 +2108,14 @@ mod tests {
             ask_from(store, network, 10).await;
         }
         let own = ask_from(store, 200, 1).await[0];
-        for job in store.take_letters(31, 0, now()).await.unwrap() {
+        for job in store.take_letters(31, 0, 0, now()).await.unwrap() {
             let failed = store.job_failed(&job, Met::Refusal, "Why.", now()).await;
             assert!(failed.unwrap().unwrap().again_at.is_some());
         }
         let later = now() + Duration::hours(1);
         let mut taken = BTreeSet::new();
         for _ in 0..2 {
-            taken.extend(ids(&store.take_letters(2, 0, later).await.unwrap()));
+            taken.extend(ids(&store.take_letters(2, 0, 0, later).await.unwrap()));
         }
         assert!(taken.contains(&own));
     }
@@ -2026,14 +2127,14 @@ mod tests {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
         let failed = ask_from(store, 1, 2).await;
-        for job in store.take_letters(2, 0, now()).await.unwrap() {
+        for job in store.take_letters(2, 0, 0, now()).await.unwrap() {
             let again = store.job_failed(&job, Met::Silence, "Why.", now()).await;
             let again = again.unwrap().unwrap().again_at.unwrap();
             assert!(is_at(again, now() + Duration::seconds(10)) || again > now());
         }
         let later = now() + Duration::hours(1);
         let new = ask_from(store, 2, 3).await;
-        let taken = store.take_letters(4, 0, later).await.unwrap();
+        let taken = store.take_letters(4, 0, 0, later).await.unwrap();
         assert_eq!(
             ids(&taken).intersection(&new.into_iter().collect()).count(),
             3
@@ -2052,7 +2153,7 @@ mod tests {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
         let failed: BTreeSet<_> = ask_from(store, 1, 3).await.into_iter().collect();
-        for job in store.take_letters(3, 0, now()).await.unwrap() {
+        for job in store.take_letters(3, 0, 0, now()).await.unwrap() {
             let again = store.job_failed(&job, Met::Doubt, "Why.", now()).await;
             assert!(again.unwrap().unwrap().again_at.is_some());
         }
@@ -2064,7 +2165,7 @@ mod tests {
             (now() + Duration::MINUTE, 2),
             (now() + Duration::MINUTE, 1),
         ] {
-            let taken = ids(&store.take_letters(5, 2, at).await.unwrap());
+            let taken = ids(&store.take_letters(5, 0, 2, at).await.unwrap());
             assert_eq!(taken.intersection(&new).count(), 5);
             assert_eq!(taken.intersection(&failed).count(), again);
             left -= again;
@@ -2127,20 +2228,20 @@ mod tests {
         ask_from(store, 1, 1).await;
         let mut at = now();
         for pause in [10, 30, 90] {
-            let job = store.take_letters(1, 0, at).await.unwrap().remove(0);
+            let job = store.take_letters(1, 0, 0, at).await.unwrap().remove(0);
             let failed = store.job_failed(&job, Met::Silence, "Why.", at).await;
             let again = at + Duration::seconds(pause);
             assert!(is_at(failed.unwrap().unwrap().again_at.unwrap(), again));
             let early = again - Duration::SECOND;
-            assert!(store.take_letters(1, 0, early).await.unwrap().is_empty());
+            assert!(store.take_letters(1, 0, 0, early).await.unwrap().is_empty());
             at = again;
         }
-        let job = store.take_letters(1, 0, at).await.unwrap().remove(0);
+        let job = store.take_letters(1, 0, 0, at).await.unwrap().remove(0);
         store.letters_done(&[job], &[], at).await.unwrap();
         let left = "SELECT count(*) FROM silent_lines WHERE line LIKE 'send_recovery%'";
         assert_eq!(fixture.database.value(left).await, "0");
         let later = at + Duration::DAY;
-        assert!(store.take_letters(1, 0, later).await.unwrap().is_empty());
+        assert!(store.take_letters(1, 0, 0, later).await.unwrap().is_empty());
     }
 
     /// Several copies of the program take at the same moment. None gets what another has, and none goes
@@ -2152,8 +2253,8 @@ mod tests {
         ask_from(store, 1, 40).await;
         for _ in 0..3 {
             let (one, other) = tokio::join!(
-                store.take_letters(5, 0, now()),
-                store.take_letters(5, 0, now())
+                store.take_letters(5, 0, 0, now()),
+                store.take_letters(5, 0, 0, now())
             );
             let (one, other) = (ids(&one.unwrap()), ids(&other.unwrap()));
             assert_eq!((one.len(), other.len()), (5, 5));
@@ -2167,9 +2268,9 @@ mod tests {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
         ask_from(store, 1, 2).await;
-        let first = store.take_letters(2, 0, now()).await.unwrap();
+        let first = store.take_letters(2, 0, 0, now()).await.unwrap();
         let later = now() + Duration::minutes(3);
-        assert_eq!(store.take_letters(1, 0, later).await.unwrap().len(), 1);
+        assert_eq!(store.take_letters(1, 0, 0, later).await.unwrap().len(), 1);
         store.letters_done(&first, &[], later).await.unwrap();
         let open = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind = 'send_recovery'";
         assert_eq!(fixture.database.value(open).await, "1");
@@ -2190,7 +2291,7 @@ mod tests {
             assert!(
                 fixture
                     .store
-                    .take_letters(0, 0, now())
+                    .take_letters(0, 0, 0, now())
                     .await
                     .unwrap()
                     .is_empty()
@@ -2204,7 +2305,7 @@ mod tests {
             assert_eq!(
                 fixture
                     .store
-                    .take_letters(25, 0, now())
+                    .take_letters(25, 0, 0, now())
                     .await
                     .unwrap()
                     .len(),
@@ -2234,7 +2335,10 @@ mod tests {
             Work::EndSignInsToApp { app, told: None },
             Work::EndSignInsOfSession { session },
             Work::SendRecovery { started: None },
-            Work::SendCode { code: Uuid::nil() },
+            Work::SendCode {
+                code: Uuid::nil(),
+                signs_up: false,
+            },
             Work::SendMail,
             Work::SendOwnMail,
             Work::PassOnAsking {

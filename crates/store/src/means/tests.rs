@@ -146,7 +146,10 @@ fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
 }
 
 async fn keep(store: &Store, code: &MailedCode, at: OffsetDateTime) {
-    let job = job(Work::SendCode { code: code.id });
+    let job = job(Work::SendCode {
+        code: code.id,
+        signs_up: false,
+    });
     store.keep_code(code, &job, None, at).await.unwrap();
 }
 
