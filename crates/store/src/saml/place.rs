@@ -228,8 +228,8 @@ impl Tx<InOrganization> {
                 FROM looked_for l JOIN saml_names n
                     ON n.organization_id = $1 AND n.app_id = l.app_id AND n.name = l.hash
             )
-            SELECT * FROM found WHERE called IN (SELECT called FROM found GROUP BY called
-                HAVING count(DISTINCT person_id) > 1) ORDER BY called"
+            SELECT * FROM found WHERE called = ANY (ARRAY(SELECT called FROM found GROUP BY called
+                HAVING count(DISTINCT person_id) > 1)) ORDER BY called"
         ))
         .bind(self.organization())
         .bind(apps)
