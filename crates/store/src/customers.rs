@@ -474,7 +474,7 @@ impl Customers for Store {
                     let mut tx = tx.in_organization(app.owner).await?;
                     let event = Event::OrganizationMade {
                         organization: customer,
-                        for_app: Some(app.app),
+                        for_app: Some(app.app.clone()),
                         had_app,
                         their_id: None,
                         had_by: None,
@@ -928,7 +928,7 @@ impl Tx<InOrganization> {
         let mut tx = Box::pin(tx.knows_whose(by, had_by.as_ref(), new.had_by)).await?;
         let event = Event::OrganizationMade {
             organization: customer,
-            for_app: Some(app.app),
+            for_app: Some(app.app.clone()),
             had_app: false,
             their_id: new.their_id.clone(),
             had_by,
@@ -940,6 +940,7 @@ impl Tx<InOrganization> {
             address: new.owner.clone(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: Some(app.app.clone()),
             by_hand: new.link.letter.is_none(),
             handed: new.link.handed,
             by_app: None,

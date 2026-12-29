@@ -499,6 +499,9 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
+        /// The app that they can open once they join, when the invitation itself gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Mention<AppId>>,
         /// No letter brings the link. A person who invites has it, to pass it on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
@@ -1884,6 +1887,7 @@ mod tests {
                     address: "robin@example.com".to_owned(),
                     role: Role::Member,
                     groups: vec![group.clone()],
+                    app: None,
                     by_hand: true,
                     handed: true,
                     by_app: None,

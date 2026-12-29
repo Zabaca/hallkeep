@@ -702,7 +702,12 @@ impl Event {
             Self::AppRoleAdded { app, role }
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
-            Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::InvitationMade {
+                groups, app: opens, ..
+            } => {
+                names.extend(groups.iter().map(group));
+                names.extend(opens.iter().map(app));
+            }
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
@@ -1777,6 +1782,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -1959,6 +1965,7 @@ mod tests {
                 address,
                 role,
                 groups,
+                app: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2635,6 +2642,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                app: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,

@@ -1349,6 +1349,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             address,
             role,
             groups,
+            app,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1357,8 +1358,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             } else {
                 format!(" They join the groups {}.", listed(&groups))
             };
+            let opens = app.as_ref().map_or_else(String::new, |app| {
+                format!(" They can open the app {} once they join.", of(app))
+            });
             format!(
-                "Invite {} as {}, who can {}.{into}",
+                "Invite {} as {}, who can {}.{into}{opens}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -2913,6 +2917,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,

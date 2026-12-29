@@ -3,6 +3,7 @@ import type { Answer, MyOrganization } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { useAll } from "../api/read.ts";
 import { useRoles } from "../apps/Role.tsx";
+import { Tick } from "../apps/Tick.tsx";
 import { CopyButton } from "../kit/CopyButton.tsx";
 import { Field } from "../kit/Form.tsx";
 import { SavingForm } from "../save/SavingForm.tsx";
@@ -38,17 +39,18 @@ export const CustomerPeople = ({
     );
     return words.can(app.title, called.join(", "));
   };
-  return <List said={said} invite={<Invite />} />;
+  return <List said={said} invite={<Invite app={app} />} />;
 };
 
-/** One field and one button: whoever is invited comes as a member who has the app. */
-const Invite = () => {
+/** One field and one button: whoever is invited comes as a member, with the app unless that is unticked. */
+const Invite = ({ app }: { app: NonNullable<MyOrganization["customer_of"]> }) => {
   const api = useApi();
   const [made, setMade] = useState<Made>();
-  const adding = useAdding<{ address: string }, Made>({
+  const adding = useAdding<{ address: string; opens: boolean }, Made>({
     name: "new-customer-person",
-    empty: { address: "" },
-    send: ({ address }, once) => api.post("/invitations", {}, { address }, { once }),
+    empty: { address: "", opens: true },
+    send: ({ address, opens }, once) =>
+      api.post("/invitations", {}, { address, ...(opens ? { app: app.app } : {}) }, { once }),
     onMade: setMade,
   });
   return (
@@ -58,9 +60,10 @@ const Invite = () => {
         label={words.form}
         submit={words.invite}
         busy={words.busy}
-        labels={{ address: words.address }}
+        labels={{ address: words.address, opens: words.opens(app.title) }}
       >
         <Field {...adding.field("address")} label={words.address} />
+        <Tick {...adding.field("opens")} label={words.opens(app.title)} note={words.opensNot} />
       </SavingForm>
       {made !== undefined && (
         <div className="named" role="status">

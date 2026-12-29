@@ -37,10 +37,23 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await expect(sam.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toContainText("Can open Wiki");
   await expect(sam.getByRole("button", { name: "Add people" })).toHaveCount(0);
 
+  await expect(sam.getByRole("checkbox", { name: /They can open Wiki once they join/ })).toBeChecked();
   await sam.getByLabel("Email address").fill("kim@example.com");
   await sam.getByLabel("Email address").press("Enter");
   await expect(sam.getByText("A link to join is on its way to kim@example.com.")).toBeVisible();
   await expect(sam.getByRole("main").getByRole("button", { name: /kim@example.com/ })).toBeVisible();
+  await sam.getByRole("main").getByRole("button", { name: /kim@example.com/ }).click();
+  await expect(beside(sam).getByText("They can open Wiki once they join.")).toBeVisible();
+  // Unticked, the invitation gives no app.
+  await sam.goto(home);
+  await sam.getByRole("checkbox", { name: /They can open Wiki once they join/ }).uncheck();
+  await sam.getByLabel("Email address").fill("lee@example.com");
+  await sam.getByLabel("Email address").press("Enter");
+  await sam.getByRole("main").getByRole("button", { name: /lee@example.com/ }).click();
+  await expect(beside(sam).getByText("No groups.")).toBeVisible();
+  await expect(beside(sam).getByText("They can open Wiki once they join.")).toHaveCount(0);
+  await sam.goto(home);
+  await expect(sam.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toContainText("Can open Wiki");
 
   for (const [width, colorScheme] of [
     [360, "dark"],

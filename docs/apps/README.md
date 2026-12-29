@@ -41,7 +41,7 @@ What goes wrong without the second and the third is quiet: somebody reads or cha
 hallkeep app customers add notes --title "Lakeside Bakery" --owner june@example.com
 ```
 
-This makes the organization, opens your app to it, and sends June a letter with the link by which she owns it. She has the app once she has joined, and so has whoever she invites. You change nothing there, and she nothing at yours. Her own pages for that are at `/console/<the organization's id>` on your Hallkeep, with its people, how they sign in, and the organization itself: a link that your app can put in its settings. `hallkeep app customers list notes` says which there are.
+This makes the organization, opens your app to it, and sends June a letter with the link by which she owns it. She has the app once she has joined, and so has whoever she invites to it: from her pages, or by naming your app on the invitation (`hallkeep person invite ... --app notes` there). You change nothing there, and she nothing at yours. Her own pages for that are at `/console/<the organization's id>` on your Hallkeep, with its people, how they sign in, and the organization itself: a link that your app can put in its settings. `hallkeep app customers list notes` says which there are.
 
 - **An agent's key waits for a person,** with exit code 9 and a link. That is as it should be: whoever says yes brings in somebody from outside. With `hallkeep app customers on notes`, which takes a person's yes, a key that names the app makes the customer at once, and a letter goes to a real person.
 - **It takes a mail server** (`HALLKEEP_MAIL_HOST`). Without one an agent is refused with `no_mail_server`, since it would be handed the link of an owner.

@@ -4,6 +4,8 @@ export const words = {
   cannot: (app: string) => `Cannot open ${app}`,
   form: "Invite somebody",
   address: "Email address",
+  opens: (app: string) => `They can open ${app} once they join`,
+  opensNot: "Untick it, and they join without it until somebody gives it to them.",
   invite: "Invite",
   busy: "Inviting…",
   sent: (address: string) => `A link to join is on its way to ${address}.`,

@@ -236,7 +236,7 @@ What differs from the paper, or it did not say:
 
 **Decided while building.**
 
-- Whom a customer invites (a person, an agent or a command, by `POST /invitations`) now comes for the app, while the customer has it open. Without it whoever its admin invited could not open the app.
+- `POST /invitations` has `app` (`hallkeep person invite --app`, and the agent's tool), for the app that the organization is a customer of and has open, and no other: of another the invitation's page would not say who sees them there. Without it an invitation gives no app, as before. It takes `manage_access` too, and an agent's waits where giving the app would. The answer, the log, the page of a yes and the invitation's page name the app. The console's form for a customer sends it and says so, with a tick that leaves it out.
 - `GET /me` has `customer_of` (the app, its title and whose it is) for an organization that was made for an app and has it open still. After it closed the app it is an ordinary organization again, in the console too.
 - A short name that is changed leaves the pages where they are.
 

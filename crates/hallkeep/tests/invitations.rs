@@ -2920,72 +2920,105 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
     assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
 }
 
-/// Ticket 42: whom a customer's admin invites comes for the app, until the customer closes it, and `/me` says
-/// whose customer an organization is for as long.
+/// Refusal R69: an invitation gives only the app that its organization is a customer of, while it has it open, and
+/// only where it is named. An agent that names it waits where giving it would.
 #[tokio::test]
-async fn whom_a_customer_invites_has_the_app_while_the_customer_does() {
+async fn an_invitation_gives_only_the_app_that_its_organization_is_a_customer_of() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
     App::add(&mut owner).await;
+    // The app's own organization is nobody's customer.
+    let named = json!({ "address": "kim@example.com", "app": "wiki", "send": false });
+    let refused = owner.post(&format!("{HERE}/invitations"), &named).await;
+    assert_eq!(refused.json()["code"], "not_the_customers_app");
+
     let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
     let made = owner
         .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
         .await
         .json();
-    let link = made["link"]
-        .as_str()
-        .unwrap()
-        .strip_prefix(ISSUER)
-        .unwrap()
-        .to_owned();
+    let link = made["link"].as_str().unwrap().strip_prefix(ISSUER).unwrap();
     let mut sam = server.browser();
     let mut passkey = Passkey::new();
-    let done = sam.make(&link, called("Sam Ito"), &mut passkey).await;
+    let done = sam.make(link, called("Sam Ito"), &mut passkey).await;
     assert_eq!(done.onward(), "/");
     let there = format!("/api/v1/organizations/{}", made["id"].as_str().unwrap());
+    let invitations = format!("{there}/invitations");
     let of = sam.get("/api/v1/me").await.json()["organizations"][0]["customer_of"].take();
-    assert_eq!(of["title"], "Wiki", "{of}");
-    assert_eq!(of["from"], "Northwind Dental", "{of}");
+    assert_eq!(
+        (&of["title"], &of["from"]),
+        (&json!("Wiki"), &json!("Northwind Dental"))
+    );
     let wiki = of["app"].as_str().unwrap().to_owned();
 
-    for (address, open) in [("kim@example.com", true), ("ana@example.com", false)] {
-        if !open {
-            let closed = sam
-                .delete(&format!("{there}/apps-from-others/{wiki}"))
-                .await;
-            assert_eq!(closed.status, 200, "{}", closed.body);
-            let me = sam.get("/api/v1/me").await.json();
-            assert!(me["organizations"][0]["customer_of"].is_null(), "{me}");
+    for (address, app) in [("ana@example.com", None), ("kim@example.com", Some("wiki"))] {
+        let mut new = json!({ "address": address, "send": false });
+        if let Some(app) = app {
+            new["app"] = json!(app);
         }
-        let invited = sam
-            .post(
-                &format!("{there}/invitations"),
-                &json!({ "address": address, "send": false }),
-            )
-            .await;
+        let invited = sam.post(&invitations, &new).await;
         assert_eq!(invited.status, 201, "{}", invited.body);
-        let link = invited.json()["link"].as_str().unwrap().to_owned();
-        let link = link.strip_prefix(ISSUER).unwrap().to_owned();
+        let invited = invited.json();
+        assert_eq!(invited["app"]["title"].as_str(), app.map(|_| "Wiki"));
+        let link = invited["link"].as_str().unwrap().strip_prefix(ISSUER);
         let mut theirs = server.browser();
-        let shown = theirs.get(&link).await.body;
-        assert_eq!(
-            shown.contains("You can open Wiki once you join."),
-            open,
-            "{shown}"
-        );
+        let shown = theirs.get(link.unwrap()).await.body;
+        let says = shown.contains("You can open Wiki once you join.");
+        assert_eq!(says, app.is_some(), "{shown}");
         let done = theirs
-            .make(&link, called("Kim New"), &mut Passkey::new())
+            .make(link.unwrap(), called("New Here"), &mut Passkey::new())
             .await;
         assert_eq!(done.onward(), "/");
-        let given = server
-            .database
-            .value(&format!(
-                "SELECT count(*)::text FROM access a JOIN memberships m ON m.id = a.membership_id
-                WHERE m.address = '{address}' AND a.app_id = '{wiki}'"
-            ))
-            .await;
-        assert_eq!(given, if open { "1" } else { "0" }, "{address}");
+        let given = format!(
+            "SELECT count(*)::text FROM access a JOIN memberships m ON m.id = a.membership_id
+            WHERE m.address = '{address}' AND a.app_id = '{wiki}'"
+        );
+        let given = server.database.value(&given).await;
+        assert_eq!(given, if app.is_some() { "1" } else { "0" }, "{address}");
     }
+    let log = sam
+        .get(&format!("{there}/audit-log?kind=invitation_made"))
+        .await;
+    let told = "invited kim@example.com with the role member, to open Wiki once they join";
+    assert!(log.body.contains(told), "{}", log.body);
+
+    // Not another app, also one of their own.
+    let desk = json!({ "name": "desk", "title": "Desk", "oidc": { "public": true } });
+    assert_eq!(sam.post(&format!("{there}/apps"), &desk).await.status, 201);
+    let other = json!({ "address": "lee@example.com", "app": "desk", "send": false });
+    let refused = sam.post(&invitations, &other).await;
+    assert_eq!(refused.json()["code"], "not_the_customers_app");
+
+    // Giving a member the app is done at once by an agent, and so is inviting one who is to have it. One who is
+    // to be an admin waits, and whoever says yes reads that they get the app.
+    let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
+    let key = sam.post(&format!("{there}/keys"), &key).await.json();
+    let key = key["secret"].as_str().unwrap().to_owned();
+    for (role, answered) in [("member", 201), ("admin", 202)] {
+        let new = json!({ "address": format!("{role}@example.com"), "role": role, "app": "wiki" });
+        let url = format!("{}{invitations}", server.base);
+        let asked = server.http.post(url).bearer_auth(&key).json(&new);
+        let asked = asked.send().await.unwrap();
+        assert_eq!(asked.status().as_u16(), answered, "{role}");
+        let asked: Value = asked.json().await.unwrap();
+        if answered == 202 {
+            let page = asked["approval"]["page"].as_str().unwrap();
+            let page = sam.get(page.strip_prefix(ISSUER).unwrap()).await.body;
+            let said = "They can open the app &#34;Wiki&#34; (wiki) once they join.";
+            assert!(page.contains(said), "{page}");
+        }
+    }
+
+    // Nor the app once the customer has closed it.
+    let closed = sam
+        .delete(&format!("{there}/apps-from-others/{wiki}"))
+        .await;
+    assert_eq!(closed.status, 200, "{}", closed.body);
+    let me = sam.get("/api/v1/me").await.json();
+    assert!(me["organizations"][0]["customer_of"].is_null(), "{me}");
+    let late = json!({ "address": "late@example.com", "app": wiki, "send": false });
+    let refused = sam.post(&invitations, &late).await;
+    assert_eq!(refused.json()["code"], "app_not_found", "{}", refused.body);
 }
 
 /// Ticket 43: the pages of an invitation that brings an app look as the app does, also those that few see: the
