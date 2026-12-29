@@ -1885,7 +1885,7 @@ pub(crate) mod tests {
             browser: [8; 32],
             person: who.person,
             means: NewMeans::Password("chosen here".to_owned()),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let recovered = store.recover(&recovery, now() + Duration::days(5)).await;

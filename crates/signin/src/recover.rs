@@ -225,7 +225,34 @@ pub struct Choice {
     old: Option<String>,
 }
 
-const CHOOSE: &str = "Choose one of the two.";
+/// Why it is not known what becomes of what they had.
+#[derive(Clone, Copy)]
+enum NotChosen {
+    /// The page asked, and got no answer.
+    Skipped,
+    /// The page did not ask, because there was nothing, and there is something by now.
+    NotAsked,
+}
+
+impl NotChosen {
+    /// To stand below the question.
+    fn says(self) -> &'static str {
+        match self {
+            Self::Skipped => "Choose one of the two.",
+            Self::NotAsked => {
+                "Somebody may have signed in as you since this page was opened. Choose one of the two."
+            }
+        }
+    }
+}
+
+/// The same for a page that cannot show the question itself.
+const ASKS_NOW: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "recovery_asks_now",
+    title: "There is a question to answer first",
+    detail: "Somebody may have signed in as you since this page was opened. Nothing was changed. Open the link again: it asks what should happen with how you signed in before.",
+};
 
 impl Choice {
     fn keeps_old(&self) -> Option<bool> {
@@ -236,10 +263,15 @@ impl Choice {
         }
     }
 
-    /// The same of whom it is for. Where nothing was there before, nothing was asked, and nothing goes.
-    fn of(&self, found: &Recovering) -> Option<bool> {
-        self.keeps_old()
-            .or_else(|| found.has_nothing_before().then_some(true))
+    /// The same of whom it is for. It is None where nothing was there before, so that nothing was asked.
+    fn of(&self, found: &Recovering) -> Result<Option<bool>, NotChosen> {
+        match self.keeps_old() {
+            None if found.has_nothing_before() => Ok(None),
+            // What the page sends that does not ask.
+            None if self.old.as_deref() == Some("nothing") => Err(NotChosen::NotAsked),
+            None => Err(NotChosen::Skipped),
+            chosen => Ok(chosen),
+        }
     }
 }
 
@@ -263,18 +295,22 @@ pub async fn start<S: Storage>(
     Sent(here, choice): Sent<Choice>,
 ) -> Result<Response, Problem> {
     let (link, found) = enough(&app, &here, &link).await?;
-    let Some(keeps_old) = choice.of(&found) else {
-        let (name, message) = ("old", CHOOSE);
-        return Err(Problem::Fields(vec![WrongField {
-            name,
-            message: message.into(),
-        }]));
-    };
+    let keeps_old = choice.of(&found).map_err(|why| match why {
+        NotChosen::NotAsked => Problem::from(&ASKS_NOW),
+        NotChosen::Skipped => Problem::Fields(vec![WrongField {
+            name: "old",
+            message: why.says().into(),
+        }]),
+    })?;
     let person = found.person;
     let have = app.storage.passkey_ids(person, &here.site.domain);
     let have = have.await.map_err(Problem::stored::<S>)?;
     // A device that had one can make another in its place only when the old one is to go.
-    let have = if keeps_old { have } else { Vec::new() };
+    let have = if keeps_old == Some(false) {
+        Vec::new()
+    } else {
+        have
+    };
     let (options, state) = here.site.passkeys.ask_new(person, &found.name, have)?;
     let step = Step::Recover {
         state,
@@ -349,28 +385,37 @@ impl<S: Storage> App<S> {
     }
 
     /// Gives what it left, for the session that begins with it: read any later, what they set up here can
-    /// have been taken away again.
+    /// have been taken away again. None when nothing was asked and there is something by now.
     async fn recover(
         &self,
         here: &Here,
         link: [u8; 32],
         found: &Recovering,
         means: NewMeans,
-        keeps_old: bool,
-    ) -> Result<MeansVersion, Problem> {
+        keeps_old: Option<bool>,
+    ) -> Result<Option<MeansVersion>, Problem> {
         let keys = keys_of(self, found).await?;
+        let (with_password, keeps) = (means.is_password(), keeps_old != Some(false));
         let recovery = RecoverWith {
             link,
             browser: here.browser(),
             person: found.person,
-            letter: self.came_back(here, found, &keys, means.is_password(), keeps_old)?,
+            letter: self.came_back(here, found, &keys, with_password, keeps)?,
             means,
             keeps_old,
         };
         let now = OffsetDateTime::now_utc();
         let done = self.storage.recover(&recovery, now).await;
-        done.map_err(Problem::stored::<S>)?
-            .ok_or(Problem::from(&OVER))
+        let done = done.map_err(Problem::stored::<S>)?;
+        if done.is_none() {
+            let still = self.storage.recovering(link, here.browser(), now).await;
+            let still = still.map_err(Problem::stored::<S>)?;
+            let asks = |found: Recovering| found.needs.is_none() && !found.has_nothing_before();
+            if keeps_old.is_some() || !still.is_some_and(asks) {
+                return Err(Problem::from(&OVER));
+            }
+        }
+        Ok(done)
     }
 }
 
@@ -402,6 +447,7 @@ pub async fn finish<S: Storage>(
     let id = passkey.credential_id.clone();
     let means = NewMeans::Passkey(passkey);
     let version = app.recover(&here, link, &found, means, keeps_old).await?;
+    let version = version.ok_or(Problem::from(&ASKS_NOW))?;
     let by = JustShown::with(SignedInBy::Passkey, version, &id);
     let session = here.start_session(&app, found.person, by);
     Ok(go(&here.link("/"), session.await?.ok()))
@@ -459,15 +505,17 @@ pub async fn password<S: Storage>(
     let Some(address) = found.address.clone() else {
         return Err(Problem::from(&MORE_NEEDED));
     };
-    let old = typed.choice.of(&found);
+    let chosen = typed.choice.of(&found);
+    let old = chosen.ok().flatten();
     let keys = keys_of(&app, &found).await?;
     let again = |wrong, wrong_old| {
         let link = link.clone();
         let page = password_page_of(&here, link, &found, &keys, old, wrong, wrong_old);
         show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
     };
-    let Some(keeps_old) = old else {
-        return again(None, Some(CHOOSE));
+    let keeps_old = match chosen {
+        Ok(keeps_old) => keeps_old,
+        Err(why) => return again(None, Some(why.says())),
     };
     let about = [found.name.as_str(), address.as_str()];
     let sets = Sets::Person(found.person);
@@ -477,6 +525,13 @@ pub async fn password<S: Storage>(
     };
     let means = NewMeans::Password(new);
     let version = app.recover(&here, hash, &found, means, keeps_old).await?;
+    let Some(version) = version else {
+        let (_, found) = enough(&app, &here, &link).await?;
+        let keys = keys_of(&app, &found).await?;
+        let wrong = Some(NotChosen::NotAsked.says());
+        let page = password_page_of(&here, link, &found, &keys, None, None, wrong);
+        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+    };
     let (person, by) = (found.person, SignedInBy::Password);
     let now = OffsetDateTime::now_utc();
     // What they showed on the page of the link was their second step.

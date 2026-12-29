@@ -7,7 +7,7 @@
 {% block answer %}
 {% if needs.is_none() %}<form method="post" action="{{ frame.issuer }}/recover/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
-{% if !is_new %}{% let wrong_old = None::<&str> %}{% include "old.html" %}{% endif %}
+{% if !is_new %}{% let wrong_old = None::<&str> %}{% include "old.html" %}{% else %}<input type="hidden" name="old" value="nothing">{% endif %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you are signed in</small></span></button>
 </form>

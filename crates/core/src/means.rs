@@ -607,8 +607,9 @@ pub struct RecoverWith {
     pub means: NewMeans,
     /// Whether what they had goes on working, but for what the new way in takes the place of. Otherwise
     /// all of it goes, and so do the sign-ins to apps that would outlast signing out and the keys that
-    /// go back to them: the person says that someone else may have had their things.
-    pub keeps_old: bool,
+    /// go back to them: the person says that someone else may have had their things. None when nobody asked
+    /// them, because there was nothing ([`Recovering::has_nothing_before`]).
+    pub keeps_old: Option<bool>,
     /// The letter that says so.
     pub letter: Option<NewJob>,
 }
@@ -966,7 +967,8 @@ pub trait Means: Storage {
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
     /// Uses the link up, with every other of the person's, and keeps what they sign in with now. None as
-    /// [`Means::recovering`] is, or while the link is short of something.
+    /// [`Means::recovering`] is, or while the link is short of something, or when they were not asked what
+    /// becomes of what they had and there is something by now. Then nothing is done, and the link works on.
     fn recover(
         &self,
         recovery: &RecoverWith,

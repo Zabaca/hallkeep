@@ -530,7 +530,7 @@ async fn only_what_was_there_is_written_down_as_removed() {
     database.run(only_a_passkey).await;
     send(&fixture, Some(&fixture.a), LINK).await;
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&recovery, now()).await;
@@ -1216,7 +1216,7 @@ fn recover_with(person: PersonId, means: NewMeans) -> RecoverWith {
         browser: BROWSER,
         person,
         means,
-        keeps_old: true,
+        keeps_old: Some(true),
         letter: None,
     }
 }
@@ -1493,7 +1493,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     };
     assert_eq!(store.recover(&elsewhere, now()).await, Ok(None));
     let own = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&own, now()).await;
@@ -1543,7 +1543,7 @@ async fn what_they_had_goes_when_they_say_so() {
         }
         send(&fixture, Some(&fixture.a), LINK).await;
         let recovery = RecoverWith {
-            keeps_old,
+            keeps_old: Some(keeps_old),
             ..recover_with(person, means)
         };
         let done = store.recover(&recovery, now()).await;
@@ -2212,7 +2212,7 @@ async fn a_password_from_a_recovery_opens_no_app_before_the_second_step() {
     let person = member.person;
     send(&fixture, Some(&fixture.a), LINK).await;
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, NewMeans::Password("new".to_owned()))
     };
     let version = store.recover(&recovery, now()).await.unwrap().unwrap();
@@ -2337,7 +2337,7 @@ async fn keys_that_go_back_to_them_end_with_what_they_had() {
         start(a, LINK).await;
         start(b, [6; 32]).await;
         let recovery = RecoverWith {
-            keeps_old,
+            keeps_old: Some(keeps_old),
             ..recover_with(fixture.shared, a_passkey(1))
         };
         let done = store.recover(&recovery, now()).await;
@@ -2407,7 +2407,7 @@ async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
         tokio::task::yield_now().await;
     }
     let recovery = RecoverWith {
-        keeps_old: false,
+        keeps_old: Some(false),
         ..recover_with(person, a_passkey(1))
     };
     let done = store.recover(&recovery, now()).await;

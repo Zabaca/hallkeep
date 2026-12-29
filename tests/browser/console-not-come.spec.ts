@@ -147,7 +147,9 @@ test("before the press it says how many letters can go today, and an owner sees 
     letters: { left: 2, most: 200, at_once: 100 },
     owners_who_wait: [{ name: "Vera Holt", address: "vera.holt@example.com" }],
   });
-  await expect(at).toContainText("3 are marked, so the first 2 of them get theirs.");
+  await expect(at).toContainText(
+    "3 are marked, so the first 2 of them get theirs, and nobody can be invited by a letter today.",
+  );
   await expect(button).toHaveText("Send 2 letters");
   await expect(at.getByRole("region", { name: "Owners who have not come" })).toContainText("Vera Holt");
   await shown(page, "not-come-few");
@@ -191,4 +193,38 @@ test("after the first hundred the next ones are shown, marked and written to", a
   await expect(at.getByRole("checkbox", { checked: true })).toHaveCount(30);
   await at.getByRole("button", { name: "Send 30 letters" }).click();
   await expect(at.getByRole("heading", { name: "30 letters go out now" })).toBeFocused();
+});
+
+test("a page from before somebody came as them asks what becomes of that, once it is opened again", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const people = await brought(hallkeep, [{ name: "Bea Lindqvist" }]);
+  await page.goto(`${home}/people?open=not-come`);
+  await beside(page).getByRole("button", { name: "Send 1 letter" }).click();
+  const link = await hallkeep.mailbox.link("bea.lindqvist@example.com");
+  const context = await browser.newContext();
+  const bea = await context.newPage();
+  await Device.in(context, bea);
+  await bea.goto(link);
+  const question = bea.getByText("What should happen with how you signed in before?");
+  await expect(question).toHaveCount(0);
+  await hallkeep.database.begin(async (db) => {
+    await db`SET LOCAL session_replication_role = replica`;
+    await db`UPDATE known_elsewhere SET came_at = now() WHERE membership_id = ${people.get("Bea Lindqvist") ?? ""}`;
+  });
+  const make = bea.getByRole("button", { name: /Make your passkey/ });
+  await make.click();
+  await expect(bea.getByText("There is a question to answer first")).toBeVisible();
+  await expect(make).not.toHaveAttribute("aria-disabled", "true");
+  await shown(bea, "not-come-asks-now");
+  await bea.getByRole("link", { name: "Open it again" }).click();
+  await expect(question).toBeVisible();
+  await bea.getByRole("radio", { name: /Remove it/ }).check();
+  await make.click();
+  await expect(bea).toHaveURL(`${hallkeep.address}/apps`);
+  await context.close();
 });

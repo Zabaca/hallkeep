@@ -50,7 +50,7 @@ export const words = {
   under: {
     title: "Were written to",
     detail:
-      "Nobody here sees whether a letter came. If one did not, open them, stop it there, and send another.",
+      "Nobody here sees whether a letter came. If one did not, open them, stop it there, and send another. If none comes, ask whoever runs Hallkeep: whoever is disabled there gets no letter, and that is not told here.",
     until: (when: string) => `If it came, its link works until ${when}.`,
   },
   roles: {

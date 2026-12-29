@@ -69,9 +69,9 @@ export const words = {
     started: (when: string, by: string) => `A recovery was started ${when} by ${by}.`,
     until: (when: string) =>
       `The link works until ${when}. If the letter could not go at once, the time counts from when it goes.`,
-    // The same for everybody: who has shown no address is not said here.
+    // The same for everybody: who has shown no address, or is disabled, is not said here.
     noLetter:
-      "If no letter comes, whoever runs Hallkeep has to help them. Or an admin takes them out and invites them again: every app then takes them for somebody new.",
+      "If no letter comes, whoever runs Hallkeep has to help them, and can see whether they are disabled. Or an admin takes them out and invites them again: every app then takes them for somebody new.",
     stop: "Stop it",
     stopping: "Stopping…",
     stopped:

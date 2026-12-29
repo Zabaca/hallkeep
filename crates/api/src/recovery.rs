@@ -97,7 +97,7 @@ async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     // another organization.
     let note = Note::new(
         "letter_on_its_way",
-        "A letter with the link goes to their own address, if they have shown that it is theirs.",
+        "A letter with the link goes to their own address, if they have shown that it is theirs. Whoever has been disabled by whoever runs Hallkeep gets none, and that is not told here.",
         "Ask them to look at their email. If no letter comes, whoever runs Hallkeep has to help: for an owner with \"hallkeep recover-owner\", for anybody else with \"hallkeep vouch\" and their address, and then start this again. Or end their membership and invite them again: every app then takes them for somebody new.",
     );
     Ok(Answer::of(&RecoveryStarted {

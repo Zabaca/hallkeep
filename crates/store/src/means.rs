@@ -633,11 +633,16 @@ impl Means for Store {
             let Some(found) = found.filter(|found| found.needs.is_none()) else {
                 return Ok((tx, None));
             };
+            // Whoever came as them since the page was made would otherwise stay, and nobody have asked.
+            let keeps_old = recovery.keeps_old;
+            let Some(keeps_old) = keeps_old.or_else(|| found.has_nothing_before().then_some(true))
+            else {
+                return Ok((tx, None));
+            };
             if !tx.use_recovery_link(&recovery.link, now).await? {
                 return Ok((tx, None));
             }
             let is_password = recovery.means.is_password();
-            let keeps_old = recovery.keeps_old;
             if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
