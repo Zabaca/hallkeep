@@ -124,7 +124,7 @@ impl Past {
             "access_given" | "access_taken" => one.group == Some(group),
             kind => matches!(kind, "app_closed_to" | "app_role_removed"),
         };
-        let (before, after) = self.around(at);
+        let (before, mut after) = self.around(at);
         let before: Vec<_> = before.filter(tells).map(|one| one.kind.as_str()).collect();
         let many = |kind: &str| before.iter().filter(|one| **one == kind).count();
         match before.first() {
@@ -134,7 +134,7 @@ impl Past {
             Some(&"access_taken") => (self.is_whole(group) && many("app_role_removed") == 0)
                 .then(|| many("access_given") > many("access_taken")),
             Some(_) => None,
-            None => match (after.filter(tells).next(), self.groups.get(&group)) {
+            None => match (after.find(tells), self.groups.get(&group)) {
                 (Some(next), _) if next.kind == "access_taken" => Some(true),
                 (None, Some(leads)) => Some(*leads),
                 _ => self.is_whole(group).then_some(false),
