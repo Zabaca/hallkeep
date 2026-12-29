@@ -161,7 +161,7 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
             "none_kept",
             "/none_kept",
             "of whom it can be put right",
-            "keeps the id of each",
+            "which says of whom it can be put right",
         ),
         (
             "another",

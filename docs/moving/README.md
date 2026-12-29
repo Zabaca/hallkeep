@@ -154,7 +154,7 @@ It passes over whoever has come, and asks authentik again what it tells each app
 | **Not here yet** | Its file was not applied. Apply it, and give the command again |
 | **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
 
-Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, that counts there as well. A day after somebody is signed out of the app nobody can see any more that they were in it. **So ask that organization, or look in the app, before you switch it.**
+Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, or was, that counts there as well. A day after somebody is signed out of the app nobody can see any more that they were in it. **So ask that organization, or look in the app, before you switch it.**
 
 If days go by between this and the switch, make a new page right before it, with the same command without `--move`. The page names whoever has another id by then than the one that is kept.
 

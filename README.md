@@ -6,7 +6,7 @@ An open source login server for companies and for the apps they build, written i
 
 This page is how to begin. The others are in [docs](docs), and all of it is at https://github.com/Zabaca/hallkeep:
 
-- [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
+- [an app of your own with customers](examples/app/README.md), [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
 - [the setup of an organization in a file](docs/configuration-files/README.md)
 - [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
 - [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)

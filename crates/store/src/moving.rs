@@ -2360,7 +2360,8 @@ mod tests {
             assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
             assert_eq!(store.known_again(&by, &app, &all).await, before);
             // Once they come through this one it is its own to know.
-            let opened = crate::oidc::tests::opened(store, a.app, &a.shared, None).await;
+            let own = Some(a.organization);
+            let opened = crate::oidc::tests::opened(store, a.app, &a.shared, own).await;
             assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
             let after = store.known_again(&by, &app, &all).await.unwrap();
             assert_eq!(after[2], KnownAgain::ToldAlready);

@@ -75,6 +75,16 @@ impl Here {
         })
     }
 
+    /// The same, as the browser that something of its own was kept for. None when it is another one.
+    pub fn as_browser(&self, kept_for: [u8; 32]) -> Option<Self> {
+        let mut browsers = [&self.browser].into_iter().chain(&self.visitor.browsers);
+        let browser = browsers.find(|browser| *browser.hash().as_bytes() == kept_for)?;
+        Some(Self {
+            browser: browser.clone(),
+            ..self.clone()
+        })
+    }
+
     /// An address on this server. `path` begins with a slash.
     pub fn link(&self, path: &str) -> String {
         format!("{}{path}", self.site.issuer)

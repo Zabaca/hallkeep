@@ -55,13 +55,17 @@ fn by(login: OutsideLogin) -> Proven {
     Proven::SignIn(SignedInBy::OutsideLogin(login))
 }
 
-/// Does this to a login as its organization, whose wall lets through nothing else.
+/// Does this to a login as its organization, whose wall lets through nothing else. Only somebody who runs the
+/// database can turn one on yet (0062).
 async fn does(fixture: &Fixture, login: OutsideLogin, what: &str) {
     let organization = login.organization();
     let sql = what
         .replace("ID", &login.id.to_string())
         .replace("OWNER", &organization.to_string())
         .replace("EDITION", &login.edition.to_string());
+    if what.contains("disabled_at = NULL") || what.contains("INSERT INTO outside_logins") {
+        return fixture.database.run(sql).await;
+    }
     let sql = &sql;
     let done = fixture
         .store
@@ -503,7 +507,11 @@ async fn a_key_keeps_the_logins_behind_it() {
     for (number, shows, expected) in [
         (1, vec![PASSKEY], String::new()),
         (2, vec![elsewhere, PASSKEY], String::new()),
-        (3, vec![elsewhere, by(a.outside)], a.outside.id.to_string()),
+        (
+            3,
+            vec![elsewhere, by(a.outside), PASSKEY],
+            a.outside.id.to_string(),
+        ),
         (4, vec![PASSKEY, by(other), by(a.outside)], both.join(" ")),
     ] {
         let session = comes(&fixture, person, &shows, number).await;
@@ -544,7 +552,7 @@ async fn a_key_keeps_the_logins_behind_it() {
     let asked = waits(store.add_key(&with_key, &made, None, now).await);
     let question = to_ask(asked.clone());
     let approval = store.ask(&with_key, &question, now).await.unwrap().id;
-    let session = comes(&fixture, a.admin.person, &[by(other)], 41).await;
+    let session = comes(&fixture, a.admin.person, &[by(other), PASSKEY], 41).await;
     let says_yes = decide_inside(store, a.admin.person, a.organization, session, now).await;
     let yes = Yes {
         approval,

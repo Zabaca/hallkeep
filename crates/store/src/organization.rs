@@ -2285,7 +2285,17 @@ pub(crate) mod tests {
             let cookie = [80 + u8::from(may); 32];
             fixture.database.run("DELETE FROM sessions").await;
             let session = store.start_session(person, by, cookie, now()).await;
-            let session = session.unwrap().unwrap();
+            let mut session = session.unwrap().unwrap();
+            if by == outside {
+                // It never says that somebody is there just now (R60).
+                let inside = decide_inside(store, person, a.organization, session, now()).await;
+                let inside = inside.unwrap().unwrap();
+                let alone = store.change_rules(&inside, None, &only_outside, now());
+                assert!(alone.await.is_err(), "{role:?}");
+                let passkey = Proven::SignIn(SignedInBy::Passkey);
+                let too = store.step_up(person, session, passkey, [90 + u8::from(may); 32], now());
+                session = too.await.unwrap().unwrap();
+            }
             let inside = decide_inside(store, person, a.organization, session, now()).await;
             let inside = inside.unwrap().unwrap();
             let changed = store

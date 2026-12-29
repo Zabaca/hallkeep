@@ -134,3 +134,42 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - The page for somebody at another organization says where its button leads. The README says that a thing is looked for by its id and the organization's together, that a page's script needs the organization in its addresses too, and how an app keeps a sister host out of its own forms.
 
 **Left open, decided by the lead:** a question that reaches Hallkeep late, after another process has gone on twice, ends the sign-in, since the store has no lock. The README says to call `refresh` before what cannot be undone and not for every request.
+
+## Result of 46b-2 (2026-12-29)
+
+**`examples/app/try` starts Notes,** on the Hallkeep of `scripts/demo`, with Lakeside Bakery and Harbor Books in it, and prints a link for each person. It shows what is listed above under "What the example shows", and its README has five things to try and a table of what to take from it. One test in a browser goes through all of it with the real program (`tests/browser/library/notes.spec.ts`, in `scripts/test-js`). It fills Hallkeep with the script that `try` uses, so that this cannot break unseen.
+
+**Decided while building**
+
+- **One role, `editor`,** and not two as in the paper: whoever has the app without it reads. A second role would have asked for a page for somebody with neither.
+- **The role goes by a group, Editors.** Then a customer's owner gives and takes it in the console, by putting somebody into the group.
+- **Removing a note asks Hallkeep first** (`refresh`), since it cannot be undone. Writing one goes by the session, which can be five minutes old.
+- **Notes is at `127.0.0.1` and Hallkeep at `localhost`,** because a browser keeps cookies by the name and not by the port.
+- `scripts/demo` lets Hallkeep reach `127.0.0.0/8`, or it could not tell Notes that somebody signed out. Its browser is in a file of its own now, for both scripts that fill one.
+
+**Missing, named and not built**
+
+1. **A customer's owner does not see an app that was opened to them in their console:** "No apps yet". `GET .../apps` lists only those that belong to the organization. So who may open it is said with `hallkeep access` or the API alone, and the owner has to be told of the app's id.
+2. **The console lets somebody in to an app without asking for a role,** also where the app has roles.
+
+**Added after it, with a Hallkeep that struggles:** the test takes a role away while Hallkeep gives new tokens and does not say who somebody is. Nothing is removed, no page has the old role, and once Hallkeep is well the page has no form. This found that Notes told whoever had lost it altogether that they read; they are asked to sign in now.
+
+**Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
+
+**The reading of 46b-2:** Ctrl-C ended Hallkeep with Notes when `try` had started both, and all that was made was lost: `scripts/demo` starts it in a process group of its own now. Notes no longer shows whoever asks the words of an error, and answers 400 to a form that it cannot read. The README's fourth step begins at the bakery and says what June chooses.
+
+## Result of 46b-3 (2026-12-29)
+
+**`@hallkeep/js/react`:** `HallkeepProvider`, `useSession`, `SignIn`, `SwitchOrganization` and `SignOut`, and on the server `hallkeep.forBrowser(session)` with the route `/auth/me`, which answers the same. One page of Notes uses them: it searches the notes in the browser.
+
+- **`forBrowser` takes each part by its name,** so a token does not go along, not even one that somebody put into the session by hand.
+- **Coming back to a tab asks who is there** (focus, the tab being seen again, the browser's way back). Somebody else, or the same person at another organization, covers the page. Of the same person it is only hidden, so what they typed is there again; of anybody else nothing is left in the page.
+- **When the app does not answer, the page stays.** That says nothing about who is there, and the server refuses what is wrong.
+- **A role that the app does not name is an error** in the page too.
+- React is an optional peer, so an app without it installs nothing more. A test holds that nothing of the server gets into a page.
+
+**After its first reading:** the way back in the browser asks too when the page is read again from what the browser kept, which Chromium and Firefox do and call nothing "kept whole"; the README sends such pages with `no-store`. The newest question counts while an older one hangs, an answer that is not the app's covers nothing, and the cover has a heading that takes the focus. The README says that the cover hides and stops nothing.
+
+**Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
+
+**Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.
