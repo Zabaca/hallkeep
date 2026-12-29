@@ -608,7 +608,7 @@ The demand on 36e stands: where the two names differ after all this, `check APP`
 
 **Measured** in the store, in a build for tests on a loaded machine, for 10,000 people at one app. To say on the page who has another name: 0.4 s. Before, it took more than 15 s and was broken off, because behind the walls Postgres went through everybody for each of them; a test counts what is read now. To put 10,000 names right: 20 to 35 s, 500 at a time. If each waits for another's, all go in one change, 15 to 26 s, and as many ids in 14 to 36 s. Nobody of these can sign in to an app meanwhile. That many who all wait for each other is made up: it is a few in a real company.
 
-**Tried against a real authentik,** 2026.11: two people of 200 have each other's sign-in names there by the second page. The next yes put both right, and all 1,970 ids are again what authentik tells the apps that day.
+**Tried against a real authentik,** 2026.11 and 2026.8: two people of 200 have each other's sign-in names there by the second page. The next yes put both right, and all 1,970 ids are again what authentik tells the apps that day.
 
 ## 36d-2c, before any code
 
