@@ -318,6 +318,7 @@ impl Store {
                 role: Role::Owner,
                 groups: &[],
                 with_app: None,
+                by_app: None,
             };
             let id = InvitationId::new();
             let mut tx = tx

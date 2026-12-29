@@ -880,6 +880,7 @@ impl Management for Store {
                 app: grant.app.clone(),
                 from: grant.to.clone(),
                 role: grant.role.clone(),
+                by_app: None,
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, grant, ended))

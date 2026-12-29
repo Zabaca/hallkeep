@@ -27,8 +27,10 @@ use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
+use at_customer::AT_A_CUSTOMER;
 use parts::PARTS;
 
+mod at_customer;
 mod parts;
 mod saml_set_up;
 
@@ -379,14 +381,29 @@ impl Api {
     async fn all_of(&self, side: &Side, by: &As) -> Vec<Value> {
         let ids = self.ids(side).await;
         let mut all = Vec::new();
-        for route in table::<Store>() {
+        for route in of_an_organization() {
             if route.method == Method::GET && route.id != "whoami" {
                 let asked = asked(&route, &ids, &ids["organization"]);
-                all.push(self.ask(&Method::GET, &asked, by).await.good());
+                let mut said = self.ask(&Method::GET, &asked, by).await.good();
+                // Reading is a use of the key, and is written down again after five minutes.
+                let items = said.get_mut("items").and_then(Value::as_array_mut);
+                for key in items.into_iter().flatten() {
+                    if let Some(used) = key.get_mut("last_used_at") {
+                        *used = Value::Null;
+                    }
+                }
+                all.push(said);
             }
         }
         all
     }
+}
+
+/// The routes but for those at a customer, which only the app's key may call. Those are tried in `at_customer`.
+fn of_an_organization() -> Vec<Route<Store>> {
+    let mut routes = table::<Store>();
+    routes.retain(|route| route.for_customer().is_none());
+    routes
 }
 
 /// A request to a route that is right in every way, with these ids wherever it names something.
@@ -549,10 +566,20 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
 #[test]
 fn each_route_needs_the_permission_it_should() {
     let needs = table::<Store>().into_iter().map(|route| {
-        let needs = route
-            .needs()
-            .map(|needs| serde_json::to_value(needs).unwrap());
-        let needs = needs.as_ref().map_or("-", |needs| needs.as_str().unwrap());
+        let name = |needs| {
+            serde_json::to_value(needs)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        // An app's key at its customer needs each of these of its role in the app's organization.
+        let at_customer = route.for_customer().map(|needs| {
+            let needs = needs.iter().map(|what| name(what.needs()));
+            format!("app_key:{}", needs.collect::<Vec<_>>().join("+"))
+        });
+        let needs = route.needs().map(name).or(at_customer);
+        let needs = needs.unwrap_or_else(|| "-".to_owned());
         format!("{} {} {needs}", route.method, route.whole_path())
     });
     let written = PARTS.iter().flat_map(|part| part.needs.lines());
@@ -661,10 +688,6 @@ async fn no_route_reaches_another_organization() {
     assert_eq!(api.get(&about, &admin_b).await.good()["items"], json!([]));
     assert_eq!(api.all_of(a, &admin_a).await, before);
 }
-
-/// The routes by which a key of an app does something at a customer of it, and what each does there. Ticket 42
-/// makes them. Every other route knows nothing of customers.
-const AT_A_CUSTOMER: &[(&str, ForCustomer)] = &[];
 
 /// Refusal R52: a key of the app that an organization was made for gets into it by no route but those that ask
 /// `decide_for_customer`. To the others the organization is not there, as to anybody else.
@@ -926,7 +949,10 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
     }
     // The same requests from our own page, in an order in which each still finds what it names. The
     // admin is not in the group.
-    let mut good: Vec<_> = changes().collect();
+    // Those at a customer are for the app's key and no session.
+    let mut good: Vec<_> = changes()
+        .filter(|route| route.for_customer().is_none())
+        .collect();
     // Their own place goes last, and the session with it.
     good.sort_by_key(|route| (route.id == "end_membership", route.method == Method::DELETE));
     let mut ended = BTreeSet::new();
@@ -1028,7 +1054,7 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
     let a = &api.fixture.a;
     let ids = api.ids(a).await;
     // Several keys, because one may not ask for so much at once.
-    for route in table::<Store>() {
+    for route in of_an_organization() {
         let admin = api.admin(a).await;
         let good = asked(&route, &ids, "org-a");
         let place = route.id;
@@ -1226,7 +1252,7 @@ async fn no_input_panics_or_is_answered_at_great_length() {
     assert_eq!(said["faults"].as_array().unwrap().len(), 20);
     assert!(said["detail"].as_str().unwrap().starts_with("30 things"));
     // No question takes a body.
-    for route in table::<Store>() {
+    for route in of_an_organization() {
         if route.method == Method::GET {
             let asked = asked(&route, &api.ids(&api.fixture.a).await, "org-a");
             let get = api.request(&route.method, &asked.path, &admin);
@@ -1257,7 +1283,7 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
     let a = &api.fixture.a;
     let ids = api.ids(a).await;
     let mut taken = Vec::new();
-    for route in table::<Store>() {
+    for route in of_an_organization() {
         let admin = api.admin(a).await;
         let asked = asked(&route, &ids, "org-a");
         // Neither value would let a route that takes the header do anything.
@@ -1527,7 +1553,7 @@ async fn the_description_is_true() {
     let ids = api.ids(a).await;
     let admin = api.admin(a).await;
     let all = description::<Store>();
-    let mut routes = table::<Store>();
+    let mut routes = of_an_organization();
     // First what reads and adds, then what takes away: the smaller things before what holds them.
     routes.sort_by_key(|route| {
         let first = ["remove_access", "remove_group_member", "remove_group"];
@@ -1750,6 +1776,8 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
+        // Only an app's key writes it, whose routes are tried in `at_customer`.
+        "customer_invited",
     ];
     assert_eq!(missing, of_nobody_else.iter().collect::<Vec<_>>());
     // None is told in the words for a kind that this version does not know.
@@ -3216,7 +3244,7 @@ async fn an_old_name_is_told_without_its_marks() {
     let marked = "SELECT count(*) FROM apps WHERE title LIKE U&'\\202E%\\200B'";
     assert_ne!(api.fixture.database.value(marked).await, "0");
     let mut said = 0;
-    for route in table::<Store>() {
+    for route in of_an_organization() {
         if route.method == Method::GET {
             let asked = asked(&route, &ids, "org-a");
             let admin = api.admin(a).await;

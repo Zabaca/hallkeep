@@ -138,6 +138,14 @@ pub struct ToldThere {
 }
 
 /// Whether an app would know somebody again who comes from here, by what another login server tells it of them.
+/// Of each who was asked about, in their order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllKnownAgain {
+    pub each: Vec<KnownAgain>,
+    /// As [`MoveRefused::ServedOthers`] says it. Until then nobody of whom no id is kept gets one.
+    pub no_ids_until: Option<OffsetDateTime>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnownAgain {
     /// It is told the same from here, and of the same person.
@@ -257,6 +265,11 @@ pub enum MoveRefused {
         "The app is open to another organization too, and who opened it from there cannot be seen here. If people there have used it, do not go on: a day after they are signed out of it nobody can tell any more who they were. Otherwise close it to the others first."
     )]
     ServesOthers,
+    /// Until when. It goes by the closing alone: whether anybody came from there is theirs to know.
+    #[error(
+        "The app was open to another organization a short while ago, and who opened it from there cannot be seen here. No ids are kept for it before {}. If any of your own people can have used it from there, do not go on after that either: it knows them by another id. Otherwise give the command again then, with a new yes if this one is over, and let nobody open the app from here before.", crate::mail::day_and_time(*.0)
+    )]
+    ServedOthers(OffsetDateTime),
     #[error("The app knows somebody else by this id, or by one that differs only in capitals.")]
     IdTaken,
     #[error("An id for an app has 1 to 255 letters, digits and signs, and no space at either end.")]
@@ -285,6 +298,7 @@ impl MoveRefused {
             Self::OpenedAlready => "app_opened_already",
             Self::HasAnother => "app_person_id_kept",
             Self::ServesOthers => "app_serves_others",
+            Self::ServedOthers(_) => "app_served_others",
             Self::IdTaken => "app_person_id_taken",
             Self::IdInvalid => "app_person_id_invalid",
             Self::OtherLogin => "came_with_another_login",
