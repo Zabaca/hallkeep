@@ -11,6 +11,7 @@
 #   cargo +nightly fuzz run saml_request
 #   cargo +nightly fuzz run saml_bytes
 #   cargo +nightly fuzz run saml_metadata
+#   cargo +nightly fuzz run saml_answer corpus/saml_answer ../tests/saml/hostile/answers
 #   cargo +nightly fuzz run scim_answers
 #   cargo +nightly fuzz run picture -- -rss_limit_mb=512
 [package]
@@ -90,6 +91,13 @@ bench = false
 [[bin]]
 name = "saml_metadata"
 path = "fuzz_targets/saml_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_answer"
+path = "fuzz_targets/saml_answer.rs"
 test = false
 doc = false
 bench = false

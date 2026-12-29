@@ -455,6 +455,8 @@ const WORDS: &[&str] = &[
     "person_not_found",
     "person_not_told",
     "person_unclear",
+    "picture",
+    "picture_refused",
     "pkce_method",
     "pkce_missing",
     "pkce_not_required",

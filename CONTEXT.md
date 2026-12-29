@@ -194,7 +194,7 @@ What an organization, and each of its apps, shows of itself on the pages of the 
 _Avoid_: Theme, branding, white label
 
 **Picture** (of a look):
-What an organization or an app shows of itself on its sign-in page. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken.
+What an organization or an app shows of itself on its sign-in page, and one more for a dark screen. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken. An app's two stand over its organization's together: an app with a picture of its own never shows the organization's on a dark screen. Whoever knows the organization and the picture's name can fetch it, as the page does before anybody is signed in, for as long as a look names it. A configuration file holds none, and applying one leaves them.
 _Avoid_: Logo (a picture need not be one), Image, Upload
 
 **Address** (of a person):

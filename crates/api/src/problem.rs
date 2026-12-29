@@ -94,6 +94,7 @@ codes! {
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
+    PictureRefused "picture_refused" UNPROCESSABLE_ENTITY "The picture is not taken",
     BodyTooLong "body_too_long" PAYLOAD_TOO_LARGE "The body is too long",
     BodyUnreadable "body_unreadable" BAD_REQUEST "The body is not JSON",
     RequestWrong "request_wrong" UNPROCESSABLE_ENTITY "The request cannot be taken as it is",
