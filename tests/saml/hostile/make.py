@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Makes the answers of a customer's SAML server that Hallkeep has to refuse, and some that it has to take.
 
-    tests/saml/hostile/make.py        writes answers/*.xml, answers/cases.json and the certificates
+    tests/saml/hostile/make.py          writes answers/*.xml, answers/cases.json and the certificates
+    tests/saml/hostile/make.py --list   writes answers/cases.json alone, and leaves the answers as they are
 
 Needs Python and openssl, and none of what is judged with it. It writes canonical XML itself, so that what
 is signed is the text as it stands here. The keys are made anew each time and thrown away.
 
 Robin is whom the customer's server signed. Olive is an owner, whom nobody signed: whoever reads her in one
 of these has been deceived.
+
+`refuses` is what is wrong with an answer. It was written before there was code to read one, and the code is held
+against it: it is never changed to fit. `says` is what Hallkeep says first, and SAYS has those where that is
+another word.
 """
 
 import base64
@@ -17,6 +22,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -41,6 +47,30 @@ THEM = "https://sso.northwind.example/metadata"
 ASKED = "_asked-1"
 ROBIN = "robin@northwind.example"
 OLIVE = "olive@northwind.example"
+
+# Often two things are wrong at once, and one of them is found first. Each of these is true of the answer as well.
+SAYS = {
+    # The signature on the one read is good. What is wrong is that there is another one.
+    "wrapped-3": "one-assertion",
+    # What stands where the reader looks was never signed, whatever else is odd about it.
+    "in-advice": "signature",
+    "two-signed": "signature",
+    "signature-under-xml-xmlns": "signature",
+    "two-references": "signature",
+    # A change in what was signed.
+    "another-namespace": "signature",
+    "another-root": "signature",
+    # The way of signing that they name is not one that we take, so nothing is looked up or counted.
+    "covers-another-site": "algorithm",
+    "covers-a-file": "algorithm",
+    "name-left-out": "algorithm",
+    "a-program-in-it": "algorithm",
+    # A namespace that is no whole address, which the reader does not take from anybody.
+    "void-digest": "form",
+    "void-signature": "form",
+    # A form that is right, around a name that is none.
+    "no-name": "name",
+}
 
 
 def b64(raw):
@@ -375,22 +405,30 @@ def cases(theirs, before, stranger):
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
-    for old in OUT.iterdir():
-        old.unlink()
+    # The keys are thrown away, so other answers would not be the ones that were judged.
+    only_list = sys.argv[1:] == ["--list"]
+    if not only_list:
+        OUT.mkdir(exist_ok=True)
+        for old in OUT.iterdir():
+            old.unlink()
     with tempfile.TemporaryDirectory() as folder:
         keys = [Key(pathlib.Path(folder), name) for name in ("northwind", "northwind-before", "stranger")]
         listed = []
         for name, what, ends, text in cases(*keys):
             assert HOLE not in text, name
-            (OUT / f"{name}.xml").write_text(text, encoding="utf-8", newline="")
+            if not only_list:
+                (OUT / f"{name}.xml").write_text(text, encoding="utf-8", newline="")
+            # One that is read as what was signed is not refused, and nothing is said of it.
+            if "refuses" in ends and "or_reads" not in ends:
+                ends["says"] = SAYS.get(name, ends["refuses"])
             listed.append({"name": name, "what": what, **ends})
-        for key in keys:
+        for key in keys if not only_list else []:
             name = pathlib.Path(key.pem).name
             (OUT / name).write_text(pathlib.Path(key.pem).read_text())
     names = [case["name"] for case in listed]
     # Also where capitals and small letters are one, as on a Mac.
     assert len({name.lower() for name in names}) == len(names)
+    assert SAYS.keys() <= set(names)
     # Two are no files. The same answer twice, and a good one with a megabyte of spaces in it, are made by the test.
     given = {"at": AT, "us": US, "back_to": BACK_TO, "them": THEM, "asked": ASKED, "nobody_signed": OLIVE, "certificate": "northwind.pem"}
     (OUT / "cases.json").write_text(json.dumps({"given": given, "cases": listed}, indent=1, ensure_ascii=False) + "\n")
