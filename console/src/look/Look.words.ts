@@ -19,7 +19,7 @@ export const words = {
   picture: "Picture",
   pictureDark: "Picture for dark screens",
   pictureHelp:
-    "A still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400. Its colour profile is dropped, so a picture in a wide range of colours may look a little duller. It is used as soon as you choose it.",
+    "It is on the sign-in pages as soon as you choose it, without Save. A still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400. Its colour profile is dropped, so a picture in a wide range of colours may look a little duller.",
   pictureDarkHelp:
     "For where the screen is dark. Without one, the other picture is shown there too.",
   none: "No picture.",
@@ -31,6 +31,12 @@ export const words = {
   takeAway: "Take the picture away",
   takeAwayDark: "Take the picture for dark screens away",
   taking: "Taking it away…",
+  inUse: "On the sign-in pages now. Save and what is not saved are about the rest of the form.",
+  gone: "Taken away. The sign-in pages show it no more.",
+  ask: "Take the picture away?",
+  lost: "The picture goes from the sign-in pages at once, and Hallkeep does not keep it. To have it back you need the file.",
+  yes: "Yes, take it away",
+  no: "Keep the picture",
   tooLarge: {
     code: "picture_refused",
     title: "This picture is larger than 512 KB. Nothing was changed.",
@@ -62,5 +68,5 @@ export const words = {
     `What apps without a look of their own show: the sign-in page ${what}.`,
   previewOfApp: (what: string) => `The sign-in page of this app ${what}.`,
   follows:
-    "A colour shows here before you save it, and everything else once it is saved. Nothing in it can be pressed.",
+    "A colour shows here before you save it, a picture as soon as you choose it, and everything else once it is saved. Nothing in it can be pressed.",
 } as const;

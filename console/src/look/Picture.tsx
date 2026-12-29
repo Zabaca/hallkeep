@@ -1,8 +1,10 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { Got } from "../api/client.ts";
 import { type Read, readAgain } from "../api/read.ts";
 import { Button } from "../kit/Button.tsx";
+import { Confirm } from "../kit/Confirm.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { words } from "./Look.words.ts";
@@ -36,12 +38,14 @@ export const Picture = ({
   send: (base64: string | null) => Promise<Got<Look>>;
 }) => {
   const choosing = useAction();
-  const taking = useAction();
+  /** What was done with it last, while this is open. */
+  const [did, setDid] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
+  const choose = useRef<HTMLButtonElement>(null);
   const part = dark ? "picture_dark" : "picture";
   const own = look.set[part];
   const theirs = own === null && look.shown[part] !== null;
-  const problem = choosing.problem ?? taking.problem;
+  const problem = choosing.problem;
 
   const done = (got: Got<Look>) => {
     read.put(got);
@@ -49,10 +53,11 @@ export const Picture = ({
   };
   const chosen = (file: File | undefined) => {
     if (file === undefined) return;
-    taking.clear();
+    setDid(undefined);
     choosing.run(async () => {
       if (file.size > LARGEST) throw new ProblemError(words.tooLarge);
       done(await send(await base64Of(file)));
+      setDid(words.inUse);
     });
   };
 
@@ -69,6 +74,7 @@ export const Picture = ({
       )}
       <div className="buttons">
         <Button
+          ref={choose}
           busy={choosing.busy}
           busyLabel={words.sending}
           onClick={() => input.current?.click()}
@@ -76,19 +82,28 @@ export const Picture = ({
           {dark ? words.chooseDark : words.choose}
         </Button>
         {own !== null && (
-          <Button
-            tone="danger"
-            busy={taking.busy}
-            busyLabel={words.taking}
-            onClick={() => {
-              choosing.clear();
-              taking.run(async () => done(await send(null)));
+          <Confirm
+            trigger={dark ? words.takeAwayDark : words.takeAway}
+            title={words.ask}
+            lost={[words.lost]}
+            yes={{
+              label: words.yes,
+              busyLabel: words.taking,
+              action: async () => {
+                choosing.clear();
+                done(await send(null));
+                setDid(words.gone);
+                // The button that was pressed goes with the picture.
+                setTimeout(() => moveFocus(choose.current));
+              },
             }}
-          >
-            {dark ? words.takeAwayDark : words.takeAway}
-          </Button>
+            no={words.no}
+          />
         )}
       </div>
+      <p role="status" className="soft small">
+        {did}
+      </p>
       <input
         ref={input}
         type="file"

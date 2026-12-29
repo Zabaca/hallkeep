@@ -2,7 +2,8 @@ import { ask, beside, northwind, pictures } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 // 90 by 240.
-const TALL = "iVBORw0KGgoAAAANSUhEUgAAAFoAAADwCAMAAAC38YO4AAAAA1BMVEUaf2RUs9sEAAAALElEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4MVVAAATLyqiYAAAAASUVORK5CYII=";
+const TALL =
+  "iVBORw0KGgoAAAANSUhEUgAAAFoAAADwCAMAAAC38YO4AAAAA1BMVEUaf2RUs9sEAAAALElEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4MVVAAATLyqiYAAAAASUVORK5CYII=";
 
 const file = (bytes: Buffer) => ({ name: "logo.png", mimeType: "image/png", buffer: bytes });
 
@@ -37,7 +38,8 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(frame).toHaveAttribute("title", "The sign-in page as it looks, on a phone");
   await expect(view).toHaveAccessibleDescription(
     "What apps without a look of their own show: the sign-in page as Hallkeep draws it. " +
-      "A colour shows here before you save it, and everything else once it is saved. Nothing in it can be pressed.",
+      "A colour shows here before you save it, a picture as soon as you choose it, " +
+      "and everything else once it is saved. Nothing in it can be pressed.",
   );
 
   // A file that the server would not even read is told of here.
@@ -51,6 +53,10 @@ test("an admin sets the look of the organization and of one app", async ({
   await choose.setInputFiles(file(Buffer.from(TALL, "base64")));
   await expect(panel.getByRole("img", { name: "As it is now" })).toBeVisible();
   await expect(panel).not.toContainText("picture_refused");
+  // It is live, and that is said, also where a colour beside it is not saved.
+  await expect(
+    panel.getByRole("status").filter({ hasText: "On the sign-in pages now." }),
+  ).toBeVisible();
   await expect(row).toContainText("With a picture");
 
   await panel.getByLabel("Colour", { exact: true }).fill("not a colour");
@@ -81,6 +87,11 @@ test("an admin sets the look of the organization and of one app", async ({
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(row).toContainText("With a picture, a colour and links");
   await panel.getByRole("button", { name: "Take the picture away" }).click();
+  await page.getByRole("button", { name: "Keep the picture" }).click();
+  expect((await read()).set.picture).not.toBeNull();
+  await panel.getByRole("button", { name: "Take the picture away" }).click();
+  await page.getByRole("button", { name: "Yes, take it away" }).click();
+  await expect(panel.getByRole("button", { name: "Choose a picture", exact: true })).toBeFocused();
   await expect(panel).toContainText("No picture.");
   await expect(row).toContainText("With a colour and links");
 
