@@ -3,10 +3,10 @@
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, Customer, CustomerOpening, CustomerRow, Customers,
-    Event, Failure, FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedTo, KeyId,
-    Listed, Made, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission,
-    PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through,
-    ToJoin, WhoSignsUp,
+    Event, Failure, FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedThere,
+    InvitedTo, KeyId, Listed, Made, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId,
+    Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo,
+    Thing, Through, ToSignUp, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -189,36 +189,54 @@ impl Customers for Store {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
-    ) -> Result<std::result::Result<ToJoin, SignedUp>> {
+        now: OffsetDateTime,
+    ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
         let asked = match to {
             SignsUpTo::Customer(id) => {
                 self.in_organization(*id, |mut tx| async move {
-                    if tx.app_that_takes_people(app).await?.is_none() {
+                    let Some(app) = tx.app_that_takes_people(app).await? else {
                         return Ok((tx.anywhere(), Err(SignedUp::NotOpen)));
+                    };
+                    let (mut tx, by_owner) = tx.goes_by_owner(&app, person).await?;
+                    if by_owner {
+                        return Ok((tx.anywhere(), Err(SignedUp::GoesByOwner)));
                     }
                     if let Some(why_not) = tx.stays_out(person).await? {
                         return Ok((tx.anywhere(), Err(why_not)));
                     }
                     let (mut tx, joins) = tx.joins_with(person, Some(by), address).await?;
-                    // Only of an address that is theirs, or they would learn who was there.
-                    if joins.is_theirs && tx.who_left(address).await?.is_some() {
-                        return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                    let mut invited = None;
+                    // Only of an address that is theirs, or they would learn who was there, or is to come.
+                    if joins.is_theirs {
+                        if tx.who_left(address).await?.is_some() {
+                            return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                        }
+                        (tx, invited) = tx.invited_at(address, now).await?;
                     }
-                    Ok((tx.anywhere(), Ok(joins)))
+                    let invited = invited.map(|used| InvitedThere {
+                        role: used.role,
+                        name: used.name,
+                    });
+                    Ok((tx.anywhere(), Ok(ToSignUp { joins, invited })))
                 })
                 .await
             }
             SignsUpTo::New(_) => {
                 self.system(System::FindApp, |tx| async move {
                     let (tx, app) = tx.app_for_customers(app).await?;
-                    if app.is_none() {
+                    let Some(app) = app else {
                         return Ok((tx, Err(SignedUp::NotOpen)));
+                    };
+                    let mut tx = tx.in_organization(app.owner).await?;
+                    if tx.place_of(person).await?.is_some() {
+                        return Ok((tx.anywhere(), Err(SignedUp::GoesByOwner)));
                     }
                     let mut own = tx.as_person(person).await?;
                     let rules = Rules::of_new_customer();
                     let joins = own.joins_by(rules, Some(by), address).await?;
-                    Ok((own.anywhere(), Ok(joins)))
+                    let invited = None;
+                    Ok((own.anywhere(), Ok(ToSignUp { joins, invited })))
                 })
                 .await
             }
@@ -561,6 +579,14 @@ impl Tx<InOrganization> {
         }))
     }
 
+    /// See [`SignedUp::GoesByOwner`].
+    async fn goes_by_owner(self, app: &ForApp, person: PersonId) -> Result<(Self, bool)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut owner = self.in_organization(app.owner).await?;
+        let is = owner.place_of(person).await?.is_some();
+        Ok((owner.in_organization(here).await?, is))
+    }
+
     /// Whoever belongs here gains nothing by signing up, nor does whoever did once: they were ended, or left, and
     /// this is no way around that.
     async fn stays_out(&mut self, person: PersonId) -> Result<Option<SignedUp>> {
@@ -691,15 +717,19 @@ impl Tx<InOrganization> {
                 let person = by.person();
                 // Looked at when this is saved: whoever ends the session after that ends one of a member.
                 self.is_by(person, Some(by.session()));
-                if let Some(why_not) = self.stays_out(person).await? {
-                    return Ok((self, why_not));
+                let (mut tx, by_owner) = self.goes_by_owner(app, person).await?;
+                if by_owner {
+                    return Ok((tx, SignedUp::GoesByOwner));
+                }
+                if let Some(why_not) = tx.stays_out(person).await? {
+                    return Ok((tx, why_not));
                 }
                 let settles = Settles {
                     by,
                     keeps,
                     passkey: *passkey,
                 };
-                let (mut own, why_not) = self.settle(&settles, address, now).await?;
+                let (mut own, why_not) = tx.settle(&settles, address, now).await?;
                 if let Some(why_not) = why_not {
                     return Ok((own.in_organization(here).await?, SignedUp::Not(why_not)));
                 }
@@ -776,12 +806,14 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None);
     walk.did("set_their_id", done.await).await;
 
-    // Somebody of the other organization signs up to its app, which this one was made for.
-    let someone = &other.member;
-    let session = |ended: &str| {
-        let id = someone.session.as_uuid();
-        format!("UPDATE sessions SET revoked_at = {ended} WHERE id = '{id}'")
-    };
+    // Somebody who belongs to neither signs up to an app of the other one, which this one was made for.
+    let elsewhere = uuid::Uuid::from_u128(41);
+    let (person, session_id) = (
+        PersonId::from_uuid(elsewhere),
+        hallkeep_core::SessionId::from_uuid(elsewhere),
+    );
+    let session =
+        |ended: &str| format!("UPDATE sessions SET revoked_at = {ended} WHERE id = '{elsewhere}'");
     let made_for = format!(
         "SET session_replication_role = replica;
         INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title,
@@ -789,21 +821,32 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         VALUES ('{0}', '{1}', '{2}', 'B', true) ON CONFLICT DO NOTHING;
         INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since)
         VALUES ('{0}', '{1}', '{2}', now()) ON CONFLICT (organization_id, app_id) DO UPDATE
-            SET into_organization_id = excluded.into_organization_id, on_since = now(); {3}",
+            SET into_organization_id = excluded.into_organization_id, on_since = now();
+        INSERT INTO people (id, name) VALUES ('{3}', 'elsewhere') ON CONFLICT DO NOTHING;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES ('{3}', '{3}', 'elsewhere@example.com', now()) ON CONFLICT DO NOTHING;
+        INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+        VALUES ('{3}', '{3}', 'login.example.com', decode(repeat('41', 32), 'hex'), '{{}}', 'laptop')
+            ON CONFLICT DO NOTHING;
+        INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+        VALUES ('{3}', '{3}', decode(repeat('41', 32), 'hex'), now() + interval '1 day') ON CONFLICT DO NOTHING;
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+        VALUES ('{3}', '{3}', '{3}', 'passkey', now()) ON CONFLICT DO NOTHING; {4}",
         other.organization,
         other.app,
         side.organization,
+        elsewhere,
         session("NULL")
     );
     walk.prepare(made_for).await;
-    let full = tests::full(store, someone.person, someone.session).await;
+    let full = tests::full(store, person, session_id).await;
     if stands_no_more {
         let ended = session("now()");
         let quietly = format!("SET session_replication_role = replica; {ended}");
         walk.prepare(quietly).await;
     }
     let to = SignsUpTo::Customer(side.organization);
-    let done = tests::known(store, other.app, &to, &full, "member-b@example.com").await;
+    let done = tests::known(store, other.app, &to, &full, "elsewhere@example.com").await;
     let done = match done {
         Ok(SignedUp::Joined(_)) => Ok(()),
         Ok(SignedUp::Not(Accepted::SignedOut)) => Err(Error::NotAllowed(NotAllowed::Permission)),
@@ -816,13 +859,15 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        ActingForApp, ApprovalFailure, Approvals, Decision, Departure, Departures, Failure,
-        ForCustomer, Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup,
-        NewInvitation, NewKey, NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens,
-        Organizations, Reported, Risk, Sessions, SignedInBy, Yes, decide_access,
-        decide_for_customer, decide_fully_signed_in, decide_key,
+        AccessRequestId, ActingForApp, Answer, Answers, ApprovalFailure, Approvals, Decision,
+        Departure, Departures, Failure, ForCustomer, Invitations, Keeps, KeyRefused, Management,
+        NameParts, NewGroup, NewInvitation, NewKey, NewLink, NewMeans, NewPasskey, NewPerson,
+        NotForCustomer, Opens, Organizations, Reported, Risk, Sessions, SignedInBy, Yes,
+        decide_access, decide_for_customer, decide_fully_signed_in, decide_key,
     };
-    use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, Whose, Work};
+    use hallkeep_core::{
+        AsWhoTheyAre, JobId, Letter, MailRoute, NewJob, SessionId, SignUps, Whose, Work,
+    };
     use sqlx::{AssertSqlSafe, Executor};
     use tokio::task::JoinSet;
 
@@ -831,7 +876,7 @@ pub(crate) mod tests {
     use crate::invitations::tests::{joins, person};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
-    use crate::testing::{Fixture, Side, until, until_changes_wait};
+    use crate::testing::{Fixture, Member, Side, until, until_changes_wait};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -880,11 +925,11 @@ pub(crate) mod tests {
         by: &FullySignedIn,
         address: &str,
     ) -> Result<SignedUp> {
-        let asked = store.asked_at_sign_up(by, app, to, address).await?;
+        let asked = store.asked_at_sign_up(by, app, to, address, now()).await?;
         let keeps = asked.map_or_else(
             |_| Keeps::default(),
-            |joins| {
-                let all: Vec<_> = joins.opens.iter().map(Opens::key).collect();
+            |asks| {
+                let all: Vec<_> = asks.joins.opens.iter().map(Opens::key).collect();
                 Keeps {
                     shown: all.iter().cloned().collect(),
                     mine: all.into_iter().collect(),
@@ -1321,6 +1366,21 @@ pub(crate) mod tests {
         assert_eq!(value(elsewhere.to_owned()).await, "2");
     }
 
+    /// Has the app as a customer, from before they were taken on where it is from. Afterwards nobody signs up to it.
+    async fn was_a_customer(fixture: &Fixture, app: AppId, of: OrganizationId, whom: &Member) {
+        let made = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), '{of}', person_id, name, address FROM memberships
+                WHERE id = '{membership}';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), organization_id, '{app}', id FROM memberships
+                WHERE organization_id = '{of}' AND person_id = '{person}'",
+            membership = whom.membership,
+            person = whom.person.as_uuid(),
+        );
+        fixture.database.run(made).await;
+    }
+
     /// Whoever leaves the organization whose app it is, and is a customer of the app too, keeps it as that. Of any
     /// other organization of theirs nothing is said.
     #[tokio::test]
@@ -1330,10 +1390,7 @@ pub(crate) mod tests {
         let by = inside(store, a, &a.admin).await;
         let id = made(store, &by, a.app, 1).await;
         takes(&fixture, id).await;
-        let to = SignsUpTo::Customer(id);
-        let signed_in = full(store, a.shared.person, a.shared.session).await;
-        let done = known(store, a.app, &to, &signed_in, "shared@example.com").await;
-        assert_eq!(done, Ok(SignedUp::Joined(id)));
+        was_a_customer(&fixture, a.app, id, &a.shared).await;
         // Another app of the organization, which they reach also as a member of the other one that it was
         // offered to and that was not made for it.
         let offered = AppId::new();
@@ -1384,10 +1441,7 @@ pub(crate) mod tests {
         let by_b = inside(store, b, &b.admin).await;
         let theirs = made(store, &by_b, b.app, 1).await;
         takes(&fixture, theirs).await;
-        let to = SignsUpTo::Customer(theirs);
-        let signed_in = full(store, a.shared.person, a.shared.session).await;
-        let done = known(store, b.app, &to, &signed_in, "shared@example.com").await;
-        assert_eq!(done, Ok(SignedUp::Joined(theirs)));
+        was_a_customer(&fixture, b.app, theirs, &a.shared).await;
         fixture
             .open_app(b.app, b.organization, a.organization)
             .await;
@@ -1426,7 +1480,9 @@ pub(crate) mod tests {
             let done = stranger(store, app, &to, "robin@example.com").await;
             assert_eq!(done, SignedUp::NotOpen, "{to:?}");
             let address = "member-b@example.com";
-            let asked = store.asked_at_sign_up(&full, app, &to, address).await;
+            let asked = store
+                .asked_at_sign_up(&full, app, &to, address, now())
+                .await;
             assert_eq!(asked.unwrap().err(), Some(SignedUp::NotOpen), "{to:?}");
             let done = known(store, app, &to, &full, address).await;
             assert_eq!(done, Ok(SignedUp::NotOpen), "{to:?}");
@@ -1533,6 +1589,95 @@ pub(crate) mod tests {
         assert_eq!(all(&fixture).await, before);
     }
 
+    /// Refusal: the app gets one id for them as a member of its own organization and as a customer. So whatever an
+    /// admin there has taken from them, signing up as who they are would give them back, with their old account.
+    #[tokio::test]
+    async fn whoever_has_a_place_where_the_app_is_from_goes_by_its_word_alone() {
+        let group = "INSERT INTO groups (id, organization_id, name, title)
+                VALUES (md5('readers')::uuid, '{owner}', 'readers', 'Readers');
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                VALUES ('{owner}', md5('readers')::uuid, '{member}');
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                VALUES (gen_random_uuid(), '{owner}', '{app}', md5('readers')::uuid);";
+        let out = "DELETE FROM group_members WHERE group_id = md5('readers')::uuid;";
+        let by_name = "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}');";
+        let taken = "DELETE FROM access WHERE membership_id = '{member}';";
+        let asks = "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
+                created_at, expires_at)
+            SELECT md5('asks')::uuid, '{owner}', '{app}', id, person_id, now(), now() + interval '1 day'
+            FROM memberships WHERE id = '{member}';";
+        let ended = "UPDATE memberships SET ended_at = now() WHERE id = '{member}';";
+        for (what, before, after) in [
+            ("never had it", "", ""),
+            ("taken by name", by_name, taken),
+            ("taken with a group", group, out),
+            ("asked, and the answer was no", asks, ""),
+            ("ended", by_name, ended),
+        ] {
+            let fixture = Fixture::create().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let by = inside(store, a, &a.admin).await;
+            let id = made(store, &by, a.app, 1).await;
+            takes(&fixture, id).await;
+            let run = async |sql: &str| {
+                let sql = sql
+                    .replace("{owner}", &a.organization.to_string())
+                    .replace("{app}", &a.app.to_string())
+                    .replace("{member}", &a.member.membership.to_string());
+                let sql = format!("SET session_replication_role = replica; {sql}");
+                fixture.database.run(sql).await;
+            };
+            // They belong elsewhere as well, so they are signed in whatever becomes of that place.
+            let nothing =
+                "DELETE FROM access WHERE app_id = '{app}' AND organization_id = '{owner}';
+                DELETE FROM access_requests WHERE membership_id = '{member}';";
+            run(nothing).await;
+            run(before).await;
+            run(after).await;
+            if before == asks {
+                let id = fixture.database.value("SELECT md5('asks')::uuid").await;
+                let id = AccessRequestId::from_uuid(id.parse().unwrap());
+                let no = Answer::No { reason: None };
+                let answered = store.answer_access_request(&by, id, &no, now()).await;
+                answered.unwrap();
+            }
+            let member = &a.member;
+            let stands = store.as_who_they_are(member.person, a.app, id).await;
+            assert_eq!(stands, Ok(AsWhoTheyAre::GoesByOwner), "{what}");
+            let theirs = full(store, member.person, member.session).await;
+            let address = format!(
+                "SELECT address FROM person_emails WHERE person_id = '{}' AND verified_at IS NOT NULL LIMIT 1",
+                member.person.as_uuid()
+            );
+            let address = fixture.database.value(address).await;
+            for to in [SignsUpTo::Customer(id), another()] {
+                let now_there = all(&fixture).await;
+                let asked = store.asked_at_sign_up(&theirs, a.app, &to, &address, now());
+                let asked = asked.await.unwrap().err();
+                assert_eq!(asked, Some(SignedUp::GoesByOwner), "{what}");
+                // Past the page.
+                let came = known(store, a.app, &to, &theirs, &address).await;
+                assert_eq!(came, Ok(SignedUp::GoesByOwner), "{what}");
+                assert_eq!(all(&fixture).await, now_there, "{what}");
+            }
+            // Whoever has a place elsewhere alone signs up.
+            let stands = async || store.as_who_they_are(b.member.person, a.app, id).await;
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::MaySignUp));
+            let other = full(store, b.member.person, b.member.session).await;
+            let to = SignsUpTo::Customer(id);
+            let came = known(store, a.app, &to, &other, "member-b@example.com").await;
+            assert_eq!(came, Ok(SignedUp::Joined(id)), "{what}");
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::BelongsThere));
+            let ended = format!(
+                "UPDATE memberships SET ended_at = now() WHERE person_id = '{}' AND organization_id = '{id}'",
+                b.member.person.as_uuid()
+            );
+            run(&ended).await;
+            assert_eq!(stands().await, Ok(AsWhoTheyAre::WasThere));
+        }
+    }
+
     /// Whoever was ended and belongs nowhere any more has an address that is free, and is somebody new with it.
     #[tokio::test]
     async fn whoever_was_ended_comes_back_by_no_sign_up_of_their_address() {
@@ -1566,9 +1711,14 @@ pub(crate) mod tests {
         // Nor does somebody else learn that they were there.
         let other = full(store, b.member.person, b.member.session).await;
         let named = async |address: &str| {
-            let asked = store.asked_at_sign_up(&other, a.app, &to, address).await;
+            let asked = store
+                .asked_at_sign_up(&other, a.app, &to, address, now())
+                .await;
             let done = known(store, a.app, &to, &other, address).await;
-            (asked.unwrap().map(|joins| joins.is_theirs), done.unwrap())
+            (
+                asked.unwrap().map(|asks| asks.joins.is_theirs),
+                done.unwrap(),
+            )
         };
         let not_theirs = (Ok(false), SignedUp::NotTheirAddress);
         assert_eq!(named(address).await, not_theirs);
@@ -1584,7 +1734,9 @@ pub(crate) mod tests {
         let session = store.start_session(person, SignedInBy::EmailCode, [77; 32], now());
         let theirs = full(store, person, session.await.unwrap().unwrap()).await;
         let before = all(&fixture).await;
-        let asked = store.asked_at_sign_up(&theirs, a.app, &to, address).await;
+        let asked = store
+            .asked_at_sign_up(&theirs, a.app, &to, address, now())
+            .await;
         assert_eq!(asked.unwrap().err(), Some(SignedUp::HasLeft));
         let who = WhoSignsUp::Known {
             by: &theirs,

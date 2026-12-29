@@ -89,6 +89,8 @@ crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app customers list {app}
 crates/cli/src/problem.rs: hallkeep app new-secret {app}
 crates/cli/src/problem.rs: hallkeep app opened-to {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
 crates/cli/src/problem.rs: hallkeep app show {app}
 crates/cli/src/problem.rs: hallkeep app-role list {app}
 crates/cli/src/problem.rs: hallkeep approval show {approval}

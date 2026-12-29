@@ -10,10 +10,10 @@ use std::future::Future;
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedTo, Keeps, KeyId,
-    KeyRefused, KeyStorage, Listed, Made, Mention, Method, NameParts, NewLink, NewMeans,
-    NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, Rules, ShownCode,
-    Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
+    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, Mention, Method, NameParts, NewLink,
+    NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, Rules,
+    ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -272,6 +272,14 @@ pub enum WhoSignsUp<'a> {
     },
 }
 
+/// What signing up does to somebody who is signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToSignUp {
+    pub joins: ToJoin,
+    /// What an invitation says that is open there for the address, once that counts as theirs.
+    pub invited: Option<InvitedThere>,
+}
+
 /// What came of signing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
@@ -279,6 +287,10 @@ pub enum SignedUp {
     /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
     /// for it or has closed it.
     NotOpen,
+    /// They are signed in, and belong to the organization that the app is from, or did. That one alone opens it to
+    /// them. The app knows them by one id there and as a customer, so this would give them back the account that
+    /// they had, whatever an admin there has taken from them.
+    GoesByOwner,
     /// No digits showed the address: they were not right yet, were used, are over, or are another browser's or
     /// another app's.
     NotShown,
@@ -354,7 +366,8 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
-    ) -> impl Future<Output = Result<Result<ToJoin, SignedUp>, Self::Error>> + Send;
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<ToSignUp, SignedUp>, Self::Error>> + Send;
 
     /// Has somebody belong to a customer and gives them access to the app, all in one step.
     fn sign_up(
