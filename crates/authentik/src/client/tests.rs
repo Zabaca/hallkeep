@@ -978,6 +978,47 @@ async fn whether_somebody_changed_what_they_saved_is_told_by_what_was_before() {
             (changes, is_theirs)
         );
     }
+    // Each page has all that they are: one that was saved for the language also has the name that an admin gave.
+    let kim = || signs_in(2, 1, "kim", 2);
+    let up = |login: &str| {
+        let mut up = save(2, 2, login, "Kim");
+        up["context"]["created"] = json!(true);
+        up
+    };
+    let own = |id, minute, login: &str| save(id, minute, login, "Kim");
+    let admin = |id, minute| named(id, 9, "Kim", minute);
+    for (all, is_known) in [
+        (vec![kim(), own(3, 3, "person1")], true),
+        (vec![kim(), own(3, 3, "boss"), own(4, 4, "person1")], true),
+        (vec![own(3, 3, "boss"), own(4, 4, "person1")], true),
+        (vec![up("person1")], true),
+        (vec![up("person1"), own(5, 5, "person1")], true),
+        (
+            vec![signs_in(2, 1, "Person1", 2), own(3, 3, "person1")],
+            true,
+        ),
+        (vec![kim(), own(3, 3, "PERSON1")], false),
+        (vec![kim(), own(3, 3, "boss"), admin(4, 4)], false),
+        (
+            vec![kim(), own(3, 3, "boss"), admin(4, 4), own(5, 5, "person1")],
+            false,
+        ),
+        // The log begins after they first had it.
+        (
+            vec![own(3, 3, "person1"), own(4, 4, "boss"), admin(5, 5)],
+            false,
+        ),
+        // Still signed in with the one from before.
+        (vec![kim(), admin(3, 3), own(4, 4, "person1")], false),
+        (vec![up("boss"), admin(4, 4), own(5, 5, "person1")], false),
+    ] {
+        let what = json!(all).to_string();
+        assert_eq!(
+            all_known(all).await.has_login_they_wrote,
+            is_known,
+            "{what}"
+        );
+    }
     let nobody_knows = all_known(vec![save(3, 3, "person1", "Kim")]).await;
     assert_eq!(
         (nobody_knows.login, nobody_knows.has_login_they_wrote),
