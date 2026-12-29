@@ -776,7 +776,8 @@ async fn the_key_does_not_read_whom_an_admin_there_invited_to_the_app() {
     assert_eq!(same.problem(), "their_admin_decides", "{}", same.text);
 }
 
-/// Refusal R58: what an admin there ended, the app's key does not invite again, be it theirs or the key's own.
+/// Refusal R58: what an admin there ended, the app's key does not invite again, be it theirs or the key's own,
+/// until an admin there invites that address again. One that ran out by itself does not stop it.
 #[tokio::test]
 async fn the_key_invites_nobody_again_whose_invitation_an_admin_there_ended() {
     let there = There::start().await;
@@ -807,8 +808,23 @@ async fn the_key_invites_nobody_again_whose_invitation_an_admin_there_ended() {
         let ended = there.api.request(&Method::DELETE, &one, &admin);
         there.api.send(ended).await.good();
         let before = there.rows().await;
-        let again = there.api.post(&invite, body, &key).await;
+        let again = there.api.post(&invite, body.clone(), &key).await;
         assert_eq!(again.problem(), "their_admin_decides", "{address}");
         assert_eq!(there.rows().await, before, "{address}");
+        // Their own new one lifts that. Once it has run out, the key may invite, and after that one too.
+        there.api.post(&theirs, body.clone(), &admin).await.good();
+        for _ in 0..2 {
+            run_out(&there, address).await;
+            there.api.post(&invite, body.clone(), &key).await.good();
+        }
     }
+}
+
+/// As though the time of every invitation to this address had passed.
+async fn run_out(there: &There, address: &str) {
+    let sql = format!(
+        "DELETE FROM tries; UPDATE invitations SET expires_at = now() - interval '1 minute'
+        WHERE address = '{address}' AND expires_at > now()"
+    );
+    there.api.fixture.database.run(sql).await;
 }

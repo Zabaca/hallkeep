@@ -104,7 +104,7 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await taken;
   await expect(sam.getByText("ask Northwind Dental about that.")).toBeVisible();
   await sam.getByRole("button", { name: "End Lakeside Breads" }).click();
-  await expect(sam.getByText("Wiki is told to sign everybody of it out.")).toBeVisible();
+  await expect(sam.getByText("whoever is in it now stays in until it ends that itself.")).toBeVisible();
   await sam.getByRole("button", { name: "Yes, end Lakeside Breads" }).click();
   await expect(sam).not.toHaveURL(/\/console\//);
 });
@@ -126,7 +126,7 @@ test("the app is taken from a person and given back where they are open", async 
   const tick = sam.getByText("They can open Wiki once they join", { exact: true });
   expect((await tick.boundingBox())?.height).toBeLessThan(80);
   await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
-  await expect(beside(sam).getByText("Let them, or put them in a group that opens Wiki.")).toBeVisible();
+  await expect(beside(sam).getByText("From then on they can sign in to Wiki.")).toBeVisible();
   await held(sam, "customer-person", "1440");
   await beside(sam).getByRole("button", { name: "Let them open Wiki" }).click();
   await expect(beside(sam).getByRole("button", { name: "Take Wiki away" })).toBeVisible();

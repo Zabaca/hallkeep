@@ -269,12 +269,15 @@ impl Tx<InOrganization> {
             .collect()
     }
 
-    /// Whether an invitation to this address was ended here and is still kept. The key ends none, so somebody
-    /// here did: by ending it, or by sending it again, which makes it theirs.
+    /// Whether an invitation to this address was ended here, is still kept, and nobody here has invited the address
+    /// again since. The key ends none, so somebody here did. One that ran out by itself does not count.
     async fn had_one_ended(&mut self, address: &str) -> Result<bool> {
         let ended = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM invitations WHERE organization_id = $1
-                AND address_key = lower($2 COLLATE \"C\") AND revoked_at IS NOT NULL)",
+            "SELECT EXISTS (SELECT FROM invitations e WHERE e.organization_id = $1
+                AND e.address_key = lower($2 COLLATE \"C\") AND e.revoked_at IS NOT NULL
+                AND NOT EXISTS (SELECT FROM invitations n WHERE n.organization_id = $1
+                    AND n.address_key = e.address_key AND n.created_at > e.created_at
+                    AND (n.made_by_membership IS NOT NULL OR n.made_by_agent IS NOT NULL)))",
         )
         .bind(self.organization())
         .bind(address)

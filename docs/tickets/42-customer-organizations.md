@@ -231,7 +231,7 @@ What differs from the paper, or it did not say:
 - An app's page has the switch for making customers, among its settings, for OpenID and SAML apps. Turning it on asks for a fresh sign-in, as the API does.
 - Where it is on, the yes to a new admin key that names the app says that its server then makes customers without asking anybody, and so do the console's words where such a key is made and on the agent's page.
 - The admin of a customer has three places, People, Sign-in (how people sign in and how long it lasts) and Organization (the name, the log, ending it after the log was downloaded), with "in <app>" under the organization's name, on a phone too, and in the tab's title. The app stands beside each customer in the list of their organizations.
-- People says of each whether they can open the app and as what, and invites with one field. Where a person is open, a button takes the app from them or lets them open it.
+- People says of each whether they can open the app and as what, and invites with one field. Where a person is open, a button takes the app from them or lets them open it, and says what that does; where a group gives it, the page says so. A line of the log for what the app's key did says so in the console, as the API's sentence does.
 - `/console/{organization id}`, with or without `/people`, is the way in. An address that is not theirs, or is none, has a page that says so.
 
 **Decided while building.**
@@ -239,7 +239,7 @@ What differs from the paper, or it did not say:
 - `POST /invitations` has `app` (`hallkeep person invite --app`, and the agent's tool), for the app that the organization is a customer of and has open, and no other: of another the invitation's page would not say who sees them there. Without it an invitation gives no app, as before. It takes `manage_access` too, and an agent's waits where giving the app would. The answer, the log, the page of a yes and the invitation's page name the app. The console's form for a customer sends it and says so, with a tick that leaves it out.
 - `GET /me` has `customer_of` (the app, its title and whose it is) for an organization that was made for an app and has it open still. After it closed the app it is an ordinary organization again, in the console too.
 - A short name that is changed leaves the pages where they are.
-- The app's key is told of no invitation that an admin or an agent of the customer made, and invites nobody again whose invitation was ended or sent again there, for as long as that one is kept (R58).
+- The app's key is told of no invitation that an admin or an agent of the customer made, and invites no address again whose invitation was ended there, before somebody there has invited it again or the ended one is cleared away (R58). One that ran out by itself does not stop it.
 - Ending says what it does not reach: whoever is in an app that hears no sign-outs, what the app keeps itself, and the people's own ways to sign in.
 
 **Weak or left.**

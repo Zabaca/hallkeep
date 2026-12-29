@@ -12,7 +12,13 @@ export const words = {
   letting: "Letting them…",
   take: (app: string) => `Take ${app} away`,
   taking: "Taking it away…",
-  noneHelp: (app: string) => `Let them, or put them in a group that opens ${app}.`,
+  noneHelp: (app: string) => `Until somebody lets them, ${app} turns them away.`,
+  letWhat: (app: string) => `From then on they can sign in to ${app}.`,
+  takeWhat: (app: string) =>
+    `Taking it ends their sign-ins to ${app}, and the server of ${app} cannot give it back to them. Where ${app} does not listen for sign-outs, or uses SAML, whoever is in it now stays in until it ends that itself.`,
+  groupToo: "They also have it through a group, which stays.",
+  byGroup: (app: string) =>
+    `They have ${app} through a group, so it is changed there: take them out of the group.`,
   busy: "Inviting…",
   sent: (address: string) => `A link to join is on its way to ${address}.`,
   pass: (address: string) =>
