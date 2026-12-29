@@ -5,7 +5,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import type { Browser, Page } from "@playwright/test";
-import { anotherOrganization, App } from "./app.ts";
+import { App, anotherOrganization } from "./app.ts";
 import { ask } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, listen, setUp, test } from "./hallkeep.ts";
@@ -113,7 +113,8 @@ async function held(page: Page, name: string, look: Look, takes: "all" | "colour
       const pictures = takes === "all" && look.picture ? 1 : 0;
       await expect(page.locator("img.look-picture"), where).toHaveCount(pictures);
       // Nothing of a look but the colour is where somebody types or presses.
-      const there = ".answer :is(img, picture, figure, blockquote, a[href^='https://example.com/'])";
+      const there =
+        ".answer :is(img, picture, figure, blockquote, a[href^='https://example.com/'])";
       await expect(page.locator(there), where).toHaveCount(0);
       const over = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -125,7 +126,10 @@ async function held(page: Page, name: string, look: Look, takes: "all" | "colour
       expect(violations, where).toEqual([]);
       const folder = process.env.PICTURES;
       if (folder) {
-        await page.screenshot({ path: `${folder}/${name}-${width}-${colorScheme}.png`, fullPage: true });
+        await page.screenshot({
+          path: `${folder}/${name}-${width}-${colorScheme}.png`,
+          fullPage: true,
+        });
       }
     }
   }
