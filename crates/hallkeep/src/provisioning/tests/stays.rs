@@ -193,6 +193,132 @@ async fn an_account_that_somebody_still_uses_stays() {
     }
 }
 
+/// Refusal R40. An address goes from Kim to Robin, and the app was told it of both. An account that has nothing else of
+/// Robin's can be Kim's still, so a person is asked before it is turned off, and nobody deletes it. One that was made for
+/// Robin, or has our id for them, is closed as any other.
+#[tokio::test]
+async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone() {
+    const ROBINS: &str = "member-a@example.com";
+    for (quirks, closing, says_whose) in [
+        (KEEPS_NO_ID, Closes::Deactivate, false),
+        (KEEPS_NO_ID, Closes::Delete, false),
+        (KEEPS_NO_ID, Closes::Delete, true),
+        (STRICT, Closes::Deactivate, true),
+        (STRICT, Closes::Delete, true),
+    ] {
+        let what = format!("{:?} {closing:?} {says_whose}", quirks.external_ids);
+        let (peer, world, _) = all_have_one(quirks, closing).await;
+        let all = peer.all().await;
+        let robins = all.iter().find(|one| address(one) == ROBINS).unwrap();
+        let id = robins["id"].as_str().unwrap().to_owned();
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.has_it_elsewhere(Through::AnotherOrganization).await;
+        let (app, kim) = (world.fixture.a.app, &world.fixture.b.shared);
+        world
+            .run(&format!(
+                "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+                VALUES ('{}', '{}', '{}', '{app}', told_address('{app}', '{ROBINS}'))",
+                world.fixture.b.organization,
+                kim.membership,
+                kim.person.as_uuid()
+            ))
+            .await;
+        if !says_whose || quirks.external_ids != ExternalIds::NotKept {
+            // It was there before Hallkeep, and was found by the address.
+            world.run("UPDATE app_accounts SET made_id = NULL").await;
+        }
+        let before = one(&peer, &id).await;
+        let robin = world.fixture.a.member.membership;
+        let left = end_membership(world.store(), &world.by, robin);
+        left.await.unwrap();
+        let is_there = async || peer.all().await.iter().any(|one| one["id"] == id.as_str());
+        for _ in 0..2 {
+            world.hours(&peer).await;
+            world.is_a_day_later().await;
+        }
+        if says_whose {
+            assert_eq!(world.asked().await.len(), 0, "{what}");
+            let is_open = is_there().await && is_open(&peer, &id).await;
+            assert!(!is_open, "{what}");
+            assert_eq!(is_there().await, closing != Closes::Delete, "{what}");
+            continue;
+        }
+        assert_eq!(one(&peer, &id).await, before, "{what}");
+        let asked = world.asked().await;
+        let [question] = asked.as_slice() else {
+            panic!("{what}: {}", asked.len());
+        };
+        assert_eq!(question.answer, Some(YesTo::TurnOff), "{what}");
+        assert!(!question.is_still_used, "{what}");
+        world.yes_to(&[question]).await.unwrap();
+        for _ in 0..3 {
+            world.hours(&peer).await;
+            world.is_a_day_later().await;
+            assert!(is_there().await, "{what}");
+            assert!(!is_open(&peer, &id).await, "{what}");
+            assert_eq!(world.asked().await.len(), 0, "{what}");
+        }
+    }
+}
+
+/// Refusal R40. A yes to deleting an account is none any more once it can be an earlier person's: not when
+/// they get the app elsewhere before any of the requests. It is asked about anew.
+#[tokio::test]
+async fn no_yes_deletes_an_account_that_can_be_an_earlier_persons() {
+    const ROBINS: &str = "member-a@example.com";
+    let mut at = 0;
+    loop {
+        let (peer, world, _) = all_have_one(KEEPS_NO_ID, Closes::Delete).await;
+        let all = peer.all().await;
+        let robins = all.iter().find(|one| address(one) == ROBINS).unwrap();
+        let id = robins["id"].as_str().unwrap().to_owned();
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        let (app, kim) = (world.fixture.a.app, &world.fixture.b.shared);
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET made_id = NULL;
+                INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+                VALUES ('{}', '{}', '{}', '{app}', told_address('{app}', '{ROBINS}'))",
+                world.fixture.b.organization,
+                kim.membership,
+                kim.person.as_uuid()
+            ))
+            .await;
+        world
+            .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
+            .await;
+        let robin = world.fixture.a.member.membership;
+        let left = end_membership(world.store(), &world.by, robin);
+        left.await.unwrap();
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.says_yes(preview, Part::Deletions).await.unwrap();
+        world.does_kind(&peer, "find_accounts").await;
+        let before = one(&peer, &id).await;
+        let has_come = AtomicBool::new(false);
+        let way = Way::new(&peer, async |now, method| {
+            let is_first = !has_come.load(Ordering::Relaxed);
+            assert!(is_first || method == Method::Get, "{at}: sent after that");
+            if now == at && method == Method::Get {
+                world.has_it_elsewhere(Through::AnotherOrganization).await;
+                has_come.store(true, Ordering::Relaxed);
+            }
+            None
+        });
+        world.does_kind(&way, "close_account").await;
+        if !has_come.load(Ordering::Relaxed) {
+            assert!(at > 0);
+            break;
+        }
+        assert_eq!(one(&peer, &id).await, before, "{at}");
+        world.hours(&peer).await;
+        assert_eq!(one(&peer, &id).await, before, "{at}");
+        let asked = world.asked().await;
+        assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{at}");
+        at += 1;
+    }
+}
+
 /// Refusal R40. An app that is open to an organization where its person belongs is none that they have, and whoever has it
 /// there is nobody else.
 #[tokio::test]
