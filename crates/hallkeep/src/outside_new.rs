@@ -157,6 +157,8 @@ async fn somebody_new_shows_an_address_and_is_a_plain_member() {
     let came = comes(&all, &browser, "kims", ADDRESS).await;
     let (at, page) = unknown(&all, &browser, &came).await;
     assert!(page.body.contains(&format!("{at}/new\"")), "{}", page.body);
+    let heading = "<h1>Organization a does not know this People account yet</h1>";
+    assert!(page.body.contains(heading), "{}", page.body);
     let page = all.asks(&browser, &format!("{at}/new"), None).await;
     assert!(page.body.contains(&format!("value=\"{ADDRESS}\"")));
     let thrown_away = sends(&all, &browser, &at, "kim@thrown-away.example").await;
@@ -181,7 +183,12 @@ async fn somebody_new_shows_an_address_and_is_a_plain_member() {
     let to = location(&typed).to_owned();
     let page = all.asks(&browser, &to, None).await;
     // Both sides, before the yes.
-    for told in [NEW, ADDRESS, "Join Organization a"] {
+    for told in [
+        NEW,
+        ADDRESS,
+        "<h1>Join Organization a</h1>",
+        "signs you in at Organization a",
+    ] {
         assert!(page.body.contains(told), "{told}: {}", page.body);
     }
     assert_eq!(people(&all).await, before);

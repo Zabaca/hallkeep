@@ -394,12 +394,14 @@ Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can
 - Letters and joins count under 41's limits, with the login in place of the app, and throwaway domains are refused alike.
 - One entry in the log, `joined_by_outside_login`, which says that the account was connected as well. Whoever is invited has the entry of the invitation, and `outside_login_connected`.
 
+**Found on the way, and mended:** the pages of part 2a named the server where they meant the organization ("login.example.com does not know this Google account yet"). `door.html` set a `place` of its own, which hid the page's. It has another name now, and a test reads the headings.
+
 **Checked with:** the made-up server of part 1, and twenty-two of the lines that decide broken by hand, one after the other. Eighteen were seen by a test. The other four are looked at twice, and one of the two is enough: the edition of the waiting account, that the login still stands, that an account is used up once, and that the rules take the login (by the page of an invitation).
 
 **Not checked**
 
 - No real server, and nobody signed in to Google or GitHub, as in the parts before.
-- The new pages were looked at in no browser, and not held to WCAG. No test in a browser walks them.
+- No test in a browser walks the new pages. Their HTML, as the tests got it, was looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe, with nothing found.
 - How long the page takes for a known address and an unknown one after the digits: by then it says which it is.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
