@@ -454,3 +454,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Two customers of an app with one title are told apart in the list by id alone where they have no `their_id` | Say when each was made, in the console's list (42f) | PR 214 |
 | Making customers: twelve in a row with one owner's address send twelve letters there | 42e's limit of 5, which does not come after the switch | PR 214 |
 | Making customers: no test notices when `CustomerChanged` is no longer in the list of what is about an app; a key for named apps is then refused more, not less | A case | PR 214 |
+| Provisioning, deletions: when the program stops between turning an account off and writing that down, it stays closed and is never asked about | The nightly look finds it; ask then | PR 215 |
+| Provisioning, deletions: an account closed by hand in the app before the yes is carried out is not deleted, and the question is gone | Say so in the log | PR 215 |
+| Provisioning, deletions: one refused without a question has an empty `answer`, so nobody can answer it; and a 409 to a deletion is explained as a taken address | With 33g | PR 215 |
+| `docs/refusals.md`, R59: it says "a look on a page that decides about Hallkeep itself", and names neither the test for the signed-out page nor the one for links that an agent changes | Name both; with 43d | PR 201 |
