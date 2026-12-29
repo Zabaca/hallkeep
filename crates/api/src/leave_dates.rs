@@ -3,13 +3,16 @@
 use axum::http::Method;
 use hallkeep_core::{DateToKnow, LeaveDate, MOST_AHEAD, MembershipId, Permission, Thing};
 use serde::Serialize;
+use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::Storage;
 use crate::caller::failed;
+use crate::departures::{named_people, refused_of};
 use crate::description::Shape;
-use crate::fields::wrong;
+use crate::fields::{Read, wrong};
 use crate::log::moment;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route};
@@ -39,6 +42,17 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("Until that time. An agent's request always waits until a person allows it."),
         Route::inside(
+            Method::PUT,
+            "/leaving",
+            "set_leave_dates",
+            "Sets one date on which several people leave, or moves it.",
+            Permission::ManagePeople,
+            Shape::of::<DatesSetShown>(),
+            set_several,
+        )
+        .more("As \"PUT .../people/{person}/leaving\" for each, and all of it is one change: all or none. Where one of them is refused, no date is set and \"faults\" names each such. An agent's request always waits until a person allows it, with one yes for the whole list.")
+        .takes::<LeaveDatesToSet>(),
+        Route::inside(
             Method::GET,
             "/leaving",
             "list_leaving",
@@ -59,6 +73,33 @@ pub struct LeaveDateToSet {
     /// With its date and time zone. It has to be still to come, and within two years.
     #[schema(value_type = String, format = DateTime)]
     at: String,
+}
+
+/// When several people are to leave.
+#[derive(ToSchema)]
+#[schema(example = json!({ "people": ["0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"], "at": "2027-01-31T18:00:00+01:00" }))]
+#[allow(dead_code, reason = "it describes what `set_several` reads")]
+pub struct LeaveDatesToSet {
+    /// Their ids. Whoever is named twice gets the date once.
+    #[schema(min_items = 1, max_items = 50)]
+    people: Vec<Uuid>,
+    /// With its date and time zone. It has to be still to come, and within two years.
+    #[schema(value_type = String, format = DateTime)]
+    at: String,
+}
+
+/// The dates that were set, in the order in which the people were named.
+#[derive(Serialize, ToSchema)]
+#[schema(as = DatesSet)]
+pub struct DatesSetShown {
+    items: Vec<DateSetShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = DateSet)]
+pub struct DateSetShown {
+    person: Who,
+    date: LeaveDateShown,
 }
 
 /// The date on which a person leaves.
@@ -117,11 +158,9 @@ pub struct DatesToKnowShown {
     items: Vec<DateToKnowShown>,
 }
 
-async fn set<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
-    let mut body = std::mem::take(&mut call.body);
-    let latest = call.now + MOST_AHEAD;
-    let at = body.need("at", "\"2027-01-31T18:00:00+01:00\"", |value| {
+/// A time to leave at, no further ahead than a date is taken.
+fn a_date(latest: OffsetDateTime) -> impl Fn(&Value) -> Read<OffsetDateTime> {
+    move |value| {
         let at = moment(value)?;
         if at > latest {
             return wrong(
@@ -130,7 +169,41 @@ async fn set<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             );
         }
         Ok(at)
+    }
+}
+
+async fn set_several<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let people = body.need(
+        "people",
+        "[\"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"]",
+        named_people,
+    );
+    let at = body.need(
+        "at",
+        "\"2027-01-31T18:00:00+01:00\"",
+        a_date(call.now + MOST_AHEAD),
+    );
+    let (people, at) = body.done(Option::zip(people, at))?;
+    let set = call.storage.set_leave_dates(&call.by, &people, at).await;
+    let set = set.map_err(|error| refused_of(&people, error.into()))?;
+    let items = set.into_iter().map(|(person, date)| DateSetShown {
+        person: Who::of(person, MembershipId::as_uuid),
+        date: date.into(),
     });
+    Ok(Answer::of(&DatesSetShown {
+        items: items.collect(),
+    }))
+}
+
+async fn set<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let mut body = std::mem::take(&mut call.body);
+    let at = body.need(
+        "at",
+        "\"2027-01-31T18:00:00+01:00\"",
+        a_date(call.now + MOST_AHEAD),
+    );
     let at = body.done(at)?;
     let set = call.storage.set_leave_date(&call.by, id, at).await;
     Ok(Answer::of(&LeaveDateShown::from(set.map_err(failed)?)))

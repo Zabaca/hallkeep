@@ -354,6 +354,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "take_app",
         "end_by",
         "end_by_date",
+        "end_memberships",
     ];
     assert_eq!(
         takes_access, known,
@@ -389,6 +390,7 @@ async fn whatever_an_app_has_to_be_told_of_is_looked_for() {
         "apply_or_try removes a role in an app",
         "apply_or_try removes a group",
         "end_by_date",
+        "end_memberships",
     ];
     assert_eq!(followed, known, "the ones that an app is told of");
 }
