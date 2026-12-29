@@ -213,9 +213,24 @@ test("with more than 200 other apps, each with SAML is there and counted", async
   const { wiki, certificate } = await two(hallkeep, page);
   const db = hallkeep.database;
   await db`SET session_replication_role = replica`;
+  const oidc = { redirect_addresses: ["https://chat.example.com/cb"] };
+  await ask(page, hallkeep, "POST", "/apps", { name: "chat", title: "Chat", oidc });
+  // They are listed by their ids, and these come first.
   await db`INSERT INTO apps SELECT (jsonb_populate_record(a, jsonb_build_object(
-      'id', gen_random_uuid(), 'name', 'a' || n, 'title', 'A ' || n))).*
-    FROM apps a, generate_series(1, 410) n WHERE a.name = 'notes'`;
+      'id', '00000000-0000-4000-8000-' || lpad(n::text, 12, '0'), 'name', 'a' || n))).*
+    FROM apps a, generate_series(1, 410) n WHERE a.name = 'chat'`;
+  await db`INSERT INTO oidc_connections SELECT (jsonb_populate_record(c, jsonb_build_object(
+      'app_id', b.id, 'client_id', c.client_id || b.name))).*
+    FROM oidc_connections c JOIN apps a ON a.id = c.app_id, apps b
+    WHERE a.name = 'chat' AND b.name ~ '^a[0-9]+$'`;
+  const first = await ask<{ items: { name: string }[]; next: string | null }>(
+    page,
+    hallkeep,
+    "GET",
+    "/apps?limit=200",
+  );
+  expect(first.next).not.toBeNull();
+  expect(first.items.map((app) => app.name)).not.toContain("wiki");
   await page.goto(certificate);
   await expect(apps(page)).toHaveText(/^\s*Notes\s*Wiki\s*$/);
   await unfold(page, "Somebody may have the key");
