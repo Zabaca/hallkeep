@@ -688,6 +688,92 @@ mod tests {
         );
     }
 
+    /// An agent asked to invite them, a person said yes, they came, and left later: the common way in where
+    /// agents work. What was asked and answered has their address.
+    #[tokio::test]
+    async fn the_asking_of_an_agent_to_invite_them_loses_their_address() {
+        use hallkeep_core::{Accepted, Approvals, Failure, Invitations, Yes};
+
+        use crate::invitations::tests::{new, person};
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        let robot = crate::manage::tests::agent(store, a, "caller", [5; 32])
+            .await
+            .0;
+        fixture
+            .database
+            .run("UPDATE organizations SET agents_need_approval = true")
+            .await;
+        let mut invites = new(ADDRESSES[1], [9; 32]);
+        invites.name = Some(NAMES[1].to_owned());
+        // The agent gives them the link itself, where no mail is set up.
+        invites.link.handed = true;
+        let asked = match store.invite(&robot, &invites, None, now()).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
+            other => panic!("{other:?}"),
+        };
+        let to_ask = crate::approvals::tests::to_ask(asked.clone());
+        let approval = store.ask(&robot, &to_ask, now()).await.unwrap();
+        let yes = Yes {
+            approval: approval.id,
+            by: inside(store, a, &a.admin).await,
+            seen: asked.seen,
+        };
+        let store_with_yes = store.with_yes(yes);
+        let invited = store_with_yes.invite(&robot, &invites, None, now());
+        invited.await.unwrap();
+        let mut comes = person();
+        comes.name = NAMES[1].to_owned();
+        let joined = store.join_as_new([9; 32], &comes, now()).await.unwrap();
+        assert!(matches!(joined, Accepted::Joined), "{joined:?}");
+        let who = format!(
+            "SELECT id FROM memberships WHERE organization_id = '{}' AND person_id = '{}'",
+            a.organization,
+            comes.id.as_uuid()
+        );
+        let who = fixture.database.value(&who).await;
+        let who = MembershipId::from_uuid(who.parse().unwrap());
+        // All of it was long ago, and what waited and was answered is gone by itself.
+        store.end_membership(&by, who, now()).await.unwrap();
+        fixture
+            .database
+            .run(
+                "SET session_replication_role = replica;
+                UPDATE audit_log SET at = at - interval '40 days';
+                DELETE FROM approvals; DELETE FROM app_accounts; DELETE FROM jobs",
+            )
+            .await;
+        gone_for(&fixture, who, 31).await;
+        store.remove_name(&by, who).await.unwrap();
+        assert_eq!(still_say(&fixture).await, Vec::<String>::new());
+    }
+
+    /// An invitation that nobody accepted, from before they left, can have been for somebody else who had the
+    /// address then.
+    #[tokio::test]
+    async fn an_invitation_from_before_they_left_that_nobody_accepted_keeps_its_address() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let id = Uuid::now_v7();
+        let row = format!(
+            "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at,
+                revoked_at)
+            VALUES ('{id}', '{}', '{}', '{}', decode(repeat('ab', 32), 'hex'),
+                now() - interval '60 days', now() - interval '53 days', now() - interval '55 days')",
+            a.organization,
+            ADDRESSES[1],
+            a.roles.member.as_uuid()
+        );
+        fixture.database.run(row).await;
+        store.remove_name(&by, who).await.unwrap();
+        let kept = format!("SELECT address::text FROM invitations WHERE id = '{id}'");
+        assert_eq!(fixture.database.value(kept).await, ADDRESSES[1]);
+    }
+
     /// Where somebody who is here has the address now, what was written about it since may be about them.
     #[tokio::test]
     async fn an_address_that_somebody_here_has_now_is_not_taken_from_what_was_written_since() {

@@ -1860,7 +1860,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
         MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,
