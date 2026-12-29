@@ -387,7 +387,38 @@ pub trait Departures: Storage {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Permission, Role};
+    use time::OffsetDateTime;
+
+    use super::{AppLeft, SignInsLeft};
+    use crate::{AppId, Mention, Permission, Role};
+
+    /// What keeps a line from being ticked.
+    #[test]
+    fn an_app_that_they_never_used_or_keep_as_a_customer_needs_nobody() {
+        let mut app = AppLeft {
+            app: Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            },
+            is_here: Some(true),
+            launch_address: None,
+            access: Vec::new(),
+            last_opened_at: None,
+            sign_ins: SignInsLeft::None,
+            has_front_check: Some(false),
+            is_customer: false,
+            open_sign_up: false,
+        };
+        assert!(!app.needs_a_person(false));
+        // Where nobody can say whether they used it, somebody has to look.
+        assert!(app.needs_a_person(true));
+        app.last_opened_at = Some(OffsetDateTime::UNIX_EPOCH);
+        assert!(app.needs_a_person(false));
+        app.is_customer = true;
+        assert!(!app.needs_a_person(false));
+        assert!(!app.needs_a_person(true));
+    }
 
     /// `GET .../departure` asks for the one right alone.
     #[test]

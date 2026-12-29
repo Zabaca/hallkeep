@@ -79,6 +79,7 @@ crates/api/src/plans.rs: hallkeep new-secret {}
 crates/authentik/src/file.rs: hallkeep app new-secret {name}
 crates/cli/src/config_files.rs: hallkeep apply {id}
 crates/cli/src/departures.rs: hallkeep person departure {}
+crates/cli/src/departures.rs: hallkeep person tick {id}
 crates/cli/src/import/check.rs: hallkeep person invite {}
 crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}

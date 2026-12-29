@@ -891,6 +891,13 @@ test("the report names the files as Hallkeep knows them", async ({ hallkeep, dev
   await expect(box).not.toBeChecked();
   await expect(beside(page)).not.toContainText("Ticked as done");
   await expect(box).toBeFocused();
+
+  // The command ticks the same line, with a key, and the page names the agent of the key.
+  const jonas = people.get("Jonas Weber") as string;
+  hallkeep.run("person", "tick", jonas, "file:practice.toml");
+  await page.reload();
+  await expect(box).toBeChecked();
+  await expect(beside(page)).toContainText(/Ticked as done by owner, today at/);
 });
 
 /** Has the writing of every report take longer than Hallkeep waits for it. */
