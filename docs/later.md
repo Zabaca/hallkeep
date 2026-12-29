@@ -623,3 +623,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `person_not_found` and `access_not_found` send an app's key to lists of the customer that it may not read | A fix of its own for a key at a customer | PR 247 |
 | `plans::whoever_accepts_an_app_while_it_is_removed_is_told` was red once at a load of 40 (`NotFound(Offer)`), then green six times alone. By reading: the test takes any one waiter for the accepting one, so the removal can come first, and what it then hears is true too. Not seen | Wait for the accepting statement by its name | PR 249 |
 | The pages for signing up to an app show no look, and signing in to the same app does | The same look, with 41's part 4b or 7 | ticket 43, 43h |
+| The page of a yes: its large heading breaks an address ("sam" / "@example.com") and an agent's name at the hyphen | Break before the address, as a whole where it fits | seen on a picture |
+| The console on a phone: the search line that stays at the bottom covers the end of an app's page | Room below the page as high as the line | seen on a picture |
