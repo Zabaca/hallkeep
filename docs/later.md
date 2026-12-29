@@ -498,3 +498,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The busy answer for a picture has the code `plans_busy` | A code of its own, or one for both | PR 220 |
 | The address of a look's picture carries the organization's id, so whoever sees the page can read when it was made | Nothing secret; an id of its own if a customer asks | PR 220 |
 | A customer's signed answer with two confirmations, the first expired and for another request, the second good and ours, is refused as too old, since `asked()` takes the first. Safe, and the reason is wrong | Look at all of them | PR 219 |
+| Provisioning: at an app whose list says less of an account than the account itself does, a yes to the preview never deletes, it asks the same again; a yes by name ends it | Read each by its number for the preview as well | PR 215 |
