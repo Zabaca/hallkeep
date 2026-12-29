@@ -4,7 +4,8 @@
 //! account does by it what was read, or asks anew.
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, ProvisioningFailure, Read, State, Waiting, YesTo,
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, ProvisioningFailure, Read, State,
+    StillUsed, Waiting, YesTo,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref,
@@ -168,16 +169,32 @@ impl Tx<InOrganization> {
         app: AppId,
         row: &PgRow,
         asked: &Question,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, StillUsed)> {
         let own = MembershipId::from_uuid(row.try_get("membership_id")?);
         let is_out: bool = row.try_get("is_out")?;
         let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
         let members: Vec<_> = others.chain(is_out.then_some(own)).collect();
         let account = row.try_get::<Option<Json<Account>>, _>("account")?;
-        let addresses = account.map(|Json(one)| one.addresses.into_iter().chain([one.user_name]));
-        let addresses: Vec<_> = addresses.into_iter().flatten().collect();
-        self.still_used_by_others(app, own, &members, &addresses)
+        let account = account.map(|Json(one)| one);
+        let names = account.iter().flat_map(|one| one.addresses.iter());
+        let names = names.chain(account.iter().map(|one| &one.user_name));
+        let addresses: Vec<_> = names.cloned().collect();
+        let account = AccountThere {
+            id: account.as_ref().map(|one| one.id.as_str()),
+            addresses: &addresses,
+        };
+        self.still_used_by_others(app, own, &members, &account)
             .await
+    }
+}
+
+/// Whether no yes counts to this question. Where it cannot be told whose the account was before, it can be turned off by one,
+/// and not deleted.
+fn takes_no_yes(asked: &Question, is_used: StillUsed) -> bool {
+    match is_used {
+        StillUsed::No => false,
+        StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
+        StillUsed::Yes => true,
     }
 }
 
@@ -198,6 +215,7 @@ fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
         name,
         user_name,
         addresses,
+        ..
     }) = row.try_get("account")?;
     Ok(AccountShown {
         member,
@@ -246,9 +264,11 @@ impl Store {
             let mut all = Vec::with_capacity(rows.len());
             for row in &rows {
                 let question = question(row)?;
-                let (back, is_still_used) = tx.asks_of_one_still_used(app, row, &question).await?;
+                let (back, is_used) = tx.asks_of_one_still_used(app, row, &question).await?;
                 tx = back;
                 all.push(Waiting {
+                    is_still_used: takes_no_yes(&question, is_used),
+                    can_be_anothers: is_used == StillUsed::Unsure,
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
@@ -259,7 +279,6 @@ impl Store {
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
                     beside: question.beside,
-                    is_still_used,
                     read: question.read,
                     waits: row.try_get("waits")?,
                 });
@@ -338,9 +357,9 @@ impl Store {
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
                 let asked = question(row)?;
-                let (back, one_is) = tx.asks_of_one_still_used(app, row, &asked).await?;
+                let (back, is_used) = tx.asks_of_one_still_used(app, row, &asked).await?;
                 tx = back;
-                if one_is {
+                if takes_no_yes(&asked, is_used) {
                     still_used.push(id);
                 }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));

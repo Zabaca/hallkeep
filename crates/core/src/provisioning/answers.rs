@@ -66,6 +66,9 @@ pub struct Waiting {
     /// Then no yes counts ([`ProvisioningFailure::StillUsed`](super::ProvisioningFailure::StillUsed)). Who it is, and
     /// whether they belong here, is not said beyond the names above.
     pub is_still_used: bool,
+    /// Whether it can be somebody else's who still uses it without this organization, which cannot be told
+    /// ([`StillUsed::Unsure`](super::StillUsed::Unsure)). A yes counts, but for one to delete it.
+    pub can_be_anothers: bool,
     pub read: Read,
     /// JSON of the crate `scim`'s `Waits`. None for an agent, which gets no address out of an app that nobody here
     /// wrote.

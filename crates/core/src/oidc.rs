@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::provisioning::compared;
 use crate::{
     AccessStorage, AppId, AppSessionId, CameFrom, Event, Granted, Mention, OrganizationId,
     PersonId, RequestId, SessionId,
@@ -223,6 +224,8 @@ pub struct KnownSignIn {
     pub profile: Profile,
     /// Whether the app came to userinfo with a token of it. None when nobody looked.
     pub asked_userinfo: Option<bool>,
+    /// What of [`Profile::addresses`] the app was not told yet, as far as it is written down.
+    pub untold: Vec<String>,
 }
 
 /// What an app can be told of a person beside their groups and roles.
@@ -243,6 +246,21 @@ pub struct Profile {
     /// What they signed in as at the login server that they came from. Only for an app that was told it there, and
     /// of those who came to it with one: another could be read as somebody else there.
     pub name_there: Option<String>,
+}
+
+impl Profile {
+    /// Each part of it that is an address, by the claim that tells it: also an id from elsewhere, or a name, that is
+    /// itself one.
+    pub fn addresses(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let parts = [
+            ("sub", &self.subject),
+            ("email", &self.address),
+            ("preferred_username", &self.name_there),
+        ];
+        let parts = parts.into_iter();
+        let parts = parts.filter_map(|(claim, one)| Some((claim, one.as_deref()?)));
+        parts.filter(|(_, one)| compared(one).is_some())
+    }
 }
 
 /// What the crate `oidc` needs of the database.
@@ -342,6 +360,15 @@ pub trait Connections: AccessStorage {
         &self,
         person: PersonId,
         app_session: AppSessionId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Writes down that the app of this sign-in is told these addresses, before it is. The app goes by them
+    /// from then on: an account in it that has one can be this person's, whatever they show later (refusal R40).
+    fn addresses_told(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+        addresses: &[String],
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Who someone is to an app of `owner` when they come `through` an organization. Before that is decided
