@@ -166,9 +166,17 @@ impl Sessions for Store {
             }
             // In another tab it may have been replaced already, and then that one is.
             let last = tx.last_session(before).await?;
+            let proof = tx.new_proof(proven, passkey, now).await?;
+            let old = match last {
+                Some(last) => tx.open_session(last, now).await?.0,
+                None => None,
+            };
             let new = New {
                 opened: Some((by, now)),
-                proofs: vec![tx.new_proof(proven, passkey, now).await?],
+                proofs: match old {
+                    Some(old) => old.signed_in_again(proof, &belongs_to, now),
+                    None => vec![proof],
+                },
                 belongs_to,
                 replaces: last,
             };

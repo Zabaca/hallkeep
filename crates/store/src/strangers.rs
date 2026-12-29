@@ -562,8 +562,16 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who is signed in, in turn"),
     ),
     (
+        "customers::had_app_before",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
         "customers::keeps_out",
         Not("someone who is signed in, in turn"),
+    ),
+    (
+        "customers::made_most",
+        Not("someone who is signed in, or has shown that an address is theirs"),
     ),
     (
         "customers::sign_up",
@@ -609,7 +617,6 @@ const HELD: &[(&str, Held)] = &[
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
-    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
@@ -750,6 +757,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "tries::count",
         Not("the counting, after the count of the network"),
+    ),
+    (
+        "tries::counts_with_all_own",
+        Not("an admin of a customer, with each letter"),
     ),
     ("tries::put_right", Not("someone whose try was good")),
     ("tries::note_one", Not("the program itself")),

@@ -154,6 +154,7 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 /// How the settings of signing up are called where a change is written down.
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
+pub const SIGN_UP_OWN: &str = "sign_up.own";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.
@@ -167,6 +168,8 @@ fn lets_more_sign_up(changes: &[Change]) -> bool {
             !from.is_empty() && (to.is_empty() || !to.is_subset(&from))
         }
         SIGN_UP_WAITS => change.to != "true",
+        // Whoever signs up is somebody else then: an owner, or one among the others.
+        SIGN_UP_OWN => true,
         // Of what is not known here it is not known either.
         _ => true,
     })
@@ -373,6 +376,7 @@ impl Event {
                 had_by: None,
                 ..
             }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -440,6 +444,7 @@ impl Event {
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. }
             // It says what was not done.
@@ -808,6 +813,7 @@ impl Event {
             | Self::SignUpTurnedOff { app }
             | Self::SignUpChanged { app, .. }
             | Self::CustomerChanged { app, .. }
+            | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -1768,6 +1774,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }
     }
 
@@ -1949,6 +1956,7 @@ mod tests {
                 groups,
                 by_hand: true,
                 handed: true,
+                by_app: None,
             },
             other => other,
         };
@@ -1966,6 +1974,7 @@ mod tests {
             organization: other(),
             for_app,
             their_id: None,
+            had_app: false,
             had_by: None,
         };
         let had = |event: Event| {
@@ -2623,6 +2632,7 @@ mod tests {
                 groups: Vec::new(),
                 by_hand: false,
                 handed: false,
+                by_app: None,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
@@ -2666,6 +2676,7 @@ mod tests {
             app: at(AppId::new()),
             to,
             role: None,
+            by_app: None,
         };
         let person = |member: &Named<MembershipId>| given(Holder::Person(member.clone()));
         let to_group = given(Holder::Group(at(GroupId::new())));

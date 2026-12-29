@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use askama::Template;
 use axum::body::Bytes;
@@ -29,13 +30,16 @@ use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
 use url::form_urlencoded;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::approvals::stored_or_missing;
+use crate::hashing::network;
 use crate::outside::{
-    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, Turns, leading_nowhere, not_gone, who_here,
+    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, leading_nowhere, not_gone, who_here,
 };
 use crate::pages::{Frame, GoingOnPage, show};
 use crate::problem::Problem;
@@ -49,6 +53,8 @@ const LONGEST_FORM: usize = LONGEST_POSTED + 64 * 1024;
 /// thousandth of a second, and the worst some megabytes.
 const AT_ONCE: usize = 2;
 const AT_ONCE_FOR_ONE: usize = 1;
+/// How long somebody waits for their turn.
+const WAITS: Duration = Duration::from_secs(3);
 /// How many logins are kept ready to read with. One more takes the place of another.
 const MOST_READY: usize = 100;
 
@@ -71,18 +77,10 @@ pub fn route_for_strangers<S: Storage>() -> Router<App<S>> {
 }
 
 /// What answers are read with, as this copy has it.
+#[derive(Default)]
 pub struct Reads {
     ready: Mutex<HashMap<OutsideLoginId, (i64, Arc<Login>)>>,
-    turns: Turns<Option<IpAddr>>,
-}
-
-impl Default for Reads {
-    fn default() -> Self {
-        Self {
-            ready: Mutex::default(),
-            turns: Turns::new(AT_ONCE, AT_ONCE_FOR_ONE),
-        }
-    }
+    turns: Turns,
 }
 
 impl Reads {
@@ -126,12 +124,37 @@ impl Reads {
     }
 }
 
-/// Where somebody comes from. Whoever has one network of IPv6 has all addresses in it.
-fn network(from: Option<CameFrom>) -> Option<IpAddr> {
-    from.map(|CameFrom(address)| match address.to_canonical() {
-        IpAddr::V4(address) => address.into(),
-        IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 64 << 64).into()),
-    })
+/// Whose turn it is to have an answer read, where one network alone cannot have them all.
+struct Turns {
+    all: Arc<Semaphore>,
+    /// Those of each network that somebody has or waits for now.
+    of_one: Mutex<HashMap<Option<IpAddr>, Arc<Semaphore>>>,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(AT_ONCE)),
+            of_one: Mutex::default(),
+        }
+    }
+}
+
+impl Turns {
+    /// None when it did not come in time. Whoever waits for one of their own takes none of all others'.
+    async fn wait(&self, of: Option<IpAddr>) -> Option<[OwnedSemaphorePermit; 2]> {
+        let own = {
+            let mut of_one = self.of_one.lock().unwrap_or_else(PoisonError::into_inner);
+            of_one.retain(|_, turns| Arc::strong_count(turns) > 1);
+            let new = || Arc::new(Semaphore::new(AT_ONCE_FOR_ONE));
+            of_one.entry(of).or_insert_with(new).clone()
+        };
+        let both = async {
+            let own = own.acquire_owned().await.ok()?;
+            Some([own, self.all.clone().acquire_owned().await.ok()?])
+        };
+        timeout(WAITS, both).await.ok().flatten()
+    }
 }
 
 /// What stands in for what is not there is refused by the crate, with the words for it.

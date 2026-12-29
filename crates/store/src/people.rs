@@ -307,6 +307,7 @@ impl Store {
             let event = Event::OrganizationMade {
                 organization: organization.clone(),
                 for_app: None,
+                had_app: false,
                 their_id: None,
                 had_by: None,
             };
@@ -317,17 +318,19 @@ impl Store {
                 role: Role::Owner,
                 groups: &[],
                 with_app: None,
+                by_app: None,
             };
             let id = InvitationId::new();
-            tx.make_invitation(
-                id,
-                (by.actor(), by.through()),
-                &to,
-                link,
-                self.letters_a_day,
-                now,
-            )
-            .await?;
+            let mut tx = tx
+                .make_invitation(
+                    id,
+                    (by.actor(), by.through()),
+                    &to,
+                    link,
+                    self.letters_a_day,
+                    now,
+                )
+                .await?;
             let invitation = tx.invitation(id, now).await?;
             Ok((tx, (organization, invitation)))
         })

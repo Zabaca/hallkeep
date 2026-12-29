@@ -7,6 +7,11 @@ pub const PART: Part = Part {
 GET    /api/v1/organizations/{organization}/apps/{app}/customers           read
 POST   /api/v1/organizations/{organization}/apps/{app}/customers           manage_apps
 PATCH  /api/v1/organizations/{organization}/apps/{app}/customers/{customer} manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/customers/{customer} app_key:read
+GET    /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/people app_key:read
+POST   /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/invitations app_key:manage_people+manage_access
+PUT    /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/people/{person} app_key:manage_access
+DELETE /api/v1/organizations/{organization}/apps/{app}/customers/{customer}/people/{person} app_key:manage_access
 ",
     lacks: &["SET session_replication_role = replica;
         INSERT INTO organizations (id, name, title)

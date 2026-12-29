@@ -4,6 +4,7 @@ use axum::http::Method;
 use hallkeep_core::{AppId, AskedAgain, MembershipId, Permission, Thing, ToldThere};
 use serde::Serialize;
 use serde_json::Value;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -78,6 +79,10 @@ pub struct ToldThereOf {
 pub struct AreKnownAgain {
     /// In the order in which they were sent.
     people: Vec<IsKnownAgain>,
+    /// Until when no id can be kept for this app, since it was open to another organization within the last day.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    no_ids_until: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -143,12 +148,15 @@ async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let people = body.done(people)?;
     let known = call.storage.known_again(&call.by, &app, &people).await;
-    let known = people.iter().zip(known.map_err(failed)?);
+    let known = known.map_err(failed)?;
+    let no_ids_until = known.no_ids_until;
+    let known = people.iter().zip(known.each);
     let each = known.map(|(one, known)| IsKnownAgain {
         person: one.person.as_uuid(),
         known: known.as_str(),
     });
     Ok(Answer::of(&AreKnownAgain {
         people: each.collect(),
+        no_ids_until,
     }))
 }
