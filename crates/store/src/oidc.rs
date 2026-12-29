@@ -319,7 +319,7 @@ impl Connections for Store {
         owner: OrganizationId,
         at: OffsetDateTime,
     ) -> Result<()> {
-        self.in_organization(owner, |mut tx| async move {
+        self.in_one_that_may_have_ended(owner, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO apps_that_worked AS w (organization_id, app_id) VALUES ($1, $2)
                 ON CONFLICT (organization_id, app_id) DO UPDATE SET went_wrong_at = NULL
@@ -462,7 +462,7 @@ impl Connections for Store {
             .filter(|(_, through)| *through != owner);
         let here = came_as.filter(|_| elsewhere.is_none());
         let theirs = &without_what_is_the_apps(event);
-        self.in_organization(owner, |mut tx| async move {
+        self.in_one_that_may_have_ended(owner, |mut tx| async move {
             let member = match here {
                 Some(came_as) => tx.membership_of(came_as.person).await?,
                 None => None,
@@ -472,7 +472,7 @@ impl Connections for Store {
                 tx.app_failed(app).await?;
             }
             if let Some((person, through)) = elsewhere {
-                tx = tx.in_organization(through).await?;
+                tx = tx.in_one_that_may_have_ended(through).await?;
                 let member = tx.membership_of(person).await?;
                 tx.record_for(member, reference, theirs).await?;
             }
