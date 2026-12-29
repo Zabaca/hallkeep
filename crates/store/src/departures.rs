@@ -2403,7 +2403,6 @@ mod tests {
         ));
     }
 
-    /// Nobody asks a place that is silent, so what went wrong with the last who did is said.
     /// A way to the database that counts how often something goes there after an answer came, which is how often
     /// an end waits for the way there and back.
     async fn counted(url: &str) -> (String, Arc<AtomicU32>) {
@@ -2470,6 +2469,7 @@ mod tests {
         assert!(asked <= 55, "{asked}");
     }
 
+    /// Nobody asks a place that is silent, so what went wrong with the last who did is said.
     #[tokio::test]
     async fn an_app_that_was_silent_before_is_said_to_be() {
         let fixture = Fixture::create().await;

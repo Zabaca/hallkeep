@@ -2003,8 +2003,6 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// What waits and was asked for with a key that goes back to this person, and stops when they leave. As
-    /// with [`Tx::keys_lowered`], nothing here says whether they are disabled.
     /// The keys of an agent that work, and those that one of its keys made, whether that works or not,
     /// and so on.
     async fn keys_from(
