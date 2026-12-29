@@ -266,7 +266,8 @@ impl Store {
                     tx.hold_ways(part).await?;
                 }
                 for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
-                    tx = work.run(tx, run).await?;
+                    // On the heap: it holds every kind of change there is, too much for a thread's stack.
+                    tx = Box::pin(work.run(tx, run)).await?;
                 }
             }
             work.tell_shared(&mut tx).await?;

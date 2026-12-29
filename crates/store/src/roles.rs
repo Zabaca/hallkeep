@@ -60,7 +60,7 @@ impl Tx<InOrganization> {
             .iter()
             .any(|one| one.may(Permission::ManageAccess));
         if role.may(Permission::ManageAccess) && !could {
-            self.tell_new_admin(to).await?;
+            Box::pin(self.tell_new_admin(to)).await?;
         }
         let to = whom.name;
         self.record(by.actor(), &Event::RoleGiven { to, role })

@@ -1867,6 +1867,25 @@ async fn people_are_let_sign_up_and_stopped_with_the_command() {
     // Whoever owns it stays who they are.
     let said = says_yes("app sign-up notes --owner else@example.com").await;
     has(&said, "Anybody can sign up to Notes");
+    // Fewer people need no word, and more do.
+    let said = owner
+        .types("app sign-up notes --only northwind.example --only a.example --wait")
+        .good();
+    has(
+        &said,
+        "Whoever has an address at a.example or northwind.example can sign up to Notes by themselves, since 20",
+    );
+    has(
+        &said,
+        "then, and can open it once somebody there gives them access.",
+    );
+    let said = says_yes("app sign-up notes --all-domains").await;
+    has(&said, "Anybody can sign up to Notes");
+    has(&said, "once somebody there gives them access");
+    let said = says_yes("app sign-up notes --no-wait").await;
+    assert!(!said.contains("once somebody"), "{said}");
+    let both = "app sign-up notes --only a.example --all-domains";
+    assert_eq!(owner.types(both).exit, 2);
     let invited = "SELECT string_agg(address, ' ') FROM invitations";
     assert_eq!(server.database.value(invited).await, "ops@example.com");
 }

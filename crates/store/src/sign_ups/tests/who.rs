@@ -123,7 +123,7 @@ impl Open {
             after: None,
             limit: 100,
         };
-        let by = Acting::operator(self.into);
+        let by = operator(self.into);
         let all = self
             .fixture
             .store
@@ -169,15 +169,15 @@ impl Open {
         let keeps = self.keeps(&by, own).await;
         let came = self.as_known(&by, own, &keeps).await;
         assert_eq!(came, SignedUp::Joined(self.into));
-        let operator = Acting::operator(self.into);
+        let by = operator(self.into);
         let id = format!(
             "SELECT id FROM memberships WHERE organization_id = '{{into}}' AND address = '{own}'"
         );
         let id = MembershipId::from_uuid(self.value(&id).await.parse().unwrap());
-        store.give_role(&operator, id, Role::Admin).await.unwrap();
+        store.give_role(&by, id, Role::Admin).await.unwrap();
         let to = Holder::Person(id);
         let app = Ref::Id(self.fixture.a.app);
-        let given = store.grant(&operator, &app, &to, None, None, now()).await;
+        let given = store.grant(&by, &app, &to, None, None, now()).await;
         drop(given.unwrap());
         // For whom nobody at the machine itself was asked.
         self.run(
@@ -375,7 +375,7 @@ async fn nobody_opens_an_app_who_waits_for_a_yes() {
     let owner = open.person("owner1@example.com").await;
     assert!(open.is_open_to(owner).await);
 
-    let by = Acting::operator(open.into);
+    let by = operator(open.into);
     let one = waiting.iter().find(|one| one.person.address == ROBIN);
     let yes = store.answer_access_request(&by, one.unwrap().id, &YES, now());
     yes.await.unwrap();
@@ -437,8 +437,8 @@ async fn an_agent_lets_in_whoever_signed_up_from_outside_only_with_a_word() {
     open.comes(ROBIN).await;
     open.passes_on().await;
     let request = open.waiting(None).await.remove(0);
-    let operator = Acting::operator(open.into);
-    let (agent, _) = key_by(store, &operator, "robot", [21; 32]).await;
+    let by = operator(open.into);
+    let (agent, _) = key_by(store, &by, "robot", [21; 32]).await;
     let robin = request.person.id;
     let app = Ref::Id(a.app);
 
@@ -448,7 +448,7 @@ async fn an_agent_lets_in_whoever_signed_up_from_outside_only_with_a_word() {
             title: name.to_owned(),
             external_id: None,
         };
-        let made = store.add_group(&operator, &new, None, now()).await;
+        let made = store.add_group(&by, &new, None, now()).await;
         made.unwrap().into_inner().id
     };
     let (with_robin, with_app) = (group("with-robin").await, group("with-app").await);
@@ -457,7 +457,7 @@ async fn an_agent_lets_in_whoever_signed_up_from_outside_only_with_a_word() {
     let into = store.add_to_group(&agent, &robins, robin).await;
     into.unwrap();
     let to = Holder::Group(Ref::Id(with_app));
-    let given = store.grant(&operator, &app, &to, None, None, now()).await;
+    let given = store.grant(&by, &app, &to, None, None, now()).await;
     drop(given.unwrap());
 
     let is_told = |asked: &hallkeep_core::Asked| {
@@ -547,8 +547,8 @@ async fn nobody_is_asked_twice_about_whoever_signed_up() {
     assert_eq!(open.strangers().await, "");
 
     open.fixture.agents_need_no_approval().await;
-    let operator = Acting::operator(open.into);
-    let (agent, _) = key_by(store, &operator, "robot", [21; 32]).await;
+    let by = operator(open.into);
+    let (agent, _) = key_by(store, &by, "robot", [21; 32]).await;
     open.comes("kim@example.com").await;
     open.passes_on().await;
     let id = open.waiting(None).await.remove(0).id;
@@ -571,7 +571,7 @@ async fn an_agent_lets_more_people_sign_up_only_with_a_word() {
     let open = Open::create().await;
     open.fixture.agents_need_no_approval().await;
     let (store, a) = (&open.fixture.store, &open.fixture.a);
-    let (agent, _) = key_by(store, &Acting::operator(a.organization), "robot", [21; 32]).await;
+    let (agent, _) = key_by(store, &operator(a.organization), "robot", [21; 32]).await;
     let app = Ref::Id(a.app);
     let set = async |rules: &SignUpRulesChange| {
         store
@@ -650,23 +650,17 @@ async fn whoever_can_answer_last_hears_that_somebody_waits() {
 
     // Whoever is made one hears it too, once, and whoever could before does not.
     open.run("DELETE FROM jobs").await;
-    let operator = Acting::operator(open.into);
+    let by = operator(open.into);
     let id = id.replace("owner1", "robin");
     let robin = MembershipId::from_uuid(open.value(&id).await.parse().unwrap());
     let kim = open.comes("kim@example.com").await;
     assert_eq!(kim, SignedUp::Joined(open.into));
     open.passes_on().await;
     open.run("DELETE FROM jobs").await;
-    store
-        .give_role(&operator, robin, Role::Helper)
-        .await
-        .unwrap();
+    store.give_role(&by, robin, Role::Helper).await.unwrap();
     let after_helper = letters(&open).await;
     open.run("DELETE FROM jobs").await;
-    store
-        .give_role(&operator, robin, Role::Admin)
-        .await
-        .unwrap();
+    store.give_role(&by, robin, Role::Admin).await.unwrap();
     let after_admin = letters(&open).await;
     let once = [after_helper, after_admin].concat();
     assert_eq!(once, ROBIN);

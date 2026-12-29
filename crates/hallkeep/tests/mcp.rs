@@ -1422,6 +1422,7 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "search") => vec!["guess", "shared"],
             (.., "called") => vec!["shared"],
             (.., "address") => vec!["guess@example.com"],
+            (.., "domain") => vec!["example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
             // What an app calls itself, compared with the apps here alone: an id that is somebody's address
             // finds the app that calls itself so, whoever's the address is.

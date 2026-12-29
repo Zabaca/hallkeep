@@ -414,6 +414,10 @@ mod tests {
         OffsetDateTime::now_utc()
     }
 
+    fn operator(of: OrganizationId) -> Acting {
+        Acting::operator(of)
+    }
+
     /// An app that takes people, and where they go.
     struct Open {
         fixture: Fixture,

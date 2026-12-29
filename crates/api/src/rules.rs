@@ -70,7 +70,7 @@ pub fn domain(value: &Value) -> Read<String> {
     hallkeep_sign_up::domain(text(value)?).map_or_else(
         || {
             wrong(
-                "This is no domain that somebody has, such as \"northwind.example\". A whole ending like \"com\" is none.",
+                "This is no domain that somebody has, such as northwind.example. A whole ending like com is none.",
                 "Give what stands after the @ in their addresses, without the @.",
             )
         },
