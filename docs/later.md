@@ -436,3 +436,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The end of an organization that people signed up into, while the app's owner stays: tried by hand and right, and no test notices when 0067 leaves `into_organization_id` out | A test | PR 178 |
 | The page of an app with SAML: after the app was closed to somebody's organization and opened again, the red line stays until somebody of this organization is sent there | It goes once what stopped them is mended | PR 213 |
 | The page of an app with SAML: "Nobody was given one yet" also stands where an ID was given and taken back | "Nobody has one" | PR 213 |
+| Whoever left as an owner and comes back as a member counts as a member at once, also for what they had in an app as an owner; they accept the invitation themselves | Weigh it with 34 | PR 211 |
