@@ -19,7 +19,7 @@ use hallkeep_keys::Totp;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use support::authentik::an_app_is_told_of;
-use support::{Browser, Server};
+use support::{Browser, Passkey, Server};
 use time::OffsetDateTime;
 
 const PASSWORD: &str = "a blue bicycle by the river";
@@ -75,8 +75,13 @@ impl Both {
     }
 
     /// A page that an owner has said yes to: its id, and the list that they read.
-    async fn agreed(&self, owner: &mut Browser) -> (String, MoveList) {
+    async fn agreed(&self, owner: &mut (Browser, Passkey)) -> (String, MoveList) {
         let asked = self.people(&[]);
+        // A yes takes a sign-in from the last minutes, and an authentik can take longer than that for all before.
+        let (owner, passkey) = owner;
+        owner.sign_out().await;
+        let signed_in = owner.sign_in("/sign-in", passkey).await;
+        assert_eq!(signed_in.status, 200, "{}", signed_in.body);
         let link = asked["link"].as_str().unwrap();
         let path = &link[link.find("/moves/").unwrap()..];
         let page = owner.get(path).await;
@@ -174,7 +179,7 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
         .collect();
 
     let server = Server::start().await;
-    let (mut owner, _) = server.set_up().await;
+    let mut owner = server.set_up().await;
     let both = Both {
         server,
         authentik,
