@@ -89,6 +89,9 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Where only certain domains may sign up, the page says so but names none, and whether an address is one stands only after its digits | Somebody waits for a letter in vain; in return nobody can try out whose companies are customers | 41 |
 | An account in an app is kept for somebody who still uses it by another organization only when the app had their address from us | One that they opened there with a private address can be deleted by a yes that shows it; in return no admin can try out who is known elsewhere | 33 |
 | When the name of somebody who left is taken out of the log, what their apps called them stays, and the page says so | Their old name or address is still there, in that one place; without it somebody new with the same name would come into their account | 34 |
+| Moving in from an authentik is finished without those who are locked or turned off there | They stay behind and are named; a later run brings them for as long as that authentik is there | 36 |
+| Apps with SAML do not move over from an authentik by themselves | They are set up here by hand; the guide says it before anybody begins | 36 |
+| An organization is not told that somebody of theirs is disabled in the whole installation | Their admin sees that no letter goes and is told that whoever runs Hallkeep knows why | 36 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 
