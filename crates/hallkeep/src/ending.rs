@@ -160,7 +160,7 @@ fn about_two_people(two: &Result<Vec<MaybeTwoPeople>, String>) -> String {
         .map(|one| format!("\n  {}: {}", one.name, one.addresses.join(", ")))
         .collect();
     format!(
-        "\n\n{many} an address, and somebody else has shown since it ended that they read the mail there. Hallkeep does not know whether {they} ever did. Whoever is both is here as two people now. To find out, write to the address itself and ask whoever reads there, and not who is named here. Only if they say that they are both, go on as Hallkeep's README says, under \"Somebody who is here as two people\".{list}"
+        "\n\n{many} an address, and somebody else has shown since it ended that they read the mail there. Hallkeep does not know whether {they} ever did. Whoever is both is here as two people now. To find out, ask both. Write to the address itself, and ask whoever reads there. Ask the person here by another way than that address: through an admin here who knows them, or by a call. Each gains something by a yes, so neither is enough alone. If one says no or cannot be reached, change nothing. If both say that they are one person, go on as Hallkeep's README says, under \"Somebody who is here as two people\".{list}"
     )
 }
 

@@ -908,7 +908,23 @@ fn names_and_moves_nothing(said: &str) {
     ] {
         assert!(!said.contains(never), "{never}: {said}");
     }
-    assert!(said.contains("ask whoever reads there"), "{said}");
+    asks_both(said);
+}
+
+/// Refusal: a yes of whoever reads the mail alone, who can get into somebody else's place by it, or of whoever is at
+/// the organization alone, who gets the address by it.
+fn asks_both(said: &str) {
+    for never in ["not who is named here", "Do not ask the person"] {
+        assert!(!said.contains(never), "{never}: {said}");
+    }
+    for asked in [
+        "Write to the address itself",
+        "by another way than that address",
+        "neither is enough alone",
+        "says no or cannot be reached, change nothing",
+    ] {
+        assert!(said.contains(asked), "{asked}: {said}");
+    }
 }
 
 /// Robin belonged only to the organization that ended, and signed up elsewhere before it came back. Whoever brings
@@ -959,6 +975,8 @@ async fn whoever_began_anew_elsewhere_is_named_when_their_organization_is_back()
 
     // The README's two steps, and Robin is again who they were.
     let readme = include_str!("../../../README.md");
+    let about = |line: &&str| line.starts_with("**Somebody who is here as two people.**");
+    asks_both(readme.lines().find(about).unwrap());
     for step in [
         "hallkeep vouch robin@example.com --take-back",
         "hallkeep vouch robin@example.com --organization northwind",
