@@ -254,26 +254,30 @@ impl Store {
         .await
     }
 
-    /// Until when no id is kept for the apps that were open to others a short while ago, by their names.
+    /// For which apps no id is kept, by their names: until when, for those that were open to others a short while ago,
+    /// and none for those that still are.
     pub async fn no_ids_until(
         &self,
         of: OrganizationId,
-    ) -> Result<BTreeMap<String, OffsetDateTime>> {
+    ) -> Result<BTreeMap<String, Option<OffsetDateTime>>> {
         self.in_organization(of, |mut tx| async move {
             let closed = tx.closed_lately(None).await?;
             let ids: Vec<Uuid> = closed.keys().copied().collect();
-            // One that is open to somebody else still is not one of these.
-            let names: Vec<(Uuid, String)> = sqlx::query_as(
-                "SELECT a.id, a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = ANY($2)
-                    AND NOT EXISTS (SELECT FROM app_organizations o
-                        WHERE o.organization_id = $1 AND o.app_id = a.id AND o.served_organization_id <> $1)",
+            let names: Vec<(Uuid, String, bool)> = sqlx::query_as(
+                "SELECT * FROM (SELECT a.id, a.name::text, EXISTS (SELECT FROM app_organizations o
+                        WHERE o.organization_id = $1 AND o.app_id = a.id AND o.served_organization_id <> $1) AS is_open
+                    FROM apps a WHERE a.organization_id = $1) one
+                WHERE is_open OR id = ANY($2)",
             )
             .bind(tx.organization())
             .bind(ids)
             .fetch_all(tx.connection())
             .await?;
             let named = names.into_iter();
-            let named = named.filter_map(|(id, name)| Some((name, *closed.get(&id)?)));
+            let named = named.map(|(id, name, is_open)| {
+                let until = closed.get(&id).copied().filter(|_| !is_open);
+                (name, until)
+            });
             let named = named.collect();
             Ok((tx, named))
         })
@@ -1781,7 +1785,7 @@ pub(crate) mod tests {
             let until = store.no_ids_until(a.organization).await.unwrap();
             let by = Acting::operator(a.organization);
             let known = store.known_again(&by, &Ref::Id(a.app), &[]).await.unwrap();
-            let until: Vec<_> = until.into_values().collect();
+            let until: Vec<_> = until.into_values().flatten().collect();
             assert_eq!(until, Vec::from_iter(known.no_ids_until));
             known.no_ids_until
         }

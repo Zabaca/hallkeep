@@ -699,6 +699,7 @@ And two more:
 
 - *It goes by the closing alone,* which is in the owner's own log. So neither who is left out nor the refusal itself says anything of the people of the other organization, and nothing that it does makes the day longer.
 - *One time is said,* on the page, by `check` (`no_ids_until`) and by the command: the last closing and a day, up to the full minute. Only where somebody has no id yet.
+- *While it is open to others* the page says so too, as the command does, with no time, since nobody knows when that ends. Before this it said that everybody would find their own things.
 - *An offer that was taken back before its answer holds nothing up.* The log writes it as a closing too. It is one when the last that the log has of the two before it is the offer.
 - *Whoever used the app from there* is known to it by another id, and that cannot be seen, neither before the day nor after it. The refusal and the guide say to ask first.
 

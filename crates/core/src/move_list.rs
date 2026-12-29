@@ -380,6 +380,9 @@ pub struct AppComes {
     /// Until when no id is kept for it, where one is to come: it was open to another organization a short while ago.
     #[serde(default)]
     pub no_ids_until: Option<OffsetDateTime>,
+    /// The same, for as long as it is open to another one: nobody knows when that ends.
+    #[serde(default)]
+    pub open_to_others: bool,
 }
 
 /// An id by which an app here is to know somebody, when authentik does not tell the app the same today. Whoever is
@@ -632,8 +635,13 @@ impl MoveList {
         self.came_before = others.collect();
     }
 
-    /// For which apps no id is kept before a time. That matters where one would come with this yes.
-    pub fn set_no_ids_until(&mut self, until: &BTreeMap<String, OffsetDateTime>, kept: &[KeptId]) {
+    /// For which apps no id is kept before a time, or with none while they are open to others. That matters where one
+    /// would come with this yes.
+    pub fn set_no_ids_until(
+        &mut self,
+        until: &BTreeMap<String, Option<OffsetDateTime>>,
+        kept: &[KeptId],
+    ) {
         for at in 0..self.apps.len() {
             let Some(app) = self.apps.get(at) else { break };
             let Some((name, until)) = app.name.as_ref().and_then(|name| until.get_key_value(name))
@@ -644,7 +652,8 @@ impl MoveList {
             let have: BTreeSet<_> = have.filter_map(|one| one.id_there.as_deref()).collect();
             let comes = self.ids_of(app).into_keys().any(|who| !have.contains(who));
             if let Some(app) = self.apps.get_mut(at) {
-                app.no_ids_until = comes.then_some(*until);
+                app.no_ids_until = until.filter(|_| comes);
+                app.open_to_others = comes && until.is_none();
             }
         }
     }

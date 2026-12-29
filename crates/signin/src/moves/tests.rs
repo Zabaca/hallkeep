@@ -70,6 +70,7 @@ fn list(count: usize) -> MoveList {
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
             no_ids_until: None,
+            open_to_others: false,
         }],
         let_past: Vec::new(),
         unused_days: 90,
@@ -969,7 +970,7 @@ fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
         };
         who.map(one).collect::<Vec<_>>()
     };
-    let untils = BTreeMap::from([(name.clone(), until)]);
+    let untils = BTreeMap::from([(name.clone(), Some(until))]);
     list.set_no_ids_until(&untils, &kept(0..3));
     let read = read_with_mail(&list);
     let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
@@ -982,4 +983,16 @@ fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
     // Where everybody has one already nothing is held up.
     list.set_no_ids_until(&untils, &kept(0..4));
     assert_eq!(list.apps[0].no_ids_until, None);
+
+    // While it is open to others there is no time to name.
+    let open = BTreeMap::from([(name.clone(), None)]);
+    list.set_no_ids_until(&open, &kept(0..3));
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+    let while_open =
+        "What Wiki knows people by is not copied while it is open to another organization";
+    assert_eq!(self::says(&chapter.items), [while_open]);
+    assert_eq!(chapter.items[0].mark, Some(Mark::BeforeSwitch));
+    list.set_no_ids_until(&open, &kept(0..4));
+    assert!(!list.apps[0].open_to_others);
 }

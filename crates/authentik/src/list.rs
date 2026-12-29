@@ -413,6 +413,7 @@ impl Reading {
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
             no_ids_until: None,
+            open_to_others: false,
         };
         let ids = list.ids_of(&comes);
         let mut without = without(&ids);

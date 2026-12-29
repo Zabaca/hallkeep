@@ -895,7 +895,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         let loses_nobody = !list.is_told_another_login(app)
             && list.who_loses(app).next().is_none()
             && list.knows_by_the_one_here(app).next().is_none()
-            && app.no_ids_until.is_none();
+            && app.no_ids_until.is_none()
+            && !app.open_to_others;
         // Of one that nobody can open yet it would sound as if they could.
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
@@ -905,6 +906,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             });
         }
         items.extend(app.no_ids_until.map(|until| no_ids_before(app, until)));
+        items.extend(app.open_to_others.then(|| no_ids_while_open(app)));
         items.extend(kept_otherwise(app));
         items.extend(without(list, app));
         items.extend(nobody_knows(list, app));
@@ -1254,6 +1256,21 @@ fn no_ids_before(app: &AppComes, until: OffsetDateTime) -> Item {
     .then("It was open to another organization a short while ago, and who opened it from there cannot be seen here.")
     .then(format!(
         "This yes does not change that. {title} must not be switched before it is copied: people could start from nothing in it. Whoever runs the move gives the command again after that time, and needs a new yes if this one is over by then."
+    ))
+    .open()
+    .mark(Mark::BeforeSwitch)
+}
+
+/// It is so for everybody alike, and says nothing of who came from there.
+fn no_ids_while_open(app: &AppComes) -> Item {
+    let title = &app.title;
+    Item {
+        says: format!("What {title} knows people by is not copied while it is open to another organization"),
+        ..Item::default()
+    }
+    .then("Who opened it from there cannot be seen here.")
+    .then(format!(
+        "This yes does not change that. {title} must not be switched before it is copied: people could start from nothing in it. If the others do not need it, have whoever runs the move close it to them and give the command again a day later, but not if any of your own people can have used it from there: it knows them by another id. Otherwise leave it with the old login."
     ))
     .open()
     .mark(Mark::BeforeSwitch)

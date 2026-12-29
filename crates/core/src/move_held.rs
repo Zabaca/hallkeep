@@ -518,6 +518,7 @@ mod tests {
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
             no_ids_until: None,
+            open_to_others: false,
         }];
         list
     }
