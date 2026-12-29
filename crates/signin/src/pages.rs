@@ -265,6 +265,8 @@ pub struct RecoverPage {
     pub name: String,
     /// What has to be shown beside the link before anything is set up.
     pub needs: Option<RecoveryNeeds>,
+    /// Whether they had nothing to sign in with, so that nothing is asked of it.
+    pub is_new: bool,
     pub keys: KeysShown,
     /// What they chose, on a page that lost its script.
     pub old: Option<bool>,
@@ -286,6 +288,8 @@ pub struct RecoverPasswordPage {
     pub loses_step: bool,
     /// Whether they have a password, which this one takes the place of.
     pub had_password: bool,
+    /// See [`RecoverPage::is_new`].
+    pub is_new: bool,
     pub keys: KeysShown,
     pub accounts: Vec<String>,
     /// Whether what they had is to go on working, as far as they have said.

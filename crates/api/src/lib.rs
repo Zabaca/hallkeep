@@ -22,7 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Departures, DrawsPreview, Explains, FrontChecks,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Departures, DrawsPreview, Explains,
+    FrontChecks,
     Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management, Means,
     Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
     SignIns, SignUps, Tries,
@@ -50,6 +51,7 @@ mod log;
 mod looks;
 mod mail;
 mod me;
+mod not_come;
 mod organization;
 mod outside_logins;
 mod people;
@@ -92,6 +94,7 @@ pub trait Storage:
     + Looks
     + Plans
     + Approvals
+    + Arrivals
     + Explains
     + Answers
     + SamlApps
@@ -122,6 +125,7 @@ impl<S> Storage for S where
         + Looks
         + Plans
         + Approvals
+        + Arrivals
         + Explains
         + Answers
         + SamlApps
@@ -191,6 +195,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         plans::routes(),
         approvals::routes(),
         explain::routes(),
+        not_come::routes(),
         recovery::routes(),
         asking::routes(),
         saml_keys::routes(),
