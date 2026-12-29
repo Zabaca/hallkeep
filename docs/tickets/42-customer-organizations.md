@@ -223,3 +223,26 @@ What differs from the paper, or it did not say:
 
 - The console has no switch on the app's page: that is 42f's. Until then it is `hallkeep app customers on|off`, and the API.
 - With an address at its five, a key can still tell whether it belongs at one of this app's customers already, since nothing is written to whoever does and everybody else is refused. It learns nothing of another app's customers or of anyone elsewhere.
+
+## Result: 42f (2026-12-29)
+
+**What works now.**
+
+- An app's page has the switch for making customers, among its settings, for OpenID and SAML apps. Turning it on asks for a fresh sign-in, as the API does.
+- Where it is on, the yes to a new admin key that names the app says that its server then makes customers without asking anybody, and so do the console's words where such a key is made and on the agent's page.
+- The admin of a customer has three places, People, Sign-in (how people sign in and how long it lasts) and Organization (the name, the log, ending it after the log was downloaded), with "in <app>" under the organization's name, on a phone too, and in the tab's title. The app stands beside each customer in the list of their organizations.
+- People says of each whether they can open the app and as what, and invites with one field.
+- `/console/{organization id}`, with or without `/people`, is the way in. An address that is not theirs, or is none, has a page that says so.
+
+**Decided while building.**
+
+- Whom a customer invites (a person, an agent or a command, by `POST /invitations`) now comes for the app, while the customer has it open. Without it whoever its admin invited could not open the app.
+- `GET /me` has `customer_of` (the app, its title and whose it is) for an organization that was made for an app and has it open still. After it closed the app it is an ordinary organization again, in the console too.
+- A short name that is changed leaves the pages where they are.
+
+**Weak or left.**
+
+- A customer's admin has no Home, so what waits for a yes in the customer is listed nowhere in its console. The link that the asking agent was given still opens it.
+- The app's look on these pages is not here (after 43).
+- Ending uses 40-3's route. Nothing here tells the app.
+
