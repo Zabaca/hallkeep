@@ -363,6 +363,7 @@ impl Event {
             | Self::MoveAgreed { .. }
             | Self::MemberBrought { .. }
             | Self::BroughtPasswordEnded { .. }
+            | Self::BroughtNameChanged { .. }
             | Self::AppPersonIdKept { .. }
             // Only whoever runs the machine does these two.
             | Self::AddressTakenBack { .. }
@@ -546,6 +547,7 @@ impl Event {
             | Self::InvitationAccepted { member, .. }
             | Self::MemberBrought { member, .. }
             | Self::BroughtPasswordEnded { member }
+            | Self::BroughtNameChanged { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
             | Self::RecoveryStarted { member }

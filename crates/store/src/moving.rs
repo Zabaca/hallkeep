@@ -1,14 +1,14 @@
 //! What a move from another login server brings (tickets 31 and 36). An owner says yes to it in person. All else
 //! is done at the machine itself, and nothing that answers the network calls it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
+    Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, Beside, Brought,
     CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, KeptId,
-    MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named,
-    NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing,
-    Through, WhyStays, can_be_called,
+    LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown,
+    Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role,
+    Thing, Through, WhyLoginStays, WhyStays, can_be_called, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -32,8 +32,31 @@ struct CameBefore {
     login: String,
 }
 
-/// Whether an id can be kept, and whose it is. None when it is kept already.
-type Judged<'a> = Result<Option<(CameBefore, &'a IdAtApp)>, MoveRefused>;
+/// An id that can be kept, and whose it is.
+struct ToKeep<'a> {
+    came: CameBefore,
+    at_app: &'a IdAtApp,
+    /// Another one is kept that the app was never told.
+    puts_right: bool,
+    /// Somebody else of these has it, or wants the one that they have.
+    goes_with_others: bool,
+}
+
+/// None when it is kept already.
+type Judged<'a> = Result<Option<ToKeep<'a>>, MoveRefused>;
+
+/// Somebody who came with another sign-in name than they have there by now.
+struct NameByNow {
+    membership: MembershipId,
+    name: String,
+    kept: String,
+    stays: Option<WhyLoginStays>,
+    /// Nobody has the one there by now.
+    is_free: bool,
+}
+
+/// So many get another name in one change, unless some of them wait for each other's.
+const NAMES_AT_ONCE: usize = 500;
 
 /// Whom somebody meets here. The parts of those who came before and of those who are members are each None when
 /// there is none.
@@ -47,15 +70,24 @@ struct Found {
     is_here: Option<bool>,
     address_said: Option<bool>,
     came: Option<bool>,
-    login: Option<String>,
-    alike: bool,
+    /// Somebody else who is asked about signs in as the same there.
+    twice: bool,
+    /// Who came with that name before, by their id there.
+    holder: Option<String>,
 }
 
 impl Found {
     /// In the order in which [`Store::bring`] looks.
-    fn meets(self) -> Option<(String, Meets)> {
+    fn meets(self, names: &BTreeMap<String, NameByNow>) -> Option<(String, Meets)> {
         let address = self.address.unwrap_or_default();
-        let login = self.login;
+        // Whoever gets another name by the same yes lets go of theirs before anybody new comes.
+        let lets_go = |one: &String| names.get(one).is_some_and(|name| name.stays.is_none());
+        let holder = self.holder.filter(|one| *one != self.id);
+        let is_alike = self.twice || holder.is_some_and(|one| !lets_go(&one));
+        let login = names.get(&self.id).map(|name| LoginHere {
+            login: name.kept.clone(),
+            stays: name.stays.clone(),
+        });
         let here = |already| Meets::Here {
             already,
             address,
@@ -65,7 +97,7 @@ impl Found {
             (Some(_), _) if self.has_left == Some(true) => Meets::Stays(WhyStays::CameAndLeft),
             (Some(true), _) => here(HereAlready::Waits),
             (Some(false), _) => here(HereAlready::Came),
-            _ if self.alike => Meets::Stays(WhyStays::SameLogin),
+            _ if is_alike => Meets::Stays(WhyStays::SameLogin),
             (None, Some(false)) => Meets::Stays(WhyStays::LeftHere),
             (None, Some(true)) if self.address_said != Some(true) => {
                 Meets::Stays(WhyStays::AddressNotSaid)
@@ -148,8 +180,13 @@ impl Store {
         let logins: Vec<&str> = who.iter().map(|one| one.login.as_str()).collect();
         let addresses: Vec<&str> = who.iter().map(|one| one.address.as_str()).collect();
         let (ids, logins, addresses) = (&ids, &logins, &addresses);
+        let asked = who
+            .iter()
+            .map(|one| (one.id_there.as_str(), one.login.as_str(), one.writes_login));
+        let asked: &Vec<_> = &asked.collect();
         self.in_organization(to, |mut tx| async move {
             tx.only_by_index().await?;
+            let names = tx.names_by_now(asked).await?;
             // Who came before is that person, whatever their address and their name are there by now.
             let rows: Vec<Found> = sqlx::query_as(
                 // Behind a wall Postgres compares no index with what a function makes of each row, and would go
@@ -157,15 +194,15 @@ impl Store {
                 "WITH asked AS MATERIALIZED (
                     SELECT id, saml_fold(login) AS folded, lower(address COLLATE \"C\") AS address
                     FROM unnest($2::text[], $3::text[], $4::text[]) AS one (id, login, address))
-                SELECT asked.id, k.waits, k.has_left, k.login,
+                SELECT asked.id, k.waits, k.has_left,
                     coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
-                    count(*) OVER (PARTITION BY asked.folded) > 1 OR EXISTS (
-                        SELECT FROM known_elsewhere o WHERE o.organization_id = $1
-                            AND o.folded = asked.folded AND o.id_there <> asked.id) AS alike
+                    count(*) OVER (PARTITION BY asked.folded) > 1 AS twice,
+                    (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
+                        AND o.folded = asked.folded) AS holder
                 FROM asked
                 LEFT JOIN LATERAL (
                     SELECT e.was_made AND e.came_at IS NULL AS waits, h.ended_at IS NOT NULL AS has_left,
-                        h.address::text AS address, e.name_there AS login
+                        h.address::text AS address
                     FROM known_elsewhere e
                     CROSS JOIN LATERAL (SELECT * FROM memberships WHERE id = e.membership_id OFFSET 0) h
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
@@ -184,7 +221,7 @@ impl Store {
             .bind(addresses)
             .fetch_all(tx.connection())
             .await?;
-            let met = rows.into_iter().filter_map(Found::meets).collect();
+            let met = rows.into_iter().filter_map(|one| one.meets(&names)).collect();
             Ok((tx, met))
         })
         .await
@@ -240,15 +277,15 @@ impl Store {
             let members: HashMap<Uuid, _> = members
                 .map(|(person, name, address, is_here)| (person, (name, address, is_here)))
                 .collect();
-            let kept: Vec<(String, Uuid, String)> = sqlx::query_as(
+            let kept: Vec<(String, Uuid, String, bool)> = sqlx::query_as(
                 "SELECT (SELECT a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = i.app_id),
-                    i.person_id, i.called
+                    i.person_id, i.called, i.told_at IS NOT NULL
                 FROM app_person_ids i WHERE i.organization_id = $1",
             )
             .bind(organization)
             .fetch_all(tx.connection())
             .await?;
-            let kept = kept.into_iter().map(|(app, person, called)| {
+            let kept = kept.into_iter().map(|(app, person, called, told)| {
                 let member = members.get(&person).cloned();
                 let (name, address, is_here) = member.unwrap_or_default();
                 KeptId {
@@ -258,6 +295,7 @@ impl Store {
                     address,
                     called,
                     is_here,
+                    told,
                 }
             });
             let kept = kept.collect();
@@ -457,6 +495,97 @@ impl Store {
         }
     }
 
+    /// Gives those who came the sign-in names that they have there by now, by their ids there. Whoever has it already
+    /// is passed over. The answer is who does not get it. It is asked for before anybody new is brought, who can have
+    /// a name that is let go of here. When it is broken off, those who have theirs keep it, and the next time goes on.
+    ///
+    /// It takes an owner's yes as [`Store::bring`] does.
+    pub async fn put_names_right(
+        &self,
+        to: OrganizationId,
+        by: (MoveId, [u8; 32]),
+        logins: &BTreeMap<String, String>,
+        now: OffsetDateTime,
+    ) -> Result<Result<BTreeMap<String, MoveRefused>, MoveRefused>> {
+        loop {
+            match self.put_some_names_right(to, by, logins, now).await? {
+                Ok(None) => {}
+                Ok(Some(refused)) => return Ok(Ok(refused)),
+                Err(refused) => return Ok(Err(refused)),
+            }
+        }
+    }
+
+    /// None when there are more. Nobody whose name it changes begins a sign-in meanwhile, so it takes no more of them
+    /// at once than it has to: as long as there are many whose new name nobody has, some of those. Then all the
+    /// others by one statement, since two of them can have each other's.
+    async fn put_some_names_right(
+        &self,
+        to: OrganizationId,
+        by: (MoveId, [u8; 32]),
+        logins: &BTreeMap<String, String>,
+        now: OffsetDateTime,
+    ) -> Result<Result<Option<BTreeMap<String, MoveRefused>>, MoveRefused>> {
+        self.in_organization(to, |mut tx| async move {
+            tx.hold().await?;
+            if let Err(refused) = tx.is_agreed(by, now).await? {
+                return Ok((tx, Err(refused)));
+            }
+            tx.only_by_index().await?;
+            // Whether they can write it themselves the owner has read.
+            let asked = logins.iter();
+            let asked: Vec<_> = asked.map(|(id, login)| (&**id, &**login, false)).collect();
+            let names = tx.names_by_now(&asked).await?;
+            let right = names.iter().filter(|(_, name)| name.stays.is_none());
+            let free = right.clone().filter(|(_, name)| name.is_free);
+            let is_all = free.clone().count() < NAMES_AT_ONCE;
+            let (free, right) = (free.take(NAMES_AT_ONCE), right.filter(|_| is_all));
+            let these: BTreeSet<_> = free.chain(right).map(|(id, _)| id.clone()).collect();
+            let members = these.iter().filter_map(|id| names.get(id));
+            tx.hold_members(members.map(|name| name.membership)).await?;
+            // An app can have been told it since they were looked at.
+            let mut refused = BTreeMap::new();
+            let mut members = Vec::new();
+            let mut by_now = Vec::new();
+            let mut changed = Vec::new();
+            for (id, name) in tx.names_by_now(&asked).await? {
+                let why = match name.stays {
+                    None if these.contains(&id) => {
+                        members.push(name.membership.as_uuid());
+                        by_now.extend(logins.get(&id));
+                        changed.push(Named {
+                            id: name.membership,
+                            name: name.name,
+                        });
+                        continue;
+                    }
+                    // Only with more to come, but for whoever was in nobody's way a moment ago.
+                    None => continue,
+                    Some(WhyLoginStays::Told(_)) => MoveRefused::NameTold,
+                    Some(WhyLoginStays::Taken) => MoveRefused::NameTaken,
+                    Some(WhyLoginStays::TheyWriteIt) => MoveRefused::NameWritten,
+                };
+                refused.insert(id, why);
+            }
+            sqlx::query(
+                "UPDATE known_elsewhere k SET name_there = one.login
+                FROM unnest($2::uuid[], $3::text[]) AS one (member, login)
+                WHERE k.organization_id = $1 AND k.membership_id = one.member",
+            )
+            .bind(tx.organization())
+            .bind(&members)
+            .bind(&by_now)
+            .execute(tx.connection())
+            .await?;
+            for member in changed {
+                let event = Event::BroughtNameChanged { member };
+                tx.record(Actor::Operator, &event).await?;
+            }
+            Ok((tx, Ok(is_all.then_some(refused))))
+        })
+        .await
+    }
+
     /// What would come of keeping these ids, for all of them at once and before any is kept. None when the app is
     /// not here. Nobody waits for it, so what it says can be another by the time they are kept: that looks again.
     pub async fn look_at_app_person_ids(
@@ -478,7 +607,11 @@ impl Store {
             let (mut tx, elsewhere) = tx.opened_elsewhere(id, known).await?;
             for (who, one) in tx.ids_judged(id, known, &elsewhere, false).await? {
                 match one {
-                    Ok(Some(_)) => {}
+                    Ok(Some(one)) => {
+                        if one.goes_with_others {
+                            looked.together.insert(who.to_owned());
+                        }
+                    }
                     Ok(None) => {
                         looked.kept.insert(who.to_owned());
                     }
@@ -495,7 +628,8 @@ impl Store {
     /// Keeps as whom an app knew those who came, each by their id there. It is done before the app is opened from
     /// here, for all of these or for nobody. Whoever comes with a login is told by it to the app too, as before. A
     /// refusal says whom it is about, if one person. Nobody of them begins a sign-in to an app meanwhile, so
-    /// whoever has many gives them in portions.
+    /// whoever has many gives them in portions. Those of [`IdsLookedAt::together`] come first and all at once: two of
+    /// them can have each other's.
     ///
     /// It takes an owner's yes to a move as [`Store::bring`] does, whose print is of these ids too. For an app that
     /// comes after the day of the first, there is another.
@@ -521,9 +655,19 @@ impl Store {
                 Ok(new) => new,
                 Err((who, refused)) => return Ok((tx, Err((Some(who), refused)))),
             };
-            let people: Vec<_> = new.iter().map(|(came, _)| came.person.as_uuid()).collect();
-            let called: Vec<_> = new.iter().map(|(_, one)| one.called.as_str()).collect();
-            let tells: Vec<_> = new.iter().map(|(_, one)| one.login.is_some()).collect();
+            let people: Vec<_> = new.iter().map(|one| one.came.person.as_uuid()).collect();
+            let called: Vec<_> = new.iter().map(|one| one.at_app.called.as_str()).collect();
+            let tells: Vec<_> = new.iter().map(|one| one.at_app.login.is_some()).collect();
+            let wrong = new.iter().filter(|one| one.puts_right);
+            let wrong: Vec<_> = wrong.map(|one| one.came.person.as_uuid()).collect();
+            sqlx::query(
+                "DELETE FROM app_person_ids WHERE organization_id = $1 AND app_id = $2 AND person_id = ANY($3)",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .bind(wrong)
+            .execute(tx.connection())
+            .await?;
             sqlx::query(
                 "INSERT INTO app_person_ids (organization_id, app_id, person_id, called, tells_name)
                 SELECT $1, $2, person, called, tells
@@ -537,7 +681,7 @@ impl Store {
             .execute(tx.connection())
             .await?;
             let app = tx.app(&Ref::Id(id)).await?;
-            for (came, _) in new {
+            for ToKeep { came, .. } in new {
                 let event = Event::AppPersonIdKept {
                     app: Mention {
                         id,
@@ -684,6 +828,112 @@ impl Tx<InOrganization> {
             (id_there, came)
         };
         Ok(rows.into_iter().map(each).collect())
+    }
+
+    /// Those of them who came with another sign-in name than the one there by now, each with whether that one can
+    /// take its place. They are given with whether they can write it themselves.
+    async fn names_by_now(
+        &mut self,
+        asked: &[(&str, &str, bool)],
+    ) -> Result<BTreeMap<String, NameByNow>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: String,
+            membership: Uuid,
+            called: Called,
+            kept: String,
+            twice: bool,
+            holder: Option<String>,
+            /// Of each app that was told the name that is kept. One that is removed has no short name.
+            apps: Vec<String>,
+            titles: Vec<String>,
+        }
+        let ids: Vec<&str> = asked.iter().map(|(id, ..)| *id).collect();
+        let logins: Vec<&str> = asked.iter().map(|(_, login, _)| *login).collect();
+        let rows: Vec<Row> = sqlx::query_as(
+            // As in `who_meets`.
+            "WITH asked AS MATERIALIZED (
+                SELECT id, login, saml_fold(login) AS folded,
+                    count(*) OVER (PARTITION BY saml_fold(login)) > 1 AS twice
+                FROM unnest($2::text[], $3::text[]) AS one (id, login))
+            SELECT asked.id, m.id AS membership, m.name::text AS called, k.name_there AS kept, asked.twice,
+                (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
+                    AND o.folded = asked.folded AND o.id_there <> asked.id) AS holder,
+                told.apps, told.titles
+            FROM asked
+            CROSS JOIN LATERAL (SELECT * FROM known_elsewhere k
+                WHERE k.organization_id = $1 AND k.place = 'authentik' AND k.id_there = asked.id OFFSET 0) k
+            CROSS JOIN LATERAL (SELECT * FROM memberships m
+                WHERE m.organization_id = $1 AND m.id = k.membership_id OFFSET 0) m
+            CROSS JOIN LATERAL (
+                SELECT coalesce(array_agg(coalesce(a.name::text, '') ORDER BY a.name, i.app_id), '{}') AS apps,
+                    coalesce(array_agg(coalesce(a.title::text, 'an app that was removed')
+                        ORDER BY a.name, i.app_id), '{}') AS titles
+                FROM app_person_ids i LEFT JOIN apps a ON a.organization_id = $1 AND a.id = i.app_id
+                WHERE i.organization_id = $1 AND i.person_id = k.person_id AND i.told_at IS NOT NULL
+                    AND tells_the_name(i, k.folded)) told
+            WHERE k.name_there <> asked.login AND m.ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(ids)
+        .bind(logins)
+        .fetch_all(self.connection())
+        .await?;
+        let writes: HashSet<&str> = asked
+            .iter()
+            .filter_map(|(id, _, writes)| writes.then_some(*id))
+            .collect();
+        let mut names = BTreeMap::new();
+        let mut holders = BTreeMap::new();
+        for row in rows {
+            let told = row.apps.into_iter().zip(row.titles);
+            let told = told.map(|(name, title)| AppHere {
+                name: (!name.is_empty()).then_some(name),
+                title,
+            });
+            let told: Vec<_> = told.collect();
+            let is_free = row.holder.is_none();
+            let stays = if !told.is_empty() {
+                Some(WhyLoginStays::Told(told))
+            } else if writes.contains(row.id.as_str()) {
+                Some(WhyLoginStays::TheyWriteIt)
+            } else if row.twice {
+                Some(WhyLoginStays::Taken)
+            } else {
+                holders.insert(row.id.clone(), row.holder);
+                None
+            };
+            let name = NameByNow {
+                membership: MembershipId::from_uuid(row.membership),
+                name: row.called.0,
+                kept: row.kept,
+                stays,
+                is_free,
+            };
+            names.insert(row.id, name);
+        }
+        let wants = holders
+            .iter()
+            .map(|(one, holder)| (one.as_str(), holder.as_deref()));
+        for one in who_waits_in_vain(&wants.collect()) {
+            if let Some(name) = names.get_mut(one) {
+                name.stays = Some(WhyLoginStays::Taken);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Nobody of them begins a sign-in to an app from this organization until this is done.
+    async fn hold_members(&mut self, who: impl Iterator<Item = MembershipId>) -> Result<()> {
+        let members: Vec<Uuid> = who.map(MembershipId::as_uuid).collect();
+        sqlx::query(
+            "SELECT FROM memberships WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(members)
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     async fn is_name_there_taken(&mut self, name: &str) -> Result<bool> {
@@ -863,7 +1113,7 @@ impl Tx<InOrganization> {
         app: AppId,
         known: &'a BTreeMap<String, IdAtApp>,
         elsewhere: &HashSet<Uuid>,
-    ) -> Result<Result<Vec<(CameBefore, &'a IdAtApp)>, (String, MoveRefused)>> {
+    ) -> Result<Result<Vec<ToKeep<'a>>, (String, MoveRefused)>> {
         let all = self.ids_judged(app, known, elsewhere, true).await?;
         let new = all.into_iter().filter_map(|(who, one)| match one {
             Ok(new) => new.map(Ok),
@@ -888,19 +1138,17 @@ impl Tx<InOrganization> {
         let people: Vec<Uuid> = came.values().map(|one| one.person.as_uuid()).collect();
         if holds {
             // A sign-in that began is seen below.
-            sqlx::query(
-                "SELECT FROM memberships WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
-            )
-            .bind(self.organization())
-            .bind(&members)
-            .execute(self.connection())
-            .await?;
+            self.hold_members(came.values().map(|one| one.membership))
+                .await?;
         }
         let opened: HashSet<Uuid> = sqlx::query_scalar(
             "SELECT membership_id FROM app_sessions
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
             UNION SELECT membership_id FROM last_opened
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)",
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+            UNION SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY($3)
+                    AND (account_id IS NOT NULL OR known_as <> '{}' OR unsure_since IS NOT NULL)",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -920,12 +1168,13 @@ impl Tx<InOrganization> {
             (one.to_string() == *called).then_some(one)
         });
         let ours: Vec<Uuid> = ours.collect();
-        let taken: Vec<(String, Uuid, bool)> = sqlx::query_as(
-            "SELECT called, person_id, true FROM app_person_ids
+        // Those who are called by the id that all apps are told keep it in any case.
+        let taken: Vec<(String, Uuid, bool, bool)> = sqlx::query_as(
+            "SELECT called, person_id, true, told_at IS NOT NULL FROM app_person_ids
                 WHERE organization_id = $1 AND app_id = $2 AND folded = ANY($3)
-            UNION SELECT called, person_id, true FROM app_person_ids
+            UNION SELECT called, person_id, true, told_at IS NOT NULL FROM app_person_ids
                 WHERE organization_id = $1 AND app_id = $2 AND person_id = ANY($4)
-            UNION ALL SELECT subject::text, person_id, false FROM subjects
+            UNION ALL SELECT subject::text, person_id, false, true FROM subjects
                 WHERE organization_id = $1 AND subject = ANY($5)",
         )
         .bind(self.organization())
@@ -935,14 +1184,17 @@ impl Tx<InOrganization> {
         .bind(&ours)
         .fetch_all(self.connection())
         .await?;
-        let mut whose: HashMap<String, Uuid> = HashMap::new();
-        let mut has: HashMap<Uuid, &str> = HashMap::new();
-        for (called, person, is_kept) in &taken {
-            whose.insert(called.to_ascii_lowercase(), *person);
+        let mut whose: HashMap<String, (Uuid, bool)> = HashMap::new();
+        let mut has: HashMap<Uuid, (&str, bool)> = HashMap::new();
+        for (called, person, is_kept, is_told) in &taken {
+            whose.insert(called.to_ascii_lowercase(), (*person, *is_kept));
             if *is_kept {
-                has.insert(*person, called);
+                has.insert(*person, (called, *is_told));
             }
         }
+        // Of two in this list who want the same id, the first has it.
+        let mut wanted: HashMap<String, Uuid> = HashMap::new();
+        let mut wants: BTreeMap<Uuid, Option<Uuid>> = BTreeMap::new();
         let mut judge = |id_there: &str, at_app: &'a IdAtApp| -> Judged<'a> {
             let called = &at_app.called;
             if !can_be_called(called) {
@@ -950,16 +1202,18 @@ impl Tx<InOrganization> {
             }
             let one = came.remove(id_there).ok_or(MoveRefused::Nobody)?;
             let person = one.person.as_uuid();
-            if whose
-                .insert(called.to_ascii_lowercase(), person)
-                .is_some_and(|was| was != person)
-            {
+            let has = has.get(&person);
+            if has.is_some_and(|(kept, _)| kept == called) {
+                return Ok(None);
+            }
+            let called = called.to_ascii_lowercase();
+            let holder = whose.get(&called).filter(|(holder, _)| *holder != person);
+            let first = *wanted.entry(called).or_insert(person);
+            if first != person || holder.is_some_and(|(_, is_kept)| !is_kept) {
                 return Err(MoveRefused::IdTaken);
             }
-            match has.get(&person) {
-                Some(kept) if kept == called => return Ok(None),
-                Some(_) => return Err(MoveRefused::HasAnother),
-                None => {}
+            if has.is_some_and(|(_, is_told)| *is_told) {
+                return Err(MoveRefused::HasAnother);
             }
             // The app is told the one that is kept, whatever is given here.
             if at_app
@@ -969,15 +1223,37 @@ impl Tx<InOrganization> {
             {
                 return Err(MoveRefused::OtherLogin);
             }
-            if opened.contains(&one.membership.as_uuid()) || elsewhere.contains(&person) {
+            if has.is_none()
+                && (opened.contains(&one.membership.as_uuid()) || elsewhere.contains(&person))
+            {
                 return Err(MoveRefused::OpenedAlready);
             }
-            Ok(Some((one, at_app)))
+            wants.insert(person, holder.map(|(holder, _)| *holder));
+            Ok(Some(ToKeep {
+                came: one,
+                at_app,
+                puts_right: has.is_some(),
+                goes_with_others: false,
+            }))
         };
         let all = known.iter();
-        Ok(all
+        let mut all: Vec<_> = all
             .map(|(who, at_app)| (who.as_str(), judge(who, at_app)))
-            .collect())
+            .collect();
+        let in_vain = who_waits_in_vain(&wants);
+        let waits = wants.iter();
+        let waits = waits.filter_map(|(one, holder)| Some([*one, (*holder)?]));
+        let together: HashSet<Uuid> = waits.flatten().collect();
+        for (_, one) in &mut all {
+            let Ok(Some(to_keep)) = one else { continue };
+            let person = to_keep.came.person.as_uuid();
+            if in_vain.contains(&person) {
+                *one = Err(MoveRefused::IdTaken);
+            } else {
+                to_keep.goes_with_others = together.contains(&person);
+            }
+        }
+        Ok(all)
     }
 }
 
@@ -1222,7 +1498,7 @@ mod tests {
             let fixture = Fixture::create().await;
             let a = &fixture.a;
             let nobody = "DELETE FROM app_person_ids; DELETE FROM known_elsewhere;
-                DELETE FROM saml_connections;";
+                DELETE FROM saml_connections; DELETE FROM provisioning;";
             let owner = becomes(a, a.admin.membership, "owner");
             fixture.database.run(format!("{nobody} {owner}")).await;
             for (member, address) in [
@@ -1289,6 +1565,7 @@ mod tests {
             let asked = who.iter().map(|one| AskedAbout {
                 id_there: one.id_there.clone(),
                 login: one.name_there.clone(),
+                writes_login: false,
                 address: one.address.clone(),
             });
             let asked: Vec<_> = asked.collect();
@@ -1302,6 +1579,51 @@ mod tests {
                 .iter()
                 .map(|one| met.get(&one.id_there).cloned())
                 .collect()
+        }
+
+        async fn put_right(
+            &self,
+            by_now: &[(&str, &str)],
+        ) -> Result<BTreeMap<String, MoveRefused>, MoveRefused> {
+            let names = by_now.iter();
+            let names = names.map(|(id, name)| (id.to_string(), name.to_string()));
+            let (store, to) = (&self.fixture.store, self.fixture.a.organization);
+            let names = names.collect();
+            let put = store.put_names_right(to, self.by, &names, now());
+            put.await.unwrap()
+        }
+
+        /// What everybody who came signed in as there, as it is kept.
+        async fn names(&self) -> String {
+            let names = "SELECT string_agg(id_there || ' ' || name_there, ', ' ORDER BY id_there)
+                FROM known_elsewhere";
+            self.fixture.database.value(names).await
+        }
+
+        /// The sign-in name that an app is told.
+        async fn told_at(&self, who: &Member, app: Option<AppId>) -> Option<String> {
+            let of = self.fixture.a.organization;
+            let profile = self
+                .fixture
+                .store
+                .as_person(who.person, |mut tx| async move {
+                    let profile = tx.profile(of, app, Some(of)).await?;
+                    Ok((tx, profile))
+                });
+            profile.await.unwrap().name_there
+        }
+
+        async fn told(&self, who: &Member) -> Option<String> {
+            self.told_at(who, Some(self.fixture.a.app)).await
+        }
+
+        /// Whether it is kept that an app heard of them.
+        async fn was_told(&self, id_there: &str) -> String {
+            let told = format!(
+                "SELECT i.told_at IS NOT NULL FROM app_person_ids i
+                JOIN known_elsewhere k USING (organization_id, person_id) WHERE k.id_there = '{id_there}'"
+            );
+            self.fixture.database.value(told).await
         }
 
         async fn count(&self, from: &str) -> String {
@@ -1752,20 +2074,27 @@ mod tests {
         assert_eq!(moving.count("app_person_ids").await, MANY.to_string());
         assert!(read < 100 * MANY, "{read}");
 
-        // So it is when an owner is shown them the next time.
-        let asked = (1..=MANY).map(|n| AskedAbout {
-            id_there: n.to_string(),
-            login: format!("name {n}"),
-            address: format!("p{n}@example.com"),
+        // So it is when an owner is shown them, and with their names, more than go at once.
+        let names = (1..=MANY).map(|n| (n.to_string(), format!("another {n}")));
+        let names: BTreeMap<_, _> = names.collect();
+        let asked = names.iter().map(|(id, login)| AskedAbout {
+            id_there: id.clone(),
+            login: login.clone(),
+            writes_login: false,
+            address: format!("p{id}@example.com"),
         });
         let asked: Vec<_> = asked.collect();
         let before = moving.fixture.all_read().await;
         let store = &moving.fixture.store;
         let met = store.who_meets(organization, &asked).await.unwrap();
         assert_eq!(met.len(), MANY);
+        let put = store.put_names_right(organization, moving.by, &names, now());
+        assert_eq!(put.await, Ok(Ok(BTreeMap::new())));
         assert_eq!(store.ids_kept(organization).await.unwrap().len(), MANY);
         let read = moving.fixture.all_read().await - before;
-        assert!(read < 100 * MANY, "{read}");
+        let right = "known_elsewhere WHERE name_there = 'another ' || id_there";
+        assert_eq!(moving.count(right).await, MANY.to_string());
+        assert!(read < 200 * MANY, "{read}");
     }
 
     /// Refusal: whoever opened the app through another organization is known to it by the id from here, also once it
@@ -1923,8 +2252,11 @@ mod tests {
         // The address is the one here, whatever is written there by now.
         let here = |already| {
             let address = came.address.clone();
-            // So is what they signed in as when they came: an app is told that one.
-            let login = Some("1 there".to_owned());
+            // What they signed in as when they came is shown beside the one there, which takes its place.
+            let login = Some(LoginHere {
+                login: "1 there".to_owned(),
+                stays: None,
+            });
             Some(Meets::Here {
                 already,
                 address,
@@ -1999,6 +2331,7 @@ mod tests {
         let asked = AskedAbout {
             id_there: "1".to_owned(),
             login: "1 there".to_owned(),
+            writes_login: false,
             address: NEW.to_owned(),
         };
         let other = moving.fixture.b.organization;
@@ -2099,10 +2432,8 @@ mod tests {
             moving.keep(&[("1", "robin"), ("2", "Kim")], true).await,
             Ok(())
         );
-        // Once more the same, as when the first answer was lost, and then others.
+        // Once more the same, as when the first answer was lost.
         assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
-        let another = moving.keep(&[("1", "robin-2")], true).await;
-        assert_eq!(another, one("1", MoveRefused::HasAnother));
         for robins in ["robin", "ROBIN"] {
             let theirs = moving.keep(&[("1", "robin"), ("2", robins)], true).await;
             assert_eq!(theirs, one("2", MoveRefused::IdTaken));
@@ -2293,7 +2624,10 @@ mod tests {
 
         let mut coming = database.superuser().await;
         let person = who.person.as_uuid();
-        let holds = format!("BEGIN; SELECT FROM people WHERE id = '{person}' FOR UPDATE");
+        let holds = format!(
+            "SET hallkeep.person = '{person}'; BEGIN;
+            SELECT FROM people WHERE id = '{person}' FOR UPDATE"
+        );
         coming.execute(AssertSqlSafe(holds)).await.unwrap();
         let comes = async {
             // The run has read by now that they did not come yet.
@@ -2385,25 +2719,332 @@ mod tests {
         }
     }
 
+    /// Who has each other's things can have them both, and whoever waits for one that stays waits in vain, with all
+    /// who wait for them.
+    #[test]
+    fn whoever_waits_for_somebody_who_stays_waits_in_vain() {
+        for (wants, in_vain) in [
+            (vec![(1, None)], vec![]),
+            (vec![(1, Some(2)), (2, Some(1))], vec![]),
+            (vec![(1, Some(2)), (2, Some(3)), (3, None)], vec![]),
+            (
+                vec![(1, Some(2)), (2, Some(3)), (3, Some(9)), (4, None)],
+                vec![1, 2, 3],
+            ),
+            (vec![(1, Some(2)), (2, Some(1)), (3, Some(9))], vec![3]),
+        ] {
+            let vain = who_waits_in_vain(&wants.iter().copied().collect());
+            assert_eq!(vain, in_vain.into_iter().collect(), "{wants:?}");
+        }
+    }
+
+    /// An owner's yes gives those who came the names that they have there by now, and an app hears of that one.
+    /// Two can have each other's, and somebody new one that was let go of.
+    #[tokio::test]
+    async fn a_name_from_there_is_put_right_by_the_next_yes() {
+        let moving = Moving::begin().await;
+        let a = &moving.fixture.a;
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        assert!(matches!(
+            moving.bring(&comes("3", NEW)).await,
+            Ok(Brought::New(_))
+        ));
+        moving.nobody_opened_it().await;
+        let ids = [("1", "robin"), ("2", "kim")];
+        assert_eq!(moving.keep(&ids, true).await, Ok(()));
+        let named = |id: &str, name: &str| {
+            let mut who = comes(id, &format!("{id}@example.com"));
+            who.name_there = name.to_owned();
+            who
+        };
+        // The third takes a name that differs from their own in nothing but capitals.
+        let by_now = [("1", "2 there"), ("2", "1 there"), ("3", "3 THERE")];
+        let all: Vec<_> = by_now.iter().map(|(id, name)| named(id, name)).collect();
+        let met = moving.meets(&all.iter().collect::<Vec<_>>()).await;
+        for (one, (id, _)) in met.iter().zip(by_now) {
+            let login = Some(LoginHere {
+                login: format!("{id} there"),
+                stays: None,
+            });
+            assert!(matches!(one, Some(Meets::Here { login: is, .. }) if *is == login));
+        }
+        assert_eq!(moving.put_right(&by_now).await, Ok(BTreeMap::new()));
+        assert_eq!(moving.names().await, "1 2 there, 2 1 there, 3 3 THERE");
+        assert_eq!(moving.told(&a.member).await.as_deref(), Some("2 there"));
+        // Once more the same does nothing.
+        assert_eq!(moving.put_right(&by_now).await, Ok(BTreeMap::new()));
+        let log = "audit_log WHERE kind = 'brought_name_changed'";
+        assert_eq!(moving.count(log).await, "3");
+
+        // The organization says what their name was, and only they say that they came.
+        let person = "SELECT person_id FROM known_elsewhere WHERE id_there = '3'";
+        let person = moving.fixture.database.value(person).await;
+        for (scope, change) in [
+            (
+                format!("organization = '{}'", a.organization),
+                "came_at = now()",
+            ),
+            (format!("person = '{person}'"), "name_there = 'x'"),
+        ] {
+            let mut superuser = moving.fixture.database.superuser().await;
+            let change = format!(
+                "SET hallkeep.{scope}; UPDATE known_elsewhere SET {change} WHERE id_there = '3'"
+            );
+            let done = superuser.execute(AssertSqlSafe(change.clone())).await;
+            let error = done.unwrap_err();
+            let code = error.as_database_error().unwrap().code().unwrap();
+            assert_eq!(code, "23001", "{change}");
+        }
+
+        // Somebody new gets one that is let go of by the same yes, and not before.
+        let (one, new) = (named("1", "robin"), named("4", "2 There"));
+        assert!(matches!(
+            &moving.meets(&[&one, &new]).await[..],
+            [Some(_), None]
+        ));
+        assert_eq!(moving.bring(&new).await, Err(MoveRefused::NameTaken));
+        assert_eq!(
+            moving.put_right(&[("1", "robin")]).await,
+            Ok(BTreeMap::new())
+        );
+        assert!(matches!(moving.bring(&new).await, Ok(Brought::New(_))));
+
+        // So it is with the ids of an app: each has what the other had.
+        let known = [("1", "kim"), ("2", "robin")].map(|(id, called)| {
+            let one = IdAtApp {
+                called: called.to_owned(),
+                login: None,
+            };
+            (id.to_owned(), one)
+        });
+        let known = BTreeMap::from(known);
+        let (store, app) = (&moving.fixture.store, Ref::Id(a.app));
+        let looked = store.look_at_app_person_ids(a.organization, &app, &known);
+        let both = BTreeSet::from(["1".to_owned(), "2".to_owned()]);
+        assert_eq!(looked.await.unwrap().unwrap().unwrap().together, both);
+        let kept = store.keep_app_person_ids(a.organization, moving.by, &app, &known, now());
+        assert_eq!(kept.await.unwrap(), Ok(()));
+        let ids = "SELECT string_agg(k.id_there || ' ' || i.called, ', ' ORDER BY k.id_there)
+            FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
+        assert_eq!(moving.fixture.database.value(ids).await, "1 kim, 2 robin");
+    }
+
+    /// Refusal: nobody gets the name or the id of somebody who keeps it, also when two swap theirs and a third wants
+    /// one of them, or when somebody wants that of one who cannot get another.
+    #[tokio::test]
+    async fn nobody_gets_the_name_or_the_id_of_whoever_keeps_it() {
+        use hallkeep_core::Departures;
+
+        let moving = Moving::begin().await;
+        let a = &moving.fixture.a;
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        for id in ["3", "4"] {
+            let new = moving.bring(&comes(id, &format!("{id}@example.com"))).await;
+            assert!(matches!(new, Ok(Brought::New(_))));
+        }
+        moving.nobody_opened_it().await;
+        let before = "1 1 there, 2 2 there, 3 3 there, 4 4 there";
+        let refused = async |by_now: &[(&str, &str)], who: &[&str], after: &str| {
+            let taken = who
+                .iter()
+                .map(|id| (id.to_string(), MoveRefused::NameTaken));
+            let put = moving.put_right(by_now).await;
+            assert_eq!(put, Ok(taken.collect()), "{by_now:?}");
+            assert_eq!(moving.names().await, after, "{by_now:?}");
+        };
+        refused(&[("1", "2 THERE")], &["1"], before).await;
+        // Both read the same.
+        refused(&[("1", "Kim"), ("2", "KIM")], &["1", "2"], before).await;
+        // The first waits for the second, who waits for one who stays.
+        refused(&[("1", "2 there"), ("2", "3 there")], &["1", "2"], before).await;
+        // Two swap, and the third wants one of theirs.
+        let three = [("1", "2 there"), ("2", "1 there"), ("3", "1 There")];
+        refused(&three, &["2", "3", "1"], before).await;
+        let after = "1 2 there, 2 1 there, 3 3 there, 4 4 there";
+        refused(&three[..2], &[], after).await;
+        refused(&three[2..], &["3"], after).await;
+        // An owner reads that whoever can write theirs keeps it, and whoever waits for that one waits in vain.
+        let asked = [("1", "free", true), ("4", "2 there", false)];
+        let asked = asked.map(|(id, login, writes_login)| AskedAbout {
+            id_there: id.to_owned(),
+            login: login.to_owned(),
+            writes_login,
+            address: format!("{id}@example.com"),
+        });
+        let met = moving.fixture.store.who_meets(a.organization, &asked).await;
+        let stays = met.unwrap().into_values().map(|one| match one {
+            Meets::Here { login, .. } => login.unwrap().stays,
+            Meets::Stays(why) => panic!("{why:?}"),
+        });
+        let stays: Vec<_> = stays.collect();
+        let expected = [WhyLoginStays::TheyWriteIt, WhyLoginStays::Taken].map(Some);
+        assert_eq!(stays, expected);
+        // Whoever left keeps theirs.
+        let by = Acting::operator(a.organization);
+        let left = moving
+            .fixture
+            .store
+            .end_membership(&by, a.shared.membership, now());
+        left.await.unwrap();
+        refused(&[("1", "1 there")], &["1"], after).await;
+        // By the yes to this alone, and for as long as that lasts.
+        let (a_move, print) = moving.by;
+        let store = &moving.fixture.store;
+        let names = BTreeMap::from([("4".to_owned(), "lee".to_owned())]);
+        for (by, at, why) in [
+            ((MoveId::new(), print), now(), MoveRefused::NotAgreed),
+            ((a_move, [9; 32]), now(), MoveRefused::Changed),
+            (moving.by, now() + MOVE_LASTS, MoveRefused::NotAgreed),
+        ] {
+            let put = store.put_names_right(a.organization, by, &names, at).await;
+            assert_eq!(put, Ok(Err(why)));
+        }
+        assert_eq!(moving.names().await, after);
+
+        // The same with their ids at an app.
+        let all = [("1", "one"), ("3", "three"), ("4", "four")];
+        assert_eq!(moving.keep(&all, false).await, Ok(()));
+        for (known, who) in [
+            (vec![("1", "THREE")], "1"),
+            (vec![("1", "three"), ("3", "four")], "1"),
+            (vec![("1", "three"), ("3", "one"), ("4", "One")], "4"),
+        ] {
+            let kept = moving.keep(&known, false).await;
+            let taken = Err((Some(who.to_owned()), MoveRefused::IdTaken));
+            assert_eq!(kept, taken, "{known:?}");
+        }
+    }
+
+    /// Refusal: no name and no id changes at an app that was told of them: by a sign-in, also one that is over and
+    /// of which the log knows nothing any more, by one through another organization, and by an account in it. The
+    /// database holds it as well.
+    #[tokio::test]
+    async fn no_name_and_no_id_changes_once_an_app_was_told_of_somebody() {
+        let moving = Moving::begin().await;
+        let (fixture, a) = (&moving.fixture, &moving.fixture.a);
+        let (store, database) = (&fixture.store, &fixture.database);
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        let forgotten = "SET session_replication_role = replica; DELETE FROM app_person_ids";
+        let provisioned = format!(
+            "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+            VALUES ('{0}', '{1}', 'https://wiki.example.com/scim', 'sealed', '{{}}', 'deactivate', false);
+            INSERT INTO app_accounts (organization_id, app_id, membership_id) VALUES ('{0}', '{1}', '{2}')",
+            a.organization, a.app, a.shared.membership
+        );
+        database.run(provisioned).await;
+        fixture
+            .open_app(a.app, a.organization, fixture.b.organization)
+            .await;
+        for (telling, who, id) in [
+            ("signs in", &a.member, "1"),
+            ("through another", &fixture.b.shared, "2"),
+            ("account", &a.shared, "2"),
+        ] {
+            moving.nobody_opened_it().await;
+            let served = "SET session_replication_role = replica;
+                DELETE FROM app_organizations WHERE organization_id <> served_organization_id";
+            database.run(format!("{served}; {forgotten}")).await;
+            assert_eq!(moving.keep(&[(id, "robin")], true).await, Ok(()));
+            assert_eq!(moving.was_told(id).await, "false", "{telling}");
+            match telling {
+                "account" => {
+                    let has = "UPDATE app_accounts SET known_as = '{shared@example.com}'";
+                    database.run(has).await;
+                }
+                _ => {
+                    let b = fixture.b.organization;
+                    let through = (telling == "through another").then_some(b);
+                    if through.is_some() {
+                        fixture.open_app(a.app, a.organization, b).await;
+                        let access = format!(
+                            "INSERT INTO access (id, organization_id, app_id, membership_id)
+                            VALUES (gen_random_uuid(), '{b}', '{}', '{}')",
+                            a.app, who.membership
+                        );
+                        database.run(access).await;
+                    }
+                    let opened = crate::oidc::tests::opened(store, a.app, who, through).await;
+                    assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+                    let last = "SELECT organization_id FROM audit_log WHERE kind = 'app_opened'
+                        ORDER BY id DESC LIMIT 1";
+                    let of = through.unwrap_or(a.organization);
+                    assert_eq!(database.value(last).await, of.to_string(), "{telling}");
+                    // Nothing else is left of it.
+                    moving.nobody_opened_it().await;
+                    database.run(served).await;
+                }
+            }
+            assert_eq!(moving.was_told(id).await, "true", "{telling}");
+            let mut by_now = comes(id, "any@example.com");
+            by_now.name_there = "robin by now".to_owned();
+            let stays = Some(WhyLoginStays::Told(vec![AppHere {
+                name: Some("wiki".to_owned()),
+                title: "Wiki".to_owned(),
+            }]));
+            let login = LoginHere {
+                login: format!("{id} there"),
+                stays,
+            };
+            let met = moving.meets(&[&by_now]).await;
+            assert!(
+                matches!(&met[..], [Some(Meets::Here { login: Some(is), .. })] if *is == login),
+                "{telling}: {met:?}"
+            );
+            let told = BTreeMap::from([(id.to_owned(), MoveRefused::NameTold)]);
+            assert_eq!(moving.put_right(&[(id, "robin by now")]).await, Ok(told));
+            let another = Err((Some(id.to_owned()), MoveRefused::HasAnother));
+            assert_eq!(moving.keep(&[(id, "robin-2")], true).await, another);
+            for change in [
+                "UPDATE known_elsewhere SET name_there = 'x' || name_there",
+                "DELETE FROM app_person_ids",
+                "UPDATE app_person_ids SET told_at = NULL",
+            ] {
+                let mut superuser = database.superuser().await;
+                let scope = format!("SET hallkeep.organization = '{}'", a.organization);
+                superuser.execute(AssertSqlSafe(scope)).await.unwrap();
+                let change = format!("{change} WHERE person_id = '{}'", who.person.as_uuid());
+                let error = superuser.execute(AssertSqlSafe(change.clone())).await;
+                let error = error.unwrap_err();
+                let code = error.as_database_error().unwrap().code().unwrap();
+                assert_eq!(code, "23001", "{telling}: {change}");
+            }
+        }
+        // An app that knows them by that name, and is told no other, was told it too.
+        moving.nobody_opened_it().await;
+        database.run(forgotten).await;
+        assert_eq!(moving.keep(&[("1", "1 there")], false).await, Ok(()));
+        let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
+        assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+        let told = BTreeMap::from([("1".to_owned(), MoveRefused::NameTold)]);
+        assert_eq!(moving.put_right(&[("1", "robin")]).await, Ok(told));
+        // One that knows them by something else was told no name.
+        let otherwise =
+            "SET session_replication_role = replica; UPDATE app_person_ids SET called = 'x'";
+        database.run(otherwise).await;
+        assert_eq!(
+            moving.put_right(&[("1", "robin")]).await,
+            Ok(BTreeMap::new())
+        );
+    }
+
     /// Refusal: what somebody signed in as elsewhere is told to no app that did not know it.
     #[tokio::test]
     async fn only_an_app_that_knew_it_is_told_the_name_from_there() {
         let moving = Moving::begin().await;
-        let (store, a) = (&moving.fixture.store, &moving.fixture.a);
+        let a = &moving.fixture.a;
         for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
             moving.came(member, id).await;
         }
         moving.nobody_opened_it().await;
         assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
         assert_eq!(moving.keep(&[("2", "kim")], false).await, Ok(()));
-        let told = async |who: &Member, app| {
-            let of = a.organization;
-            let profile = store.as_person(who.person, |mut tx| async move {
-                let profile = tx.profile(of, app, Some(of)).await?;
-                Ok((tx, profile))
-            });
-            profile.await.unwrap().name_there
-        };
+        let told = async |who: &Member, app| moving.told_at(who, app).await;
         assert_eq!(
             told(&a.member, Some(a.app)).await.as_deref(),
             Some("1 there")

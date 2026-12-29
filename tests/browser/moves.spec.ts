@@ -32,7 +32,7 @@ function person(number: number) {
     address: `${login}@example.com`,
     address_here: null as string | null,
     login,
-    login_here: null as string | null,
+    login_here: null as { login: string; stays: unknown } | null,
     ids: { hashed_user_id: `hash-${number}` },
     comes_in: (number % 3 === 0
       ? { password_and_digits: { password, app: number } }
@@ -63,7 +63,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 3,
+    page: 4,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -76,6 +76,7 @@ function list(count: number) {
       signed_up: [] as unknown[],
       before: [] as string[],
       logins: [] as string[],
+      wrote_logins: [] as string[],
     },
     apps: [app("Wiki", count), app("Grafana", count), app("Nextcloud", count)],
     let_past: [] as unknown[],
@@ -93,6 +94,7 @@ function odd() {
   all.changed.signed_up = [changed(8, 20)];
   all.changed.before = [id(9), id(10)];
   all.changed.logins = [id(8), id(9), id(10)];
+  all.changed.wrote_logins = [id(8)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   all.came_before = [
@@ -103,7 +105,9 @@ function odd() {
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
   of(11).here = "came";
-  of(11).login_here = "boss";
+  of(11).login_here = { login: "boss", stays: { told: [{ name: "nextcloud", title: "Nextcloud" }] } };
+  of(5).here = "waits";
+  of(5).login_here = { login: "old.name", stays: null };
   of(7).login = "snyberg";
   of(3).comes_in = { letter: "beside" };
   of(4).comes_in = { letter: "no_password" };
@@ -139,10 +143,13 @@ function odd() {
     id_here: "desk@example.com",
     id_there: there,
     now_of,
+    told: true,
+    put_right: false,
   });
   nextcloud.kept_otherwise = [
     kept("Omar Diallo", 9, "omar@example.com", "Bartholomew Featherstonehaugh-Wellington"),
     kept("Rosa Marin", 50, null, null),
+    { ...kept("Priya Raman", 4, "priya@example.com", null), told: false, put_right: true },
   ];
   return all;
 }
@@ -223,14 +230,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 9 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       const wrong = "What was copied for Nextcloud is not right any more for 1 person";
       await expect(page.getByText(wrong).first()).toBeVisible();
       // Each thing to look at is one step from the yes, and the yes is in reach from there.
-      const leads = page.getByRole("link", { name: "2 people were copied with another sign-in name" });
+      const leads = page.getByRole("link", { name: "2 people keep another sign-in name here" });
       await leads.click();
-      await expect(page.locator("summary", { hasText: "2 people were copied with another sign-in name" })).toBeInViewport();
+      await expect(page.locator("summary", { hasText: "2 people keep another sign-in name here" })).toBeInViewport();
       if (width > 360) {
         const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
         const before = await page.evaluate(() => scrollY);
@@ -241,6 +248,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
       while ((await closed.count()) > 0) await closed.first().click();
+      await expect(page.getByText("wrote this sign-in name themselves").first()).toBeVisible();
       await look("move-odd-open");
       await page.getByRole("button", { name: "Yes, copy 12 people" }).click();
       await page.getByText("said yes just now").waitFor();

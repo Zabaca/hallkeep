@@ -213,6 +213,7 @@ export const kinds: Record<string, Kind> = {
   move_agreed: told("A move from another login server got a yes"),
   member_brought: told("Someone was brought from another login server"),
   brought_password_ended: told("A password from another login server ended unused"),
+  brought_name_changed: told("A sign-in name from another login server was changed"),
   app_person_id_kept: told("Who someone is in an app was kept"),
   saml_answer_too_long: told("An app would be told too much of someone", "could not open too long"),
   saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),

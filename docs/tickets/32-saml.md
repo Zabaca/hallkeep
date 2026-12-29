@@ -507,7 +507,7 @@ Built 2026-12-28, on part one. No migration.
 
 **Not checked:** a real app (32h's list). The page in a browser with the console's look, but for its layout. The mutants.
 
-**Left:** the console's own link for trying knows only OpenID Connect (32g).
+**Left:** the console's own link for trying knows only OpenID Connect (32g). It came with 32g-5.
 
 ## Result of 32e-2
 
@@ -643,7 +643,7 @@ Built 2026-12-28. The page of an app with SAML says how it stands, and how it is
 
 **Mended after its review:** the number of people whom an app knows, which somebody ticks before the kind of name is changed, was only of those who came since the app has the id of now. An app that got another id knows the others still, so all are counted, by the console, the command and the API alike.
 
-**Left:** "See what Notes would be told of you" waits for the second part of 32f, and "nobody was sent there since it has the new certificate" for 32g-5.
+**Came with 32g-5:** "See what Notes would be told of you", and "nobody was sent there since its certificate was changed".
 
 ## 32g on paper
 
@@ -987,3 +987,33 @@ The two lines on GitLab are what `tests/browser/saml/gitlab.spec.ts` asks for. I
 **With the end of an organization joined (40-3):** 0066 makes the two policies for its removal, and `saml_apps_staying` goes before the connections and the keys.
 
 **Not checked:** an app that keeps the first certificate only, for want of one.
+
+## Result of 32g-5
+
+Built 2026-12-28. Another certificate for SAML is gone over to in the console, app by app, or at once when somebody may have the key.
+
+- **A line in Settings,** "The certificate that apps trust", once there is one: until when it is good, how many apps still use the old one, or that it does not open. Where that cannot be read, the other settings are shown without it.
+- **The page** follows how far it is: one certificate; a new one that nothing uses yet; some apps on each; all on the new one. "Make a new certificate" makes it and begins with it while each app stays. If that stops halfway, the page offers to go on or to take the new one away.
+- **Each app** has its steps, the certificate, and "Slack has it: use the new one". Then the way to open it, and the way back. The old one can be ended once no app uses it.
+- **Somebody may have the key:** first what they can do until the certificate is out of each app, with the names, then a tick, then all at once. If it stops halfway, the page says that the old key is not ended, also to whoever comes later, and the button goes on from there. It never makes a third key. In the end it names the stolen certificate by its fingerprint, also when the answer to its end was lost, and every app, since that certificate has to come out of each, and those that have to get the new one.
+- **The key does not open:** the same without that question, and nobody is offered to begin while the apps stay with it.
+- **On Home,** for whoever may change apps: a certificate that ends within 60 days or has ended, the old one too as long as an app is answered with it, a change left for 7 days, a key that does not open. The worst alone is said.
+- **The first line of an app's page** says when nobody was sent there since its certificate was changed. It is from the log: the app's own change, or one of all apps at once.
+- **"See what Notes would be told of you"** leads from there to the trial of that app (32f, part two). It is shown to whoever may read the log, as the trial itself asks, and also to those without access.
+
+**Other than on paper:**
+
+- **The new one is the one that was made later,** also when the command turned all apps back to the other. Then the page offers to begin with it once more, or to take it away.
+- **"Nobody can use it"** speaks of this organization alone: "Nobody of Northwind Dental can use it". An app can be open to people of others, and that is not told.
+- **"5 apps trust it"** is "5 apps are answered with it. An app that does not have it lets nobody in. One that still has an older one trusts that one too." So it is true also for whoever comes after all went over at once.
+- **The old certificate stands beside the way back,** since an app that takes a single one has the new one in its place by then.
+- **What was refused or failed** stands at the top until the next press, since its button is gone when something else was done meanwhile.
+- "Nobody notices" is not true of every app. One that reads our metadata again by itself and keeps only the last certificate (passport-saml-metadata 5.0.0, as it comes) is out as soon as a new one is there. The page says so beside the button and after it, and to change that one first.
+- After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
+- When there are two and the new one's key may be taken, the old one is ended first, and then the same is offered for the new one.
+
+**Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Twenty-six deciding lines were broken one at a time, and each is red. One was held by nothing at first, that every app is read and not the first 200; its test made apps that no list shows.
+
+**Not checked:** Firefox and WebKit. Of the browser suite, all walks of the console ran, and nothing else. A real app that others make: `scripts/test-saml-apps` does that for the command.
+
+**Left:** when the *new* key does not open while the old one does, the page says so and lets each app go back; to end the new one takes the command. An app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.
