@@ -88,7 +88,7 @@ It reads authentik once more and holds each person against what the owner read. 
 | Since the owner looked | What happens |
 |---|---|
 | Nothing is another | They come, with the password and the digits that they have there |
-| Their password, or what is asked for beside it, such as the app that shows their digits | They come without either, and are named. An admin has a link sent to them, from their page in the console |
+| Their password, or what is asked for beside it, such as the app that shows their digits | They come without either, and are named. An admin has a link sent to them: [who has not come yet](#who-has-not-come-yet) |
 | Their name, their address, what they sign in as, or an id of theirs | They do not come, and are named. If the change is right, ask an owner anew |
 | They were disabled or locked, or can write their own address now | They do not come, and are named. Mend it there and give the same command again |
 | They were added | They do not come, are in no file, and are named. The next page has them |
@@ -116,6 +116,22 @@ The page asks the owner to look at each of them, and the command names them. If 
 **To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may take them for somebody new. In authentik nothing was changed.
 
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
+
+## Who has not come yet
+
+Whoever was brought and has not signed in here since is listed in the console: **People** says how many there are, and "See who" opens them. An agent reads the same with `GET /api/v1/organizations/ORGANIZATION/not-come`. Whoever signs in goes off the list by itself, wherever in this Hallkeep it was.
+
+- **Who can still come with their password** is there with the day until which it is good. After it they need a letter.
+- **Who needs a letter** is marked already. Whoever may start a recovery sends it, to 100 people at once. Each link works once, for seven days. To send it is to say that you know these people.
+- **Nobody is written to unasked,** and no agent writes to several. For one person an agent can start a recovery, which a person has to allow.
+- **These letters count toward the 200 that an organization can send in a day,** with its invitations and recoveries. The page says how many can still go today. When more are marked, the first in the list get theirs, and the others are named. `HALLKEEP_MAIL_LETTERS_A_DAY` makes it more.
+- **Whoever has a role inside Hallkeep gets none of these.** Make sure that it is them, and start a recovery on their page: its link lasts an hour.
+- Whoever came, left or got a role while you were marking gets no letter, and is named with why.
+- **An owner whose password stays past its days** is named to the other owners, with what ends that.
+
+From 30 days before the first password ends, the console's home says it as well. Where people come by a letter alone, it does so once they have been here for 60 days.
+
+**Somebody was brought by mistake?** End their membership, as anybody else's.
 
 ## 4. Bring the groups and the apps
 

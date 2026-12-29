@@ -688,6 +688,23 @@ With 850 it is more than the 600 that were guessed. The name comes first, since 
 - *Putting a name right by the next yes, without a button,* is what I would do. The other way is a button for each person, which 200 names make a day's work.
 - *The ids go with the person,* which differs from what was written before ("only with the app"): then the app had to go and come again. As no app was told, nothing is lost by it.
 
+## 36d-3, who has not come: built
+
+2026-12-28, on top of 36d-2c (branch `36d-3`, migration 0070). As on the paper below, but for this:
+
+- *The routes are `/not-come`, `/not-come/counts` and `/not-come/letters`,* and not `GET /people?not_come=true`: each line has more than the list of people has, and what it costs is paid only by who asks for it. `needs_letter` gives those who get in by a letter alone, or the others.
+- *The letters count toward the daily limit.* The paper said that a recovery does not count today. That is wrong: a recovery that was started has always counted for whoever is invited after it, but no recovery is held up by it. These are. The page says before the press how many can still go today, and what happens with the rest.
+- *"Has come" is whoever signed in anywhere in this Hallkeep since the move.* They go off the list, and get no letter, without a word on where. A test has somebody who belongs to two organizations.
+- *Each letter is judged as it is pressed and once more as it goes out.* Whoever came, left or got a role since they were marked gets none, and is named with why. So is whoever has one on its way, or got five today.
+- *Two people who press at once, at two copies of the program, send no more than one could:* a change holds the organization, and the second sees the letters of the first.
+- *No agent sends them,* whatever its role, and it does not wait for a yes either: `for_people`, with what it can do for one person.
+- *The day on which a password ends* is read behind a wall of its own (0070), by the organization alone whose move made the person, and only while they have not come. Never the hash. A password that is past its day and still there is an owner's. It is not in the list as one that counts, because that would say of the other owners what only owners may know; owners read it above the list.
+- *Whoever comes for the first time and had nothing here* is no longer asked what should happen with how they signed in before, on the page of the link. The letter that follows says "You can sign in now" and not "You are back in". Whoever came with a password is still asked, since that is from before.
+
+**Measured** in the store, in a build for tests on a loaded machine, with 10,000 people who have not come: the numbers 0.07 to 0.11 s, a page of 100 of the list 0.08 to 0.34 s, 100 letters written down 1.7 s.
+
+**Not done:** the list cannot be searched in the console, only by the API. The page loads 100 of each kind at a time.
+
 ## 36d-3, before any code
 
 Written 2026-12-28 on top of 36d-2c. Read in the code that is there; nothing was run.
