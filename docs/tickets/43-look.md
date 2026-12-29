@@ -211,3 +211,13 @@ Each can go to `main` alone. A second language is not in it.
 
 **Not looked at.** A picture with a wide gamut. The pages with a picture were walked once by hand in Firefox and WebKit; the journeys that stay run in Chromium.
 
+## Result of 43e (2026-12-28): the line of text, and a look in a file
+
+**What works.** An organization, and each of its apps, has a line of its own words: `line` on `PATCH /look` and `/apps/{app}/look`, `hallkeep look set --line`, `look clear line`. It is quoted on the side of the question, under "Northwind Dental says", on the pages that take the look. A configuration file holds `[organization.look]` and `[apps.NAME.look]`: colour, line and the three addresses, "" to take one away, and no pictures. An export writes what is set. An agent's plan that sets or changes a line or an address waits for a person, as the change does by hand.
+
+**Refused:** more than 120 characters, a second line, marks that turn the writing, and anything that could be read as a link, an address or a number to call (`could_be_a_link`, the rule of names in letters).
+
+**Built.** `values::look_line`; the column was 0054's, so no migration. A file's look is a step of a plan of its own, `ChangeLook`, after the apps are added, which writes the same entry as by hand and is judged by it. A change by hand of an organization or app that a file sets now says so for its look too.
+
+**Looked at** at 360 x 740. A title of more than 40 characters is not said again beside the line: it says "The organization says". With ordinary titles, the longest line and three links the passkey button begins at about 570 of 740. With titles of 200 characters and the longest line at once it begins at about 740 to 760: one short scroll (`app.spec` holds both).
+
