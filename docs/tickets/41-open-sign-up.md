@@ -305,6 +305,30 @@ Two settings of the app's maker, both off: **only addresses of these domains**, 
 
 **For the lead to say:** (a) the domains are told only after the digits; (b) fresh digits for somebody known, where domains are set; (c) an agent with the right to give access may say yes, as in 25b. I would take all three.
 
+**Decided by the lead (2026-12-29):** yes to all three. For (c): where agents wait for a person, a yes to somebody who signed up from outside is one of the changes that wait, and the person's page says that it is somebody new from outside, with the address that they showed. Turning the waiting off says how many wait and that they go on waiting. The list of who waits can be narrowed by domain, and many turned away in one go if that stays under some 80 lines.
+
+## Result of part 6
+
+Both settings are there, by API, command and MCP, off until somebody sets them. They are kept in 0060 with one more column: `memberships.is_stranger`, for whoever signed up by themselves and was let in by nobody yet.
+
+**What came out otherwise than on paper**
+
+- A code counts as fresh for an hour, and not for ten minutes: that is how long digits last for whoever is new, and one time is easier to explain. Any code that was typed in the same browser counts, also one to sign in with.
+- Whoever is known and whose address was not shown just now is asked for a code first, whatever its domain is, and reads only after it whether the domain is one of them.
+- The letter to an admin about somebody from outside names neither the name nor the address: both were chosen by a stranger. The list has them.
+- `waiting` counts a moment late, since a job passes the asking on.
+- Whoever can answer and could not before is written to when somebody waits already, also where nobody signs up.
+
+**An agent that lets in somebody from outside** waits for a person, whichever way it does so: by a yes to the asking, by access given to them or to a group that they are in, or by putting them into a group that has some. The risk is `lets_in_stranger`. A person who does it themselves is not asked again. Once somebody was let in they are a stranger no more. When it was done at the machine the mark stays, so an agent can be asked once more.
+
+**Many at once** is a command alone, `hallkeep access-request decline --domain bad.example`, some 60 lines. It says no to each by the route that is there, so the log has every one, and only to whoever signed up by themselves: somebody who was invited from that domain stays in the list. The console has no button for it.
+
+**On the heap now:** the steps of a plan and the weighing of a change. Together they came to more than a thread's 2 MiB of stack in a build for tests.
+
+**Checked with:** the tests at R57, and 20 deciding lines broken by hand, each of which turns a test red.
+
+**Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
