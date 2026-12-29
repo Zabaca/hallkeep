@@ -576,6 +576,10 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *Whoever opened the app through another organization* is seen across the walls, by their sign-ins to it, also after it was closed to that one. They are left out as whoever opened it from here. Such a sign-in is deleted a day after its end, so before that the command says when not to go on. A mark that lasts would have to be kept for everybody who opens any app, and is not built.
 - **Is a wrong id put right by the next yes, as the name is? Yes,** as long as no app was told of the person by it: built with the name in 36d-2c, where what an app was told is in the database for good. An owner sets no id by hand: they could only copy what the page can read by itself. An id that an app was told stays, and then the app is not switched, or the two are joined in the app.
 
+- *Found on the way: the second page for a large company was never made.* For 10,000 people who had come, asking whom of them the organization knows took more than 15 s and was broken off: behind the walls Postgres went through everybody for each of them. It takes 0.15 s now, all ids that are kept are read in 0.1 s, and a test counts what is read.
+
+After it: the whole suite, the page in the browser, and "Done when" against 2026.11.1.
+
 **The demand on 36e is wider by this:** `check APP` stops where the **id** that is kept is not the one of today, and not only where the sign-in name is. The API gives nobody the ids for that. `check` sends what authentik tells the app of each person today, and is told of whom another one is kept, of whom none, and of whom an app was told already. It takes the right to manage the app, in the organization that the app is of. So no id leaves Hallkeep, an agent that may read learns none, and whoever guesses learns only what the app itself would tell them.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
