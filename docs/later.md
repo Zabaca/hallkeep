@@ -542,3 +542,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The console lets somebody in to an app without asking for a role, also where the app has roles | Offer the roles in the same step | 46b-2 |
 | Moving in: whoever is locked or turned off in an authentik stays behind and is named | 36d-4: bring them turned off until an admin says so; a mark on the membership that every place reads which asks who gets in | 36 |
 | Moving in: apps with SAML are left behind | A ticket of its own; 32 has what they need | 36 |
+| An outside account that was taken off somebody, and is another one's, cannot be connected by them, and an admin can do nothing about it. **With part 4 of 44** | Part 4: an admin gives it free | PR 221 |
