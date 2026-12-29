@@ -9,6 +9,7 @@ import { App, anotherOrganization } from "./app.ts";
 import { ask } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, listen, setUp, test } from "./hallkeep.ts";
+import { digitsOf } from "./post.ts";
 
 interface Look {
   colour: string;
@@ -52,6 +53,8 @@ const LOOKS: Record<string, Look> = {
   },
 };
 
+const PASSWORD = "seven green boats";
+
 const ADDRESSES = {
   help_address: "https://example.com/help",
   terms_address: "https://example.com/terms",
@@ -83,6 +86,23 @@ async function dress(hallkeep: Hallkeep, page: Page, browser: Browser, look: Loo
     });
     expect(answer.ok(), await answer.text()).toBe(true);
   }
+}
+
+/** A password and a second step for the owner, who is signed in on `page`. */
+async function secondStep(hallkeep: Hallkeep, page: Page) {
+  await page.goto(`${hallkeep.address}/ways-in`);
+  await page.getByRole("button", { name: "Send a code to it" }).click();
+  await page.getByLabel(/^The six digits/).fill(await hallkeep.mailbox.digits("robin@example.com"));
+  await page.getByRole("button", { name: "This address is mine" }).click();
+  await page.goto(`${hallkeep.address}/ways-in/password`);
+  await page.getByLabel("Your new password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Set it" }).click();
+  await page.goto(`${hallkeep.address}/ways-in/second-step`);
+  await page.getByText("I cannot use the picture").click();
+  const key = await page.locator("code.secret").innerText();
+  await page.getByLabel(/^The six digits/).fill(digitsOf(key));
+  await page.getByRole("button", { name: "Turn it on" }).click();
+  await page.locator(".codes").waitFor();
 }
 
 /** A page at a device of its own, which hears what every page hears. */
@@ -152,6 +172,7 @@ for (const [name, look] of Object.entries(LOOKS)) {
       const rules = { methods: ["passkey", "password", "email_code"], second_step: false };
       await hallkeep.database`UPDATE organizations SET rules = ${hallkeep.database.json(rules)}
         WHERE name = 'northwind-dental'`;
+      await secondStep(hallkeep, page);
       hallkeep.run("person", "invite", "sam@example.com");
       const invitation = await hallkeep.mailbox.invitation("sam@example.com");
       const at = (path: string) => `${hallkeep.address}${path}`;
@@ -176,6 +197,11 @@ for (const [name, look] of Object.entries(LOOKS)) {
       await see(stranger, "another-way");
       await stranger.goto(at(`/sign-in/password${request}`));
       await see(stranger, "password");
+      await stranger.getByLabel("Your email address").fill("robin@example.com");
+      await stranger.getByLabel("Your password").fill(PASSWORD);
+      await stranger.getByRole("button", { name: "Sign in" }).click();
+      await expect(stranger.getByLabel(/^The six digits/)).toBeVisible();
+      await see(stranger, "second-step");
       await stranger.goto(at(`/sign-in/code${request}`));
       await see(stranger, "code");
       await stranger.getByLabel("Your email address").fill("lee@example.com");
