@@ -412,4 +412,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Trying SAML: two lines can be broken with no test red, `signed: connection.signed` (always both) and the address (always the first) | A test each; the probes are in `../hallkeep-wt/lists/r200a/` | PR 200 |
 | Trying SAML: with ForceAuthn the page does not say that they must sign in again; an address that is told only as an attribute and was not said to be theirs is asked for on the way, and the page does not say so | Two sentences | PR 200 |
 | `hallkeep try --sent` with another organization's address: the command warns, the page still says that the app opens | The page says it too | PR 200 |
-
+| Provisioning: a yes about an account is held against people's roles when it is said, and it lasts a day at most | Hold it against them once more when it is carried out | PR 198 |
