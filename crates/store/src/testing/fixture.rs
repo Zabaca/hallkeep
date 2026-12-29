@@ -669,7 +669,7 @@ async fn side(
     let login = OutsideLoginId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2)")
+        sqlx::query("INSERT INTO outside_logins (id, organization_id, kind, title) VALUES ($1, $2, 'google', 'Google')")
             .bind(login.as_uuid())
             .bind(id),
     )
@@ -754,6 +754,8 @@ async fn side(
         "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
+        "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
+        "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
         "INSERT INTO saml_addresses (organization_id, app_id, entity_id, place, address) VALUES ($1, $2, 'https://wiki.example.com', 1, 'https://wiki.example.com/saml')",
         "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called) VALUES ($1, $2, $7, 'called before')",

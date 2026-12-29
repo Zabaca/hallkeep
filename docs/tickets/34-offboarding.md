@@ -50,7 +50,6 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **A date ends** when the membership ends, when somebody comes back, and when the organization ends, also one that is brought back. At most two years ahead.
 - **The person is told nothing.** Before the date is set the console and the command say so when the person has a role and can therefore read it.
 - *Measured:* 300 dates due at once are ended in 22 s, 75 ms each, on a machine with a load of 70. They are ended before the start listens, so that many together would hold a start that long.
-- *Known:* the test of the migrations' order (`setup.rs`) leaves 0071 out of what can have run before 0050, as it does 0054.
 
 ## From the reading of PR 141 (2026-12-27)
 

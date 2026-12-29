@@ -534,10 +534,11 @@ pub async fn passkey_finish<S: Storage>(
     if PersonId::from_uuid(person) != full.person() {
         return Err(Problem::StepOver);
     }
-    let passkey = here
-        .site
-        .passkeys
-        .read_new(&answer.credential, &state, name)?;
+    let passkeys = &here.site.passkeys;
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, name);
+    let passkey = passkey.await?;
     let now = OffsetDateTime::now_utc();
     let domain = &here.site.domain;
     let added = app.storage.add_passkey(&full, domain, &passkey, now);

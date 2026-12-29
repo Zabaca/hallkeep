@@ -1,14 +1,21 @@
 //! The twenty lies of ticket 44. Each is told by a server that is honest in all else, and the same server
 //! without the lie signs somebody in, so what is refused is the lie.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use aws_lc_rs::signature::KeyPair;
-use hallkeep_outside::{Asked, Fault, LONGEST_ANSWER, Login, MOST_KEYS, NotSent, OnlyWith};
+use hallkeep_outside::{
+    Answer, Asked, Fault, LONGEST_ANSWER, Login, MOST_KEYS, NotSent, OnlyWith, Request, Returned,
+    Sends,
+};
 use serde_json::{Value, json};
 use time::Duration;
+use tokio::task::JoinSet;
 
 use crate::fake::{
-    A_STRANGERS, Fake, ISSUER, NOW, OF_A_CURVE, OF_ANOTHER_CURVE, Signs, THEIRS, US, ago, seconds,
-    shown, shown_of_a_curve,
+    A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OF_A_CURVE, OF_ANOTHER_CURVE, Signs, THEIRS, US, ago,
+    in_base64, seconds, shown, shown_of_a_curve,
 };
 
 type Lie = fn(&mut Fake);
@@ -1063,6 +1070,95 @@ async fn how_somebody_signed_in_there_is_told_as_their_word() {
 }
 
 /// Lie 20.
+/// Refusal R54: a key that is longer than any that can sign is none.
+#[tokio::test]
+async fn a_key_that_is_too_long_is_passed_over() {
+    let long = |letters: usize| "k".repeat(letters);
+    let named = |id: String| {
+        let mut fake = Fake::honest();
+        fake.header["kid"] = id.clone().into();
+        fake.keys = json!({ "keys": [shown(&THEIRS, &id)] });
+        fake
+    };
+    let login = Fake::login();
+    assert!(named(long(1400)).signs_in(&login, nothing()).await.is_ok());
+    let said = named(long(1401)).signs_in(&login, nothing()).await;
+    assert_eq!(said.unwrap_err(), Fault::NotSigned);
+    let mut fake = Fake::honest();
+    let mut another = shown(&THEIRS, "first");
+    another["n"] = "A".repeat(1404).into();
+    fake.keys["keys"].as_array_mut().unwrap().push(another);
+    // With both, the token would not say which of them it means.
+    assert!(fake.signs_in(&login, nothing()).await.is_ok());
+}
+
+/// Refusal R54: what a server sent is let go before it is asked for more.
+#[tokio::test]
+async fn whoever_waits_for_a_server_holds_nothing_of_what_it_sent() {
+    /// Answers when all fifty have asked, and measures just before it does.
+    struct Slow {
+        fake: Fake,
+        most: AtomicU64,
+    }
+    impl Sends for Slow {
+        async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+            self.most.fetch_max(mebibytes(), Ordering::Relaxed);
+            self.fake.send(request).await
+        }
+    }
+    let much = json!([vec![json!({ "": 0 }); 6_000], "a".repeat(180_000)]);
+    let mut fake = Fake::honest();
+    fake.document["more"] = much.clone();
+    // No key is known that signed this, so the keys are asked for once more while the answer is there.
+    let part = |part: Value| in_base64(part.to_string());
+    let token = format!(
+        "{}.{}.AAAA",
+        part(json!({ "alg": "RS256", "kid": "new" })),
+        part(json!({}))
+    );
+    let mut told = fake.exchanged.1.clone();
+    told["id_token"] = token.into();
+    told["more"] = much;
+    assert!(told.to_string().len() < LONGEST_ANSWER);
+    instead(&mut fake, TOKEN, 200, told.to_string());
+    let slow = Arc::new(Slow {
+        fake,
+        most: AtomicU64::new(0),
+    });
+    let before = mebibytes();
+    let mut all = JoinSet::new();
+    for _ in 0..50 {
+        let slow = slow.clone();
+        all.spawn(async move {
+            let login = Fake::login();
+            let server = login.look_up(&*slow, NOW).await.unwrap();
+            let mut trip = slow.fake.goes(&login, server, nothing()).unwrap();
+            let returned = Returned::read(&trip.query()).unwrap();
+            let back = trip
+                .begun
+                .back(returned, &login, &trip.server, *BROWSER, NOW);
+            let said = back.unwrap().finish(&*slow, &mut trip.server, NOW).await;
+            assert_eq!(said.unwrap_err(), Fault::NotSigned);
+        });
+    }
+    all.join_all().await;
+    let more = slow.most.load(Ordering::Relaxed).saturating_sub(before);
+    assert!(more < 60, "{more} MiB");
+}
+
+/// What this program has of the machine's memory.
+fn mebibytes() -> u64 {
+    let id = std::process::id().to_string();
+    let said = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &id])
+        .output();
+    let said = String::from_utf8(said.unwrap().stdout).unwrap();
+    said.trim().parse::<u64>().unwrap() / 1024
+}
+
 #[tokio::test]
 async fn an_answer_has_an_end() {
     let lies: &[(&str, Lie, Fault)] = &[

@@ -144,7 +144,7 @@ A way to prove who you are: a passkey, a password with a second step, an emailed
 _Avoid_: Factor, authenticator, credential
 
 **Outside login**:
-Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login.
+Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login. An owner or an admin tries one by going there and back with an account of their own, and nothing comes of that but that it was tried.
 _Avoid_: Identity provider or IdP, upstream, source, social login
 
 **Proof**:

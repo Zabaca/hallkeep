@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+<title>Try {{ title }}</title>
+</head>
+<body>
+<main class="leaves whole">
+<section class="leaf">
+<h1>Try {{ title }}</h1>
+<p class="lede">You go there and come back with an account of your own. A try signs nobody in, connects nobody and lets nobody join.</p>
+</section>
+<section class="leaf sheet trial" aria-label="The outside login">
+<h2>Enter this at the other server first</h2>
+<dl><dt>Return address</dt><dd><code>{{ return_address }}</code></dd></dl>
+<p>Letter for letter. While it is missing there, that server says so on a page of its own, and you do not come back here.</p>
+<h2>The other server</h2>
+{% if let Some(missing) = missing %}<p>The client ID or the secret is not here yet. {{ missing }}</p>
+{% else if let Some(trouble) = &trouble %}<p role="alert">{{ trouble.detail }}</p>
+{% if let Some(names) = &trouble.names %}<dl><dt>It says that it is</dt><dd><code>{{ names }}</code></dd></dl>
+<p>Which server a login leads to never changes. Add another login with that issuer, and remove this one.</p>
+{% else %}{% if let Some(entered) = &trouble.entered %}<dl><dt>Its issuer, as it was entered here</dt><dd><code>{{ entered }}</code></dd></dl>
+<p>Look at this first, letter for letter. Which server a login leads to never changes, so if it is wrong, add another login and remove this one. If it is right, go on with the next line.</p>
+{% endif %}<p>{{ trouble.whose }}</p>
+{% endif %}{% else if let Some(found) = &found %}<p>It was found, and it can do what is needed.</p>
+<dl><dt>It says that it is</dt><dd><code>{{ found }}</code></dd></dl>
+{% if !names_itself %}<p>It does not say who it is when it sends somebody back. Only the return address tells it from another server, so never enter that address at a second one.</p>
+{% endif %}{% endif %}<h2>Who could come</h2>
+<p>{{ who_could_come }}</p>
+<h2>What you give away</h2>
+<p>{{ they_learn }}</p>
+<p>{{ whoever_runs_it }}</p>
+{% if found.is_some() %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Go on to {{ title }}</button></form>
+{% endif %}</section>
+</main>
+</body>
+</html>

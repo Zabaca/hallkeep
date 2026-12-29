@@ -21,6 +21,7 @@ hallkeep-front-check.workspace = true
 hallkeep-keys.workspace = true
 hallkeep-mcp.workspace = true
 hallkeep-oidc.workspace = true
+hallkeep-outside.workspace = true
 hallkeep-saml-sign-in.workspace = true
 hallkeep-scim.workspace = true
 hallkeep-signin.workspace = true
@@ -54,7 +55,6 @@ base64.workspace = true
 # Hashes as another login server has them.
 bcrypt.workspace = true
 futures-util.workspace = true
-hallkeep-outside.workspace = true
 hallkeep-store = { workspace = true, features = ["testing"] }
 jsonwebtoken.workspace = true
 # The certificate of a mail server that only a test speaks to.
