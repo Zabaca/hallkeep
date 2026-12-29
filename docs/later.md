@@ -538,3 +538,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Signing up: whoever has many /48s of IPv6 counts as many sites (26 use up the letters of one app, 83 those of all) | Count by the network's owner, if it is ever seen | PR 224 |
 | Signing in by SAML takes longer with the number of apps with SAML that the organization has or had: 2.7 ms with 100, 8 with 1,000, 23 with 5,000 | A column with the folded addresses and an index on it, if anybody has thousands | PR 218 |
 | The page for signing up by a link does not say whose customer somebody becomes | Say the app's organization on it, by 43b's line | PR 214 |
+| A customer's owner does not see an app that was opened to them: their console says "No apps yet" and `GET .../apps` lists only their own; access is given by the command or the API. **Before 46b-5** | A list of the apps that are open to an organization, for its owner | 46b-2 |
+| The console lets somebody in to an app without asking for a role, also where the app has roles | Offer the roles in the same step | 46b-2 |
