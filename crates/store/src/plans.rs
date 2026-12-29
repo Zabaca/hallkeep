@@ -488,7 +488,7 @@ impl<'a> Work<'a> {
 
     /// Once all apps have the ids that the plan gives them, whichever of them came first.
     async fn tell_shared(&mut self, tx: &mut Tx<InOrganization>) -> Result<()> {
-        tx.tell_shared_ids(self.by, &mem::take(&mut self.shares))
+        tx.tell_shared_ids(self.by, self.judged, mem::take(&mut self.shares))
             .await
     }
 

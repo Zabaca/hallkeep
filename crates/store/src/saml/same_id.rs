@@ -5,8 +5,9 @@
 use std::collections::HashSet;
 
 use hallkeep_core::{
-    Acting, AppId, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow, SamlChange,
-    SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming, saml_server,
+    Acting, AppId, MembershipId, NotAllowed, OrganizationId, Role, SamlAccount, SamlApp,
+    SamlAppBefore, SamlAppNow, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove,
+    SamlNaming, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::called::name_in;
 use crate::error::Result;
-use crate::manage::{each, mention};
+use crate::manage::{Judged, each, mention};
 use crate::scope::{InOrganization, Tx};
 
 use super::SamlShares;
@@ -304,9 +305,9 @@ impl Tx<InOrganization> {
         Ok(each(&ended, |one| AppId::from_uuid(*one)))
     }
 
-    /// From now on the app is another account at its service than those that have or had its id until now. Says
-    /// whether that is news.
-    pub(super) async fn say_another_account(&mut self, app: AppId) -> Result<bool> {
+    /// From now on the app is another account at its service than those that have or had its id until now. Gives
+    /// those of which that is news.
+    pub(super) async fn say_another_account(&mut self, app: AppId) -> Result<Vec<AppId>> {
         // Whoever comes to the app at this moment comes before it was said.
         sqlx::query(
             "SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2 FOR UPDATE",
@@ -315,37 +316,90 @@ impl Tx<InOrganization> {
         .bind(app.as_uuid())
         .execute(self.connection())
         .await?;
-        let said = sqlx::query(
+        let said: Vec<Uuid> = sqlx::query_scalar(
             "INSERT INTO saml_other_accounts (organization_id, entity_id, app_id, other_app_id)
             SELECT $1, c.entity_id, c.app_id, k.app_id FROM saml_connections c
             JOIN saml_app_ids k ON k.organization_id = $1 AND k.entity_id = c.entity_id
                 AND k.app_id <> c.app_id
-            WHERE c.organization_id = $1 AND c.app_id = $2 ON CONFLICT DO NOTHING",
+            WHERE c.organization_id = $1 AND c.app_id = $2 ON CONFLICT DO NOTHING
+            RETURNING other_app_id",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
-        .execute(self.connection())
+        .fetch_all(self.connection())
         .await?;
-        Ok(said.rows_affected() > 0)
+        Ok(each(&said, |one| AppId::from_uuid(*one)))
     }
 
     /// Says in the log for which others each of these can be taken, once all of them are what they become. Of
     /// two that get one id together either can say that it is another account, so that is said first, and then
     /// told once: at the later one.
-    pub(crate) async fn tell_shared_ids(&mut self, by: &Acting, all: &[SamlShares]) -> Result<()> {
+    ///
+    /// Whoever does it reaches everybody whose names count no more with this.
+    pub(crate) async fn tell_shared_ids(
+        &mut self,
+        by: &Acting,
+        own: &Judged,
+        mut all: Vec<SamlShares>,
+    ) -> Result<()> {
         if all.len() > 1 {
-            for one in all.iter().filter(|one| one.another_account) {
-                self.say_another_account(one.app.id).await?;
+            for one in all.iter_mut().filter(|one| one.another_account) {
+                let said = self.say_another_account(one.app.id).await?;
+                one.apart.extend(said);
             }
         }
-        let gets_it = |one: &&SamlShares| one.had.as_ref() != Some(&one.is.id);
+        for one in &all {
+            let takes = self.role_to_set_aside(one).await?;
+            if !own.reaches(takes) {
+                return Err(NotAllowed::AboveOwnRole.into());
+            }
+            self.watched.saw_that_it_takes(takes);
+        }
+        let gets_it = |one: &&SamlShares| one.had_id() != Some(&*one.is.id);
         let gets = all.iter().filter(gets_it);
         let mut later: HashSet<_> = gets.map(|one| (one.app.id, &*one.is.id)).collect();
-        for one in all {
+        for one in &all {
             later.remove(&(one.app.id, &*one.is.id));
             self.tell_shared_id(by, one, &later).await?;
         }
         Ok(())
+    }
+
+    /// The highest role of whoever was known to one of these and is nobody there with this change: another account
+    /// under the same id, as that was said just now; the app itself, under the id that it gives up; and one with
+    /// another id, at an address that the app gets. Nobody here reaches somebody who never belonged here, so for
+    /// them it is an owner's.
+    async fn role_to_set_aside(&mut self, shares: &SamlShares) -> Result<Role> {
+        let is = &shares.is;
+        let gets_id = shares.had_id() != Some(&*is.id);
+        let had = shares.had.as_ref();
+        let gets = is
+            .addresses
+            .iter()
+            .filter(|one| gets_id || !had.is_some_and(|had| had.has_address(&one.address)));
+        let gets: Vec<_> = gets.map(|one| one.address.clone()).collect();
+        let known: Vec<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT DISTINCT m.id FROM saml_app_ids k
+            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = k.app_id
+                AND n.entity_id = k.entity_id
+            LEFT JOIN memberships m ON m.organization_id = $1 AND m.person_id = n.person_id
+            WHERE k.organization_id = $1 AND CASE WHEN k.entity_id = $3 THEN k.app_id = ANY ($4)
+                ELSE (k.app_id = $2 AND k.entity_id = $5) OR k.addresses && $6 END",
+        )
+        .bind(self.organization())
+        .bind(shares.app.id.as_uuid())
+        .bind(&is.id)
+        .bind(each(&shares.apart, |one| one.as_uuid()))
+        .bind(shares.had_id())
+        .bind(gets)
+        .fetch_all(self.connection())
+        .await?;
+        if known.contains(&None) {
+            return Ok(Role::Owner);
+        }
+        let known: Vec<_> = known.into_iter().flatten().collect();
+        self.highest_of(&each(&known, |one| MembershipId::from_uuid(*one)))
+            .await
     }
 
     /// Those that have or had its id, or that are or were at a server where it is, with another id. Of what the
@@ -382,7 +436,7 @@ impl Tx<InOrganization> {
         .bind(app.id.as_uuid())
         .bind(&is.id)
         .bind(same)
-        .bind(&shares.had)
+        .bind(shares.had_id())
         .fetch_all(self.connection())
         .await?;
         let mut others = rows
@@ -457,8 +511,9 @@ mod tests {
 
     use hallkeep_core::{
         AppChange, Approvals, Asked, Decision, Event, Failure, GrantFilter, Holder, Management,
-        MembershipId, Organizations, Page, Permission, Plans, Ref, Risk, SamlAddress, SamlApp,
-        SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Thing, Yes, decide_access,
+        MembershipId, NotAllowed, Organizations, Page, Permission, Plans, Ref, Risk, Role,
+        SamlAddress, SamlApp, SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Thing,
+        Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
@@ -466,15 +521,15 @@ mod tests {
 
     use super::super::in_a_plan::moves;
     use super::super::tests::{
-        ANSWERS, BEGUN_HERE, add, admin, connection, filled, granted, new, now, opened, shown,
-        waits,
+        ANSWERS, BEGUN_HERE, add, admin, agent_of_owners, connection, filled, granted, is_owner,
+        new, now, opened, shown, waits,
     };
     use super::*;
     use crate::Store;
     use crate::approvals::to_ask;
     use crate::error::Error;
-    use crate::manage::tests::agent;
-    use crate::testing::{Fixture, Member, Side, open, patient, within_a_minute};
+    use crate::manage::tests::{agent, inside};
+    use crate::testing::{Fixture, Member, Side, end_membership, open, patient, within_a_minute};
 
     const ID: &str = "https://notes.example.com";
 
@@ -1510,6 +1565,218 @@ mod tests {
         add(store, &by, &beside).await.unwrap();
         let moved = answers_at("https://other.example.com/saml");
         waits(store.change_saml_app(&robot, &own, None, &moved).await);
+    }
+
+    /// Notes, where an owner is the boss, and who else is one: the admin is none.
+    async fn notes_of_an_owner(fixture: &Fixture, leaves: bool) -> (Acting, Acting, AppId) {
+        let (store, a) = (&fixture.store, &fixture.a);
+        let first = notes(fixture).await.app.id;
+        for who in [&a.member, &a.shared] {
+            is_owner(fixture, who).await;
+        }
+        if leaves {
+            let by = Acting::operator(a.organization);
+            let left = end_membership(store, &by, a.member.membership).await;
+            left.unwrap();
+        }
+        let owner = inside(store, a, &a.shared).await;
+        (admin(fixture, a).await, owner, first)
+    }
+
+    /// Whatever sets the names of before aside, by somebody who does not reach an owner.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Aside {
+        MadeAgain,
+        Beside,
+        SaidLater,
+        SaidAsItMoves,
+        AnotherId,
+        MadeAgainWithAnotherId,
+        MovedThere,
+    }
+
+    /// Refusal R44. What an app was told of an owner is set aside only by an owner, whichever way that is.
+    #[tokio::test]
+    async fn who_was_known_is_set_aside_by_a_role_that_reaches_them() {
+        const SECOND: &str = "https://notes.example.com/second";
+        const OTHER: &str = "https://other.example.com";
+        let above = Error::from(NotAllowed::AboveOwnRole);
+        for leaves in [false, true] {
+            for how in [
+                Aside::MadeAgain,
+                Aside::Beside,
+                Aside::SaidLater,
+                Aside::SaidAsItMoves,
+                Aside::AnotherId,
+                Aside::MadeAgainWithAnotherId,
+                Aside::MovedThere,
+            ] {
+                let fixture = shown().await;
+                let store = &fixture.store;
+                let (by, owner, first) = notes_of_an_owner(&fixture, leaves).await;
+                let apart = SamlChange {
+                    another_account: true,
+                    ..SamlChange::default()
+                };
+                // What anybody may do who manages apps, and then what they may not.
+                if matches!(how, Aside::MadeAgain | Aside::MadeAgainWithAnotherId) {
+                    remove(store, &fixture.a, first).await;
+                }
+                let beside = match how {
+                    Aside::SaidLater | Aside::SaidAsItMoves => Some(connection(ID, SECOND)),
+                    Aside::MovedThere => Some(connection(OTHER, "https://other.example.com/saml")),
+                    _ => None,
+                };
+                let mut second = first;
+                if let Some(beside) = beside {
+                    let beside = add(store, &by, &new("second", beside)).await;
+                    second = beside.unwrap().app.id;
+                }
+                if matches!(how, Aside::MovedThere) {
+                    remove(store, &fixture.a, first).await;
+                }
+                if how == Aside::AnotherId {
+                    // Nothing is said of anybody by hand, or its id were fixed.
+                    let none = "DELETE FROM saml_person_ids";
+                    fixture.database.run(none).await;
+                }
+                let sets_aside = async |by: &Acting| {
+                    let app = Ref::Id(second);
+                    let changes = async |change: SamlChange| {
+                        let done = store.change_saml_app(by, &app, None, &change).await;
+                        done.map(drop)
+                    };
+                    let adds = async |is: SamlConnection, another_account| {
+                        let mut again = new("again", is);
+                        again.another_account = another_account;
+                        add(store, by, &again).await.map(drop)
+                    };
+                    match how {
+                        Aside::MadeAgain => adds(connection(ID, ANSWERS), true).await,
+                        Aside::Beside => adds(connection(ID, SECOND), true).await,
+                        Aside::SaidLater => changes(apart.clone()).await,
+                        Aside::SaidAsItMoves => {
+                            let moves = answers_at("https://notes.example.com/new");
+                            changes(SamlChange {
+                                another_account: true,
+                                ..moves
+                            })
+                            .await
+                        }
+                        Aside::AnotherId => changes(with_id(OTHER)).await,
+                        Aside::MadeAgainWithAnotherId => {
+                            adds(connection(OTHER, ANSWERS), false).await
+                        }
+                        Aside::MovedThere => changes(answers_at(ANSWERS)).await,
+                    }
+                };
+                let did = sets_aside(&by).await;
+                assert_eq!(did, Err(above.clone()), "{how:?}, left {leaves}");
+                let did = sets_aside(&owner).await;
+                assert_eq!(did, Ok(()), "{how:?}, left {leaves}");
+            }
+        }
+    }
+
+    /// Refusal R44. Nobody here has a role that reaches somebody who belongs to another organization alone, so an
+    /// owner says it.
+    #[tokio::test]
+    async fn who_was_known_from_elsewhere_is_set_aside_by_an_owner() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let first = notes(&fixture).await.app.id;
+        is_owner(&fixture, &a.shared).await;
+        let (by, owner) = (admin(&fixture, a).await, inside(store, a, &a.shared).await);
+        let known = format!(
+            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+            VALUES ('{0}', '{first}', '{ID}', saml_name('{first}', '{ID}', 'kim'), 1, '{1}')",
+            a.organization,
+            fixture.b.member.person.as_uuid()
+        );
+        fixture.database.run(known).await;
+        let mut second = new("second", connection(ID, "https://notes.example.com/second"));
+        second.another_account = true;
+        let above = Err(NotAllowed::AboveOwnRole.into());
+        assert_eq!(add(store, &by, &second).await.map(drop), above);
+        add(store, &owner, &second).await.unwrap();
+    }
+
+    /// Refusals R26 and R44. An agent asks for it with the role that it takes, and nobody without that role says
+    /// yes to it, also when somebody with a higher one came to the app after it was asked.
+    #[tokio::test]
+    async fn an_agent_asks_an_owner_to_set_aside_who_was_known() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        notes(&fixture).await;
+        is_owner(&fixture, &a.shared).await;
+        let admins = agent(store, a, "caller", [5; 32]).await.0;
+        let owners = agent_of_owners(store, a, "runs-it", [6; 32]).await;
+        let mut second = new("second", connection(ID, "https://notes.example.com/second"));
+        second.another_account = true;
+        let asks = async || {
+            let asked = waits(add(store, &owners, &second).await);
+            let asks = store.ask(&owners, &to_ask(asked.clone()), now()).await;
+            (asks.unwrap().id, asked)
+        };
+        let says_yes = async |by: Acting, approval, asked: &Asked| {
+            let yes = Yes {
+                approval,
+                by,
+                seen: asked.seen.clone(),
+            };
+            add(&store.with_yes(yes), &owners, &second).await.map(drop)
+        };
+        let above = Err(NotAllowed::AboveOwnRole.into());
+
+        // Nobody above an admin was known when it was asked.
+        let (approval, asked) = asks().await;
+        assert_eq!(asked.needs, Role::Admin);
+        is_owner(&fixture, &a.member).await;
+        let by = admin(&fixture, a).await;
+        assert_eq!(says_yes(by, approval, &asked).await, above);
+
+        assert_eq!(add(store, &admins, &second).await.map(drop), above);
+        let (approval, asked) = asks().await;
+        assert_eq!(asked.needs, Role::Owner);
+        let by = admin(&fixture, a).await;
+        assert_eq!(says_yes(by, approval, &asked).await, above);
+        let by = inside(store, a, &a.shared).await;
+        assert_eq!(says_yes(by, approval, &asked).await, Ok(()));
+    }
+
+    /// Nothing is asked of an admin who sets nobody of before aside.
+    #[tokio::test]
+    async fn whoever_sets_nobody_aside_needs_no_higher_role() {
+        let fixture = shown().await;
+        let store = &fixture.store;
+        let (by, owner, first) = notes_of_an_owner(&fixture, false).await;
+        // It counts with the first, so whoever was known still is.
+        let second = new("second", connection(ID, "https://notes.example.com/second"));
+        let second = add(store, &by, &second).await.unwrap().app.id;
+        let (first, second) = (Ref::Id(first), Ref::Id(second));
+        let apart = SamlChange {
+            another_account: true,
+            ..SamlChange::default()
+        };
+        // Whoever comes to the first counts there still, and nobody was told to the second.
+        let said = store.change_saml_app(&by, &first, None, &apart);
+        said.await.unwrap();
+        let said = store.change_saml_app(&owner, &second, None, &apart);
+        said.await.unwrap();
+        // It was said already, and other things change.
+        for change in [
+            apart,
+            SamlChange {
+                answers_anyway: Some(true),
+                ..SamlChange::default()
+            },
+        ] {
+            let changed = store.change_saml_app(&by, &second, None, &change);
+            changed.await.unwrap();
+        }
+        // An address of its own beside them, with an id of its own.
+        let own = connection("https://own.example.com", "https://notes.example.com/own");
+        add(store, &by, &new("own", own)).await.unwrap();
     }
 
     /// What the first app is told of people is still known when it is gone.

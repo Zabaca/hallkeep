@@ -12,10 +12,11 @@ use hallkeep_core::{
     SamlFailure, SamlNameFrom, SamlOpened, SamlOpening, SamlSource, Yes, decide_access,
 };
 
-use super::tests::{BEGUN_HERE, add, admin, connection, filled, new, now, shown};
+use super::tests::{
+    BEGUN_HERE, add, admin, agent_of_owners, connection, filled, is_owner, new, now, shown,
+};
 use crate::approvals::to_ask;
 use crate::error::{Error, Result};
-use crate::manage::tests::agent;
 use crate::testing::{Fixture, Member};
 
 const IDS: [&str; 2] = ["https://one.example.com", "https://two.example.com"];
@@ -309,9 +310,12 @@ impl World {
             DELETE FROM saml_app_ids; DELETE FROM saml_other_accounts; DELETE FROM saml_addresses;
             DELETE FROM saml_connections";
         fixture.database.run(clean).await;
+        // People of another organization come too, and to set those aside takes an owner. That whoever is less may
+        // not is tried in `same_id`.
+        is_owner(&fixture, &fixture.a.admin).await;
         Self {
             person: admin(&fixture, &fixture.a).await,
-            robot: agent(&fixture.store, &fixture.a, "caller", [5; 32]).await.0,
+            robot: agent_of_owners(&fixture.store, &fixture.a, "caller", [5; 32]).await,
             fixture,
             chance: Chance(seed),
             real: Real::default(),

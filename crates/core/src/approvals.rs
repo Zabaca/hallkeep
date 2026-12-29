@@ -696,6 +696,8 @@ pub struct Did {
     pub names_given: Vec<String>,
     /// The accounts in an app that it says whose they are.
     pub accounts: Vec<AccountShown>,
+    /// The role that reaches whoever it is about, where the log says how many they are and not who.
+    pub takes: Option<Role>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -775,8 +777,8 @@ impl Did {
 
     /// The least role of whoever may allow it.
     pub fn needs(&self) -> Role {
-        let needs = self.events.iter().map(Event::needs).max();
-        needs.unwrap_or(Role::Admin)
+        let needs = self.events.iter().map(Event::needs);
+        needs.chain(self.takes).fold(Role::Admin, Role::max)
     }
 }
 

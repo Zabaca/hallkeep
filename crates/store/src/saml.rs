@@ -254,14 +254,14 @@ impl SamlApps for Store {
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> Result<Made<SamlApp>> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let id = AppId::new();
             if let Some(id) = tx.once(by, once, id.as_uuid(), now).await? {
                 let app = tx.saml_app(&Ref::Id(AppId::from_uuid(id))).await;
                 return Ok((tx, before(app)?));
             }
             let shares = tx.add_saml(by, id, new).await?;
-            tx.tell_shared_ids(by, &[shares]).await?;
+            tx.tell_shared_ids(by, &own, vec![shares]).await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -276,9 +276,10 @@ impl SamlApps for Store {
         version: Option<i64>,
         change: &SamlChange,
     ) -> Result<SamlApp> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let (is, shares) = tx.change_saml(by, app, version, change).await?;
-            tx.tell_shared_ids(by, shares.as_slice()).await?;
+            tx.tell_shared_ids(by, &own, shares.into_iter().collect())
+                .await?;
             Ok((tx, is))
         })
         .await
@@ -439,13 +440,21 @@ impl SamlApps for Store {
 pub(crate) struct SamlShares {
     app: Mention<AppId>,
     is: SamlConnection,
-    /// The id that it had, if it was there.
-    had: Option<String>,
+    /// How it was connected, if it was there.
+    had: Option<SamlConnection>,
     /// Those of which it was said until now that they are other accounts.
     over: Vec<AppId>,
+    /// Those of which it is said with this.
+    apart: Vec<AppId>,
     another_account: bool,
     /// Of one that is added: all else that it is set up as.
     set_up: Option<SamlSetUp>,
+}
+
+impl SamlShares {
+    fn had_id(&self) -> Option<&str> {
+        self.had.as_ref().map(|had| had.id.as_str())
+    }
 }
 
 impl Tx<InOrganization> {
@@ -489,14 +498,17 @@ impl Tx<InOrganization> {
         self.save_saml_connection(id, &new.connection).await?;
         let event = Event::AppAdded { app: app.clone() };
         self.record(by.actor(), &event).await?;
-        if new.another_account {
-            self.say_another_account(id).await?;
-        }
+        let apart = if new.another_account {
+            self.say_another_account(id).await?
+        } else {
+            Vec::new()
+        };
         Ok(SamlShares {
             app,
             is: new.connection.clone(),
             had: None,
             over: Vec::new(),
+            apart,
             another_account: new.another_account,
             set_up: Some(SamlSetUp::of(new)),
         })
@@ -527,18 +539,20 @@ impl Tx<InOrganization> {
         } else if !change.another_account {
             return Ok((was, None));
         }
-        if change.another_account
-            && !self.say_another_account(id).await?
-            && becomes == was.connection
-        {
-            return Ok((was, None));
+        let mut apart = Vec::new();
+        if change.another_account {
+            apart = self.say_another_account(id).await?;
+            if apart.is_empty() && becomes == was.connection {
+                return Ok((was, None));
+            }
         }
         self.count_app_change(id).await?;
         let shares = SamlShares {
             app: was.app,
             is: becomes,
-            had: Some(was.connection.id),
+            had: Some(was.connection),
             over,
+            apart,
             another_account: change.another_account,
             set_up: None,
         };
@@ -1073,6 +1087,33 @@ mod tests {
 
     pub(super) async fn admin(fixture: &Fixture, side: &Side) -> Acting {
         inside(&fixture.store, side, &side.admin).await
+    }
+
+    /// Gives the member the role of an owner, as if they had it all along.
+    pub(super) async fn is_owner(fixture: &Fixture, who: &Member) {
+        let a = &fixture.a;
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, who.membership, a.roles.owner
+        );
+        fixture.database.run(owner).await;
+    }
+
+    /// An agent that does as much as an owner.
+    pub(super) async fn agent_of_owners(
+        store: &Store,
+        side: &Side,
+        name: &str,
+        hash: [u8; 32],
+    ) -> Acting {
+        use hallkeep_core::{Management, decide_key};
+
+        let mut new = crate::manage::tests::key(name, hash);
+        new.role = Some(Role::Owner);
+        let by = Acting::operator(side.organization);
+        store.add_key(&by, &new, None, now()).await.unwrap();
+        decide_key(store, hash, now()).await.unwrap().unwrap()
     }
 
     pub(super) fn waits<T: std::fmt::Debug>(done: Result<T>) -> hallkeep_core::Asked {
