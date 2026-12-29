@@ -76,7 +76,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | doing |
 | 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
-| 45b | Reading a customer's signed answer, the crate alone, ahead of 45 | 45a | doing |
+| 45b | Reading a customer's signed answer, the crate alone, ahead of 45 | 45a | merged d7b7d40 |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |

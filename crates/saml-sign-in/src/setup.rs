@@ -84,7 +84,7 @@ impl<R: ReadsMetadata> SamlSetup for Setup<R> {
         if !anybody.can_be_too_much(&app.connection) {
             return Ok(false);
         }
-        let signer = open(&self.ring, keys).map_err(|why| why.to_string())?;
+        let signer = open(&self.ring, keys, app.app.id).map_err(|why| why.to_string())?;
         // It has a made-up name and was over long ago, but the groups, the roles and the key are the real ones. An
         // app that does not look at the clock would take it, so it never leaves the function that measures it.
         let long_ago = OffsetDateTime::UNIX_EPOCH;
