@@ -7,13 +7,13 @@ use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event,
     FEW_LETTERS_OF_OWN_CUSTOMER, FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo,
     INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationState, Invitations, Invited, InvitedAs, InvitedTo, JobId, Keeps, KeyId,
+    InvitationState, Invitations, Invited, InvitedAs, InvitedThere, InvitedTo, JobId, Keeps, KeyId,
     LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
     MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink, NewMeans,
     NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
     OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
     ProofRow, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through,
-    ToJoin, highest, may_invite, still_invites, within_makers,
+    ToJoin, WhoInvited, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::called::{Called, if_name_in};
+use crate::called::{Called, if_name_in, name_in};
 use crate::customers::ByAddress;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
@@ -1367,6 +1367,26 @@ impl Tx<InOrganization> {
             };
             Some((AppId::from_uuid(app), to))
         }))
+    }
+
+    /// What somebody is told of it before they accept.
+    pub(crate) async fn invited_there(&mut self, used: &Used) -> Result<InvitedThere> {
+        let by = match used.by_member {
+            _ if used.by_app_key => WhoInvited::App,
+            None => WhoInvited::Unsaid,
+            Some(member) => {
+                let name =
+                    "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2";
+                let name = sqlx::query(name).bind(self.organization()).bind(member);
+                let name = name.fetch_one(self.connection()).await?;
+                WhoInvited::Person(name_in(&name, "name")?)
+            }
+        };
+        Ok(InvitedThere {
+            role: used.role,
+            name: used.name.clone(),
+            by,
+        })
     }
 
     /// The one that is open for this address, judged in the same way. Only for whoever has shown that it is theirs.

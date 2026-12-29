@@ -2,12 +2,20 @@
 //! and an invitation can change while a page is open, and nobody is to come into another organization than the one
 //! that they have read of.
 
+use askama::Template;
 use axum::http::StatusCode;
-use hallkeep_core::{GoesInto, OrganizationId, SignsUpTo};
+use axum::response::Response;
+use hallkeep_core::{
+    GoesInto, InvitedThere, Offered, OrganizationId, SignsUpTo, TakesPeople, WantsInto, WhoInvited,
+    could_be_a_link,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::pages::{Frame, show_as};
 use crate::problem::{Problem, Told};
 use crate::setup::typed_title;
+
+use super::invited_as;
 
 /// What stands in the place of an organization's id for whoever makes one.
 const THEIR_OWN: &str = "own";
@@ -24,6 +32,98 @@ pub fn called(into: &GoesInto) -> &str {
     into.there().map_or("Your organization", |(_, title)| title)
 }
 
+/// Who invited them and as what, for a page that says where to. Whoever invited chose their own name, so one that a
+/// letter leaves out is left out here.
+pub fn said_of_invited(there: &InvitedThere, app: &str) -> String {
+    let who = match &there.by {
+        WhoInvited::Person(name) if !could_be_a_link(name) => format!("{name} invited you"),
+        WhoInvited::App => format!("You are invited through {app}"),
+        WhoInvited::Person(_) | WhoInvited::Unsaid => "You are invited".to_owned(),
+    };
+    match invited_as(there.role) {
+        Some(what) => format!("{who}, as {what}."),
+        None => format!("{who}."),
+    }
+}
+
+/// For whoever is invited to a customer of the app, or to several. Anybody can have made those and called them what
+/// they like, so each stands there as the others do, and as one of their own.
+#[derive(Template)]
+#[template(path = "sign_up_choose.html")]
+pub struct ChoosePage {
+    frame: Frame,
+    takes: TakesPeople,
+    choices: Vec<Choice>,
+    /// Where they make their own.
+    own: String,
+    are_more: bool,
+    /// The one that they have pressed a button for is open to them no more.
+    has_changed: bool,
+}
+
+struct Choice {
+    title: String,
+    /// See [`said_of_invited`].
+    says: String,
+    to: String,
+}
+
+impl ChoosePage {
+    /// `to` gives where a choice leads.
+    pub fn of(
+        frame: Frame,
+        takes: TakesPeople,
+        offered: Offered,
+        to: impl Fn(WantsInto) -> String,
+    ) -> Self {
+        let choices = offered.all.into_iter().map(|one| Choice {
+            says: said_of_invited(&one.there, &takes.app.title),
+            title: one.title,
+            to: to(WantsInto::Invited(one.id)),
+        });
+        Self {
+            choices: choices.collect(),
+            own: to(WantsInto::TheirOwn),
+            are_more: offered.are_more,
+            has_changed: false,
+            frame,
+            takes,
+        }
+    }
+
+    /// For whoever has said which it is to be, and that one is not among them.
+    pub fn after(self, wants: WantsInto) -> Self {
+        Self {
+            has_changed: wants != WantsInto::Unsaid,
+            ..self
+        }
+    }
+
+    pub fn answer(&self) -> Result<Response, Problem> {
+        let status = match self.has_changed {
+            true => StatusCode::CONFLICT,
+            false => StatusCode::OK,
+        };
+        show_as(status, self)
+    }
+}
+
+/// What the address of a page says of it.
+pub fn in_address(wants: WantsInto) -> String {
+    match wants {
+        WantsInto::Unsaid => String::new(),
+        WantsInto::TheirOwn => "&own".to_owned(),
+        WantsInto::Invited(id) => format!("&to={}", id.as_uuid()),
+    }
+}
+
+/// An id that is none says nothing.
+pub fn wants_into(id: &str) -> WantsInto {
+    id.parse().map_or(WantsInto::Unsaid, |id| {
+        WantsInto::Invited(OrganizationId::from_uuid(id))
+    })
+}
+
 fn said_of(into: &GoesInto) -> String {
     match into.there() {
         Some((id, _)) => id.as_uuid().to_string(),
@@ -35,11 +135,13 @@ fn said_of(into: &GoesInto) -> String {
 pub struct Place {
     pub said: String,
     pub makes_own: bool,
+    /// It is a customer of the app that others have made.
+    pub is_invited: bool,
     /// What theirs is to be called.
     pub title: String,
     pub wrong_title: Option<&'static str>,
-    /// For whoever is invited to one: where they make their own in place of it.
-    pub own_instead: Option<String>,
+    /// For whoever is invited to it: where they choose again.
+    pub chooses: Option<String>,
     /// It is another one than the page said that they have pressed a button on.
     pub has_changed: bool,
 }
@@ -49,9 +151,10 @@ impl Place {
         Self {
             said: said_of(into),
             makes_own: *into == GoesInto::TheirOwn,
+            is_invited: matches!(into, GoesInto::Invited { .. }),
             title: String::new(),
             wrong_title: None,
-            own_instead: None,
+            chooses: None,
             has_changed: false,
         }
     }
@@ -76,8 +179,11 @@ pub struct SentPlace {
 }
 
 impl SentPlace {
-    pub fn wants_own(&self) -> bool {
-        self.into == THEIR_OWN
+    pub fn wants(&self) -> WantsInto {
+        match self.into.as_str() {
+            THEIR_OWN => WantsInto::TheirOwn,
+            id => wants_into(id),
+        }
     }
 
     /// Whether this is the one that they have read of. A page from before an update says nothing of it, and knew only
@@ -99,9 +205,9 @@ impl SentPlace {
     /// it again, and lets them in by nothing else.
     pub fn known_to_go_to(&self, into: &GoesInto) -> Result<SignsUpTo, Problem> {
         if *into == GoesInto::TheirOwn
-            && let Ok(id) = self.into.parse()
+            && let WantsInto::Invited(id) = self.wants()
         {
-            return Ok(SignsUpTo::Invited(OrganizationId::from_uuid(id)));
+            return Ok(SignsUpTo::Invited(id));
         }
         self.to_go_to(into)?.map_err(|_| Problem::StepOver)
     }

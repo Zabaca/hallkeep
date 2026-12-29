@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Accepted, AppId, AsWhoTheyAre, Decision, FullySignedIn, GoesInto, Keeps, NameParts, NewPasskey,
     OwnAddress, PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp,
-    Try, WhoSignsUp, decide_access,
+    Try, WantsInto, WhoSignsUp, decide_access,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -25,9 +25,11 @@ use crate::site::Here;
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
+use super::place::wants_into;
 use super::{
-    CHANGED, IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, Place, SentPlace, THROWN_AWAY,
-    WAITS_FOR_MOST, called, frame_for, invited_as, now, only_the_way, way_to,
+    CHANGED, ChoosePage, IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, Place, SentPlace,
+    THROWN_AWAY, WAITS_FOR_MOST, called, frame_for, in_address, invited_as, now, only_the_way,
+    said_of_invited, way_to,
 };
 
 const AT: &str = "/sign-up/as-i-am";
@@ -67,6 +69,9 @@ pub struct As {
     /// They make an organization of their own, also when they are invited to one or have the app already.
     #[serde(default)]
     own: Option<String>,
+    /// The id of an organization that they are invited to.
+    #[serde(default)]
+    to: Option<String>,
 }
 
 impl As {
@@ -78,8 +83,12 @@ impl As {
         self.new.is_some()
     }
 
-    pub fn wants_own(&self) -> bool {
-        self.own.is_some()
+    pub fn wants(&self) -> WantsInto {
+        match (&self.own, &self.to) {
+            (Some(_), _) => WantsInto::TheirOwn,
+            (None, Some(id)) => wants_into(id),
+            (None, None) => WantsInto::Unsaid,
+        }
     }
 }
 
@@ -98,6 +107,8 @@ struct KnownPage {
     address: Option<(Uuid, String)>,
     /// That an invitation is open to them there, and as what if that is more than a member.
     invited: Option<Option<&'static str>>,
+    /// Who invited them, to a customer that others have made.
+    says_who: Option<String>,
     /// Somebody there says yes before the app opens.
     waits: bool,
     comes_into: Place,
@@ -168,10 +179,11 @@ struct Known {
 impl Known {
     fn page(self, here: &Here, asked: Asked, name: String, keeps: &Keeps) -> KnownPage {
         let mut comes_into = Place::of(&self.takes.into);
-        if matches!(self.takes.into, GoesInto::Invited { .. }) {
-            let own = to_own(here, &asked, Some(self.address.id));
-            comes_into.own_instead = Some(own);
-        }
+        let with = Some(self.address.id);
+        let chooses = comes_into.is_invited;
+        comes_into.chooses = chooses.then(|| to_say(here, &asked, with, WantsInto::Unsaid));
+        let there = self.asks.invited.as_ref().filter(|_| chooses);
+        let says_who = there.map(|there| said_of_invited(there, &self.takes.app.title));
         KnownPage {
             comes_into,
             frame: frame_for(here, &self.takes),
@@ -181,6 +193,7 @@ impl Known {
             signs_in_first: None,
             address: Some((self.address.id, self.address.address)),
             invited: self.asks.invited.map(|one| invited_as(one.role)),
+            says_who,
             waits: self.asks.waits,
             typed: Typed::default(),
             theirs: Theirs::of(&self.asks.joins, keeps),
@@ -216,7 +229,7 @@ impl<S: Storage> App<S> {
         here: &Here,
         asked: &Asked,
         with: Option<&str>,
-        wants_own: bool,
+        wants: WantsInto,
     ) -> Result<Result<Known, Response>, Problem> {
         let mut takes = self.signs_up_to(here, asked).await?;
         self.may_try(here.attempt(Try::NoAccessPage, None)).await?;
@@ -236,7 +249,7 @@ impl<S: Storage> App<S> {
         };
         // Whoever has it can make one more, up to the last that anybody can.
         let makes_own = takes.into == GoesInto::TheirOwn;
-        if is_open && !(makes_own && wants_own) {
+        if is_open && !(makes_own && wants == WantsInto::TheirOwn) {
             return self.in_already(here, asked, takes).await.map(Err);
         }
         let into = takes.into.there().map(|(id, _)| id);
@@ -258,6 +271,7 @@ impl<S: Storage> App<S> {
                     signs_in_first: Some(to),
                     address: None,
                     invited: None,
+                    says_who: None,
                     waits: false,
                     typed: Typed::default(),
                     theirs: Theirs::default(),
@@ -274,10 +288,7 @@ impl<S: Storage> App<S> {
             None => all.len() == 1,
         });
         let Some(at) = named else {
-            let to = |id| match wants_own {
-                true => to_own(here, asked, Some(id)),
-                false => here.link(&format!("{}&with={id}", asked.at("/sign-up"))),
-            };
+            let to = |id| to_say(here, asked, Some(id), wants);
             let page = WithPage {
                 frame: frame_for(here, &takes),
                 takes,
@@ -290,12 +301,18 @@ impl<S: Storage> App<S> {
             return show(&page).map(Err);
         };
         let address = all.swap_remove(at);
-        if makes_own && !wants_own {
+        if makes_own && wants != WantsInto::TheirOwn {
             let offered = self
                 .storage
                 .invited_elsewhere(&full, app, &address.address, now());
             let offered = offered.await.map_err(Problem::stored::<S>)?;
-            takes.into = offered.unwrap_or(takes.into);
+            if let Some(one) = offered.chosen(wants) {
+                takes.into = one.into();
+            } else if !offered.all.is_empty() {
+                let to = |wants| to_say(here, asked, Some(address.id), wants);
+                let page = ChoosePage::of(frame_for(here, &takes), takes, offered, to);
+                return page.after(wants).answer().map(Err);
+            }
         }
         let to = takes.into.with("");
         let asks =
@@ -342,7 +359,7 @@ impl<S: Storage> App<S> {
         let to = onward(&request.continue_at, id, None);
         let makes_own = takes.into == GoesInto::TheirOwn;
         show(&InAlreadyPage {
-            another: makes_own.then(|| to_own(here, asked, None)),
+            another: makes_own.then(|| to_say(here, asked, None, WantsInto::TheirOwn)),
             frame: frame_for(here, &takes),
             takes,
             to: here.link(&to),
@@ -409,10 +426,14 @@ fn to_ways_in(here: &Here, asked: &Asked) -> String {
     here.link(&asked.by_way_of(Own::SignUp).at(Own::WaysIn.path()))
 }
 
-/// The page on which they make an organization of their own, whatever else is open to them.
-fn to_own(here: &Here, asked: &Asked, with: Option<Uuid>) -> String {
+/// The page to sign up, for whoever has said with which address and where to.
+fn to_say(here: &Here, asked: &Asked, with: Option<Uuid>, wants: WantsInto) -> String {
     let with = with.map(|id| format!("&with={id}")).unwrap_or_default();
-    here.link(&format!("{}{with}&own", asked.at("/sign-up")))
+    here.link(&format!(
+        "{}{with}{}",
+        asked.at("/sign-up"),
+        in_address(wants)
+    ))
 }
 
 /// Where it is said who opens the app to them.
@@ -442,7 +463,7 @@ pub async fn page<S: Storage>(
     who: As,
 ) -> Result<Response, Problem> {
     let with = who.with.as_deref();
-    let known = match app.known(here, &asked, with, who.wants_own()).await? {
+    let known = match app.known(here, &asked, with, who.wants()).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -503,8 +524,8 @@ pub async fn page_again<S: Storage>(
     Posted(here, asked, sent): Posted<Pressed>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let own = sent.place.wants_own();
-    let known = match app.known(&here, &asked, Some(&sent.with), own).await? {
+    let wants = sent.place.wants();
+    let known = match app.known(&here, &asked, Some(&sent.with), wants).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -541,8 +562,8 @@ pub async fn join<S: Storage>(
     Posted(here, asked, sent): Posted<Pressed>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let own = sent.place.wants_own();
-    let known = match app.known(&here, &asked, Some(&sent.with), own).await? {
+    let wants = sent.place.wants();
+    let known = match app.known(&here, &asked, Some(&sent.with), wants).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -631,9 +652,13 @@ pub async fn start<S: Storage>(
         ..Asked::default()
     };
     // Whatever is shown in its place, they load the page again for it.
-    let own = sent.place.wants_own();
-    let known = app.known(&here, &asked, Some(&sent.with), own).await?;
-    let known = known.map_err(|_| Problem::SignInAgain)?;
+    let wants = sent.place.wants();
+    let known = app.known(&here, &asked, Some(&sent.with), wants).await?;
+    let known = known.map_err(|page| match page.status() {
+        // The one that they pressed the button for is open to them no more, and others are.
+        StatusCode::CONFLICT => Problem::from(&CHANGED),
+        _ => Problem::SignInAgain,
+    })?;
     is_same(&known.session, &sent.session)?;
     let to = sent.place.to_go_to(&known.takes.into)?;
     let keeps = sent.ticked.keeps();

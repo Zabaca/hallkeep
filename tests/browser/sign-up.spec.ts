@@ -154,11 +154,16 @@ test("somebody new starts with an organization of their own, or joins the one th
     FROM memberships m JOIN organizations o ON o.id = m.organization_id AND o.title = 'Hillside Garage'
       JOIN roles r ON r.organization_id = o.id AND r.key = 'admin' AND r.app_id IS NULL, apps a`;
   await comes("kim@example.com");
-  await expect(page.getByText("You are invited to Hillside Garage, as an admin.")).toBeVisible();
-  await looksRight(page, "own-invited");
-  await page.getByRole("link", { name: "Make an organization of my own instead" }).press("Enter");
+  await expect(heading(page)).toHaveText("Join one of these, or make your own?");
+  await expect(page.getByText("nobody has checked these names")).toBeVisible();
+  await looksRight(page, "own-choose");
+  await page.getByRole("link", { name: "Make an organization of my own" }).press("Enter");
   await expect(title).toBeVisible();
   await page.goBack();
+  await page.getByRole("link", { name: "Join Hillside Garage" }).press("Enter");
+  const invited = "Hillside Garage, a customer of Northwind Dental's app Wiki. Sam Ito invited you, as an admin.";
+  await expect(page.getByText(invited)).toBeVisible();
+  await looksRight(page, "own-invited");
   await hallkeep.database`UPDATE invitations SET revoked_at = now()`;
   await page.getByLabel("Your name").fill("Kim Lee");
   await page.getByRole("button", { name: "Join", exact: true }).click();

@@ -292,7 +292,10 @@ async fn the_pages_say_where_each_makes_their_own() {
     let (store, a) = (&own.fixture.store, &own.fixture.a);
     let may = async |address: &str| {
         let code = shown(store, a.app, address).await;
-        store.may_sign_up(code, true, now()).await.unwrap()
+        store
+            .may_sign_up(code, WantsInto::TheirOwn, now())
+            .await
+            .unwrap()
     };
     let takes = store.takes_people(a.app).await.unwrap().unwrap();
     assert_eq!(takes.into, GoesInto::TheirOwn);

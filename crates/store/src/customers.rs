@@ -4,11 +4,11 @@
 use hallkeep_core::{
     Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
     Approval, Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Entry, Event,
-    Failure, ForCustomer, FullySignedIn, GoesInto, HadBy, Holder, InvitationFailure, InvitationId,
-    InvitedThere, InvitedTo, InvitesToApp, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
-    Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref,
-    Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through,
-    ToSignUp, WhoSignsUp, waits_for_most,
+    Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure, InvitationId,
+    InvitedInto, InvitedTo, InvitesToApp, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
+    Mention, Named, NewCustomer, NotAllowed, Offered, Once, OrganizationId, Page, Permission,
+    PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo,
+    Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
 };
 use serde_json::json;
 use sqlx::Row;
@@ -330,10 +330,10 @@ impl Customers for Store {
                         return Ok((tx.anywhere(), Err(SignedUp::NotOpen)));
                     }
                     let waits = app.rules.waits_for_a_yes() && invited.is_none();
-                    let invited = invited.map(|used| InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    });
+                    let invited = match &invited {
+                        Some(used) => Some(tx.invited_there(used).await?),
+                        None => None,
+                    };
                     Ok((
                         tx.anywhere(),
                         Ok(ToSignUp {
@@ -609,34 +609,39 @@ impl Tx<System> {
     }
 }
 
-/// So many customers of an app are looked into for one address, the last to invite it first.
-const MOST_INVITED: i64 = 10;
+/// So many customers of an app are looked into for one address, those first that invited it first.
+const MOST_INVITED: usize = 10;
 
 impl Tx<Anywhere> {
-    /// The customer of the app where an invitation is open for this address that brings the app, and that would let
+    /// The customers of the app where an invitation is open for this address that brings the app, and that would let
     /// them in by it. Only to be told to whoever has shown the address: `person` when they are known.
-    pub(crate) async fn invited_to_a_customer(
+    pub(crate) async fn invited_to_customers(
         self,
         app: AppId,
         address: &str,
         person: Option<PersonId>,
         now: OffsetDateTime,
-    ) -> Result<(Self, Option<(GoesInto, Used)>)> {
+    ) -> Result<(Self, Offered)> {
         let mut finding = self.enter(System::FindInvitation).await?;
-        let all: Vec<Uuid> = sqlx::query_scalar(
+        let mut ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT organization_id FROM invitations
             WHERE address_key = lower($1 COLLATE \"C\") AND gives_app = $2
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
-            GROUP BY organization_id ORDER BY max(created_at) DESC, organization_id LIMIT $4",
+            GROUP BY organization_id ORDER BY min(created_at), organization_id LIMIT $4 + 1",
         )
         .bind(address)
         .bind(app.as_uuid())
         .bind(now)
-        .bind(MOST_INVITED)
+        .bind(MOST_INVITED as i64)
         .fetch_all(finding.connection())
         .await?;
+        let mut offered = Offered {
+            are_more: ids.len() > MOST_INVITED,
+            ..Offered::default()
+        };
+        ids.truncate(MOST_INVITED);
         let mut tx = finding.anywhere();
-        for id in all {
+        for id in ids {
             let id = OrganizationId::from_uuid(id);
             let to = SignsUpTo::Invited(id);
             let inside = tx.in_organization(id).await?;
@@ -659,15 +664,15 @@ impl Tx<Anywhere> {
                 };
             }
             if let Some(used) = invited {
-                let title = inside.settings(None).await?.organization.title;
-                return Ok((
-                    inside.anywhere(),
-                    Some((GoesInto::Invited { id, title }, used)),
-                ));
+                offered.all.push(InvitedInto {
+                    id,
+                    title: inside.settings(None).await?.organization.title,
+                    there: inside.invited_there(&used).await?,
+                });
             }
             tx = inside.anywhere();
         }
-        Ok((tx, None))
+        Ok((tx, offered))
     }
 
     /// Whether whoever signs up had this app at a customer of it that they belong to no more, whether they were ended

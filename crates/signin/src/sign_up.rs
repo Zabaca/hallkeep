@@ -20,7 +20,7 @@ use axum::{Extension, Router};
 use hallkeep_core::{
     AppId, Attempt, CameTo, CodeFor, GoesInto, InvitedThere, JustShown, MaySignUp, MeansVersion,
     NameParts, NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy,
-    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WantsInto, WhoSignsUp,
 };
 use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
@@ -39,7 +39,7 @@ use crate::steps::Posted;
 use crate::{App, Storage};
 
 pub use place::SentPlace;
-use place::{CHANGED, Place, called};
+use place::{CHANGED, ChoosePage, Place, called, in_address, said_of_invited};
 
 const NOT_OPEN: Told = Told {
     status: StatusCode::NOT_FOUND,
@@ -180,6 +180,12 @@ impl NamePage {
     fn as_what(&self) -> Option<&'static str> {
         invited_as(self.invited.as_ref()?.role)
     }
+
+    /// Of an invitation to a customer that others have made.
+    fn says_who(&self) -> Option<String> {
+        let there = self.invited.as_ref().filter(|_| self.comes_into.is_invited);
+        there.map(|there| said_of_invited(there, &self.takes.app.title))
+    }
 }
 
 /// What somebody is there with this role, where that is more than belonging to it.
@@ -304,12 +310,20 @@ impl<S: Storage> App<S> {
         done.map_err(Problem::stored::<S>)
     }
 
-    /// What the digits that they have typed are good for by now.
-    async fn may_go_on(&self, here: &Here, id: Uuid, wants_own: bool) -> Result<NamePage, Problem> {
+    /// What the digits that they have typed are good for by now: the last page, or the one on which they choose first.
+    async fn may_go_on(
+        &self,
+        here: &Here,
+        id: Uuid,
+        asked: &Asked,
+        wants: WantsInto,
+    ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
-        let may = self.storage.may_sign_up(shown(here, id), wants_own, now());
+        let may = self.storage.may_sign_up(shown(here, id), wants, now());
         let may = may.await;
+        let send_to = format!("/sign-up/{id}/name");
+        let to = |wants| here.link(&format!("{}{}", asked.at(&send_to), in_address(wants)));
         let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
             MaySignUp::Yes {
                 address,
@@ -317,6 +331,11 @@ impl<S: Storage> App<S> {
                 invited,
                 waits,
             } => (address, *takes, invited, waits),
+            MaySignUp::Choose { takes, offered } => {
+                self.storage.it_worked(attempt).await;
+                let page = ChoosePage::of(frame_for(here, &takes), *takes, offered, to);
+                return Ok(Err(Box::new(page.after(wants))));
+            }
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
@@ -324,19 +343,21 @@ impl<S: Storage> App<S> {
         };
         self.storage.it_worked(attempt).await;
         let name = invited.as_ref().and_then(|one| one.name.clone());
-        Ok(NamePage {
+        let mut comes_into = Place::of(&takes.into);
+        comes_into.chooses = comes_into.is_invited.then(|| to(WantsInto::Unsaid));
+        Ok(Ok(NamePage {
             frame: frame_for(here, &takes),
             asked: Asked::default(),
-            send_to: format!("/sign-up/{id}/name"),
+            send_to,
             address,
-            comes_into: Place::of(&takes.into),
+            comes_into,
             takes,
             name: name.unwrap_or_default(),
             invited,
             waits,
             wrong_name: None,
             typed: Typed::default(),
-        })
+        }))
     }
 }
 
@@ -559,14 +580,11 @@ async fn name_page<S: Storage>(
     who: Result<Query<known::As>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
-    let mut page = app
-        .may_go_on(&here, id, known::As::of(who).wants_own())
-        .await?;
-    if matches!(page.takes.into, GoesInto::Invited { .. }) {
-        let own = format!("{}&own", asked.at(&page.send_to));
-        page.comes_into.own_instead = Some(here.link(&own));
+    let wants = known::As::of(who).wants();
+    match app.may_go_on(&here, id, &asked, wants).await? {
+        Ok(page) => show(&NamePage { asked, ..page }),
+        Err(choose) => choose.answer(),
     }
-    show(&NamePage { asked, ..page })
 }
 
 #[derive(Deserialize)]
@@ -590,7 +608,11 @@ async fn join<S: Storage>(
     Posted(here, asked, typed): Posted<Named>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let page = app.may_go_on(&here, id, typed.place.wants_own()).await?;
+    let wants = typed.place.wants();
+    let page = match app.may_go_on(&here, id, &asked, wants).await? {
+        Ok(page) => page,
+        Err(choose) => return choose.answer(),
+    };
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     if !typed.place.saw(&page.takes.into) {

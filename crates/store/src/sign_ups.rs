@@ -4,9 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, InvitedThere,
-    MaySignUp, Mention, NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode,
-    SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, MaySignUp,
+    Mention, NewCustomer, Offered, OrganizationId, Permission, PersonId, Ref, ShownCode,
+    SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUps, TakesPeople, WantsInto,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -69,16 +69,15 @@ impl SignUps for Store {
         app: AppId,
         address: &str,
         now: OffsetDateTime,
-    ) -> Result<Option<GoesInto>> {
+    ) -> Result<Offered> {
         let person = by.person();
         self.as_person(person, |mut own| async move {
             if !own.counts_as_theirs(address).await? {
-                return Ok((own.anywhere(), None));
+                return Ok((own.anywhere(), Offered::default()));
             }
             let tx = own.anywhere();
-            let found = tx.invited_to_a_customer(app, address, Some(person), now);
-            let (tx, found) = found.await?;
-            Ok((tx, found.map(|(into, _)| into)))
+            tx.invited_to_customers(app, address, Some(person), now)
+                .await
         })
         .await
     }
@@ -126,7 +125,7 @@ impl SignUps for Store {
     async fn may_sign_up(
         &self,
         code: ShownCode,
-        wants_own: bool,
+        wants: WantsInto,
         now: OffsetDateTime,
     ) -> Result<MaySignUp> {
         self.system(System::SignIn, |mut tx| async move {
@@ -148,38 +147,23 @@ impl SignUps for Store {
             let Some((takes, rules)) = found.remove(&app) else {
                 return Ok((finding.anywhere(), MaySignUp::NotOpen));
             };
-            let (tx, takes, brought) = match takes.into.there() {
-                Some((id, _)) => {
-                    let there = finding.in_organization(id).await?;
-                    let (there, brought) = there.brought_by(&address, None, now).await?;
-                    (there.anywhere(), takes, brought)
-                }
-                None => {
-                    let tx = finding.anywhere();
-                    tx.brought_elsewhere(takes, &address, wants_own, now)
-                        .await?
-                }
+            let Some((id, _)) = takes.into.there() else {
+                let tx = finding.anywhere();
+                return tx.may_make_own(takes, &rules, address, wants, now).await;
             };
+            let there = finding.in_organization(id).await?;
+            let (mut there, brought) = there.brought_by(&address, None, now).await?;
             let may = match brought {
-                ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
-                ByAddress::Nobody => MaySignUp::Yes {
-                    address,
-                    takes: Box::new(takes),
-                    invited: None,
-                    waits: rules.waits_for_a_yes(),
-                },
+                ByAddress::Nobody => uninvited(takes, &rules, address),
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
                     takes: Box::new(takes),
-                    invited: Some(InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    }),
+                    invited: Some(there.invited_there(&used).await?),
                     waits: false,
                 },
                 ByAddress::Known | ByAddress::WasThere => MaySignUp::NotWithThis,
             };
-            Ok((tx, may))
+            Ok((there.anywhere(), may))
         })
         .await
     }
@@ -359,30 +343,56 @@ impl Tx<System> {
 }
 
 impl Tx<Anywhere> {
-    /// What an address brings that was shown, where each makes an organization of their own: another customer of the
-    /// app that it is invited to, unless they want their own all the same.
-    async fn brought_elsewhere(
+    /// What whoever has shown the address may do, of an app where each makes their own.
+    async fn may_make_own(
         self,
         takes: TakesPeople,
-        address: &str,
-        wants_own: bool,
+        rules: &SignUpRules,
+        address: String,
+        wants: WantsInto,
         now: OffsetDateTime,
-    ) -> Result<(Self, TakesPeople, ByAddress)> {
+    ) -> Result<(Self, MaySignUp)> {
         let finding = self.enter(System::FindPerson).await?;
-        let (finding, holder) = finding.holder(address).await?;
+        let (finding, holder) = finding.holder(&address).await?;
         let tx = finding.anywhere();
         if holder == Holder::Stays {
-            return Ok((tx, takes, ByAddress::Known));
+            return Ok((tx, MaySignUp::NotWithThis));
         }
-        if wants_own {
-            return Ok((tx, takes, ByAddress::Nobody));
+        if wants == WantsInto::TheirOwn {
+            return Ok((tx, uninvited(takes, rules, address)));
         }
         let app = takes.app.id;
-        let (tx, found) = tx.invited_to_a_customer(app, address, None, now).await?;
-        Ok(match found {
-            Some((into, used)) => (tx, TakesPeople { into, ..takes }, ByAddress::Invited(used)),
-            None => (tx, takes, ByAddress::Nobody),
-        })
+        let (tx, offered) = tx.invited_to_customers(app, &address, None, now).await?;
+        let may = match offered.chosen(wants) {
+            Some(one) => MaySignUp::Yes {
+                address,
+                takes: Box::new(TakesPeople {
+                    into: one.into(),
+                    ..takes
+                }),
+                invited: Some(one.there.clone()),
+                waits: false,
+            },
+            None if offered.all.is_empty() => uninvited(takes, rules, address),
+            None => MaySignUp::Choose {
+                takes: Box::new(takes),
+                offered,
+            },
+        };
+        Ok((tx, may))
+    }
+}
+
+/// For whoever goes where the app has all go who are not invited.
+fn uninvited(takes: TakesPeople, rules: &SignUpRules, address: String) -> MaySignUp {
+    if !rules.takes(&address) {
+        return MaySignUp::WrongDomain;
+    }
+    MaySignUp::Yes {
+        address,
+        takes: Box::new(takes),
+        invited: None,
+        waits: rules.waits_for_a_yes(),
     }
 }
 
@@ -631,7 +641,7 @@ mod tests {
         async fn may(&self, code: ShownCode) -> MaySignUp {
             self.fixture
                 .store
-                .may_sign_up(code, false, now())
+                .may_sign_up(code, WantsInto::Unsaid, now())
                 .await
                 .unwrap()
         }

@@ -3,12 +3,15 @@
 use serde_json::json;
 
 use super::known::{ROBIN, press, send, sent_by};
-use crate::support::{Browser, Page, Passkey, SCRIPT_LOST};
+use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST};
 use crate::{KIM, Place};
 
 const JOIN: &str = "/sign-up/as-i-am/join";
 const HILLSIDE: &str = "Hillside Garage";
 const CHANGED: &str = "Something here has changed";
+/// The id of an organization that nobody has.
+const NOBODYS: &str = "01890000-0000-7000-8000-000000000000";
+const NOT_CHECKED: &str = "Anybody can make an organization and call it what they like, and nobody has checked these names. Whoever runs the one that you join sees your name and address, and what you do in Notes belongs to it. Join one only if you expected this.";
 
 /// Who belongs to what somebody made for the app or goes into by it: the organization, the address, the role and how
 /// often they have the app.
@@ -76,6 +79,17 @@ impl Place {
     async fn withdraws_all(&self) {
         self.run("UPDATE invitations SET revoked_at = now()").await;
     }
+}
+
+/// Where the page on which they choose leads for this one.
+fn choice(page: &Page, says: &str) -> String {
+    let (before, _) = page
+        .body
+        .split_once(says)
+        .unwrap_or_else(|| panic!("{}", page.body));
+    let (_, to) = before.rsplit_once("href=\"").unwrap();
+    let to = to.split('"').next().unwrap().replace("&#38;", "&");
+    to.strip_prefix(ISSUER).unwrap_or(&to).to_owned()
 }
 
 /// What the form of the last page sends of where they come into.
@@ -244,7 +258,9 @@ async fn nobody_comes_into_another_organization_than_the_page_said() {
         .await
         .onward();
     let page = robin.get(&name).await;
-    let says = "You are invited to Hillside Garage, as an auditor.";
+    assert_eq!(page.status, 200);
+    let page = robin.get(&choice(&page, "Join Hillside Garage<")).await;
+    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Kim invited you, as an auditor.";
     assert!(page.body.contains(says), "{}", page.body);
     let (form, hillside) = (page.form_token(), into_of(&page));
 
@@ -254,10 +270,14 @@ async fn nobody_comes_into_another_organization_than_the_page_said() {
         let sent = sent.each_ref().map(|(name, value)| (*name, value.as_str()));
         robin.send_in(&name, &form, &sent).await
     };
-    for other in ["", "01890000-0000-7000-8000-000000000000"] {
+    for (other, status) in [("", 200), (NOBODYS, 409)] {
         let page = presses(into(other)).await;
-        assert_eq!(page.status, 409, "{}", page.body);
-        assert!(page.body.contains(CHANGED), "{}", page.body);
+        assert_eq!(page.status, status, "{}", page.body);
+        assert_eq!(page.body.contains(CHANGED), status == 409, "{}", page.body);
+        assert_eq!(
+            choice(&page, "Join Hillside Garage<"),
+            format!("{name}&to={hillside}")
+        );
     }
     place.withdraws_all().await;
     let page = presses(into(&hillside)).await;
@@ -275,6 +295,71 @@ async fn nobody_comes_into_another_organization_than_the_page_said() {
     assert_eq!(place.value(THEIRS).await, there);
 }
 
+/// Refusal: anybody can call theirs as the app's organization is called, and invite whom they like. So no page puts one
+/// invitation before another or before one of their own, and each says whose customer it is, who invited, and that
+/// nobody has checked its name. Whoever is new and whoever is signed in read the same.
+#[tokio::test]
+async fn no_organization_that_invites_is_put_before_another() {
+    let mut place = Place::with_robin().await;
+    place.each_their_own().await;
+    let mut kim = place.kim_makes_hillside().await;
+    let lee = "lee@example.com";
+    for address in [ROBIN, lee] {
+        place.is_invited(&mut kim, address).await;
+    }
+    let mut mallory = place.server.browser();
+    let at = "mallory@example.com";
+    let name = place.to_the_name(&mut mallory, at, 0).await;
+    let lure = "Northwind Dental.";
+    let sent = [
+        ("name", "Call 1 800 555 0100"),
+        ("into", "own"),
+        ("organization", lure),
+    ];
+    let on = mallory.fill_in(&name, &sent).await.onward();
+    assert!(Place::is_opened(&mut mallory, &on).await, "{on}");
+    for address in [ROBIN, lee] {
+        place.is_invited_to(&mut mallory, lure, address).await;
+        // Before the digits.
+        place.letter(address, 1).await;
+    }
+
+    let mut new = place.server.browser();
+    let name = place.to_the_name(&mut new, lee, 2).await;
+    let to = place.robin_signs_up().await;
+    for page in [new.get(&name).await, place.owner.get(&to).await] {
+        let words = &page.body;
+        assert!(!words.contains("b yes"), "{words}");
+        // Whoever invited typed their own name, and a letter leaves this one out.
+        assert!(!words.contains("555"), "{words}");
+        let mut before = 0;
+        for says in [
+            NOT_CHECKED,
+            "Join Hillside Garage<small>A customer of Northwind Dental's app Notes. Kim invited you, as an auditor.</small>",
+            "Join Northwind Dental.<small>A customer of Northwind Dental's app Notes. You are invited, as an auditor.</small>",
+            "Make an organization of my own",
+        ] {
+            let at = words
+                .find(says)
+                .unwrap_or_else(|| panic!("{says}: {words}"));
+            assert!(at > before, "{says}: {words}");
+            before = at;
+        }
+        assert!(
+            !words.contains("You are invited to more than these"),
+            "{words}"
+        );
+    }
+    place.run("UPDATE invitations SET by_app_key = true").await;
+    let page = new.get(&name).await;
+    let says = "app Notes. You are invited through Notes, as an auditor.";
+    assert!(page.body.contains(says), "{}", page.body);
+    // One that is chosen says the same once more.
+    let page = new.get(&choice(&page, "Join Northwind Dental.<")).await;
+    let says = "You are invited to Northwind Dental., a customer of Northwind Dental's app Notes. You are invited through Notes, as an auditor.";
+    assert!(page.body.contains(says), "{}", page.body);
+}
+
 #[tokio::test]
 async fn whoever_is_invited_reads_so_and_can_make_their_own() {
     let mut place = Place::with_robin().await;
@@ -287,24 +372,42 @@ async fn whoever_is_invited_reads_so_and_can_make_their_own() {
     let mut new = place.server.browser();
     let name = place.to_the_name(&mut new, lee, 1).await;
     let page = new.get(&name).await;
-    assert!(
-        page.body.contains("Make an organization of my own instead"),
-        "{}",
-        page.body
-    );
-    let own = new.get(&format!("{name}&own")).await;
+    let own = choice(&page, "Make an organization of my own<");
+    assert_eq!(own, format!("{name}&own"));
+    let own = new.get(&own).await;
     assert_eq!(into_of(&own), "own");
+    let at = choice(&page, "Join Hillside Garage<");
+    let page = new.get(&at).await;
+    assert_eq!(choice(&page, "Choose another, or make one of my own"), name);
     let hillside = into_of(&page);
+    // Also once something was wrong.
+    let sent = [("name", " "), ("into", hillside.as_str())];
+    let wrong = new.fill_in(&at, &sent).await;
+    assert_eq!(wrong.status, 422, "{}", wrong.body);
+    assert_eq!(
+        choice(&wrong, "Choose another, or make one of my own"),
+        name
+    );
     let sent = [("name", "Lee"), ("into", hillside.as_str())];
-    let on = new.fill_in(&name, &sent).await.onward();
+    let on = new.fill_in(&at, &sent).await.onward();
     assert!(Place::is_opened(&mut new, &on).await, "{on}");
 
     let to = place.robin_signs_up().await;
     let page = place.owner.get(&to).await;
-    let says = "You are invited to Hillside Garage, as an auditor.";
-    assert!(page.body.contains(says), "{}", page.body);
-    let own = place.owner.get(&format!("{to}&own")).await;
+    let own = choice(&page, "Make an organization of my own<");
+    let own = place.owner.get(&own).await;
     assert_eq!(into_of(&own), "own");
+    let page = place
+        .owner
+        .get(&choice(&page, "Join Hillside Garage<"))
+        .await;
+    let says = "You are invited to Hillside Garage, a customer of Northwind Dental's app Notes. Kim invited you, as an auditor.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let again = place
+        .owner
+        .get(&choice(&page, "Choose another, or make one of my own"))
+        .await;
+    assert!(again.body.contains(NOT_CHECKED), "{}", again.body);
     let on = press(&mut place.owner, &page, |_| true).await.onward();
     assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
     let there = "Hillside Garage: kim@example.com owner 1; Hillside Garage: lee@example.com auditor 1; \
@@ -322,7 +425,7 @@ async fn an_app_that_names_an_organization_makes_nobody_one_of_their_own() {
     let hillside = format!("SELECT id FROM organizations WHERE title = '{HILLSIDE}'");
     let hillside = place.value(&hillside).await;
     let mut pages = Vec::new();
-    for named in [hillside.as_str(), "01890000-0000-7000-8000-000000000000"] {
+    for named in [hillside.as_str(), NOBODYS] {
         let mut robin = place.server.browser();
         let prompt = format!("create&organization={named}");
         let to = place.asks_to_sign_up(&mut robin, &prompt).await.onward();
@@ -354,6 +457,7 @@ async fn nobody_known_comes_into_another_organization_than_the_page_said() {
     let to = place.robin_signs_up().await;
     let mut robin = place.owner.clone();
     let page = robin.get(&to).await;
+    let page = robin.get(&choice(&page, "Join Hillside Garage<")).await;
     let sent = sent_by(&page, JOIN);
     let with = |into: &str| {
         let mut sent = sent.clone();
@@ -368,8 +472,14 @@ async fn nobody_known_comes_into_another_organization_than_the_page_said() {
         assert!(page.body.contains(CHANGED), "{}", page.body);
         page
     };
-    changed(&mut robin, "01890000-0000-7000-8000-000000000000").await;
-    changed(&mut robin, "").await;
+    changed(&mut robin, NOBODYS).await;
+    let asked = press_with(&mut robin, &page, with("")).await;
+    assert_eq!(
+        (asked.status, asked.body.contains(NOT_CHECKED)),
+        (200, true),
+        "{}",
+        asked.body
+    );
     place.withdraws_all().await;
     let again = changed(&mut robin, &into_of(&page)).await;
     assert_eq!(into_of(&again), "own");
@@ -406,6 +516,7 @@ async fn whoever_makes_a_passkey_for_it_comes_in_only_while_they_are_invited() {
     let page = robin
         .get(&refused.replace("/no-access?", "/sign-up?"))
         .await;
+    let page = robin.get(&choice(&page, "Join Hillside Garage<")).await;
     let says = "Hillside Garage lets people in with a passkey, and you have none yet";
     assert!(page.body.contains(says), "{}", page.body);
 
@@ -415,10 +526,12 @@ async fn whoever_makes_a_passkey_for_it_comes_in_only_while_they_are_invited() {
         .collect();
     let form = page.form_token();
     let sent = json!({ "form": form, "data": data });
-    data["into"] = json!("");
-    let unsaid = json!({ "form": form, "data": data });
-    let unsaid = robin.post("/sign-up/as-i-am/start", &unsaid).await;
-    assert_eq!(unsaid.code(), "sign_up_changed", "{}", unsaid.body);
+    for (into, code) in [("", "sign_in_again"), (NOBODYS, "sign_up_changed")] {
+        data["into"] = json!(into);
+        let other = json!({ "form": form, "data": data });
+        let other = robin.post("/sign-up/as-i-am/start", &other).await;
+        assert_eq!(other.code(), code, "{}", other.body);
+    }
     for is_open in [false, true] {
         let asked = robin.post("/sign-up/as-i-am/start", &sent).await;
         assert_eq!(asked.status, 200, "{}", asked.body);
@@ -443,4 +556,22 @@ async fn whoever_makes_a_passkey_for_it_comes_in_only_while_they_are_invited() {
     }
     let both = format!("{there}; Hillside Garage: {ROBIN} auditor 1");
     assert_eq!(place.value(THEIRS).await, both);
+}
+
+/// Refusal: the same for somebody new, when it changes while they make their passkey.
+#[tokio::test]
+async fn whoever_is_new_and_makes_a_passkey_comes_into_no_other_than_the_page_said() {
+    let place = Place::own().await;
+    place.kim_makes_hillside().await;
+    let there = place.value(THEIRS).await;
+    let mut robin = place.server.browser();
+    let name = place.to_the_name(&mut robin, ROBIN, 0).await;
+    let request = name.split_once("request=").unwrap().1;
+    let fields = json!({ "request": request, "name": "Robin", "into": "own", "organization": "Bayside Garage" });
+    let (form, asked) = robin.start(&name, fields).await;
+    let made = Passkey::new().make(&asked["options"]);
+    place.all_into_hillside().await;
+    let done = robin.finish(&name, &form, &asked, made).await;
+    assert_eq!(done.code(), "sign_up_changed", "{}", done.body);
+    assert_eq!(place.value(THEIRS).await, there);
 }

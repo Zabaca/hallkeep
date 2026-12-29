@@ -176,6 +176,17 @@ impl GoesInto {
     }
 }
 
+/// What whoever signs up has said of where they go, to an app that has each make their own. For any other it says
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WantsInto {
+    /// Nothing yet, so whoever is invited is asked.
+    Unsaid,
+    TheirOwn,
+    /// The customer that has this id, where an invitation is open to them.
+    Invited(OrganizationId),
+}
+
 /// Whether people can sign up to an app, as whoever looks after it reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignUpSet {
@@ -227,6 +238,11 @@ pub enum MaySignUp {
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,
     },
+    /// They are invited to others already, and say first which it is to be, or that they make their own.
+    Choose {
+        takes: Box<TakesPeople>,
+        offered: Offered,
+    },
     /// The app takes nobody any more.
     NotOpen,
     /// It takes addresses of other domains.
@@ -242,6 +258,52 @@ pub struct InvitedThere {
     pub role: Role,
     /// As whoever invited them wrote it.
     pub name: Option<String>,
+    pub by: WhoInvited,
+}
+
+/// Who invited somebody, as far as the letter says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WhoInvited {
+    /// What they are called there.
+    Person(String),
+    /// The server of the app, by its key.
+    App,
+    Unsaid,
+}
+
+/// The customers of an app where an invitation is open to somebody. Anybody can make one, call it what they like and
+/// invite whom they like, so none of them goes before another, or before one of their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    /// The oldest first, so that no newer one takes its place.
+    pub all: Vec<InvitedInto>,
+    /// There are more than are told of here.
+    pub are_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedInto {
+    pub id: OrganizationId,
+    pub title: String,
+    pub there: InvitedThere,
+}
+
+impl Offered {
+    /// The one that they have chosen, while it is open.
+    pub fn chosen(&self, wants: WantsInto) -> Option<&InvitedInto> {
+        self.all
+            .iter()
+            .find(|one| wants == WantsInto::Invited(one.id))
+    }
+}
+
+impl InvitedInto {
+    pub fn into(&self) -> GoesInto {
+        GoesInto::Invited {
+            id: self.id,
+            title: self.title.clone(),
+        }
+    }
 }
 
 /// What stands between somebody who is known and signing up to an app.
@@ -275,15 +337,15 @@ pub trait SignUps: Storage {
         into: Option<OrganizationId>,
     ) -> impl Future<Output = Result<AsWhoTheyAre, Self::Error>> + Send;
 
-    /// Where each makes their own: the customer of the app that an open invitation brings them into, by an address
-    /// that counts as theirs. The newest, when there are several.
+    /// Where each makes their own: the customers of the app that an open invitation brings them into, by an address
+    /// that counts as theirs.
     fn invited_elsewhere(
         &self,
         by: &FullySignedIn,
         app: AppId,
         address: &str,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<GoesInto>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Offered, Self::Error>> + Send;
 
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(
@@ -292,12 +354,11 @@ pub trait SignUps: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<CameTo>, Self::Error>> + Send;
 
-    /// Nothing is changed. Where each makes their own, whoever is invited to another customer of the app goes into
-    /// that one, unless `wants_own`.
+    /// Nothing is changed.
     fn may_sign_up(
         &self,
         code: ShownCode,
-        wants_own: bool,
+        wants: WantsInto,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
 

@@ -175,7 +175,7 @@ async fn somebody_new_signs_up_and_is_in_the_app() {
     let page = there.get(&name).await;
     assert!(
         page.body
-            .contains("Northwind Dental sees who here uses Notes.")
+            .contains("Northwind Dental sees who there uses Notes.")
     );
     let nameless = there.fill_in(&name, &[("name", " ")]).await;
     assert_eq!(nameless.status, 422);
