@@ -574,7 +574,8 @@ export function createHallkeep<const Role extends string = never>(options: Optio
       error.code === "organization" && organization
         ? `<form method="post" action="${base}/switch">${field("organization", organization)}${field("return_to", to)}<p>The button signs you in there and opens ${to === "/" ? "the front page" : `<b>${escaped(to)}</b>`}.${request.method === "GET" ? "" : " What you sent is not sent again."}</p><button>Go to the other organization</button></form><p><a href="/">Stay here</a></p>`
         : `<p><a href="${escaped(signInPath(to))}">Sign in</a></p>`;
-    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in</title><p>${escaped(error.shown)}</p>${onward}</html>`;
+    const heading = error.code === "organization" ? "You are at another organization" : "That did not work";
+    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${heading}</title><main><h1>${heading}</h1><p>${escaped(error.shown)}</p>${onward}</main></html>`;
     return new Response(html, {
       status: error.status,
       headers: {

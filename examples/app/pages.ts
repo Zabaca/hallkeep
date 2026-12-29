@@ -61,8 +61,8 @@ export function page(issuer: string, title: string, body: Html, status = 200): R
 
 /** For whoever is not signed in. */
 export function front(signIn: string): Html {
-  return html`<h1>Notes</h1><p>What everybody at your place should know, on one page.</p>
-<p><a class="button go" href="${signIn}">Sign in</a></p>`;
+  return html`<main><h1>Notes</h1><p>What everybody at your place should know, on one page.</p>
+<p><a class="button go" href="${signIn}">Sign in</a></p></main>`;
 }
 
 interface Shown {
@@ -81,7 +81,7 @@ export function board({ session, notes, counted, paths, wrong, typed = "" }: Sho
   const mayWrite = session.hasRole("editor");
   const one = (note: Note) => html`<li>${
     mayWrite &&
-    html`<form method="post" action="${paths.notes}/${note.id}/remove"><button aria-label="Remove the note of ${note.by.name}">Remove</button></form>`
+    html`<form method="post" action="${paths.notes}/${note.id}/remove"><button aria-label="Remove the note: ${note.text.slice(0, 80)}">Remove</button></form>`
   }<p>${note.text}</p><small>${note.by.name}, ${note.at.toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`;
   return html`<header><p><b>${organization.title}</b><br><small>${person.name}, ${mayWrite ? "who writes and removes notes here" : "who reads the notes here"}</small></p>
 <form method="post" action="${paths.change}"><button>Change organization</button></form>
@@ -109,5 +109,5 @@ export function search(from: ForBrowser<"editor">, notes: readonly Note[], back:
 }
 
 export function told(title: string, words: string, back: string): Html {
-  return html`<h1>${title}</h1><p>${words}</p><p><a class="button" href="${back}">Back to the notes</a></p>`;
+  return html`<main><h1>${title}</h1><p>${words}</p><p><a class="button" href="${back}">Back to the notes</a></p></main>`;
 }

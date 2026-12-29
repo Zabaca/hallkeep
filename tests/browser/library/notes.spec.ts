@@ -149,6 +149,9 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
 
     const unread = { data: "{}", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" } };
     expect((await ana.context().request.post(`${notes.url}${lakeside}`, unread)).status()).toBe(400);
+    const file = { multipart: { text: { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") } }, headers: { "sec-fetch-site": "same-origin" } };
+    expect((await ana.context().request.post(`${notes.url}${lakeside}`, file)).status()).toBe(400);
+    for (const path of ["/", lakeside]) expect((await ana.context().request.head(`${notes.url}${path}`)).status()).toBe(200);
 
     // What was typed is not lost when it cannot be kept.
     await text(ana).evaluate((field) => field.removeAttribute("maxlength"));
@@ -217,6 +220,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     // from then on the page knows it too.
     await ana.goto(`${notes.url}${lakeside}`);
     await expect(remove(ana)).toHaveCount(2);
+    await expect(ana.getByRole("button", { name: "Remove the note: The oven is" })).toHaveCount(1);
     hallkeep.manage("lakeside-bakery");
     await hallkeep.agentsWaitForNobody();
     hallkeep.run("group", "remove-member", "editors", "--person", "ana@example.com");
@@ -295,6 +299,10 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await comesBack();
     await expect(tab.getByRole("alert")).toContainText("You are signed out.");
     await expect(tab.getByText("The oven is")).toHaveCount(0);
+    // An address of one customer leads back to that one, and Hallkeep does not ask which.
+    await ana.goto(`${notes.url}${harbor}`);
+    await ana.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(ana.getByRole("heading", { name: "Notes of Harbor Books" })).toBeVisible();
     expect(complaints).toEqual([]);
     // And Theo out of Hallkeep, by signing out in Notes.
     await theo.goto(notes.url);

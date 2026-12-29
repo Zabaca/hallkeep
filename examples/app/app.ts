@@ -41,10 +41,13 @@ function isFromHere(request: Request): boolean {
   return site ? site === "same-origin" : request.headers.get("origin") === new URL(url).origin;
 }
 
+/** Whoever asks for the head of a page gets that of the same page. */
+const methodOf = (request: Request) => (request.method === "HEAD" ? "GET" : request.method);
+
 /** Everything under /o/<organization>/, for somebody who is signed in at that organization. */
 async function at(organization: string, rest: string[], request: Request): Promise<Response> {
   const paths = { notes: `/o/${organization}/notes`, search: `/o/${organization}/search`, change: hallkeep.switchPath, signOut: hallkeep.signOutPath };
-  const does = `${request.method} ${rest.length > 1 ? `${rest[0]}/:note/${rest[2]}` : rest[0]}`;
+  const does = `${methodOf(request)} ${rest.length > 1 ? `${rest[0]}/:note/${rest[2]}` : rest[0]}`;
 
   // Whoever changed over to another organization in another tab gets an error here, which `app` below
   // answers with a page. So nothing after this line is ever about another customer than the address says.
@@ -69,8 +72,9 @@ async function at(organization: string, rest: string[], request: Request): Promi
 
   if (does === "POST notes") {
     const sent = await request.formData().catch(() => null);
-    if (!sent) return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
-    const typed = String(sent.get("text") ?? "");
+    const typed = sent?.get("text") ?? "";
+    // Or it is a file.
+    if (!sent || typeof typed !== "string") return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
     const by = { sub: session.person.sub, name: session.person.name ?? "Somebody" };
     const wrong = notes.add(here, by, typed);
     return wrong ? shown({ wrong, typed }) : go(paths.notes);
@@ -129,7 +133,7 @@ export async function app(request: Request): Promise<Response> {
     if (isApi && parts[1] === "o" && parts[2] && parts[3] === "notes" && parts.length === 4) return await api(parts[2], request);
     if (parts[0] === "search.js") return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8" } });
     if (parts[0] === "o" && parts[1]) return await at(parts[1], parts.slice(2), request);
-    if (parts[0] !== "" || request.method !== "GET") return nothing("/");
+    if (parts[0] !== "" || methodOf(request) !== "GET") return nothing("/");
 
     const session = await hallkeep.session(request);
     if (session) return go(`/o/${session.organization.id}/notes`);
