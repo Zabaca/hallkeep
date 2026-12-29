@@ -352,7 +352,7 @@ impl Job {
                 "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person. An address that somebody here has already is refused, and nobody is invited."
             }
             Self::PersonLeaves => {
-                "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person. With on it ends at that time instead, and with stays that date is taken back: both always wait for a person."
+                "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person. With on the end begins at that time instead, and with stays that date is taken back: both always wait for a person, and somebody with a role there can read the date."
             }
             Self::PlanChanges => {
                 "Works out what several changes at once would do, and for whom, from a text in the form of a configuration file. Changes nothing. For the sign-in rules, for groups and who is in them, and for much at a time."
@@ -1872,12 +1872,20 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
         }
         let ask = Ask::put(["people", id, "leaving"], json!({ "at": on }));
         let Answer { said, warning } = change(asks, ask).await?;
-        let answer = json!({
+        let mut answer = json!({
             "done": true,
             "person": person(&whom),
             "leaves_on": own(text(&said, "/at")),
-            "until_then": "Nothing of theirs changes, and nobody tells them.",
+            "until_then": "Nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
         });
+        // Whoever has a role here reads people and the log, so also their own date.
+        if items(&whom, "/roles").any(|role| text(role, "") != "member") {
+            put(
+                &mut answer,
+                "they_can_see_it",
+                "They have a role here, so they can read this date.".into(),
+            );
+        }
         return Ok(warned(answer, warning));
     }
     if sent.stays {

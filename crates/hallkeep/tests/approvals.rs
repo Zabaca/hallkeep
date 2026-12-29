@@ -7,13 +7,15 @@
 mod support;
 
 use hallkeep_core::{
-    Acting, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions, SignedInBy,
+    Acting, KeyId, Management, MembershipId, NewKey, OrganizationId, PersonId, Role, Sessions,
+    SignedInBy,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side};
 use reqwest::Method;
 use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, Executor};
 use support::{Browser, Page, Passkey, SESSION, Server, field};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -3401,6 +3403,74 @@ async fn a_yes_takes_back_no_date_that_somebody_else_set_for_whoever_says_it() {
     assert_eq!(is["state"], "waits", "{is}");
 }
 
+/// A yes that puts a date off says which one it takes the place of, and counts only while that one stands.
+#[tokio::test]
+async fn a_yes_that_moves_a_date_says_which_one_goes_and_counts_only_while_it_stands() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let member = place.a.member.membership.as_uuid();
+    let (person, date) = (
+        format!("/people/{member}"),
+        format!("/people/{member}/leaving"),
+    );
+    let far = OffsetDateTime::now_utc() + Duration::days(700);
+    let far = json!({ "at": far.format(&Rfc3339).unwrap() });
+    let asked = place.ask(Method::PUT, &date, Some(far), &agent).await;
+    let path = asked.page();
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&path).await;
+    assert!(!page.body.contains("instead of"), "{}", page.body);
+    // A date is set after the page was opened.
+    let set = format!("/api/v1/organizations/org-a{date}");
+    assert_eq!(admin.put(&set, &in_a_day()).await.status, 200);
+    let stands = place.get(&person, &agent).await["leaving"].clone();
+    admin.submit(&path, sends(&page, "yes")).await;
+    assert_eq!(place.get(&person, &agent).await["leaving"], stands);
+    // Read again, it says which date goes, and who set that one.
+    let page = admin.get(&path).await;
+    for said in ["instead of", "which &#34;admin&#34; set"] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    assert_eq!(answers(&mut admin, &path, "yes").await.status, 303);
+    assert_ne!(place.get(&person, &agent).await["leaving"], stands);
+
+    let back = place.ask(Method::DELETE, &date, None, &agent).await;
+    let page = admin.get(&back.page()).await;
+    assert!(
+        page.body
+            .contains("which the agent &#34;ops-admin&#34; set"),
+        "{}",
+        page.body
+    );
+}
+
+/// A date of an owner waits for an owner, as their end does.
+#[tokio::test]
+async fn a_date_of_an_owner_takes_an_owners_yes() {
+    let place = Place::new().await;
+    let owner = place.a.shared.membership.as_uuid();
+    // Two of them, so that neither is the last.
+    let owns = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        VALUES ('{0}', '{owner}', '{1}'), ('{0}', '{2}', '{1}')",
+        place.a.organization,
+        place.a.roles.owner.as_uuid(),
+        place.a.member.membership.as_uuid()
+    );
+    place.server.database.run(owns).await;
+    let agent = place.agent(Role::Owner).await;
+    let date = format!("/people/{owner}/leaving");
+    let asked = place
+        .ask(Method::PUT, &date, Some(in_a_day()), &agent)
+        .await;
+    let path = asked.page();
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    // An admin reads what waits, and has no way to say yes.
+    let page = admin.get(&path).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains("value=\"yes\""), "{}", page.body);
+}
+
 /// As their end: a person who sets a date for an admin has signed in a moment ago, and for a member need not.
 #[tokio::test]
 async fn a_date_of_an_admin_takes_a_sign_in_from_the_last_minutes() {
@@ -3456,6 +3526,53 @@ async fn whoever_is_due_is_ended_while_it_runs_and_before_it_answers_after_a_sto
             report["by"]["id"],
             json!(place.a.admin.membership.as_uuid())
         );
+    }
+}
+
+/// An organization that is stuck keeps neither the start nor those of another waiting. The log says how many
+/// are still due, and they are ended once it can be had.
+#[tokio::test]
+async fn a_start_does_not_wait_for_an_organization_that_is_stuck() {
+    let mut place = Place::new().await;
+    let key = place.agent(Role::Admin).await;
+    let (stuck, other) = (place.a.member.membership, place.b.member.membership);
+    place.server.stop();
+    let due = format!(
+        "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+        VALUES ('{}', '{}', now() - interval '1 hour', 'admin'),
+            ('{}', '{}', now() - interval '1 hour', 'admin')",
+        place.a.organization,
+        stuck.as_uuid(),
+        place.b.organization,
+        other.as_uuid()
+    );
+    place.server.database.run(due).await;
+    let mut holder = place.server.database.superuser().await;
+    let held = format!(
+        "BEGIN; SELECT FROM organizations WHERE id = '{}' FOR UPDATE",
+        place.a.organization
+    );
+    holder.execute(AssertSqlSafe(held)).await.unwrap();
+    let since = std::time::Instant::now();
+    let said = place.server.start_again();
+    // The longest that a start waits, and time for the rest of it on a busy machine.
+    assert!(since.elapsed().as_secs() < 90, "{said}");
+    let line = said.lines().find(|line| line.contains("are not ended yet"));
+    assert!(line.is_some_and(|line| line.contains("due=1")), "{said}");
+    let ended = |id: MembershipId| {
+        format!(
+            "SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{}'",
+            id.as_uuid()
+        )
+    };
+    assert_eq!(place.server.database.value(ended(other)).await, "true");
+    assert_eq!(place.server.database.value(ended(stuck)).await, "false");
+    holder.execute("COMMIT").await.unwrap();
+    let person = format!("/people/{}", stuck.as_uuid());
+    let since = std::time::Instant::now();
+    while place.get(&person, &key).await["ended_at"].is_null() {
+        assert!(since.elapsed().as_secs() < 60, "never ended");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
 

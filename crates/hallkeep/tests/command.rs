@@ -1790,6 +1790,18 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     let later = format!("person end samira@example.com --on {at}");
     let said = owner.types(&later).bad(2, "not_sure");
     assert!(!said.contains("can see this date"), "{said}");
+    // Whoever has a role reads the log, and so their own date.
+    owner
+        .types("person give-role samira@example.com auditor")
+        .good();
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("auditor here and can see this date"),
+        "{said}"
+    );
+    owner
+        .types("person take-role samira@example.com auditor --yes")
+        .good();
     let said = owner
         .types(&format!("person end robin@example.com --on {at}"))
         .bad(6, "last_owner");

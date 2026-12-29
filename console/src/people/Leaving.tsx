@@ -207,7 +207,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
           ]}
           value={when}
           onChange={setWhen}
-          note={later ? words.until : undefined}
+          note={later ? voice.until : undefined}
         />
       )}
       {self && !later && <p>{words.self}</p>}
@@ -233,6 +233,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
               </li>
             ))}
           </Lines>
+          {later && <p className="soft">{voice.today}</p>}
           <p className="soft">{text.stays}</p>
         </details>
         {unread !== undefined && (

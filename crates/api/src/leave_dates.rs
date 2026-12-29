@@ -26,7 +26,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LeaveDateShown>(),
             set,
         )
-        .more("Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep ends their membership as \"DELETE .../people/{person}\" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts. It is refused as that \"DELETE\" would be now. The last owner is looked at again at that time: they stay, and owners are told. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it.")
+        .more("Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep begins to end their membership as \"DELETE .../people/{person}\" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. Where many leave at one moment it takes longer, about 10 a second. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts: it answers once that is done, after 30 seconds at most, and goes on with the rest. It is refused as that \"DELETE\" would be now. The last owner is looked at again at that time: they stay, and the date says that it is held. Whoever leaves does not take back or move a date that somebody else set for them. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it.")
         .takes::<LeaveDateToSet>(),
         Route::inside(
             Method::DELETE,

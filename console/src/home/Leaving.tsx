@@ -1,5 +1,4 @@
 import type { Answer } from "../api/client.ts";
-import { useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Lines } from "../app/Lines.tsx";
 import { Handle } from "../app/Page.tsx";
@@ -10,12 +9,8 @@ import { words } from "./Leaving.words.ts";
 export type Dates = Read<Answer<"get", "/leaving">>;
 type Dated = Answer<"get", "/leaving">["items"][number];
 
-/** A date that did not go as it was set is for owners to read. */
-const isForOwners = (one: Dated) => one.date.held || one.was_owner_by_then;
-
-/** Who leaves in the next two weeks, and for owners what did not go as it was set. */
+/** Who leaves in the next two weeks, and what did not go as it was set. */
 export const Leaving = ({ of }: { of: Dates }) => {
-  const { role } = useOrganization();
   if (of.load.state === "loading") return null;
   if (of.load.state === "failed") {
     return (
@@ -25,7 +20,7 @@ export const Leaving = ({ of }: { of: Dates }) => {
       </div>
     );
   }
-  const shown = of.load.value.items.filter((one) => role === "owner" || !isForOwners(one));
+  const shown = of.load.value.items;
   if (shown.length === 0) return null;
   return (
     <section className="home-owed stack-tight" aria-label={words.title}>

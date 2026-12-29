@@ -10,7 +10,7 @@ use futures_util::stream;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
+    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
     PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
     day_and_time, decide_inside,
@@ -731,6 +731,15 @@ fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
     }
 }
 
+/// Who had set a date of leaving.
+fn who_set(by: &Maker) -> String {
+    match by {
+        Maker::Person(one) => one.name.clone(),
+        Maker::Agent(one) => format!("the agent {}", one.name),
+        Maker::Operator => "somebody at the machine".to_owned(),
+    }
+}
+
 fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
     match holder {
         Holder::Person(person) => person.name.clone(),
@@ -1059,13 +1068,26 @@ pub fn did(event: &Event) -> String {
             let on = on_date.map_or("", |_| ", on the date that was set");
             format!("ended the membership of {}{on}", member.name)
         }
-        Event::LeaveDateSet { member, at, .. } => {
-            format!("set {} to leave on {}", member.name, day_and_time(*at))
+        Event::LeaveDateSet {
+            member, at, was, ..
+        } => {
+            let instead = was.as_ref().map_or_else(String::new, |was| {
+                let by = who_set(&was.by);
+                format!(", instead of {}, which {by} set", day_and_time(was.at))
+            });
+            format!(
+                "set {} to leave on {}{instead}",
+                member.name,
+                day_and_time(*at)
+            )
         }
-        Event::LeaveDateTakenBack { member, at, .. } => format!(
-            "took back the date on which {} was to leave, {}",
+        Event::LeaveDateTakenBack {
+            member, at, set_by, ..
+        } => format!(
+            "took back the date on which {} was to leave, {}, which {} set",
             member.name,
-            day_and_time(*at)
+            day_and_time(*at),
+            who_set(set_by)
         ),
         Event::LeaveDateHeld { member, at } => format!(
             "did not end the membership of {} on the date set, {}, since they are the only owner",

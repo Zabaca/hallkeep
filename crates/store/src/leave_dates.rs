@@ -8,9 +8,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, DateToKnow, Event, LeaveDate, LeaveDates, Maker, MembershipId, Named,
-    OrganizationFailure, OrganizationId, Permission, Role, RoleChange, SAID_AHEAD, Standing,
-    Through, highest,
+    Acting, Actor, AgentId, DateBefore, DateToKnow, Event, LeaveDate, LeaveDates, Maker,
+    MembershipId, Named, OrganizationFailure, OrganizationId, Permission, Role, RoleChange,
+    SAID_AHEAD, Standing, Through, highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -199,6 +199,10 @@ impl Tx<InOrganization> {
             return Err(OrganizationFailure::LeaveDatePassed.into());
         }
         let was = self.dated(id).await?;
+        let before = was.as_ref().map(|was| DateBefore {
+            at: was.date.at,
+            by: was.date.by.clone(),
+        });
         let same = "SELECT $1::timestamptz = $2::timestamptz";
         if let Some(was) = was {
             self.may_change_date(by, id, &was.date).await?;
@@ -216,6 +220,7 @@ impl Tx<InOrganization> {
             member: whom.name,
             roles: whom.held,
             at,
+            was: before,
         };
         self.record(by.actor(), &event).await?;
         let now = self.dated(id).await?;
@@ -245,6 +250,7 @@ impl Tx<InOrganization> {
             member: whom.name,
             roles: whom.held,
             at: was.at,
+            set_by: was.by.clone(),
         };
         self.record(by.actor(), &event).await?;
         Ok(was)
@@ -355,6 +361,18 @@ impl LeaveDates for Store {
         .await
     }
 
+    async fn due_to_leave(&self) -> Result<usize> {
+        let due: i64 = self
+            .system(System::Jobs, |mut tx| async move {
+                let due = sqlx::query_scalar("SELECT count(*) FROM leaving_dates")
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok::<_, Error>((tx, due))
+            })
+            .await?;
+        Ok(usize::try_from(due).unwrap_or(0))
+    }
+
     async fn end_who_is_due(&self) -> Result<usize> {
         loop {
             let due: Vec<(Uuid, Uuid)> = self
@@ -378,7 +396,7 @@ impl LeaveDates for Store {
             if due.is_empty() {
                 return Ok(0);
             }
-            // An organization where one does not work is left for this round, so that it holds up no other.
+            // An organization that is stuck holds up no other.
             let (mut ended, mut failed, mut stuck) = (0, None, BTreeSet::new());
             for (organization, member) in due {
                 if stuck.contains(&organization) {
@@ -391,7 +409,11 @@ impl LeaveDates for Store {
                     // read, and its dates with it.
                     Ok(false) | Err(Error::Ended) => {}
                     Err(error) => {
-                        stuck.insert(organization);
+                        // An organization that cannot be had is left for this round. Any other one of its
+                        // dates may well work.
+                        if matches!(error, Error::Busy | Error::TooLong) {
+                            stuck.insert(organization);
+                        }
                         failed = Some(error);
                     }
                 }
@@ -931,5 +953,61 @@ mod tests {
         assert!(!ends.unwrap());
         assert!(is_here(&fixture, me).await);
         assert_eq!(entries(&fixture, "leave_date_held").await, "0");
+    }
+
+    /// Two copies work through the dates side by side. Neither says that none is left while some are due.
+    #[tokio::test]
+    async fn neither_of_two_copies_is_done_while_somebody_is_due() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let other = open(&fixture.database.url()).await;
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TEMP TABLE new AS
+                SELECT uuidv7() AS person, uuidv7() AS member, n FROM generate_series(1, 30) n;
+            INSERT INTO people (id, name) SELECT person, 'P ' || n FROM new;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{0}', person, 'P ' || n, 'p' || n || '@example.com' FROM new;
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                SELECT '{0}', member, now(), 'owner' FROM new",
+            a.organization
+        );
+        fixture.database.run(many).await;
+        let works = async |one: &Store| {
+            let mut ended = 0;
+            for _ in 0..100 {
+                let done = one.end_who_is_due().await.unwrap();
+                if done == 0 {
+                    assert_eq!(dates(&fixture).await, "0");
+                    return ended;
+                }
+                ended += done;
+            }
+            panic!("it does not come to an end");
+        };
+        let (first, second) = tokio::join!(works(store), works(&other));
+        assert_eq!(first + second, 30);
+        assert_eq!(store.due_to_leave().await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn how_many_are_still_due_counts_no_date_that_is_held_or_to_come() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        for id in [a.member.membership, a.admin.membership, a.shared.membership] {
+            store
+                .set_leave_date(&operator, id, in_days(1))
+                .await
+                .unwrap();
+        }
+        come(&fixture, a.member.membership, "1 second").await;
+        come(&fixture, a.admin.membership, "1 second").await;
+        let held = format!(
+            "UPDATE leaving_dates SET held_at = now() WHERE membership_id = '{}'",
+            a.admin.membership
+        );
+        fixture.database.run(held).await;
+        assert_eq!(store.due_to_leave().await, Ok(1));
     }
 }

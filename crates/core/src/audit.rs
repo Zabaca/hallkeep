@@ -9,9 +9,9 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
-    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
-    SamlSetUp, SignInRefusal, SignedInBy,
+    Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted,
+    PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder,
+    SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -32,6 +32,14 @@ pub enum Actor {
 pub struct Named<I> {
     pub id: I,
     pub name: String,
+}
+
+/// A date of leaving as it was, and whoever had set it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateBefore {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub by: Maker,
 }
 
 /// A setting that was changed, as text.
@@ -229,12 +237,17 @@ pub enum Event {
         roles: BTreeSet<Role>,
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
+        /// The date that this takes the place of, where there was one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<DateBefore>,
     },
     LeaveDateTakenBack {
         member: Named<MembershipId>,
         roles: BTreeSet<Role>,
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
+        /// Whoever had set it.
+        set_by: Maker,
     },
     /// The date came and they were the only owner, so nothing was done.
     LeaveDateHeld {
@@ -1447,6 +1460,7 @@ mod tests {
                     member: member.clone(),
                     roles: BTreeSet::new(),
                     at: OffsetDateTime::UNIX_EPOCH,
+                    was: None,
                 },
                 json!({ "kind": "leave_date_set", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
             ),
@@ -1455,8 +1469,9 @@ mod tests {
                     member: member.clone(),
                     roles: BTreeSet::new(),
                     at: OffsetDateTime::UNIX_EPOCH,
+                    set_by: Maker::Operator,
                 },
-                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
+                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z", "set_by": "Operator" }),
             ),
             (
                 Event::LeaveDateHeld {

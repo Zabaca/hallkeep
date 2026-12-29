@@ -63,4 +63,8 @@ pub trait LeaveDates: Storage {
     /// call, and asks for nobody. Answers with how many it ended, and with 0 only when nobody is due any more,
     /// also when another copy of the program ended them.
     fn end_who_is_due(&self) -> impl Future<Output = Result<usize, Self::Error>> + Send;
+
+    /// How many have a date that has come and are not ended yet, in every organization. A date that is held is
+    /// not one of them.
+    fn due_to_leave(&self) -> impl Future<Output = Result<usize, Self::Error>> + Send;
 }

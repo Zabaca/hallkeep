@@ -45,6 +45,9 @@ const them = {
   yes: (name: string) => `Yes, end ${name}'s membership`,
   askOn: (name: string) => `Set a date on which ${name}'s membership ends?`,
   endsThen: "What ends then",
+  today: "This is what they have today. What they get until then ends too.",
+  until:
+    "Until then nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
   /** Whoever has a role reads people and the log, and so also their own date. */
   sees: (name: string, role: string) => `${name} is ${role} here and can see this date.`,
 };
@@ -92,6 +95,9 @@ const you: typeof them = {
   yes: () => "Yes, end my membership",
   askOn: () => "Set a date on which your membership ends?",
   endsThen: "What ends then",
+  today: "This is what you have today. What you get until then ends too.",
+  until:
+    "Until then nothing of yours changes. The end begins then, and takes longer where many leave at one moment.",
   sees: () => "",
 };
 
@@ -105,7 +111,6 @@ export const words = {
   noDay: "Choose the day.",
   noClock: "Choose the time.",
   zone: (zone: string) => `In your time zone, ${zone}.`,
-  until: "Until then nothing of theirs changes, and nobody tells them.",
   set: "Set the date",
   setting: "Setting it…",
   roles: { owner: "an owner", admin: "an admin", helper: "a helper", auditor: "an auditor" },

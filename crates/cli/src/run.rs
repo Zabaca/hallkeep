@@ -1272,7 +1272,13 @@ fn people(people: &[Value]) -> String {
             }
             let leaves = time(person, "/leaving/at");
             if !leaves.is_empty() {
-                roles = format!("{roles}; leaves {leaves}");
+                // One that is held passed, and they stayed.
+                let verb = if flag(person, "/leaving/held") {
+                    "was to leave"
+                } else {
+                    "leaves"
+                };
+                roles = format!("{roles}; {verb} {leaves}");
             }
             [
                 text(person, "/name"),
@@ -1384,7 +1390,12 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                     } else {
                         ""
                     };
-                    about.push(("Leaves", format!("{leaves}, set {by}{held}")));
+                    let label = if held.is_empty() {
+                        "Leaves"
+                    } else {
+                        "Was to leave"
+                    };
+                    about.push((label, format!("{leaves}, set {by}{held}")));
                 }
                 let started = time(person, "/recovery/started_at");
                 if !started.is_empty() {
@@ -1486,7 +1497,7 @@ pub(crate) fn maker(key: &Value) -> String {
 }
 
 /// Who did something. Whoever did it at the machine itself has no name.
-fn whoever(of: &Value, at: &str) -> String {
+pub(crate) fn whoever(of: &Value, at: &str) -> String {
     let kind = text(of, &format!("{at}/kind"));
     if kind == "operator" {
         return "at the machine".to_owned();

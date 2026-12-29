@@ -235,11 +235,11 @@ impl Server {
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
-    pub fn start_again(&mut self) {
+    pub fn start_again(&mut self) -> String {
         for _ in 0..10 {
             let said = self.try_to_start();
             if said.contains("Hallkeep has started.") {
-                return;
+                return said;
             }
             let late = ["unavailable", "connection_failed", "interrupted"];
             let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
@@ -524,10 +524,6 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Page {
         self.send_json(reqwest::Method::DELETE, path, &json!({}))
             .await
-    }
-
-    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
-        self.send_json(reqwest::Method::PUT, path, body).await
     }
 
     /// As a page of ours sends a file.
