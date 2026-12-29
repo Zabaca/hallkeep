@@ -503,3 +503,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page for certificates: "go back: the old certificate and the button for it stand at Wiki below" is also said when the old key does not open, and then neither is there | Say it only where they are | 32g-5 |
 | When an outside login is turned off, no app is told to sign its people out | The same way as at the end of a member, for whoever came in by it and has nothing else | 44, 2b |
 | A customer that calls itself like the maker of the app reads "Northwind Dental is a customer of Northwind Dental's app Wiki", which is true and hard to understand | Words | PR 214 |
+| "Of a photo, send one of some 300 by 400" is not true of every photo: of 11, cut to that, five were over 200 KB. "Some 240 by 320" would do by reckoning, not tried | Try it, and change the words; goes away when we make it smaller ourselves | PR 220 |
+| The command says of a look's picture over 512 KB only that limit, not the 1024 pixels nor the size for a photo | Words | PR 220 |
+| A customer that had closed the app before migration 0057 has no maker written down, so its invitations do not say whose it was | Nothing: no such customer is anywhere but in trials | PR 214 |
