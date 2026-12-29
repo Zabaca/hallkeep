@@ -2,18 +2,10 @@
 # needs the fuzzer. What each target checks is in the crate it calls.
 #
 #   cargo install --locked cargo-fuzz
-#   cargo +nightly fuzz run oidc_authorize
-#   cargo +nightly fuzz run oidc_token
-#   cargo +nightly fuzz run oidc_sign_out
-#   cargo +nightly fuzz run outside_coming_back
-#   cargo +nightly fuzz run outside_told
-#   cargo +nightly fuzz run outside_id_token
-#   cargo +nightly fuzz run saml_request
-#   cargo +nightly fuzz run saml_bytes
-#   cargo +nightly fuzz run saml_metadata
 #   cargo +nightly fuzz run saml_answer corpus/saml_answer ../tests/saml/hostile/answers
-#   cargo +nightly fuzz run scim_answers
-#   cargo +nightly fuzz run picture -- -rss_limit_mb=512
+#
+# On a Mac a run can stand still for minutes, unless it ends with `-- -print_funcs=0`. All of them run each night on
+# main (scripts/fuzz-night), and a new one does too once it has its [[bin]] here.
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
@@ -23,6 +15,13 @@ publish = false
 
 [package.metadata]
 cargo-fuzz = true
+
+# What a target is run with at night. The folders begin at the root of the repository.
+[package.metadata.night.picture]
+options = ["-rss_limit_mb=512"]
+
+[package.metadata.night.saml_answer]
+begins_with = ["tests/saml/hostile/answers", "tests/saml/sent"]
 
 [dependencies]
 hallkeep-look = { path = "../crates/look", features = ["fuzz"] }
