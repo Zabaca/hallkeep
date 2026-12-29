@@ -641,6 +641,8 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 - *Home Assistant is the one that needs its own file changed.* The paper has such an app as "named as that, and no failure of 36", and it is named. As it can be done in a minute, there is a script for it, and the trial goes by that. Without it, and without `require_existing_user`, everybody would silently start from nothing. That follows from how it is written; the trial has the setting on, and sees it refuse.
 - *Three cannot use PKCE,* and were turned away here after the switch ("This app has to use PKCE"). `look` says so by the template, before the switch. It is not turned off by itself, since `look` knows an app by its name alone.
 - *GitLab's first three trials were red twice,* and not by the move: it answers with its old settings, then starts its parts anew and drops what it was asked meanwhile. The trial waits by now until it says "gitlab Reconfigured!", and the guide has it.
+- *GitLab as authentik's own guide sets it up* has `uid_field: 'preferred_username'`, so it goes by the sign-in name. That was tried once by hand, there and back, and works as well: Hallkeep tells whoever came with a sign-in name that one, and `check` compares it.
+- *Of two accounts at Home Assistant the earlier one in its own list is theirs,* there and back. Which login server it is by does not tell.
 - Not tried: somebody who says "Not now" when they are asked whether their address is theirs, groups that give rights in the app, and an authentik 2026.8.
 
 Left: somebody who has only the guide.
