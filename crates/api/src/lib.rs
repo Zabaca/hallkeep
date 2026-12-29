@@ -23,7 +23,7 @@ use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
     Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
-    SamlLogins, SamlSetup, Sessions, SignIns, Tries,
+    SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -59,6 +59,7 @@ mod saml_keys;
 mod secrets;
 mod settings;
 mod shown;
+mod sign_ups;
 mod templates;
 
 pub use approvals::Approver;
@@ -80,6 +81,7 @@ pub trait Storage:
     + Departures
     + Mailing
     + Organizations
+    + SignUps
     + FrontChecks
     + Plans
     + Approvals
@@ -105,6 +107,7 @@ impl<S> Storage for S where
         + Departures
         + Mailing
         + Organizations
+        + SignUps
         + FrontChecks
         + Plans
         + Approvals
@@ -165,6 +168,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         departures::routes(),
         mail::routes(),
         organization::routes(),
+        sign_ups::routes(),
         front_check::routes(),
         plans::routes(),
         approvals::routes(),

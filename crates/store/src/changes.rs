@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 17] = [
+const SHARES: [Share; 18] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
@@ -228,6 +228,7 @@ const SHARES: [Share; 17] = [
     |walk| Box::pin(crate::previews::every_change(walk)),
     |walk| Box::pin(crate::answers::every_change(walk)),
     |walk| Box::pin(crate::customers::every_change(walk)),
+    |walk| Box::pin(crate::sign_ups::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -389,7 +390,8 @@ async fn every_change_is_in_the_log_of_its_organization() {
         let kinds = change.noted.own.split_whitespace().count();
         let expected = match change.name {
             // An agent with its key, and an invitation in the place of another.
-            "add_key" | "let_agent_in" | "invite_again" => 2,
+            // The organization that people go into who sign up.
+            "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
             // One for each thing that it does, and one for the plan.
             name if name.starts_with("apply_or_try") => 2,
             _ => 1,

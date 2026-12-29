@@ -556,8 +556,9 @@ impl Store {
     /// Waits for what has become of it. What was under way when it came can take as long as a lost
     /// database is waited for, and then it may take that long itself, but nobody waits for ever.
     async fn is_told<T>(&self, told: oneshot::Receiver<Result<T>>) -> Result<T> {
+        let since = Instant::now();
         let told = timeout(self.patience.saturating_mul(2), told).await;
-        told.map_err(|_| Error::Unavailable)?
+        told.map_err(|_| self.gives_up(since))?
             .map_err(|_| Error::Busy)?
     }
 
@@ -759,32 +760,41 @@ impl Waiting {
 }
 
 impl Store {
-    /// Counts a try for all that it counts for, or for none when one of them holds it back.
+    /// Counts tries for all that they count for, or for none when something holds one of them back. Which one
+    /// that is, and until when.
     async fn count_all(
         &self,
-        counts: &Counts,
+        all: &[Counts],
         now: OffsetDateTime,
-    ) -> Result<Option<OffsetDateTime>> {
-        if let Some(until) = self.memory.held(counts.all(), now) {
-            return Ok(Some(until));
+    ) -> Result<Option<(usize, OffsetDateTime)>> {
+        for (at, counts) in all.iter().enumerate() {
+            if let Some(until) = self.memory.held(counts.all(), now) {
+                return Ok(Some((at, until)));
+            }
         }
         let mut held = None;
-        let mut taken = Vec::with_capacity(counts.rates.len());
-        for (count, rate) in &counts.rates {
-            held = self.take(*count, *rate, counts.line, now).await?;
-            if held.is_some() {
-                break;
+        let mut taken = Vec::new();
+        'rates: for (at, counts) in all.iter().enumerate() {
+            for (count, rate) in &counts.rates {
+                if let Some(until) = self.take(*count, *rate, counts.line, now).await? {
+                    held = Some((at, until));
+                    break 'rates;
+                }
+                taken.push((*count, *rate, counts.line));
             }
-            taken.push((*count, *rate));
         }
-        if held.is_none()
-            && let Some((count, growing)) = counts.growing
-        {
-            held = self.count(count, growing, counts.line, now).await?;
+        // Last, because it cannot be given back: one more makes the next wait longer.
+        for (at, counts) in all.iter().enumerate() {
+            if held.is_none()
+                && let Some((count, growing)) = counts.growing
+            {
+                let until = self.count(count, growing, counts.line, now).await?;
+                held = until.map(|until| (at, until));
+            }
         }
         if held.is_some() {
-            for (count, rate) in taken {
-                self.give_back(count, rate, counts.line).await?;
+            for (count, rate, line) in taken {
+                self.give_back(count, rate, line).await?;
             }
         }
         Ok(held)
@@ -794,10 +804,32 @@ impl Store {
 impl Tries for Store {
     async fn may_try(&self, attempt: Attempt<'_>, now: OffsetDateTime) -> Result<MayTry> {
         let known = self.known_there(&attempt).await?;
-        let held = self.count_all(&Counts::of(&attempt, known), now).await?;
-        Ok(held.map_or(MayTry::Now, |until| {
+        let held = self.count_all(&[Counts::of(&attempt, known)], now).await?;
+        Ok(held.map_or(MayTry::Now, |(_, until)| {
             self.memory.refuse(&attempt, until - now)
         }))
+    }
+
+    async fn may_try_all(
+        &self,
+        attempts: &[Attempt<'_>],
+        now: OffsetDateTime,
+    ) -> Result<std::result::Result<(), (usize, Duration)>> {
+        let mut all = Vec::with_capacity(attempts.len());
+        for attempt in attempts {
+            all.push(Counts::of(attempt, self.known_there(attempt).await?));
+        }
+        let Some((at, until)) = self.count_all(&all, now).await? else {
+            return Ok(Ok(()));
+        };
+        let refused = attempts
+            .get(at)
+            .map(|attempt| self.memory.refuse(attempt, until - now));
+        let wait = match refused {
+            Some(MayTry::After(wait)) => wait,
+            _ => until - now,
+        };
+        Ok(Err((at, wait)))
     }
 
     async fn it_worked(&self, attempt: Attempt<'_>) {
@@ -1126,6 +1158,61 @@ mod tests {
     }
 
     /// Someone in the same office as a machine that never stops, in a browser that knows them.
+    /// What goes out for a network, an address and an app at once, and is held back by any of them.
+    #[tokio::test]
+    async fn what_counts_as_several_tries_counts_as_all_or_none() {
+        const HERE: &str = "192.0.2.1";
+        const ELSEWHERE: &str = "198.51.100.1";
+        let fixture = Fixture::create().await;
+        let at = now();
+        let all = |from| {
+            let to = if from == HERE {
+                "robin@example.com"
+            } else {
+                "kim@example.com"
+            };
+            [
+                about(Try::SignUpFrom, "", from),
+                about(Try::SignUpLetter, to, from),
+                about(Try::SignUpOfApp, "notes", from),
+            ]
+        };
+        let left = async || {
+            let sql = "SELECT string_agg(concat_ws(' ', kind, what, counted, held_until), ', '
+                ORDER BY kind, what) FROM tries";
+            fixture.database.value(sql).await
+        };
+        // So that each has its rows by now: one that is given back whole stays, and says nothing.
+        for from in [HERE, ELSEWHERE] {
+            let first = fixture.store.may_try_all(&all(from), at).await;
+            assert_eq!(first.unwrap(), Ok(()), "{from}");
+        }
+        // As much of the app as one network has.
+        use_up(
+            &copy(&fixture).await,
+            about(Try::SignUpOfApp, "notes", HERE),
+            at,
+        )
+        .await;
+        let before = left().await;
+        // More often than an address has letters, each time by a copy that remembers nothing of it.
+        for n in 0..7 {
+            let held = copy(&fixture).await.may_try_all(&all(HERE), at).await;
+            assert!(matches!(held, Ok(Err((2, _)))), "{n}: {held:?}");
+        }
+        assert_eq!(left().await, before);
+
+        // Where the address holds it back, it costs the app and the network nothing.
+        for n in 1..5 {
+            let went = copy(&fixture).await.may_try_all(&all(ELSEWHERE), at).await;
+            assert_eq!(went.unwrap(), Ok(()), "{n}");
+        }
+        let before = left().await;
+        let held = copy(&fixture).await.may_try_all(&all(ELSEWHERE), at).await;
+        assert_eq!(held.unwrap(), Err((1, Duration::seconds(61))));
+        assert_eq!(left().await, before);
+    }
+
     #[tokio::test]
     async fn who_signed_in_before_is_not_counted_with_their_neighbours() {
         let fixture = Fixture::create().await;
@@ -1648,6 +1735,8 @@ mod tests {
         let turns = all_turns_to_count(&store).await;
         let wrong = about(Try::Password, "somebody", "192.0.2.1");
         assert_eq!(store.may_try(wrong, at).await, Ok(after(1)));
+        // What the pages tell them by: they have done nothing too often.
+        assert!(matches!(after(1), MayTry::After(wait) if wait <= hallkeep_core::A_MOMENT));
         store.it_worked(robin).await;
         let network = "SELECT held_until FROM tries WHERE kind = 'password'
             AND held_until <> '-infinity'";

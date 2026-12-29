@@ -46,7 +46,7 @@ pub enum Risk {
     MakesKey,
     /// Everybody signs in by other rules, or an app that asks for more than those is not held to it any more.
     ChangesSignInRules,
-    /// An app of the organization is opened to another one, or is on again there.
+    /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
     /// An app of another organization is opened to the people of this one. Its owner learns who they are.
     TakesInApp,
@@ -233,7 +233,8 @@ impl Event {
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
-            } => Some(Risk::OpensToOthers),
+            }
+            | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -299,6 +300,7 @@ impl Event {
             | Self::SignedUp { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -400,16 +402,17 @@ impl Event {
         matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
     }
 
-    /// Whether somebody can open at an app what was somebody's: by the id that this one had there, or since it is
-    /// another app that takes the place of the one they had. It waits for a person also where agents do
-    /// everything else at once: whose it was is all that says whether it is right.
-    pub fn takes_over(&self) -> bool {
+    /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
+    /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
+    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
-            | Self::AccountAnswered { .. } => true,
+            | Self::AccountAnswered { .. }
+            | Self::SignUpTurnedOn { .. } => true,
             _ => false,
         }
     }
@@ -641,6 +644,8 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::SignedUp { app, .. }
+            | Self::SignUpTurnedOn { app, .. }
+            | Self::SignUpTurnedOff { app }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -954,6 +959,12 @@ impl Asked {
         }
     }
 
+    /// Whether what else opens an app to others in the same change only comes with it, as the organization does
+    /// that is made for those who sign up. This is told first.
+    pub fn is_told_first(event: &Event) -> bool {
+        matches!(event, Event::SignUpTurnedOn { .. })
+    }
+
     /// Why somebody is asked for this one, when it is one of those.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let has = |risk: &Risk| self.risks.contains(risk);
@@ -970,9 +981,11 @@ impl Asked {
 
     /// The gravest part of it, when one part is, and how many more things there are to tell.
     pub fn gravest(&self) -> (Option<&Event>, usize) {
-        let mut risky = self.events.iter();
+        let risky = self.events.iter();
         let gravest = self.risks.first();
-        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let event = risky
+            .filter(|event| self.risk_of(event).as_ref() == gravest)
+            .min_by_key(|event| !Self::is_told_first(event));
         let Some(event) = event.filter(|_| gravest.is_some()) else {
             return (None, 0);
         };
@@ -1983,7 +1996,7 @@ mod tests {
         for did in [given(0, false), given(1, false), Did::default()] {
             assert_eq!(did.risk_of(&shared(0)), who);
         }
-        assert!(shared(0).takes_over());
+        assert!(shared(0).always_waits());
         assert_eq!(shared(7).without_counts(), shared(0));
 
         let over = |given| Event::SamlKeyActivated {
@@ -2063,7 +2076,7 @@ mod tests {
             ..Did::default()
         };
         assert_eq!(new.risks(), waits.into_iter().collect());
-        assert!(agreed.takes_over());
+        assert!(agreed.always_waits());
         let answered = Event::AccountAnswered {
             app: app.clone(),
             member: crate::Named {
@@ -2079,7 +2092,7 @@ mod tests {
             ..Did::default()
         };
         assert_eq!(new.risks(), [Risk::ChangesWhoIsWho].into());
-        assert!(answered.takes_over());
+        assert!(answered.always_waits());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
@@ -2111,10 +2124,10 @@ mod tests {
         };
         let nobodys = given(Vec::new());
         assert_eq!(nobodys.changes_people(), [member.id]);
-        assert!(!nobodys.takes_over());
+        assert!(!nobodys.always_waits());
         let theirs = given(vec![sam.clone(), kim.clone()]);
         assert_eq!(theirs.changes_people(), [sam.id, kim.id, member.id]);
-        assert!(theirs.takes_over());
+        assert!(theirs.always_waits());
         let names = theirs.names().into_iter();
         let people = names.filter(|(kind, ..)| *kind == KnownKind::Person);
         assert_eq!(people.count(), 3);
