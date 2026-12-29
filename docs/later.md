@@ -625,3 +625,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The pages for signing up to an app show no look, and signing in to the same app does | The same look, with 41's part 4b or 7 | ticket 43, 43h |
 | The page of a yes: its large heading breaks an address ("sam" / "@example.com") and an agent's name at the hyphen | Break before the address, as a whole where it fits | seen on a picture |
 | The console on a phone: the search line that stays at the bottom covers the end of an app's page | Room below the page as high as the line | seen on a picture |
+| Leaving: two guards that no test holds, the limit that is put back after a part, and "all is known" while the apps opened were not read | Two tests | ticket 34, 34b |
+| Leaving: a half of the report that could not be read in time is not asked once more part by part, so what was quick is missing with what was slow | Ask each part again while there is time | ticket 34, 34b |
+| Leaving: whoever waits more than 10 s for the organization's lock gets a report with nothing read, since the time counts from the request (by reading) | Count from the lock | ticket 34, 34b |
