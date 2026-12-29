@@ -1016,9 +1016,13 @@ pub fn did(event: &Event) -> String {
             organization,
             for_app: Some(one),
             their_id,
+            had_by,
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
-                format!(", which calls it {}", quoted(theirs))
+                let before = had_by.as_ref().map_or_else(String::new, |had| {
+                    format!(", as it called {} before", had.title)
+                });
+                format!(", which calls it {}{before}", quoted(theirs))
             });
             format!(
                 "made the organization {} as a customer of {}{theirs}",
@@ -1411,11 +1415,16 @@ pub fn did(event: &Event) -> String {
             customer,
             their_id,
             was,
+            had_by,
         } => {
             let was = was.as_ref().map(|was| quoted(was));
             match their_id {
                 Some(theirs) => {
-                    let before = was.map_or_else(String::new, |was| format!(", in place of {was}"));
+                    let mut before =
+                        was.map_or_else(String::new, |was| format!(", in place of {was}"));
+                    if let Some(had) = had_by {
+                        before += &format!(", as it called {} before", had.title);
+                    }
                     format!(
                         "wrote down that {} calls the customer {} {}{before}",
                         app(one),

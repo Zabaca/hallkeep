@@ -178,7 +178,7 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - **The owner's invitation carries the app,** and its page says who sees that they use it. Accepted or taken by signing up, the app is given once, with the invitation's role. It is given only while the app is still open there (refusal R62), and sent again the invitation still carries it.
 - **It counts for whoever it is to,** also one who is or was at the app's own organization: an invitation is an admin's word, as their yes to a request for access is.
 - With no mail server the link is handed to a person and never to a key (`no_mail_server`).
-- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids.
+- **The app's id for a customer is what finds its data there** (refusal R63). The first one is written at once, as an app's server does after each sign-up. To change or take off one that is there, whoever does it says which it is (`in_place_of`, `--in-place-of`), so that of two at once the second takes nothing of the first, and an agent waits for a person. The page for a yes, the list of what waits and the log say the ids. An id that another customer has or had is no first one (`app_their_ids`): it waits too, and the person reads whose it was. The same customer gets its own again without a yes.
 - **A customer can call itself like any other organization,** so its invitations, by letter and on the page, say whose customer it is. The organization keeps which app and whose it was made for, also once the app is closed to it, and both empty when either is removed. The walls let what the two are called be read, and nothing else of them.
 - No customer is made for an app that is turned off (`customer_app_off`).
 
@@ -186,5 +186,5 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 
 - The list of invitations does not say which app one brings.
 - Only the owner's invitation carries an app. Nobody can yet write one with an app by hand or by a key: 42d.
-- A first id that is written without a yes can be one that another customer had before, which closed the app or whose id was taken off with a yes.
+- The names and ids that another customer had are kept as long as the app, also of a customer that has ended.
 - A configuration file cannot make customers (left out with its reason in `crates/config/src/shape.rs`).

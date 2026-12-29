@@ -180,6 +180,9 @@ pub enum Event {
         /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         their_id: Option<String>,
+        /// Another customer that the app called so before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Mention<OrganizationId>>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -212,6 +215,9 @@ pub enum Event {
         /// The one that it had before. None when it had none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         was: Option<String>,
+        /// Another customer that the app called by the new one before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Mention<OrganizationId>>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -1270,6 +1276,7 @@ mod tests {
                     organization: organization(),
                     for_app: None,
                     their_id: None,
+                    had_by: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1278,6 +1285,7 @@ mod tests {
                     organization: organization(),
                     for_app: Some(app.clone()),
                     their_id: Some("shop-7".to_owned()),
+                    had_by: None,
                 },
                 json!({
                     "kind": "organization_made", "organization": northwind, "for_app": wiki,
@@ -2093,6 +2101,7 @@ mod tests {
                     customer: organization(),
                     their_id: Some("shop-7".to_owned()),
                     was: Some("shop-3".to_owned()),
+                    had_by: None,
                 },
                 json!({
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",

@@ -98,6 +98,7 @@ impl SignIns for Store {
                 organization,
                 for_app: None,
                 their_id: None,
+                had_by: None,
             };
             tx.record(Actor::Operator, &event).await?;
 

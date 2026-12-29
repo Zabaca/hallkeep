@@ -34,6 +34,7 @@ app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_person_ids    | si   | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
+app_their_ids     | siud |      |      |      |
 approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
 apps_that_worked  | siu  |      |      |      | find_token s

@@ -2976,7 +2976,8 @@ async fn an_agents_customer_is_the_one_that_a_persons_yes_makes() {
 /// data at the app, and so is moved or taken off only with a person's yes, and by whoever says which one it is.
 #[tokio::test]
 async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
-    let server = Server::start().await;
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     App::add(&mut owner).await;
     let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
@@ -3046,6 +3047,59 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
         logged.contains("shop-7") && logged.contains("shop-8"),
         "{logged}"
     );
+
+    // An id that another customer had is no first one, also when that one has closed the app: whatever the app
+    // keeps under it would be taken for the new one's. A person reads whose it was.
+    let harbour = json!({ "title": "Harbour Florist", "owner": "kim@example.com" });
+    let harbour = owner.post(&customers, &harbour).await;
+    let harbour = harbour.json()["id"].as_str().unwrap().to_owned();
+    let other = format!("{}{HERE}/apps/wiki/customers/{harbour}", server.base);
+    let call = async |url: &str, body: Value| {
+        let sent = if url.ends_with("/customers") {
+            server.http.post(url)
+        } else {
+            server.http.patch(url)
+        };
+        let answer = sent.bearer_auth(&key).json(&body).send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+    let of_harbour = "SELECT coalesce(max(their_id), 'nothing') FROM app_organizations WHERE served_title = 'Harbour Florist'";
+    let opening = format!("{HERE}/apps/wiki/organizations/{made}");
+    for is_closed in [false, true] {
+        if is_closed {
+            assert!(owner.delete(&opening).await.status < 300);
+        }
+        let had = if is_closed { "shop-8" } else { "shop-7" };
+        let (status, asked) = call(&other, json!({ "their_id": had })).await;
+        assert_eq!(status, 202, "{had}: {asked}");
+        assert_eq!(server.database.value(of_harbour).await, "nothing", "{had}");
+        let path = asked["approval"]["page"].as_str().unwrap();
+        let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+        assert!(
+            page.body.contains("Lakeside Bakery") && page.body.contains("before"),
+            "{had}: {}",
+            page.body
+        );
+        let third = json!({ "title": "Corner Deli", "owner": "lee@example.com", "their_id": had });
+        let all = format!("{}{customers}", server.base);
+        let (status, asked) = call(&all, third).await;
+        assert_eq!(status, 202, "{had}: {asked}");
+        let path = asked["approval"]["page"].as_str().unwrap();
+        let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+        assert!(
+            page.body.contains("Lakeside Bakery") && page.body.contains("before"),
+            "{had}: {}",
+            page.body
+        );
+    }
+    // One that nobody had is written freely, and so is one's own again after it was taken off.
+    assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
+    let off = format!("{HERE}/apps/wiki/customers/{harbour}");
+    let taken = json!({ "their_id": null, "in_place_of": "shop-9" });
+    assert_eq!(owner.patch(&off, &taken).await.status, 200);
+    assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
+    assert_eq!(server.database.value(of_harbour).await, "shop-9");
 }
 
 /// A customer can call itself like any other organization, so whoever is invited to one reads whose customer it is,

@@ -237,13 +237,20 @@ impl Event {
             }
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
+            // The app finds its customer by the id that it has for it, and with it all that it keeps of them. So
+            // one that is changed or taken off, and one that another customer had, say who is who.
+            Self::OrganizationMade {
+                had_by: Some(_), ..
+            }
+            | Self::CustomerChanged { was: Some(_), .. }
+            | Self::CustomerChanged {
+                had_by: Some(_), ..
+            } => Some(Risk::ChangesWhoIsWho),
             Self::AppOffered { .. }
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
-            // The app finds its customer by the id that it has for it, and with it all that it keeps of them.
-            Self::CustomerChanged { was: Some(_), .. } => Some(Risk::ChangesWhoIsWho),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::AppChanged { .. }
@@ -316,7 +323,11 @@ impl Event {
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOff { .. }
-            | Self::CustomerChanged { was: None, .. }
+            | Self::CustomerChanged {
+                was: None,
+                had_by: None,
+                ..
+            }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -430,7 +441,8 @@ impl Event {
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
-            Self::CustomerChanged { was, .. } => was.is_some(),
+            Self::CustomerChanged { was, had_by, .. } => was.is_some() || had_by.is_some(),
+            Self::OrganizationMade { had_by, .. } => had_by.is_some(),
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
@@ -1753,12 +1765,23 @@ mod tests {
             organization: other(),
             for_app,
             their_id: None,
+            had_by: None,
+        };
+        let had = |event: Event| {
+            let mut event = event;
+            if let Event::OrganizationMade { had_by, .. } | Event::CustomerChanged { had_by, .. } =
+                &mut event
+            {
+                *had_by = Some(other());
+            }
+            event
         };
         let renamed = |was: Option<&str>| Event::CustomerChanged {
             app: app(),
             customer: other(),
             their_id: Some("shop-8".to_owned()),
             was: was.map(str::to_owned),
+            had_by: None,
         };
         let at_google = || crate::OutsideLoginNoted {
             kind: "google".to_owned(),
@@ -1813,6 +1836,12 @@ mod tests {
             (customer(None), None, admin),
             (renamed(None), None, admin),
             (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
+            (had(renamed(None)), Some(Risk::ChangesWhoIsWho), admin),
+            (
+                had(customer(Some(app()))),
+                Some(Risk::ChangesWhoIsWho),
+                admin,
+            ),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),

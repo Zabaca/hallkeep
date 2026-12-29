@@ -55,3 +55,26 @@ CREATE FUNCTION scope_made_for() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
     RETURN nullif(current_setting('hallkeep.made_for', true), '')::uuid;
 CREATE POLICY maker_reads ON organizations FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_maker());
 CREATE POLICY maker_reads ON apps FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_made_for());
+
+-- Every id that the app has had a customer by, and who had it last. An id is not free for another customer because
+-- the one that had it was given another, closed the app, or ended: the app finds its customer by it, and with it
+-- all that it keeps of them. Its title stays as the log of the app's organization has it.
+CREATE TABLE app_their_ids (
+    organization_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    their_id text NOT NULL,
+    customer_id uuid NOT NULL,
+    customer_name text NOT NULL,
+    customer_title text NOT NULL,
+    PRIMARY KEY (organization_id, app_id, their_id),
+    FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
+);
+ALTER TABLE app_their_ids ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_their_ids FORCE ROW LEVEL SECURITY;
+CREATE POLICY organization ON app_their_ids USING (organization_id = scope_organization());
+-- It goes with the organization whose app it is. 0050 made these policies for the tables that were there before it.
+CREATE POLICY removal_reads ON app_their_ids FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON app_their_ids FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE TRIGGER one_way BEFORE UPDATE ON app_their_ids FOR EACH ROW EXECUTE FUNCTION one_way();

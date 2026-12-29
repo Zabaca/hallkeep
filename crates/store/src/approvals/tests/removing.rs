@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 43] = [
+const SIDES: [(&str, Side); 44] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -464,6 +464,7 @@ const SIDES: [(&str, Side); 43] = [
     ("app_organizations", Side::Again),
     ("app_person_ids", Side::ForGood),
     ("app_sessions", Side::Stay),
+    ("app_their_ids", Side::Again),
     ("apps_that_worked", Side::Again),
     ("asked_access", Side::Stay),
     ("auth_codes", Side::Stay),

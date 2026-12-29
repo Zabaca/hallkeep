@@ -170,11 +170,19 @@ impl Customers for Store {
             if changed.rows_affected() == 0 {
                 return Err(Failure::TheirIdIsAnother.into());
             }
+            let had_by = match their_id {
+                Some(to) => {
+                    tx.writes_down_their_id(of_app, to, &was.organization)
+                        .await?
+                }
+                None => None,
+            };
             let event = Event::CustomerChanged {
                 app,
                 customer: was.organization.clone(),
                 their_id: their_id.map(str::to_owned),
                 was: was.their_id.clone(),
+                had_by,
             };
             tx.record(by.actor(), &event).await?;
             let now = tx.one_customer(of_app, id).await?;
@@ -284,6 +292,7 @@ impl Customers for Store {
                         organization: customer,
                         for_app: Some(app.app),
                         their_id: None,
+                        had_by: None,
                     };
                     tx.record(Actor::System, &event).await?;
                     Ok((tx.anywhere(), came))
@@ -381,6 +390,7 @@ impl<S> Tx<S> {
             organization: customer.clone(),
             for_app: Some(app.app.clone()),
             their_id: None,
+            had_by: None,
         };
         tx.record(Actor::System, &event).await?;
         Ok((tx, customer, owner))
@@ -419,6 +429,60 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// Writes down that the app calls this customer so, after its opening has taken the id. Says who it called so
+    /// last, where that was another.
+    async fn writes_down_their_id(
+        &mut self,
+        app: AppId,
+        their_id: &str,
+        customer: &Mention<OrganizationId>,
+    ) -> Result<Option<Mention<OrganizationId>>> {
+        let organization = self.organization();
+        let first = sqlx::query(
+            "INSERT INTO app_their_ids
+                (organization_id, app_id, their_id, customer_id, customer_name, customer_title)
+            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+        )
+        .bind(organization)
+        .bind(app.as_uuid())
+        .bind(their_id)
+        .bind(customer.id.as_uuid())
+        .bind(&customer.name)
+        .bind(&customer.title)
+        .execute(self.connection())
+        .await?;
+        if first.rows_affected() == 1 {
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT customer_id, customer_name, customer_title FROM app_their_ids
+            WHERE organization_id = $1 AND app_id = $2 AND their_id = $3 FOR UPDATE",
+        )
+        .bind(organization)
+        .bind(app.as_uuid())
+        .bind(their_id)
+        .fetch_one(self.connection())
+        .await?;
+        let columns = ["customer_id", "customer_name", "customer_title"];
+        let had = mention(&row, columns, OrganizationId::from_uuid)?;
+        if had.id == customer.id {
+            return Ok(None);
+        }
+        sqlx::query(
+            "UPDATE app_their_ids SET customer_id = $4, customer_name = $5, customer_title = $6
+            WHERE organization_id = $1 AND app_id = $2 AND their_id = $3",
+        )
+        .bind(organization)
+        .bind(app.as_uuid())
+        .bind(their_id)
+        .bind(customer.id.as_uuid())
+        .bind(&customer.name)
+        .bind(&customer.title)
+        .execute(self.connection())
+        .await?;
+        Ok(Some(had))
+    }
+
     /// See [`Customers::make_customer`].
     pub(crate) async fn makes_customer(
         self,
@@ -464,10 +528,15 @@ impl Tx<InOrganization> {
             .await?;
         let mut tx = there.in_organization(app.owner).await?;
         (tx.word, tx.watched) = (word, watched);
+        let had_by = match &new.their_id {
+            Some(id) => tx.writes_down_their_id(app.app.id, id, &customer).await?,
+            None => None,
+        };
         let event = Event::OrganizationMade {
             organization: customer,
             for_app: Some(app.app),
             their_id: new.their_id.clone(),
+            had_by,
         };
         tx.record(by.actor(), &event).await?;
         // Whoever is asked is told who gets in there, and says yes to them alone.
@@ -2355,7 +2424,7 @@ pub(crate) mod tests {
     }
 
     /// An admin's word, as their yes to a request for access is: it gives the app also to whoever is, or was, at
-    /// the app's own organization, by accepting and by signing up.
+    /// the app's own organization, by accepting. Signing up stays refused for them: the link is the way.
     #[tokio::test]
     async fn an_invitation_brings_the_app_also_to_whoever_the_apps_organization_has_or_had() {
         for signing_up in [false, true] {
@@ -2378,11 +2447,10 @@ pub(crate) mod tests {
                     takes(&fixture, new.id).await;
                     let to = SignsUpTo::Customer(new.id);
                     let done = known(store, a.app, &to, &signed_in, address).await;
-                    assert_eq!(done, Ok(SignedUp::Joined(new.id)), "{address}");
-                } else {
-                    let done = joins(store, [link; 32], &signed_in, None).await;
-                    assert_eq!(done, Ok(Accepted::Joined), "{address}");
+                    assert_eq!(done, Ok(SignedUp::GoesByOwner), "{address}");
                 }
+                let done = joins(store, [link; 32], &signed_in, None).await;
+                assert_eq!(done, Ok(Accepted::Joined), "{address}");
                 assert_eq!(has_app(&fixture, new.id).await, "-", "{address}");
             }
         }

@@ -271,6 +271,7 @@ impl Store {
                 organization: organization.clone(),
                 for_app: None,
                 their_id: None,
+                had_by: None,
             };
             tx.record(by.actor(), &event).await?;
             let to = To {

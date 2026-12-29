@@ -94,11 +94,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             organization,
             for_app: Some(app),
             their_id,
+            had_by,
         } => {
             // By it the app finds its customer, so the list of what waits says it as well.
             let theirs = their_id.as_ref();
-            let theirs =
-                theirs.map_or_else(String::new, |id| format!(", which it calls {}", short(id)));
+            let theirs = theirs.map_or_else(String::new, |id| match had_by {
+                Some(had) => format!(", by the id {} that {} had", short(id), short(&had.title)),
+                None => format!(", which it calls {}", short(id)),
+            });
             format!(
                 "Open {} to a new customer, {}{theirs}",
                 short(&app.title),
@@ -1131,12 +1134,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             organization,
             for_app: Some(app),
             their_id,
+            had_by,
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
-                format!(
-                    " The app will call it {}, and finds with it whatever it keeps under that id.",
-                    quoted(theirs)
-                )
+                let theirs = quoted(theirs);
+                match had_by {
+                    Some(had) => format!(
+                        " The app will call it {theirs}, which is what it called the customer {} before: whatever it keeps under {theirs} is this new customer's from then on.",
+                        quoted(&had.title)
+                    ),
+                    None => format!(
+                        " The app will call it {theirs}, and finds with it whatever it keeps under that id."
+                    ),
+                }
             });
             format!(
                 "Make the organization {} and open the app {} to it, as a customer. It is not made yet. Its owner can change everything there and nothing here, and can open the app once they join.{theirs}",
@@ -1149,23 +1159,35 @@ fn will(event: &Event, known: &[Known]) -> String {
             customer,
             their_id,
             was,
+            had_by,
         } => {
             let (app, customer) = (of(app), quoted(&customer.title));
+            let before = had_by.as_ref().map(|had| quoted(&had.title));
             match (was, their_id) {
                 (Some(was), Some(theirs)) => {
                     let (was, theirs) = (quoted(was), quoted(theirs));
+                    let before = before.map_or_else(String::new, |before| {
+                        format!(" It called the customer {before} so before.")
+                    });
                     format!(
-                        "Let the app {app} call the customer {customer} {theirs} and no more {was}. The app finds its customer by this id: whatever it keeps under {theirs} is this customer's from then on."
+                        "Let the app {app} call the customer {customer} {theirs} and no more {was}. The app finds its customer by this id: whatever it keeps under {theirs} is this customer's from then on.{before}"
                     )
                 }
                 (Some(was), None) => format!(
                     "Take off the id {}, by which the app {app} finds the customer {customer} and all that it keeps of them.",
                     quoted(was)
                 ),
-                (None, theirs) => format!(
-                    "Write down that the app {app} calls the customer {customer} {}.",
-                    quoted(theirs.as_deref().unwrap_or_default())
-                ),
+                (None, theirs) => {
+                    let theirs = quoted(theirs.as_deref().unwrap_or_default());
+                    match before {
+                        Some(before) => format!(
+                            "Let the app {app} call the customer {customer} {theirs}, which is what it called the customer {before} before: whatever it keeps under {theirs} is {customer}'s from then on."
+                        ),
+                        None => format!(
+                            "Write down that the app {app} calls the customer {customer} {theirs}."
+                        ),
+                    }
+                }
             }
         }
         Event::AppOfferAnswered {
@@ -2053,6 +2075,7 @@ mod tests {
             organization: into.clone(),
             for_app: Some(app("Wiki")),
             their_id: None,
+            had_by: None,
         };
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
@@ -2097,6 +2120,7 @@ mod tests {
             },
             for_app: Some(app("Wiki")),
             their_id: None,
+            had_by: None,
         };
         let mut asked = asked(vec![made]);
         asked.risks = [Risk::OpensToOthers].into();
