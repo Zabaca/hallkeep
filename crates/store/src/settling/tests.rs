@@ -4,7 +4,8 @@ use hallkeep_core::provisioning::{
     Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, Stopped, Ways,
 };
 use hallkeep_core::{
-    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Ref, Whose, Work,
+    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Organizations, Ref, Whose,
+    Work,
 };
 use time::Duration;
 
@@ -315,6 +316,29 @@ async fn it_is_looked_at_each_hour() {
     assert_eq!(setup.value(done).await, before);
 }
 
+/// Nothing is looked at while the organization has ended. Once it is brought back it is, at once and each hour.
+#[tokio::test]
+async fn it_is_looked_at_again_in_one_that_is_brought_back() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    let waits = "SELECT count(*)::text FROM jobs WHERE kind = 'find_accounts' AND done_at IS NULL";
+    assert_eq!(setup.value(waits).await, "1");
+    let own = setup.a().organization;
+    let operator = Acting::operator(own);
+    let name = format!("SELECT name FROM organizations WHERE id = '{own}'");
+    let name = setup.value(&name).await;
+    let ended = setup.store().end_organization(&operator, &name);
+    ended.await.unwrap();
+    assert_eq!(setup.value(waits).await, "0");
+
+    let back = setup.store().bring_back(&operator).await.unwrap();
+    assert!(back.is_some());
+    let job = setup.take_one("find_accounts").await.unwrap();
+    setup.find(&job).await;
+    let hourly = format!("{waits} AND next_at > now() + interval '50 minutes'");
+    assert_eq!(setup.value(&hourly).await, "1");
+}
+
 /// Each change is followed, also one that comes while the job on the same person is under way.
 #[tokio::test]
 async fn a_change_in_the_middle_of_the_work_on_somebody_is_not_lost() {
@@ -398,6 +422,110 @@ async fn what_comes_late_takes_no_account_from_whom_a_person_gave_it() {
     setup.keep_said(robin, "8", None).await;
     let queued = setup.found().await;
     assert_eq!(queued, ["settle admin", "settle member"]);
+}
+
+/// Refusal R40. A yes says whose an account is no more. When it is known as a third person's by then, it stays theirs.
+#[tokio::test]
+async fn an_account_is_handed_over_only_by_whom_the_yes_names() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, kim, third) = (a.member.membership, a.admin.membership, a.shared.membership);
+    setup.found().await;
+    let kims = setup.read(kim).await;
+    setup.keep_said(third, "7", None).await;
+    let names = ["office@example.com".to_owned()];
+    let handed = |from| Found::HandedOver("7", &names, Some("robins"), from);
+    assert!(!setup.keep(&kims, handed(robin)).await);
+    assert_eq!(setup.has("7").await, "shared");
+    assert!(setup.keep(&kims, handed(third)).await);
+    assert_eq!(setup.has("7").await, "admin");
+    assert_eq!(setup.read(third).await.known.id, None);
+    let now = setup.read(kim).await.known;
+    assert_eq!(now.other_id.as_deref(), Some("robins"));
+    assert!(now.known_as.contains(&names[0]));
+}
+
+/// Refusal R40. That an account is one person's now ends what was said and asked of it for everybody else. A yes to
+/// delete it is a question again, which nobody can answer while the later yes counts, and which is there again when that
+/// comes to nothing. Once the account is theirs nobody else is asked about it, and of several accounts about the rest.
+#[tokio::test]
+async fn an_account_that_somebody_gets_is_asked_about_for_nobody_else() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, kim, third) = (a.member.membership, a.admin.membership, a.shared.membership);
+    setup.found().await;
+    let app = Ref::Id(a.app);
+    let later = OffsetDateTime::now_utc() + Duration::hours(1);
+    let deletes = json!({ "close": {
+        "account": { "id": "7" }, "by": "external_id", "strange": [], "how": "delete" } });
+    let gets = json!({ "step": { "unclear": { "somebody_elses": {
+        "who": { "member": robin }, "account": { "id": "7" } } } } });
+    let several = |ids: &[&str]| json!({ "step": { "unclear": { "several_accounts": ids } } });
+    for (who, waits) in [
+        (
+            robin,
+            json!({ "agreed": { "step": deletes, "until": later.unix_timestamp() } }),
+        ),
+        (kim, gets),
+        (third, several(&["6", "7"])),
+    ] {
+        let sql = format!(
+            "UPDATE app_accounts SET waits = '{waits}', waits_since = now(), seen_at = now(), seen = '{{ \"should\": \"have\" }}',
+                account_id = CASE WHEN membership_id = '{robin}' THEN '7' END
+            WHERE membership_id = '{who}'"
+        );
+        setup.fixture.database.run(&sql).await;
+    }
+    let asked = async || -> Vec<_> {
+        let all = setup.store().accounts_that_wait(&setup.by, &app, None, 100);
+        let all = all.await.unwrap().into_iter();
+        all.map(|one| (one.member.id, one.read)).collect()
+    };
+    let waits = async |who| {
+        let waits = setup.read(who).await.waits;
+        waits.map(|waits| serde_json::from_str::<Value>(&waits).unwrap())
+    };
+    let agrees = async |yes| {
+        let at = OffsetDateTime::now_utc();
+        setup
+            .store()
+            .agree_to_accounts(&setup.by, &app, &[yes], at)
+            .await
+    };
+    let before = asked().await;
+    assert!(before.iter().all(|(who, _)| *who != robin));
+    let kims = *before.iter().find(|(who, _)| *who == kim).unwrap();
+    let was = setup.read(robin).await;
+    agrees(kims).await.unwrap();
+    // Whoever is about to delete it sees that before the request, and it is asked about with no answer meanwhile.
+    assert!(!was.is_still(&setup.read(robin).await));
+    let question = json!({ "step": deletes });
+    assert_eq!(waits(robin).await, Some(question.clone()));
+    assert!(asked().await.iter().all(|(who, _)| *who != robin));
+    let run_out = format!(
+        "UPDATE app_accounts SET waits = jsonb_set(waits, '{{agreed,until}}', '1') WHERE membership_id = '{kim}'"
+    );
+    setup.fixture.database.run(&run_out).await;
+    let robins = asked().await.into_iter().find(|(who, _)| *who == robin);
+    let robins = robins.unwrap();
+    let counts = run_out.replace("'1'", &format!("'{}'", later.unix_timestamp()));
+    setup.fixture.database.run(&counts).await;
+    let old = Err(ProvisioningFailure::QuestionOld.into());
+    assert_eq!(agrees(robins).await, old);
+
+    // Another account of theirs stays a question.
+    assert_eq!(waits(third).await, Some(several(&["6", "7"])));
+    let was = setup.read(third).await;
+    let kims = setup.read(kim).await;
+    assert!(
+        setup
+            .keep(&kims, Found::HandedOver("7", &[], None, robin))
+            .await
+    );
+    assert_eq!(setup.has("7").await, "admin");
+    assert_eq!(waits(robin).await, None);
+    assert_eq!(waits(third).await, Some(several(&["6"])));
+    assert!(!was.is_still(&setup.read(third).await));
 }
 
 /// Refusal R40. An app gives an id out again. The account that it just made is Kim's, and what is still to be done

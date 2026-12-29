@@ -753,6 +753,8 @@ async fn side(
         "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step) VALUES ($1, $6, 0, $7, '{}')",
         "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made) SELECT $1, id, person_id, 'authentik', id::text, name || ' there', false FROM memberships WHERE organization_id = $1",
         "INSERT INTO app_person_ids (organization_id, app_id, person_id, called) SELECT $1, $2, person_id, 'before ' || id FROM memberships WHERE organization_id = $1",
+        // Taken back, so that it shuts nothing.
+        "INSERT INTO organization_ends (organization_id, ended_at, taken_back_at) VALUES ($1, '2026-01-01', '2026-01-02')",
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::provisioning::{Kind, Part};
+use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
@@ -177,6 +177,14 @@ pub enum Event {
         /// The app that it was made for, as a customer. Written in the log of whoever owns the app as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
+    },
+    /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
+    OrganizationEnded {
+        organization: Mention<OrganizationId>,
+    },
+    /// Whoever runs Hallkeep took its end back.
+    OrganizationBroughtBack {
+        organization: Mention<OrganizationId>,
     },
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
@@ -641,6 +649,18 @@ pub enum Event {
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
     },
+    /// Somebody read whose an account in an app seems to be, and said that it is this person's.
+    AccountAnswered {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        answer: YesTo,
+        /// Whose it was here until then, or who has left and whose id was in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Named<MembershipId>>,
+        /// Others here who have one of the addresses that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        beside: Vec<Named<MembershipId>>,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -840,6 +860,8 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 40
+            | Self::OrganizationEnded { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -852,6 +874,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
@@ -910,7 +933,8 @@ impl Event {
             | Self::SamlAnswerTooLong { .. }
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
-            | Self::AccountsAgreed { .. } => false,
+            | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. } => false,
         }
     }
 
@@ -1015,8 +1039,11 @@ impl Event {
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
+        "account_answered",
         // 40
         "signed_up",
+        "organization_ended",
+        "organization_brought_back",
         // 41
         "sign_up_turned_on",
         "sign_up_turned_off",
@@ -1868,6 +1895,31 @@ mod tests {
                     "counts": { "make": 40, "turn_off": 2 },
                 }),
             ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::TakeOver,
+                    had_by: None,
+                    beside: Vec::new(),
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::HandOver,
+                    had_by: Some(member.clone()),
+                    beside: vec![member.clone()],
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
+                    "had_by": robin, "beside": [robin],
+                }),
+            ),
             // 40
             (
                 Event::SignedUp {
@@ -1875,6 +1927,18 @@ mod tests {
                     app: app.clone(),
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
+            (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
             ),
             (
                 Event::SignUpTurnedOn {

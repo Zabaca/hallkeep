@@ -5,10 +5,11 @@
 //! through (`auto_explain`), also in the triggers and the functions of the walls. They are the same on every
 //! machine, which the times are not.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use hallkeep_core::*;
@@ -699,6 +700,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             .apps(
                 &by,
                 None,
+                None,
                 Page {
                     after: None,
                     limit: 50
@@ -711,6 +713,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             .apps(
                 &by,
                 Some(&Words(vec!["app-29".to_owned()])),
+                None,
                 Page {
                     after: None,
                     limit: 50
@@ -725,6 +728,7 @@ fn calls(ready: &Ready) -> Vec<Case> {
             let apps = store
                 .apps(
                     &by,
+                    None,
                     None,
                     Page {
                         after: None,
@@ -1111,4 +1115,98 @@ async fn what_each_call_reads() {
         );
     }
     plans(&admin, false).await;
+}
+
+/// The longest of each statement, and how often it was made.
+#[derive(Clone, Default)]
+struct Longest(Arc<Mutex<BTreeMap<String, (f64, usize)>>>);
+
+impl<S: tracing::Subscriber> Layer<S> for Longest {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        #[derive(Default)]
+        struct Told {
+            what: String,
+            took: f64,
+        }
+        impl Visit for Told {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                if field.name() == "summary" {
+                    value.clone_into(&mut self.what);
+                }
+            }
+            fn record_f64(&mut self, field: &Field, value: f64) {
+                if field.name() == "elapsed_secs" {
+                    self.took = value;
+                }
+            }
+            fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+        }
+        if event.metadata().target() == "sqlx::query" {
+            let mut told = Told::default();
+            event.record(&mut told);
+            let mut all = self.0.lock().unwrap();
+            let one = all.entry(told.what).or_default();
+            *one = (one.0.max(told.took), one.1 + 1);
+        }
+    }
+}
+
+/// An organization with 100,000 people that ended long ago: all of it goes, and no portion comes near the 15 seconds
+/// after which a statement is ended (refusal R53).
+#[tokio::test]
+#[ignore = "scripts/large runs it, on a database that it makes"]
+async fn how_long_the_largest_takes_to_go() {
+    let url =
+        std::env::var("HALLKEEP_LARGE_DATABASE_URL").expect("HALLKEEP_LARGE_DATABASE_URL is set");
+    let longest = Longest::default();
+    tracing::subscriber::set_global_default(Registry::default().with(longest.clone())).unwrap();
+    let admin = PgPool::connect(&url).await.unwrap();
+    let find = "SELECT organization_id FROM hallkeep.memberships
+        GROUP BY organization_id ORDER BY count(*) DESC LIMIT 1";
+    let largest: Uuid = sqlx::query_scalar(find).fetch_one(&admin).await.unwrap();
+    // Each was changed by another, for which Postgres looks with each that goes.
+    let more = format!(
+        "SET search_path = hallkeep; SET session_replication_role = replica;
+        INSERT INTO people (id, name)
+            SELECT md5('more ' || n)::uuid, 'Person ' || n FROM generate_series(1, 100000
+                - (SELECT count(*) FROM memberships WHERE organization_id = '{largest}')) n;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT gen_random_uuid(), '{largest}', id, name, 'more-' || id || '@example.com' FROM people p
+            WHERE id IN (SELECT md5('more ' || n)::uuid FROM generate_series(1, 100000) n);
+        WITH each AS (SELECT id, lag(id) OVER (ORDER BY id) AS before FROM memberships
+            WHERE organization_id = '{largest}')
+        UPDATE memberships m SET changed_at = now(), changed_by_agent = NULL, changed_by_membership = each.before
+            FROM each WHERE each.id = m.id;
+        ANALYZE"
+    );
+    admin.execute(AssertSqlSafe(more)).await.unwrap();
+    let store = testing::open(&url).await;
+    let organization = OrganizationId::from_uuid(largest);
+    let by = Acting::operator(organization);
+    let named = store.settings(&by).await.unwrap().organization;
+    let begun = Instant::now();
+    store.end_organization(&by, &named.name).await.unwrap();
+    println!("ended in {:.1} s", begun.elapsed().as_secs_f64());
+    let ago = "SET session_replication_role = replica; UPDATE hallkeep.organization_ends
+        SET ended_at = now() - interval '31 days' WHERE taken_back_at IS NULL";
+    admin.execute(ago).await.unwrap();
+    longest.0.lock().unwrap().clear();
+    let mut gone = Vec::new();
+    for go in 1..=10 {
+        let begun = Instant::now();
+        gone = store.remove_ended().await.unwrap();
+        println!("go {go}: {:.0} s", begun.elapsed().as_secs_f64());
+        if !gone.is_empty() {
+            break;
+        }
+    }
+    let mut all: Vec<_> = longest.0.lock().unwrap().clone().into_iter().collect();
+    all.sort_by(|(_, one), (_, next)| next.0.total_cmp(&one.0));
+    for (what, (took, times)) in all.iter().take(8) {
+        println!("at most {took:.1} s, {times} times: {what}");
+    }
+    assert_eq!(gone, [organization]);
+    // Saving waits for the disk, and nothing ends that.
+    let slowest = all.iter().find(|(what, _)| what != "COMMIT").unwrap();
+    assert!(slowest.1.0 < 10.0, "a slower server would end {slowest:?}");
 }

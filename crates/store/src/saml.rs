@@ -482,7 +482,9 @@ impl Tx<InOrganization> {
             title: new.title.clone(),
         };
         let address = new.launch_address.clone();
-        self.create_app_rows(&[(app.clone(), address)]).await?;
+        let template = new.template.clone();
+        self.create_app_rows(&[(app.clone(), address, template)])
+            .await?;
         if new.needs_full_name {
             self.need_full_names(&[id]).await?;
         }
@@ -955,7 +957,7 @@ impl Tx<AsPerson> {
 pub(crate) use tests::{every_change, key as key_of};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -1021,6 +1023,7 @@ mod tests {
             title: name.to_uppercase(),
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection,
             another_account: false,
         }
@@ -1040,6 +1043,15 @@ mod tests {
         let key = key(by.organization());
         let made = store.add_saml_app(by, new, &key, None, now()).await?;
         Ok(made.into_inner())
+    }
+
+    /// An app that has SAML and nothing else.
+    pub(crate) async fn one_with_saml(store: &Store, by: &Acting) -> AppId {
+        let one = new(
+            "saml-alone",
+            connection("https://alone.example.com", ANSWERS),
+        );
+        add(store, by, &one).await.unwrap().app.id
     }
 
     /// One in which each organization shows of its people the address that is theirs.

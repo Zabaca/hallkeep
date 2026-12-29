@@ -29,6 +29,13 @@ use crate::shown::{List, Note};
 use crate::templates::{InTheApp, OfTemplate, from_template, own};
 use crate::{Storage, rules, saml};
 
+const SAML_ID: Parameter = Parameter {
+    name: "saml_id",
+    what: "Only those that call themselves exactly this with SAML (entity id). One that is added beside them counts as the same app, unless \"another_account\" says that it has people of its own.",
+    example: "https://notes.example.com",
+    takes: Takes::Text,
+};
+
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
         Route::inside(
@@ -40,7 +47,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::list_of::<AppListed>(),
             list,
         )
-        .lists(&[SEARCH]),
+        .lists(&[SEARCH, SAML_ID]),
         Route::inside(
             Method::POST,
             "/apps",
@@ -137,6 +144,10 @@ pub struct AppShown {
     /// and is named where the app is shown and where access is given.
     #[schema(example = false)]
     needs_full_name: bool,
+    /// The name of the template that it was made from. Null for an app that was written out. It changes nothing
+    /// of what the app is or does.
+    #[schema(required = true, example = "grafana")]
+    template: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -203,6 +214,7 @@ impl From<App> for AppShown {
             grants: app.grants,
             launch_address: app.launch_address,
             needs_full_name: app.needs_full_name,
+            template: app.template,
             created_at: app.created_at,
             oidc,
             saml,
@@ -723,8 +735,12 @@ async fn answer<S: Storage>(
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, AppId::from_uuid);
     let search = search(&mut call.query);
+    let saml_id = call.query.may("saml_id", saml::id_to_find);
     std::mem::take(&mut call.query).done(Some(()))?;
-    let apps = call.storage.apps(&call.by, search.as_ref(), page).await;
+    let apps = call
+        .storage
+        .apps(&call.by, search.as_ref(), saml_id.as_deref(), page)
+        .await;
     let apps = apps.map_err(failed)?;
     let ids: Vec<_> = apps.items.iter().map(|app| app.id).collect();
     let sign_ins = sign_ins(&call, &ids).await;
@@ -752,6 +768,10 @@ const PKCE_NEEDED: (&str, &str) = (
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let filled = from_template(&mut body, |one| call.saml.fits(one))?;
+    let template = filled.as_ref().map(|one| match one {
+        OfTemplate::Oidc(filled) => filled.template.name.clone(),
+        OfTemplate::Saml(filled) => filled.template.name.clone(),
+    });
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
@@ -815,6 +835,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             outlasts_sign_out,
             tell_sign_out_address,
             needs_full_name: false,
+            template: None,
         })
     });
     if by_saml {
@@ -824,6 +845,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             name,
             launch_address,
             needs_full_name,
+            template,
         };
         let (app, before, note) = saml::add(&call, basics, saml).await?;
         let version = app.version;
@@ -854,6 +876,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         name,
         launch_address,
         needs_full_name,
+        template,
         ..oidc
     });
     let new = body.done(new)?;

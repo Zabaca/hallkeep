@@ -467,6 +467,14 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     }
     assert!(!added.contains("is added here"), "{added}");
     assert!(!added.contains("secret"), "{added}");
+    let (ok, shown, wrong) = command(&["app", "show", "github"]);
+    let made_from = shown
+        .lines()
+        .find(|line| line.contains("Made from template"));
+    assert!(
+        ok && made_from.is_some_and(|line| line.ends_with("github")),
+        "{wrong}{shown}"
+    );
 
     // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
     let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
@@ -1410,6 +1418,9 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "called") => vec!["shared"],
             (.., "address") => vec!["guess@example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
+            // What an app calls itself, compared with the apps here alone: an id that is somebody's address
+            // finds the app that calls itself so, whoever's the address is.
+            (.., "saml_id") => vec!["guess@example.com", "https://wiki.example.com"],
             _ => panic!("{path}: say here how `{name}` is asked about a person"),
         };
         all.extend(ask.iter().map(|value| format!("?{name}={value}")));
@@ -1516,7 +1527,10 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch" | "delete", "/apps/{app}/roles/{app_role}" | "/groups/{group}")
-        | ("post", "/apps" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept")
+        | (
+            "post",
+            "/apps" | "/end" | "/groups" | "/keys" | "/mail/test" | "/offers/{offer}/accept",
+        )
         | (
             "post",
             "/apps/{app}/front-check"
@@ -1631,6 +1645,18 @@ async fn no_tool_and_no_route_tells_whether_an_address_that_was_written_is_their
         DELETE FROM person_emails WHERE person_id = '{who}'");
     place.server.database.run(password_alone).await;
     let key = place.key("ops", Role::Admin).await;
+    // An app can call itself what is somebody's address, and is looked for by that.
+    let mut admin = place.admin().await;
+    let apps = "/api/v1/organizations/org-a/apps";
+    let saml = json!({ "id": "guess@example.com", "addresses": [{ "address": "https://odd.example.com" }] });
+    let odd = admin
+        .post(apps, &json!({ "name": "odd", "saml": saml }))
+        .await;
+    assert_eq!(odd.status, 201, "{}", odd.body);
+    let found = admin
+        .get(&format!("{apps}?saml_id=guess@example.com"))
+        .await;
+    assert!(found.body.contains("\"odd\""), "{}", found.body);
     for said_here in [false, true] {
         let has = all_that_is_told(&place, &key, true, said_here).await;
         let has_not = all_that_is_told(&place, &key, false, said_here).await;

@@ -5,13 +5,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAt, Listed, MOST_APP_ROLES, Made,
-    Member, MembershipId, MembershipRow, Mention, Method, NewAppRole, OFFERS_TO_ONE,
-    OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
-    OrganizationId, OrganizationRow, Organizations, Page, Permission, PersonId, Proven,
-    REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange,
-    SignedInBy, Thing, Through, Touches, judge_opening, would_let_in,
+    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, EndedOrganization, Event,
+    Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAt, Listed,
+    MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method, NewAppRole,
+    OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter,
+    OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page, Permission,
+    PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
+    Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -111,6 +111,10 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn end_organization(&self, by: &Acting, name: &str) -> Result<EndedOrganization> {
+        self.end_by(by, name).await
     }
 
     async fn weigh_rules(
@@ -361,7 +365,11 @@ impl Organizations for Store {
                     return Err(OrganizationFailure::OfferRefusedLately(from).into());
                 }
                 let waiting;
-                (tx, waiting) = tx.offers_waiting(to).await?;
+                (tx, waiting) = match tx.offers_waiting(to).await {
+                    // As for an id that nobody has.
+                    Err(Error::Ended) => return Err(OrganizationFailure::NobodyToOffer.into()),
+                    waiting => waiting?,
+                };
                 if waiting.of_this_one >= OFFERS_TO_ONE {
                     return Err(OrganizationFailure::TooManyOffersToOne.into());
                 }
@@ -1715,7 +1723,11 @@ impl Tx<InOrganization> {
             return Ok(self);
         }
         let word = std::mem::take(&mut self.word);
-        let mut there = self.in_organization(offered.owner).await?;
+        let mut there = match self.in_organization(offered.owner).await {
+            // As for an offer that nobody made: that it has ended is not for others to know.
+            Err(Error::Ended) => return Err(missing(Thing::Offer)),
+            there => there?,
+        };
         // The offer can be one that was taken back with its app.
         let app = match there.own_app(&Ref::Id(offered.app)).await {
             Ok(app) => app,

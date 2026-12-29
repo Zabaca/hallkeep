@@ -79,6 +79,7 @@ pub(crate) fn asked_for(risk: Risk) -> Asked {
         alone_at: Vec::new(),
         about: BTreeSet::new(),
         names_given: Vec::new(),
+        accounts: Vec::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),
@@ -1752,6 +1753,7 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
         outlasts_sign_out: false,
         tell_sign_out_address: None,
         needs_full_name: false,
+        template: None,
     };
     let app = store.add_app(&by, &new, None, now()).await.unwrap();
     let app = Ref::Id(app.into_inner().id);

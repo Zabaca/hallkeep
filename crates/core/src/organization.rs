@@ -17,6 +17,9 @@ use crate::{
 /// How long the audit log is kept, in days: what an organization may choose.
 pub const AUDIT_KEPT_DAYS: std::ops::RangeInclusive<u16> = 30..=3660;
 
+/// How long an organization that has ended can be brought back. What it had is removed after that.
+pub const ENDED_FOR: Duration = Duration::days(30);
+
 /// How many offers of one organization can wait for the answer of another.
 pub const OFFERS_TO_ONE: i64 = 10;
 
@@ -277,6 +280,20 @@ pub struct OpenedApp {
     pub since: OffsetDateTime,
 }
 
+/// An organization that has ended (refusal R53).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedOrganization {
+    pub organization: Mention<OrganizationId>,
+    pub ended_at: OffsetDateTime,
+}
+
+impl EndedOrganization {
+    /// Until when whoever runs Hallkeep can bring it back.
+    pub fn kept_until(&self) -> OffsetDateTime {
+        self.ended_at + ENDED_FOR
+    }
+}
+
 /// What the API needs of the database for them. `version` is the one that a change was made for:
 /// without it, any will do.
 pub trait Organizations: Storage {
@@ -313,6 +330,14 @@ pub trait Organizations: Storage {
         change: &RulesChange,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Touches, Self::Error>> + Send;
+
+    /// Ends the organization, which `name` has to name by its short name. From then on nobody gets into it, by any
+    /// door, and its apps are turned off. An owner who is there does it, or whoever runs Hallkeep, and no key.
+    fn end_organization(
+        &self,
+        by: &Acting,
+        name: &str,
+    ) -> impl Future<Output = Result<EndedOrganization, Self::Error>> + Send;
 
     fn change_group(
         &self,
@@ -510,6 +535,12 @@ pub enum OrganizationFailure {
     NotOpenThere,
     /// Several organizations have opened an app with this short name to this one.
     SeveralApps,
+    /// Only an owner who is there ends the organization, or whoever runs Hallkeep.
+    EndedByOwner,
+    /// The name that was given to end the organization is not its own.
+    EndsAnother,
+    /// It has ended, a moment ago for whoever is told so.
+    Ended,
 }
 
 #[cfg(test)]

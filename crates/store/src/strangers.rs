@@ -482,6 +482,10 @@ const HELD: &[(&str, Held)] = &[
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
+    ("ending::ended_organizations", Not("the machine itself")),
+    ("ending::bring_back", Not("the machine itself")),
+    ("ending::remove_ended_within", Not("the program itself")),
+    ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
     ("moving::opened_elsewhere", Not("the machine itself")),
@@ -640,7 +644,13 @@ impl Store {
 /// [`may_try`](hallkeep_core::Tries::may_try). Say here which.
 #[test]
 fn every_question_that_a_stranger_can_ask_is_among_them() {
-    let but = ["scope.rs", "strangers.rs", "walls.rs", "testing.rs"];
+    let but = [
+        "scope.rs",
+        "strangers.rs",
+        "walls.rs",
+        "testing.rs",
+        "ending/tests.rs",
+    ];
     let there = in_all_files(&but, |file, text| {
         let names = asks_in(text).into_iter();
         names.map(|name| format!("{file}::{name}")).collect()
