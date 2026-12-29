@@ -308,7 +308,8 @@ async fn a_button_says_where_it_leads() {
         "Google<small>At google.example, the login of Northwind Dental</small></span>"
     );
     // Google's own has a name that no other has.
-    let own = "UPDATE outside_logins SET kind = 'google', issuer = NULL";
+    let own = "SET session_replication_role = replica;
+        UPDATE outside_logins SET kind = 'google', issuer = NULL";
     all.fixture.database.run(own).await;
     assert_eq!(
         button(a.organization).await,
