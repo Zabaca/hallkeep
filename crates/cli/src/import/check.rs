@@ -4,17 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_authentik::{
-    Access, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Told, ToldTo,
-    Why, seen,
+    Access, App, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Told,
+    ToldTo, Why, seen,
 };
 use hallkeep_core::{KnownAgain, WhyNoIds, plain_or};
 use serde_json::{Value, json};
 
-use super::{IDS, many, not_read, some, with};
+use super::look::template_of;
+use super::{IDS, Noted, many, not_read, some, with};
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, text, time};
+use crate::templates;
 
 /// What Hallkeep has. People are named by their addresses in small letters, as they are compared.
 #[derive(Default)]
@@ -60,7 +62,12 @@ struct GroupHere {
     members: BTreeSet<String>,
 }
 
-pub async fn check(authentik: &Authentik, server: &Server, only: &[String]) -> Done {
+pub async fn check(
+    authentik: &Authentik,
+    server: &Server,
+    only: &[String],
+    noted: &[Noted],
+) -> Done {
     let mut moving = authentik.read(&[]).await.map_err(not_read)?;
     // Before any of them goes, since a name can hang on the others.
     let mut named = moving.app_names();
@@ -90,7 +97,8 @@ pub async fn check(authentik: &Authentik, server: &Server, only: &[String]) -> D
     let told = authentik.told(&moving, &said).await.map_err(not_read)?;
     let here = ask(server, &named).await?;
     let again = known_again(server, &moving, &named, &told, &here).await?;
-    let answer = compared(&moving, &named, &said, &here, &again, only.is_empty());
+    let all = only.is_empty();
+    let answer = compared(&moving, &named, &said, &here, &again, noted, all);
     let organization = json!({ "organization": text(&server.me, "/title") });
     let answer = with(answer, organization);
     // Of an app that is not here yet nobody asks whether to switch it, unless they name it.
@@ -336,12 +344,61 @@ impl There {
     }
 }
 
+/// What the app needs on the day of the switch beside its three settings. Nothing here can see whether it is done.
+fn needs(
+    moving: &Moving,
+    (id, app): (&TheirApp, &App),
+    opens: &BTreeSet<TheirPerson>,
+    here: &Here,
+    noted: &[Noted],
+) -> Vec<Value> {
+    let template = template_of(&templates::all(), id, app);
+    let need = |what: Noted, detail: String, fix: &str| json!({ "code": what.as_str(), "detail": detail, "fix": fix, "noted": noted.contains(&what) });
+    let mut needs = Vec::new();
+    let mut groups = Vec::new();
+    for (id, group) in &moving.groups {
+        let title = &group.title;
+        let id = id.0.to_string();
+        let ours = here.groups.iter().find(|one| one.external_id == id);
+        if group.members.is_disjoint(opens) || ours.is_some_and(|ours| ours.name == *title) {
+            continue;
+        }
+        groups.push(match ours {
+            Some(ours) => format!("{title} (here {})", ours.name),
+            None => format!("{title} (not here at all)"),
+        });
+    }
+    let rights = template.map(|(of, oidc)| (&of.title, oidc.rights_by_groups()));
+    if !groups.is_empty() && !matches!(rights, Some((_, None))) {
+        let how = match rights {
+            Some((title, Some(how))) => format!(" In {title}: {how}"),
+            _ => String::new(),
+        };
+        needs.push(need(
+            Noted::Groups,
+            format!("An app is told the names of a person's groups, and these have another name here: {}.{how}", some(&groups)),
+            "If it gives rights by one of them, such as to its admins, write the new name into its settings as you switch it. Otherwise they lose those rights at their next sign-in there, and nothing says so.",
+        ));
+    }
+    if let Some((_, oidc)) = template
+        && let Some(more) = oidc.moving()
+    {
+        needs.push(need(
+            Noted::Accounts,
+            more.to_owned(),
+            "docs/moving says how, under \"What each app needs\".",
+        ));
+    }
+    needs
+}
+
 fn compared(
     moving: &Moving,
     named: &BTreeMap<TheirApp, String>,
     said: &TheySay,
     here: &Here,
     again: &Again,
+    noted: &[Noted],
     all: bool,
 ) -> Value {
     let there = There::of(moving);
@@ -381,7 +438,7 @@ fn compared(
                 "only_there": [], "not_members_yet": [], "not_compared": not_compared,
                 "not_counted": not_counted, "switch": "no", "known_again": 0, "somebody_else": [], "another": [],
                 "none_kept": [], "told_already": [], "named_otherwise": [], "not_found_there": [],
-                "not_looked_at": [], "not_known_why": null,
+                "not_looked_at": [], "not_known_why": null, "needs": [],
                 "other_organizations": 0, "no_ids_until": null,
             }));
             continue;
@@ -419,15 +476,20 @@ fn compared(
         let (none, told) = (who(KnownAgain::NoneKept), who(KnownAgain::ToldAlready));
         // Whatever else the server says of somebody is no yes.
         let is_known = again.len() == known.len();
+        let needs = match why {
+            Some(_) => Vec::new(),
+            None => needs(moving, (id, app), &open_there, here, noted),
+        };
         let switch = match why {
             Some(_) => "not_known",
             None if !is_known => "no",
             None if known.is_empty() || both.is_empty() || !not_found.is_empty() => "not_known",
+            None if !needs.iter().all(|one| flag(one, "/noted")) => "needs_more",
             None => "yes",
         };
         let not_looked_at = not_looked_at(&there, here, open_here, &open_there, &known);
         // What nobody can tell is not said to be the same. One that is only a link is told of nobody.
-        same &= not_compared.is_empty() && not_counted.is_empty();
+        same &= not_compared.is_empty() && not_counted.is_empty() && needs.is_empty();
         same &= switch == "yes" && not_looked_at.is_empty() || why == Some(None);
         let why = match why {
             Some(why) => Some(why_not_known(why)),
@@ -452,6 +514,7 @@ fn compared(
             "not_found_there": not_found,
             "not_looked_at": not_looked_at,
             "not_known_why": why,
+            "needs": needs,
             "other_organizations": here.others.get(name),
             "no_ids_until": no_ids_until,
             "only_here": only_here,
@@ -701,7 +764,10 @@ fn is_open(answer: &Value) -> bool {
     none(answer, &["/disabled_there", "/not_members_yet", "/groups"])
         && items(answer, "/apps").iter().all(|app| {
             text(app, "/switch") != "no"
-                && none(app, &["/only_here", "/only_there", "/not_members_yet"])
+                && none(
+                    app,
+                    &["/only_here", "/only_there", "/not_members_yet", "/needs"],
+                )
         })
 }
 
@@ -780,13 +846,36 @@ fn app(app: &Value) -> String {
 /// The answer to what the command is asked for, with whom it is about and what to do for them.
 fn whether_to_switch(app: &Value) -> String {
     let again = text(app, "/known_again");
-    if may_be_switched(app) {
+    let everybody = match &*again {
+        "1" => "the 1 person".to_owned(),
+        all => format!("all {all} people"),
+    };
+    let needs = items(app, "/needs");
+    let listed = needs.iter().map(|one| {
+        format!(
+            "\n    {}\n      {}",
+            text(one, "/detail"),
+            text(one, "/fix")
+        )
+    });
+    let listed: String = listed.collect();
+    if text(app, "/switch") == "needs_more" {
+        let open = needs
+            .iter()
+            .map(|one| format!(" --noted {}", text(one, "/code")));
         return format!(
-            "As to whom it takes people for, it can be switched: of {} looked at, it is told the same id and sign-in name from here as from authentik. That is all that was compared. What else some apps need before they let anybody in again is in docs/moving, under \"What each app needs\". An app that finds people by their address is told none from here until they have said that it is theirs.",
-            match &*again {
-                "1" => "the 1 person".to_owned(),
-                all => format!("all {all} people"),
-            }
+            "Do not switch this app with the three settings alone. Of {everybody} looked at it is told the same id and sign-in name from here as from authentik, and it needs this too, on the day of the switch:{listed}\n    Nothing here can see whether that is done. Once you have noted it, check again with{}.",
+            open.collect::<String>()
+        );
+    }
+    if may_be_switched(app) {
+        let more = if needs.is_empty() {
+            " What else some apps need before they let anybody in again is in docs/moving, under \"What each app needs\".".to_owned()
+        } else {
+            format!(" You noted this for the day of the switch:{listed}\n   ")
+        };
+        return format!(
+            "As to whom it takes people for, it can be switched: of {everybody} looked at, it is told the same id and sign-in name from here as from authentik. That is all that was compared.{more} An app that finds people by their address is told none from here until they have said that it is theirs."
         );
     }
     let why = text(app, "/not_known_why/detail");

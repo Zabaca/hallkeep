@@ -42,6 +42,7 @@
         { "claim": "name", "for": "The display name.", "required": false },
         { "claim": "groups", "for": "Which role a new account gets.", "required": false }
       ],
+      "moving": "It knows each person by a hash that the issuer goes into. With new settings alone everybody gets a second account, without a word, unless its own file of accounts is changed as well before anybody signs in.",
       "roles": "roles.admin, roles.user and roles.read_only name groups. They count only when the account is first made.",
       "from": ["readme", "configuration", "client"]
     }
