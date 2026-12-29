@@ -26,7 +26,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A move from authentik gets no file when one single list in it names some 40,000 people, since it would pass the 1 MiB that a plan reads | That list has to become a group in authentik first. The refusal says so | 36b, PR 127 |
 | Apps with SAML, LDAP and proxies were not opened through authentik's own pages in the comparison with it, only OpenID Connect | A difference there would be found by whoever moves | 36a |
 | `kım` and `kim` count as two people's names at an app with SAML, but are one in an app that compares in capitals | In all of Unicode the only such letter. An admin who gives both can meet it | PR 116 |
-| An app with SAML that knows people by an attribute, not by the name, gets nothing from an id that was taken over from elsewhere | They are new there. The page of 32g should say it | PR 116 |
 | "Going on to …" stays in the browser after an app with its own kind of address (`com.example.app:`) was opened, and its button, pressed late, says "This sign-in is over" | Reads wrong, and opening the app again helps. With a web app it is met only when that is slow | PR 118 |
 | The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
 | The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
