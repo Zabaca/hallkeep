@@ -196,6 +196,7 @@ export const kinds: Record<string, Kind> = {
   app_offer_answered: told("An offer was answered"),
   app_closed_to: told("An app was closed to an organization"),
   sign_up_turned_on: told("People were let sign up to an app"),
+  sign_up_changed: told("Who can sign up to an app was changed"),
   sign_up_turned_off: told("Signing up to an app was stopped"),
   customer_changed: told("An app's id for a customer was changed"),
   front_check_added: told("A front check was added"),
@@ -237,6 +238,7 @@ export const kinds: Record<string, Kind> = {
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),
   outside_login_removed: told("An outside login was removed", "google github openid"),
+  outside_login_turned_off: told("An outside login was turned off", "google github openid"),
   outside_login_connected: told(
     "Someone connected an account elsewhere",
     "google github openid sign in",

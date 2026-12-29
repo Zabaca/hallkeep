@@ -754,6 +754,8 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "let_people_sign_up.owner",
         "The first time it makes an organization and invites its owner, which no file does. A file does not say yet whether people can sign up.",
     ),
+    ("let_people_sign_up.domains", "As for letting them."),
+    ("let_people_sign_up.waits", "As for letting them."),
     ("stop_sign_up", "As for letting them."),
     (
         "make_customer",
@@ -826,6 +828,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_outside_login", "As for adding one."),
     ("remove_outside_login", "As for adding one."),
+    (
+        "turn_off_outside_login",
+        "As for adding one. It cannot wait for a file either.",
+    ),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",

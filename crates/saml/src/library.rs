@@ -9,7 +9,8 @@ use samael::crypto::{CertificateParams, CryptoError, UrlVerifierError};
 use samael::idp::{self, AuthnResponseParams, UnverifiedAuthnRequest};
 use samael::key_info::{KeyInfo, X509Data};
 use samael::metadata::{
-    Endpoint, EntityDescriptorType, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor,
+    Endpoint, EntityDescriptorType, HTTP_POST_BINDING, IdpSsoDescriptor, IndexedEndpoint,
+    KeyDescriptor, SpSsoDescriptor,
 };
 use samael::ns::{
     NAMEID_FORMAT_ENTITY, NAMEID_FORMAT_TRANSIENT, SAML_PROTOCOL_NS, SAML_STATUS_SUCCESS,
@@ -22,16 +23,16 @@ use samael::signature::Signature;
 use samael::traits::{deserialize_xml_bounded, deserialize_xml_bounded_with_root};
 use samael::url::{percent_decode_form_strict, validate_http_endpoint_url};
 use samael::{
-    Binding, C14nAlgorithm, DigestAlgorithm, EntityDescriptor, ExpectedRequest, IdentityProvider,
-    NameIdFormat, ParseError, PrivateKey, ServiceProvider, SignatureAlgorithm, SignaturePolicy,
-    SignedDuration, SigningCredentials, SpError, Timestamp, TimingPolicy, ToXmlDocument, sign_xml,
-    verify_and_extract_signed,
+    AuthnRequestBindingExt, Binding, C14nAlgorithm, DigestAlgorithm, EntityDescriptor,
+    ExpectedRequest, IdentityProvider, NameIdFormat, ParseError, PrivateKey, ServiceProvider,
+    SignatureAlgorithm, SignaturePolicy, SignedDuration, SigningCredentials, SpError, Timestamp,
+    TimingPolicy, ToXmlDocument, sign_xml, verify_and_extract_signed,
 };
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use time::{Duration, OffsetDateTime};
 
 use crate::answer::{CLOCKS_APART, COUNTS_FOR, Called, NameFormat, Signed, WhyNot};
-use crate::outside::{Fault, LONGEST_POSTED};
+use crate::outside::{Fault, LONGEST_POSTED, NotRead, Theirs};
 use crate::request::{Comparison, WantedFormat, WantedName, WantedWay, Wants};
 use crate::{Address, AnswerAt, AppMetadata, Refusal, Registered};
 
@@ -543,12 +544,6 @@ pub fn write_metadata(
 pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal> {
     let whole = EntityDescriptorType::from_xml_with_max_bytes(sent, longest);
     let whole = whole.map_err(|why| read(idp::Error::ParseMetadata(why)))?;
-    let speaks = |protocols: &Option<String>| {
-        let mut protocols = protocols
-            .iter()
-            .flat_map(|all| all.split_ascii_whitespace());
-        protocols.any(|one| one == SAML_PROTOCOL_NS)
-    };
     // A file can hold many. Login servers among them do not count.
     let mut apps = whole.iter().filter_map(|(one, _)| {
         let mut roles = one.sp_sso_descriptors.iter();
@@ -573,21 +568,7 @@ pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal>
         number: Some(one.index),
     });
 
-    let mut certificates = Vec::new();
-    let signing = role.key_descriptors.iter().filter(|key| key.is_signing());
-    for text in signing
-        .flat_map(|key| &key.key_info.x509_data)
-        .flat_map(|data| &data.certificates)
-    {
-        let certificate = Certificate::from_base64(text).map_err(|_| Refusal::UnfitCertificate)?;
-        if !fits(&certificate) {
-            return Err(Refusal::UnfitCertificate);
-        }
-        let certificate = crate::Certificate::of(certificate);
-        if !certificates.contains(&certificate) {
-            certificates.push(certificate);
-        }
-    }
+    let certificates = signing(&role.key_descriptors).ok_or(Refusal::UnfitCertificate)?;
     let names = role.name_id_formats.iter();
     Ok(AppMetadata {
         id: metadata.entity_id.trim().to_owned(),
@@ -596,6 +577,139 @@ pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal>
         signs: role.authn_requests_signed == Some(true),
         names: names.map(|one| named(one.trim())).collect(),
     })
+}
+
+/// Whether SAML 2.0 is among the protocols that somebody says they speak.
+fn speaks(protocols: &Option<String>) -> bool {
+    let mut protocols = protocols
+        .iter()
+        .flat_map(|all| all.split_ascii_whitespace());
+    protocols.any(|one| one == SAML_PROTOCOL_NS)
+}
+
+/// Each certificate that is there to sign with, once. Nothing when one of them is no good.
+fn signing(keys: &[KeyDescriptor]) -> Option<Vec<crate::Certificate>> {
+    let signing = keys.iter().filter(|key| key.is_signing());
+    let mut certificates = Vec::new();
+    for text in signing
+        .flat_map(|key| &key.key_info.x509_data)
+        .flat_map(|data| &data.certificates)
+    {
+        let certificate = Certificate::from_base64(text).ok().filter(fits)?;
+        let certificate = crate::Certificate::of(certificate);
+        if !certificates.contains(&certificate) {
+            certificates.push(certificate);
+        }
+    }
+    Some(certificates)
+}
+
+// What a customer's own server and Hallkeep say of themselves to each other, and the request that is sent there.
+
+pub fn write_our_metadata(id: &str, back_to: &str) -> Result<String, Fault> {
+    let metadata = EntityDescriptor {
+        entity_id: id.to_owned(),
+        sp_sso_descriptors: vec![SpSsoDescriptor {
+            protocol_support_enumeration: Some(SAML_PROTOCOL_NS.to_owned()),
+            authn_requests_signed: Some(false),
+            want_assertions_signed: Some(true),
+            name_id_formats: vec![format(NameFormat::Persistent).to_owned()],
+            assertion_consumer_services: vec![IndexedEndpoint {
+                binding: POST.to_owned(),
+                location: back_to.to_owned(),
+                response_location: None,
+                index: 0,
+                is_default: Some(true),
+            }],
+            ..SpSsoDescriptor::default()
+        }],
+        ..EntityDescriptor::default()
+    };
+    metadata.to_xml_document().map_err(|_| Fault::Library)
+}
+
+/// What stands there, not judged yet but for the certificates.
+pub fn read_their_metadata(sent: &str, longest: usize) -> Result<Theirs, NotRead> {
+    let whole = EntityDescriptorType::from_xml_with_max_bytes(sent, longest);
+    let whole = whole.map_err(|why| match read(idp::Error::ParseMetadata(why)) {
+        Refusal::Doctype => NotRead::Doctype,
+        Refusal::TooLong => NotRead::TooLong,
+        _ => NotRead::Unreadable,
+    })?;
+    // A file can hold many. Apps among them do not count.
+    let mut servers = whole.iter().filter_map(|(one, _)| {
+        let mut roles = one.idp_sso_descriptors.iter();
+        let role = roles.find(|role| speaks(&role.protocol_support_enumeration))?;
+        Some((one, role))
+    });
+    let (metadata, role) = servers.next().ok_or(NotRead::NotAServer)?;
+    if servers.next().is_some() {
+        return Err(NotRead::SeveralServers);
+    }
+    let takes = |binding: Binding| {
+        let mut services = role.single_sign_on_services.iter();
+        services.find(move |one| one.binding.trim() == binding.uri())
+    };
+    let Some(sign_in) = takes(Binding::HttpRedirect) else {
+        return Err(match takes(Binding::HttpPost) {
+            Some(_) => NotRead::OnlyByPost,
+            None => NotRead::NoSignIn,
+        });
+    };
+    Ok(Theirs {
+        id: metadata.entity_id.trim().to_owned(),
+        sign_in: sign_in.location.trim().to_owned(),
+        certificates: signing(&role.key_descriptors).ok_or(NotRead::UnfitCertificate)?,
+    })
+}
+
+/// Bytes of the address where people sign in there. The standard has it for ids, and real ones have a hundred.
+const LONGEST_SIGN_IN: usize = 1024;
+
+/// Whether a browser can be sent to this address with a request: only over https, since people type their password
+/// there, and only where the library can add the request to it.
+pub fn takes_requests(address: &str) -> bool {
+    let tried = Request {
+        id: "_a",
+        to: address,
+        from: "a",
+        back_to: "https://login.example.com/",
+        now: OffsetDateTime::UNIX_EPOCH,
+        again: false,
+    };
+    address.starts_with("https://")
+        && address.len() <= LONGEST_SIGN_IN
+        && is_address(address)
+        && sent_off(&tried).is_ok()
+}
+
+/// What another server is asked for.
+pub struct Request<'a> {
+    pub id: &'a str,
+    pub to: &'a str,
+    pub from: &'a str,
+    pub back_to: &'a str,
+    pub now: OffsetDateTime,
+    pub again: bool,
+}
+
+/// The address with the request in it. It names no kind of name: some servers turn a sign-in away when another one is
+/// set there.
+pub fn sent_off(request: &Request<'_>) -> Result<String, Fault> {
+    let asks = AuthnRequest {
+        id: request.id.to_owned(),
+        issue_instant: theirs(request.now).map_err(|_| Fault::Library)?,
+        destination: Some(request.to.to_owned()),
+        issuer: Some(Issuer {
+            value: Some(request.from.to_owned()),
+            ..Issuer::default()
+        }),
+        force_authn: request.again.then_some(true),
+        assertion_consumer_service_url: Some(request.back_to.to_owned()),
+        protocol_binding: Some(POST.to_owned()),
+        ..AuthnRequest::default()
+    };
+    asks.redirect("").map_err(|_| Fault::Library)
 }
 
 // What a customer's own server answers (ADR 0010).

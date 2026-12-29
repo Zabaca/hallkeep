@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Customers, Event, ForCustomer, GroupId, KeyId, Mail, Management, MayTry,
-    NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer, PersonId, Postbox,
-    Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
+    ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
+    Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
+    PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
+    Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -184,6 +185,15 @@ impl Said {
     }
 }
 
+/// The sign-in page draws the preview, as in the program.
+struct Draws;
+
+impl DrawsPreview for Draws {
+    fn sign_in(&self, of: &Preview) -> Result<String, String> {
+        hallkeep_signin::preview(of).map_err(|failed| failed.to_string())
+    }
+}
+
 /// What a request is made of.
 #[derive(Clone, Default)]
 struct Asked {
@@ -219,7 +229,14 @@ impl Api {
         let apps = hallkeep_scim::Setup {
             sends: Apps(Arc::clone(&asked)),
         };
-        let api = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml), Arc::new(apps));
+        let api = Mounted::new(
+            store,
+            ring,
+            Arc::new(Post),
+            Arc::new(saml),
+            Arc::new(Draws),
+            Arc::new(apps),
+        );
         let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -842,8 +859,10 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        // A plan is a question too, though it is sent with a file.
-        if route.method == Method::GET || route.id == "make_plan" {
+        // A plan is a question too, though it is sent with a file. And whoever may turn off a login may read what of
+        // people is counted by it.
+        let counts = route.id == "get_outside_login_let_in";
+        if (route.method == Method::GET && !counts) || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -1567,6 +1586,15 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        if route.id == "turn_off_outside_login" {
+            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            api.fixture.database.run(on).await;
+        }
+        // While somebody is connected to it, it stays.
+        if route.id == "remove_outside_login" {
+            let none = "DELETE FROM outside_people";
+            api.fixture.database.run(none).await;
+        }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
             let none = "DELETE FROM saml_apps_staying";
@@ -1577,7 +1605,8 @@ async fn the_description_is_true() {
             "let_people_sign_up"
             | "write_to_not_come"
             | "set_leave_date"
-            | "take_back_leave_date" => &api.console(a.admin.person).await,
+            | "take_back_leave_date"
+            | "turn_off_outside_login" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

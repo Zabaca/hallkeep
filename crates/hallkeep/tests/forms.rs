@@ -87,6 +87,7 @@ const FORMS: &[(&str, Leads)] = &[
     ),
     ("/sign-up", Here),
     ("/sign-up/as-i-am", Here),
+    ("/sign-up/as-i-am/show", Here),
     ("/sign-up/as-i-am/start", Script),
     ("/sign-up/as-i-am/finish", Script),
     (
