@@ -299,7 +299,9 @@ pub enum AppCommand {
     /// Show whether people whom nobody invited can sign up to an app, let them, or stop it.
     ///
     /// Whoever signs up belongs to an organization that is made for them the first time, called "Customers
-    /// of" and the app's title, and can open this app. Whoever has signed up stays when it is stopped.
+    /// of" and the app's title, and can open this app. Whoever has signed up stays when it is stopped. Whom it lets
+    /// sign up and whether they wait stays as it is until something else is said, also when it is stopped and
+    /// started again.
     SignUp {
         /// Its short name or its id
         app: String,
@@ -307,8 +309,21 @@ pub enum AppCommand {
         /// organization. Later the owner stays who they are, whatever is given here
         #[arg(long, value_name = "ADDRESS")]
         owner: Option<String>,
+        /// Let only addresses at this domain sign up, and at none below it. Once for each. These take the place of
+        /// all that were named before
+        #[arg(long, value_name = "DOMAIN", conflicts_with = "all_domains")]
+        only: Vec<String>,
+        /// Let every address sign up again
+        #[arg(long)]
+        all_domains: bool,
+        /// Have whoever signs up wait until somebody there gives them access
+        #[arg(long, conflicts_with = "no_wait")]
+        wait: bool,
+        /// Let whoever signs up open the app at once. Whoever waits already goes on waiting
+        #[arg(long)]
+        no_wait: bool,
         /// Let nobody new sign up
-        #[arg(long, conflicts_with = "owner")]
+        #[arg(long, conflicts_with_all = ["owner", "only", "all_domains", "wait", "no_wait"])]
         off: bool,
     },
     /// List the organizations that an app is open or offered to. "hallkeep offer make" offers it.

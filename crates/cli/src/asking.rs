@@ -31,6 +31,9 @@ pub enum AccessRequestCommand {
         /// Only what this person asked for: their email address or id
         #[arg(long)]
         person: Option<String>,
+        /// Only who has an address at this domain, and at none below it
+        #[arg(long)]
+        domain: Option<String>,
     },
     /// Say yes, which gives them access.
     Accept {
@@ -63,7 +66,11 @@ impl Asking {
 pub async fn run(server: &Server, command: &Asking) -> Done {
     let Asking::AccessRequest { command, .. } = command;
     match command {
-        AccessRequestCommand::List { app, person } => {
+        AccessRequestCommand::List {
+            app,
+            person,
+            domain,
+        } => {
             let person = match person {
                 Some(person) => Some(person_id(server, person).await?),
                 None => None,
@@ -72,6 +79,7 @@ pub async fn run(server: &Server, command: &Asking) -> Done {
                 Ask::get(&["access-requests"])
                     .with("app", app.as_ref())
                     .with("person", person.as_ref())
+                    .with("domain", domain.as_ref())
             };
             Ok(Said::new(server.list(ask, ALL).await?, waiting))
         }
@@ -127,6 +135,9 @@ fn waiting(list: &Value) -> String {
             }
             if flag(request, "/person/name_is_shared") {
                 notes.push("somebody else has this name");
+            }
+            if flag(request, "/person/is_from_outside") {
+                notes.push("signed up from outside");
             }
             [
                 text(request, "/person/name"),

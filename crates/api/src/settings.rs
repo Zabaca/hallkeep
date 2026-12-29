@@ -1,7 +1,7 @@
 //! What a change of a setting comes to, in sentences for someone who never saw its name. The words for
 //! each are here and nowhere else.
 
-use hallkeep_core::{Change, NEED_APPROVAL};
+use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_WAITS};
 
 use crate::plans::words::{count, listed, quoted};
 
@@ -36,6 +36,23 @@ pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
     })
 }
 
+/// Whose addresses can sign up to an app, by the domains with a space between two.
+fn at_domains(domains: &str) -> String {
+    let all: Vec<_> = domains.split_whitespace().map(quoted).collect();
+    match all.as_slice() {
+        [] => "Whoever has any address".to_owned(),
+        all => format!("Only whoever has an address at {}", either(all)),
+    }
+}
+
+/// One of these.
+pub fn either(all: &[String]) -> String {
+    match all {
+        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+        all => all.concat(),
+    }
+}
+
 /// What it is, and what it was where that is not said with it.
 fn one(change: &Change) -> (String, Option<String>) {
     let (from, to) = (change.from.as_str(), change.to.as_str());
@@ -57,6 +74,18 @@ fn one(change: &Change) -> (String, Option<String>) {
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
+        }
+        SIGN_UP_DOMAINS => {
+            let now = format!("{} can sign up.", at_domains(to));
+            return (now, Some(at_domains(from)));
+        }
+        SIGN_UP_WAITS => {
+            let is = |waits| match waits {
+                true => "waits for a yes there before they can open it",
+                false => "can open it at once",
+            };
+            let now = format!("Whoever signs up {}.", is(on));
+            return (now, Some(is(from == "true").to_owned()));
         }
         "colour" if to.is_empty() => {
             return (

@@ -21,6 +21,7 @@ use crate::fields::{Read, text, wrong};
 use crate::groups::PEOPLE;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id, page};
+use crate::rules;
 use crate::shown::{List, Short};
 
 /// What the names in its paths stand for.
@@ -53,6 +54,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 what: "Only what this person asked for. Their id.",
                 example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                 takes: Takes::Id,
+            },
+            Parameter {
+                name: "domain",
+                what: "Only who has an address at this domain, and at none below it.",
+                example: "northwind.example",
+                takes: Takes::Text,
             },
         ]),
         Route::inside(
@@ -128,6 +135,9 @@ pub struct Asker {
     /// capitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.
     #[schema(example = false)]
     name_is_shared: bool,
+    /// Whether they signed up from outside by themselves, and nobody here has let them into an app yet.
+    #[schema(example = false)]
+    is_from_outside: bool,
 }
 
 impl From<Asks> for Asker {
@@ -138,6 +148,7 @@ impl From<Asks> for Asker {
             address: person.address,
             address_is_verified: person.address_is_verified,
             name_is_shared: person.name_is_shared,
+            is_from_outside: person.is_stranger,
         }
     }
 }
@@ -200,6 +211,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let person = query.may("person", |value| {
         an_id(value, MembershipId::from_uuid, PEOPLE)
     });
+    let domain = query.may("domain", rules::domain);
     query.done(Some(()))?;
     let (storage, by) = (&call.storage, &call.by);
     let not_there = |error: S::Error| at_its_field(failed(error));
@@ -212,7 +224,11 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         Some(person) => Some(storage.person(by, person).await.map_err(not_there)?.id),
         None => None,
     };
-    let filter = AccessRequestFilter { app, person };
+    let filter = AccessRequestFilter {
+        app,
+        person,
+        domain,
+    };
     let all = storage.access_requests(by, &filter, page, call.now).await;
     let all = all.map_err(failed)?;
     let all = List::of(all, |one| one.id.as_uuid(), AccessRequest::from);

@@ -12,8 +12,8 @@ use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    decide_inside,
+    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_WAITS, SamlAccount, SecondStep,
+    SignInRefusal, Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -738,6 +738,8 @@ fn fields(changes: &[Change]) -> String {
         "help_address" => "the address for help".to_owned(),
         "terms_address" => "the address of the terms".to_owned(),
         "privacy_address" => "the address of the privacy notice".to_owned(),
+        SIGN_UP_DOMAINS => "of which domains".to_owned(),
+        SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
         other => other.to_owned(),
     };
     let fields: Vec<_> = changes.iter().map(word).collect();
@@ -802,6 +804,11 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("takes_in_app", _, _, Some(app)) => {
             Some(format!("take in {app} from another organization"))
+        }
+        ("lets_in_stranger", member, _, app) => {
+            let who = member.unwrap_or("somebody");
+            let to = app.unwrap_or_else(|| "an app".to_owned());
+            Some(format!("let {who} into {to}, who signed up from outside"))
         }
         ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
         ("loses_for_good", _, _, Some(app)) => {
@@ -1413,11 +1420,35 @@ pub fn did(event: &Event) -> String {
         Event::AppOffered { app: one, to } => {
             format!("offered {} to the organization {}", app(one), to.title)
         }
-        Event::SignUpTurnedOn { app: one, into } => format!(
-            "let people sign up to {}, who then belong to the organization {}",
-            app(one),
-            into.title
-        ),
+        Event::SignUpTurnedOn {
+            app: one,
+            into,
+            domains,
+            waits,
+        } => {
+            let who = if domains.is_empty() {
+                String::new()
+            } else {
+                format!(" with an address at {}", domains.join(", "))
+            };
+            let waits = if *waits {
+                ", and wait there for a yes"
+            } else {
+                ""
+            };
+            format!(
+                "let people{who} sign up to {}, who then belong to the organization {}{waits}",
+                app(one),
+                into.title
+            )
+        }
+        Event::SignUpChanged { app: one, changes } => {
+            format!(
+                "changed who can sign up to {}: {}",
+                app(one),
+                fields(changes)
+            )
+        }
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
         }

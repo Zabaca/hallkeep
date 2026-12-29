@@ -300,8 +300,21 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 in_full(app, &begins)
             }))
         }
-        AppCommand::SignUp { app, owner, off } => {
-            sign_up::set(server, app, owner.as_deref(), *off).await
+        AppCommand::SignUp {
+            app,
+            owner,
+            only,
+            all_domains,
+            wait,
+            no_wait,
+            off,
+        } => {
+            let to = sign_up::To {
+                owner: owner.as_deref(),
+                domains: (*all_domains || !only.is_empty()).then_some(only),
+                waits: (*wait || *no_wait).then_some(*wait),
+            };
+            sign_up::set(server, app, &to, *off).await
         }
         AppCommand::OpenedTo { app } => organization::opened_to(server, app).await,
         AppCommand::Close { app, to } => organization::close(server, app, to).await,

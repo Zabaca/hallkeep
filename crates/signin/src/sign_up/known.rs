@@ -16,6 +16,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::invitations::{Joins, Theirs, Ticked, Typed, stops_page};
+use crate::means::code::code_to_show;
 use crate::means::{fresh_to_change, who_is_fresh};
 use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told};
@@ -25,8 +26,8 @@ use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 use super::{
-    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, frame_for, invited_as, now, only_the_way,
-    way_to,
+    IS_KNOWN, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, WRONG_DOMAIN, frame_for,
+    invited_as, now, only_the_way, way_to,
 };
 
 const AT: &str = "/sign-up/as-i-am";
@@ -81,6 +82,8 @@ struct KnownPage {
     address: Option<(Uuid, String)>,
     /// That an invitation is open to them there, and as what if that is more than a member.
     invited: Option<Option<&'static str>>,
+    /// Somebody there says yes before the app opens.
+    waits: bool,
     typed: Typed,
     theirs: Theirs,
     /// Something of it is new since they were asked.
@@ -97,6 +100,17 @@ struct WithPage {
     choices: Vec<(String, String)>,
     /// Where they show that one is theirs.
     shows: String,
+}
+
+/// For whoever showed the address long ago, where only some domains can sign up.
+#[derive(Template)]
+#[template(path = "sign_up_show.html")]
+struct ShowPage {
+    frame: Frame,
+    asked: Asked,
+    takes: TakesPeople,
+    id: Uuid,
+    address: String,
 }
 
 /// For whoever has nothing to sign up for.
@@ -128,6 +142,7 @@ impl Known {
             signs_in_first: None,
             address: Some((self.address.id, self.address.address)),
             invited: self.asks.invited.map(|one| invited_as(one.role)),
+            waits: self.asks.waits,
             typed: Typed::default(),
             theirs: Theirs::of(&self.asks.joins, keeps),
             is_new: false,
@@ -196,6 +211,7 @@ impl<S: Storage> App<S> {
                     signs_in_first: Some(to),
                     address: None,
                     invited: None,
+                    waits: false,
                     typed: Typed::default(),
                     theirs: Theirs::default(),
                     is_new: false,
@@ -225,9 +241,9 @@ impl<S: Storage> App<S> {
         };
         let address = all.swap_remove(at);
         let to = SignsUpTo::Customer(takes.into);
-        let asks = self
-            .storage
-            .asked_at_sign_up(&full, app, &to, &address.address, now());
+        let asks =
+            self.storage
+                .asked_at_sign_up(&full, app, &to, &address.address, here.browser(), now());
         match asks.await.map_err(Problem::stored::<S>)? {
             // Not for whoever is invited: an admin has chosen that address.
             Ok(asks) if asks.invited.is_none() && self.domains.throwaway.has(&address.address) => {
@@ -242,6 +258,16 @@ impl<S: Storage> App<S> {
             })),
             Err(SignedUp::GoesByOwner | SignedUp::Not(Accepted::MemberAlready)) => {
                 Ok(Err(no_access(here, asked)))
+            }
+            Err(SignedUp::ShowAgain) => {
+                let page = ShowPage {
+                    frame: frame_for(here, &takes),
+                    asked: asked.clone(),
+                    takes,
+                    id: address.id,
+                    address: address.address,
+                };
+                show(&page).map(Err)
             }
             Err(why_not) => Err(refused(why_not)),
         }
@@ -280,6 +306,7 @@ impl<S: Storage> App<S> {
             who: WhoSignsUp::Known {
                 by: full,
                 address: new.address,
+                browser: here.browser(),
                 keeps: new.keeps,
                 passkey: new.passkey,
             },
@@ -290,6 +317,7 @@ impl<S: Storage> App<S> {
             SignedUp::Joined(_) => self.goes_to(here, asked).await.map(Some),
             SignedUp::GoesByOwner
             | SignedUp::NotTheirAddress
+            | SignedUp::ShowAgain
             | SignedUp::Not(
                 Accepted::NeedsPasskey
                 | Accepted::SignedOut
@@ -321,6 +349,8 @@ fn refused(why_not: SignedUp) -> Problem {
     Problem::from(match why_not {
         SignedUp::HasLeft | SignedUp::NotTheirAddress => &NOT_WITH_THIS,
         SignedUp::Not(_) => &IS_KNOWN,
+        SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
+        SignedUp::WaitsForMost => &WAITS_FOR_MOST,
         SignedUp::NotOpen | SignedUp::GoesByOwner | SignedUp::NotShown | SignedUp::Joined(_) => {
             &NOT_OPEN
         }
@@ -340,6 +370,29 @@ pub async fn page<S: Storage>(
     };
     let name = app.name_of(&known.session).await?;
     show(&known.page(here, asked, name, &Keeps::default()))
+}
+
+#[derive(Deserialize)]
+pub struct Again {
+    #[serde(default)]
+    with: String,
+}
+
+/// Sends a code to an address of theirs that they showed before. They come back to the page to sign up with it.
+pub async fn show_again<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, sent): Posted<Again>,
+) -> Result<Response, Problem> {
+    let asked = only_the_way(&asked);
+    app.signs_up_to(&here, &asked).await?;
+    let full = fresh_to_change(&app, &here).await?;
+    let means = app.storage.own_means(full.person()).await;
+    let own = means.map_err(Problem::stored::<S>)?.addresses;
+    let mut own = own.into_iter().filter(|one| one.is_verified);
+    let own = own.find(|one| one.id.to_string() == sent.with);
+    let own = own.ok_or(Problem::from(&NOT_WITH_THIS))?;
+    let asked = asked.by_way_of(Own::SignUp);
+    code_to_show(&app, &here, &full, &own.address, &asked, &[]).await
 }
 
 /// What the button sends.
