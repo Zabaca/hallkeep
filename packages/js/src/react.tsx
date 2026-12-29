@@ -49,31 +49,33 @@ export function HallkeepProvider({ from, cover = usual, children }: HallkeepProv
 
   const { base } = from;
   useEffect(() => {
-    let isOver = false;
-    let asks = false;
+    let asking: AbortController | undefined;
     async function ask() {
-      if (asks || document.visibilityState !== "visible") return;
-      asks = true;
+      if (document.visibilityState !== "visible") return;
+      // The newest question counts: an answer that is still on its way, or never comes, is of before.
+      asking?.abort();
+      asking = new AbortController();
       try {
-        const answer = await fetch(`${base}/me`, { headers: { accept: "application/json" }, cache: "no-store" });
+        const answer = await fetch(`${base}/me`, { headers: { accept: "application/json" }, cache: "no-store", signal: asking.signal });
         // No answer says nothing about who is there, so the page stays. The server refuses what is wrong.
         if (!answer.ok) return;
-        const said = (await answer.json()) as ForBrowser;
-        if (!isOver) setNow(said);
+        const said: unknown = await answer.json();
+        if (isForBrowser(said)) setNow(said);
       } catch {
         // The same.
-      } finally {
-        asks = false;
       }
     }
     const back = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
     };
+    // Or it reads the page again from what it kept, as it was then: that is no page that was kept whole.
+    const [came] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (came?.type === "back_forward") void ask();
     window.addEventListener("focus", ask);
     window.addEventListener("pageshow", back);
     document.addEventListener("visibilitychange", ask);
     return () => {
-      isOver = true;
+      asking?.abort();
       window.removeEventListener("focus", ask);
       window.removeEventListener("pageshow", back);
       document.removeEventListener("visibilitychange", ask);
@@ -95,30 +97,48 @@ export function HallkeepProvider({ from, cover = usual, children }: HallkeepProv
   );
 }
 
+/** Something between the browser and the app can answer in its place: that is no word on who is there. */
+function isForBrowser(said: unknown): said is ForBrowser {
+  const { visitor, named } = (said ?? {}) as Partial<ForBrowser>;
+  if (!Array.isArray(named)) return false;
+  return visitor === null || (typeof visitor?.person?.sub === "string" && typeof visitor.organization?.id === "string" && Array.isArray(visitor.roles));
+}
+
 /** Said twice, since a style sheet that says how every `div` is shown has the last word over `hidden`. */
 const AWAY = { hidden: true, style: { display: "none" } };
+
+/** What had the focus is hidden or gone, so the next Tab would begin anywhere. From here it is on the first
+ * way on. */
+const goTo = (heading: HTMLElement | null) => heading?.focus();
 
 function usual({ page, now }: Covered): ReactNode {
   const here = `${window.location.pathname}${window.location.search}`;
   const { id, title } = page.organization;
   if (!now) {
     return (
-      <div role="alert">
-        <p>You are signed out.</p>
+      <main>
+        <div role="alert">
+          <h1 tabIndex={-1} ref={goTo}>
+            You are signed out
+          </h1>
+        </div>
         <p>
           <SignIn returnTo={here} organization={id}>
             Sign in at {title}
           </SignIn>
         </p>
-      </div>
+      </main>
     );
   }
   const isTheirs = now.person.sub === page.person.sub;
   return (
-    <div role="alert">
-      <p>
-        {isTheirs ? "You are" : "Somebody else is signed in now,"} at {now.organization.title}. This page is of {title}.
-      </p>
+    <main>
+      <div role="alert">
+        <h1 tabIndex={-1} ref={goTo}>
+          {isTheirs ? "You are" : "Somebody else is signed in now,"} at {now.organization.title}
+        </h1>
+        <p>This page is of {title}.</p>
+      </div>
       {isTheirs && (
         <SwitchOrganization returnTo={here} organization={id}>
           Go back to {title}
@@ -127,7 +147,7 @@ function usual({ page, now }: Covered): ReactNode {
       <p>
         <a href="/">Go on at {now.organization.title}</a>
       </p>
-    </div>
+    </main>
   );
 }
 

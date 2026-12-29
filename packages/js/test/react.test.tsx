@@ -28,6 +28,7 @@ describe("a page is told", () => {
     // What is put into a session by hand does not go along either.
     expect(JSON.stringify(app.forBrowser({ ...now, accessToken: now.accessToken }))).not.toContain(now.accessToken);
     expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
     expect((await me("POST")).status).toBe(405);
   });
 
