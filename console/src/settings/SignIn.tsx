@@ -17,6 +17,7 @@ const NOTES: Record<Method, string> = {
   password: text.passwordNote,
   email_code: text.emailNote,
   outside_login: text.outsideNote,
+  outside_login_of_app: text.ofAppNote,
 };
 
 /** The ways that count and whether a second step is asked, with what a change does to people. */
@@ -84,12 +85,14 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
       ],
     };
   };
-  // Another login is offered only where it was set already: it lets nobody in yet.
+  // The two by which others say who somebody is are offered only where they were set already.
   const offered: Method[] = [
     "passkey",
     "password",
     "email_code",
-    ...(rules.methods.includes("outside_login") ? (["outside_login"] as const) : []),
+    ...(["outside_login", "outside_login_of_app"] as const).filter((one) =>
+      rules.methods.includes(one),
+    ),
   ];
   return (
     <>

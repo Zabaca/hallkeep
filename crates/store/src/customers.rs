@@ -6,7 +6,7 @@ use hallkeep_core::{
     Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
     Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
     InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
-    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once,
+    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Method, Named, NewCustomer, NotAllowed, Once,
     OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
     SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
 };
@@ -551,7 +551,13 @@ impl<S> Tx<S> {
         title: &str,
         their_id: Option<&str>,
     ) -> Result<(Tx<InOrganization>, Mention<OrganizationId>, RoleId)> {
-        let mut tx = self.enter(System::NewCustomer).await?;
+        let mut maker = self.in_organization(app.owner).await?;
+        let takes_login = maker.opens_a_login_to(app.app.id).await?;
+        let mut rules = Rules::of_new_customer();
+        if takes_login {
+            rules.methods.insert(Method::OutsideLoginOfApp);
+        }
+        let mut tx = maker.enter(System::NewCustomer).await?;
         let customer = Mention {
             id,
             name: short_name_of(id),
@@ -564,7 +570,7 @@ impl<S> Tx<S> {
         .bind(id.as_uuid())
         .bind(&customer.name)
         .bind(&customer.title)
-        .bind(Json(Rules::of_new_customer()))
+        .bind(Json(rules))
         .bind(app.owner.as_uuid())
         .bind(app.app.id.as_uuid())
         .execute(tx.connection())
@@ -1252,6 +1258,7 @@ impl Tx<InOrganization> {
                 person,
                 means,
                 shown,
+                account,
             } => {
                 let (tx, address) = self.takes_shown(*shown, new.app, now).await?;
                 let Some(address) = address else {
@@ -1279,7 +1286,17 @@ impl Tx<InOrganization> {
                 let Some(member) = member else {
                     return Ok((tx, SignedUp::Not(Accepted::IsKnown)));
                 };
-                (tx, member)
+                match account {
+                    None => (tx, member),
+                    Some(account) => {
+                        let (tx, why_not) =
+                            tx.brings_account(*person, member.id, *account, now).await?;
+                        if let Some(why_not) = why_not {
+                            return Ok((tx, why_not));
+                        }
+                        (tx, member)
+                    }
+                }
             }
             WhoSignsUp::Known {
                 by,

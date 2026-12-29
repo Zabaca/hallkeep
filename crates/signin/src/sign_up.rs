@@ -26,6 +26,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::coming::{self, Brought};
 use crate::invitations::Typed;
 use crate::means::NO_MAIL;
 use crate::means::code::{Address, After, Digits, and_after, wrong_digits};
@@ -129,6 +130,7 @@ struct SignUpPage {
     frame: Frame,
     asked: Asked,
     takes: TakesPeople,
+    brought: Option<Brought>,
     address: String,
     wrong: Option<Cow<'static, str>>,
 }
@@ -145,6 +147,7 @@ struct NamePage {
     invited: Option<InvitedThere>,
     /// Somebody there says yes before the app opens.
     waits: bool,
+    brought: Option<Brought>,
     name: String,
     wrong_name: Option<&'static str>,
     typed: Typed,
@@ -169,12 +172,13 @@ pub fn invited_as(role: Role) -> Option<&'static str> {
 
 /// What they are on the way to, with the organization that the app named, and nothing else that can stand in an
 /// address.
-fn only_the_way(asked: &Asked) -> Asked {
+pub fn only_the_way(asked: &Asked) -> Asked {
     let named = asked.named().is_some();
     Asked {
         request: asked.request.clone(),
         through: asked.through.clone().filter(|_| named),
         only: asked.only.clone().filter(|_| named),
+        account: asked.account,
         ..Asked::default()
     }
 }
@@ -337,6 +341,7 @@ impl<S: Storage> App<S> {
             name: name.unwrap_or_default(),
             invited,
             waits,
+            brought: None,
             wrong_name: None,
             typed: Typed::default(),
         })
@@ -357,6 +362,7 @@ impl<S: Storage> App<S> {
         here: &Here,
         id: Uuid,
         page: &NamePage,
+        brought: Option<&Brought>,
         new: SaysNew,
     ) -> Result<(), Problem> {
         let signs_up = SignsUp {
@@ -368,6 +374,7 @@ impl<S: Storage> App<S> {
                 person: new.person,
                 means: new.passkey.map(NewMeans::Passkey),
                 shown: shown(here, id),
+                account: brought.map(Brought::brings),
             },
         };
         let (address, is_invited) = (&page.address, page.invited.is_some());
@@ -382,6 +389,8 @@ impl<S: Storage> App<S> {
             SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
             SignedUp::WaitsForMost => &WAITS_FOR_MOST,
             SignedUp::MadeMost => &MADE_MOST,
+            SignedUp::AccountOver => &coming::ACCOUNT_OVER,
+            SignedUp::AccountTaken => &coming::SOMEBODY_ELSES,
         }))
     }
 }
@@ -406,15 +415,23 @@ async fn ask<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
     let who = known::As::of(who);
-    if !who.is_new() && here.session(&app).await?.is_some() {
+    // Whoever brings an account has said on its page that they are new.
+    if !who.is_new() && asked.account.is_none() && here.session(&app).await?.is_some() {
         return known::page(&app, &here, asked, who).await;
     }
     let takes = app.signs_up_to(&here, &asked).await?;
+    let brought = Brought::of(&app, &here, &asked).await?;
+    let typed = After::address(after, &here);
+    let from_there = brought.as_ref().map(Brought::address);
     show(&SignUpPage {
         frame: frame_for(&here, &takes),
         asked,
         takes,
-        address: After::address(after, &here),
+        address: match typed.is_empty() {
+            true => from_there.unwrap_or_default(),
+            false => typed,
+        },
+        brought,
         wrong: None,
     })
 }
@@ -432,6 +449,7 @@ async fn asked<S: Storage>(
         Err(message) => {
             let page = SignUpPage {
                 frame: frame_for(&here, &takes),
+                brought: Brought::of(&app, &here, &asked).await?,
                 asked,
                 takes,
                 address: typed.address.trim().to_owned(),
@@ -536,6 +554,18 @@ async fn typed<S: Storage>(
     match came {
         CameTo::SignIn(person, version) => {
             let by = JustShown::new(SignedInBy::EmailCode, version);
+            // They are not new after all, and are asked whether the account is theirs before they go on.
+            let asked = match asked.account {
+                Some(account) => {
+                    let to = coming::account_at(account);
+                    let back = app.comes_back(&here, &to, "{}".to_owned()).await?;
+                    Asked {
+                        request: Some(back.to_string()),
+                        ..Asked::default()
+                    }
+                }
+                None => asked,
+            };
             app.first_shown(&here, person, by, &asked).await
         }
         CameTo::SignUp { .. } => {
@@ -551,9 +581,17 @@ async fn name_page<S: Storage>(
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let asked = only_the_way(&Asked::of(asked));
     let page = app.may_go_on(&here, id).await?;
+    let brought = Brought::of(&app, &here, &asked).await?;
+    let from_there = brought.as_ref().and_then(|one| one.name.clone());
     show(&NamePage {
-        asked: only_the_way(&Asked::of(asked)),
+        asked,
+        name: match page.name.is_empty() {
+            true => from_there.unwrap_or_default(),
+            false => page.name,
+        },
+        brought,
         ..page
     })
 }
@@ -577,7 +615,10 @@ async fn join<S: Storage>(
     Posted(here, asked, typed): Posted<Named>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let page = app.may_go_on(&here, id).await?;
+    let page = NamePage {
+        brought: Brought::of(&app, &here, &asked).await?,
+        ..app.may_go_on(&here, id).await?
+    };
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let (Ok(name), Some(parts)) = (&name, parts) else {
@@ -606,7 +647,8 @@ async fn join<S: Storage>(
         parts,
         passkey: None,
     };
-    app.signs_up_as_new(&here, id, &page, new).await?;
+    app.signs_up_as_new(&here, id, &page, page.brought.as_ref(), new)
+        .await?;
     // Nobody new has lost anything.
     let by = JustShown::new(SignedInBy::EmailCode, MeansVersion::default());
     app.first_shown(&here, person, by, &asked).await
@@ -624,16 +666,19 @@ mod tests {
             only: Some("1".to_owned()),
             then: Some("ways-in".to_owned()),
             signed_out: Some(String::new()),
+            account: Some(Uuid::nil()),
         };
         let only = only_the_way(&asked);
         assert_eq!(
             only.at("/sign-up"),
             "/sign-up?request=0190a5c0-0000-7000-8000-000000000000\
-            &through=0190a5c0-0000-7000-8000-000000000001&only=1"
+            &through=0190a5c0-0000-7000-8000-000000000001&only=1\
+            &account=00000000-0000-0000-0000-000000000000"
         );
         // One that they chose is not one that the app named.
         let chosen = only_the_way(&Asked {
             only: None,
+            account: None,
             ..asked
         });
         assert_eq!(

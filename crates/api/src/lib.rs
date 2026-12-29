@@ -22,9 +22,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, Previews, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, DrawsPreview,
-    Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing,
-    Management, Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, CustomerLogins, Customers, Departures,
+    DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks,
+    Mailing, Management, Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins,
     SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
@@ -93,6 +93,7 @@ pub trait Storage:
     + Organizations
     + SignUps
     + Customers
+    + CustomerLogins
     + FrontChecks
     + Looks
     + Plans
@@ -126,6 +127,7 @@ impl<S> Storage for S where
         + Organizations
         + SignUps
         + Customers
+        + CustomerLogins
         + FrontChecks
         + Looks
         + Plans

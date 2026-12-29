@@ -24,6 +24,9 @@ pub enum Method {
     Password,
     EmailCode,
     OutsideLogin,
+    /// Google or GitHub, set up by whoever makes an app and opened to its customers. It is one of its own, so that a
+    /// customer that has everybody come by its own outside login does not take this one with it.
+    OutsideLoginOfApp,
 }
 
 /// A sign-in method that was completed.
@@ -390,10 +393,12 @@ impl Method {
             Self::Password => "password",
             Self::EmailCode => "email_code",
             Self::OutsideLogin => "outside_login",
+            Self::OutsideLoginOfApp => "outside_login_of_app",
         }
     }
 
-    /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
+    /// A passkey asks for the finger or PIN as well, and an outside login has its own rules. One of an app is set up by
+    /// somebody else, who says nothing of a second step.
     pub fn is_enough_alone(self) -> bool {
         matches!(self, Self::Passkey | Self::OutsideLogin)
     }
@@ -405,7 +410,7 @@ impl SignedInBy {
             Self::Passkey => Method::Passkey,
             Self::Password => Method::Password,
             Self::EmailCode => Method::EmailCode,
-            Self::OutsideLogin(_) => Method::OutsideLogin,
+            Self::OutsideLogin(login) => login.method(),
         }
     }
 }

@@ -10,6 +10,7 @@ use hallkeep_core::{
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -291,6 +292,9 @@ macro_rules! select {
             "SELECT l.id, l.kind, l.issuer, l.client_id, l.only_claim, l.only_is, l.lets_in,
                 l.sign_in, l.sign_in_set_at, l.address_in, l.name_in,
                 l.title::text, l.disabled_at IS NULL AS is_on, l.tried_at, l.version, l.created_at,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'title', a.title)
+                    ORDER BY a.id), '[]') FROM customer_logins c JOIN apps a ON a.id = c.app_id
+                    WHERE c.login_id = l.id) AS customers_of,
                 EXISTS (SELECT FROM outside_secrets s
                     WHERE s.organization_id = l.organization_id AND s.login_id = l.id) AS has_secret
             FROM outside_logins l WHERE l.organization_id = $1 ",
@@ -365,6 +369,7 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
         only: claim.zip(is).map(|(claim, is)| OnlyIf { claim, is }),
         lets_in: LetsIn::from_name(row.try_get("lets_in")?).ok_or_else(unknown)?,
         on: row.try_get("is_on")?,
+        customers_of: row.try_get::<Json<_>, _>("customers_of")?.0,
         tried_at: row.try_get("tried_at")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,

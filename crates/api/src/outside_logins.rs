@@ -4,11 +4,12 @@
 use axum::http::Method;
 use hallkeep_config::values::uuid;
 use hallkeep_core::{
-    AgentId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN, MOST_THEIR_CERTIFICATES,
-    Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, SamlSetup,
-    SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, host_in, outside_returns_to,
-    outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
+    AgentId, AppId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
+    MOST_THEIR_CERTIFICATES, Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn,
+    OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission,
+    SamlSetup, SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, Thing, host_in,
+    outside_returns_to, outside_saml_answers_at, outside_saml_id, outside_tried_at,
+    shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -28,7 +29,7 @@ use crate::fields::{Fields, Read, each, text, wrong};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
-use crate::shown::Note;
+use crate::shown::{Note, Short};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -119,6 +120,26 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("Whoever is signed in by it alone is asked to sign in again, and when no other is on, the sign-in rules take no outside login any more. Apps are told nothing: somebody who is in one stays there until it asks again. The agents that it let in go on, unless they are named in `end_agents`, which takes a role that may manage agents. `GET .../outside-logins/{outside_login}/let-in` lists them, before and afterwards. When the other server may have been broken into, turn it off first and read that then. One that is off stays off.")
         .takes::<TurnOffSent>(),
+        Route::inside(
+            Method::PUT,
+            "/outside-logins/{outside_login}/customers-of/{app}",
+            "open_outside_login_to_customers",
+            "Opens an outside login at Google or GitHub to the customers of an app.",
+            Permission::ChangeOrganization,
+            Shape::of::<OutsideLoginShown>(),
+            open_to_customers,
+        )
+        .more("People of the organizations that were made for the app can then connect an account of their own there and sign in by it, and whoever signs up to the app can bring one. A customer that is made from then on takes it in its sign-in rules, as `outside_login_of_app`. One that was there before adds it to its rules itself, also the one that people sign up into, and each can take it out. You are not told who comes by it. The login has to be on, and keeps letting in your own people as before. One whose address somebody typed is never opened: whoever runs that server could come in as anybody there. An agent waits for a person."),
+        Route::inside(
+            Method::DELETE,
+            "/outside-logins/{outside_login}/customers-of/{app}",
+            "close_outside_login_to_customers",
+            "Closes an outside login to the customers of an app at once.",
+            Permission::ChangeOrganization,
+            Shape::of::<OutsideLoginShown>(),
+            close_to_customers,
+        )
+        .more("Whoever is signed in there by it alone is asked to sign in again, by something of their own. What they have connected counts again once it is open again."),
         Route::inside(
             Method::GET,
             "/outside-logins/{outside_login}/let-in",
@@ -239,6 +260,8 @@ struct OutsideLoginShown {
     /// Whether people sign in by it.
     #[schema(example = false)]
     enabled: bool,
+    /// The apps to whose customers it is open.
+    customers_of: Vec<Short>,
     /// Whose accounts can come as far as the door, in words.
     #[schema(example = "Everybody with an account of northwind.example at Google.")]
     who_could_come: String,
@@ -537,6 +560,11 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         },
         saml,
         enabled: login.on,
+        customers_of: login
+            .customers_of
+            .into_iter()
+            .map(|app| Short::of(app, AppId::as_uuid))
+            .collect(),
         who_could_come,
         tried_at: login.tried_at,
         version: login.version,
@@ -1061,6 +1089,23 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&shown(&call, login)))
 }
 
+async fn open_to_customers<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    opens(call, true).await
+}
+
+async fn close_to_customers<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    opens(call, false).await
+}
+
+async fn opens<S: Storage>(call: Call<S>, open: bool) -> Result<Answer, Problem> {
+    let app = call.reference("app", AppId::from_uuid, Thing::App)?;
+    let done = call
+        .storage
+        .open_to_customers(&call.by, wanted(&call)?, &app, open);
+    let login = done.await.map_err(failed)?;
+    Ok(Answer::of(&shown(&call, login)))
+}
+
 async fn let_in<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let came = call
         .storage
@@ -1113,6 +1158,16 @@ impl From<OutsideLoginFailure> for Problem {
                 Code::OutsideLoginIsOn,
                 "People sign in by it, so only its title can be changed. Nothing was changed.",
                 "Turn it off first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Everybody who is signed in by it alone is out then.",
+            ),
+            OutsideLoginFailure::NotForCustomers => Self::new(
+                Code::OutsideLoginNotForCustomers,
+                "Only Google and GitHub are opened to the customers of an app. Whoever runs a server whose address somebody typed could come in there as anybody. Nothing was changed.",
+                "Add a login of the kind google or github for them, and open that one. A customer with a login server of its own sets that up itself.",
+            ),
+            OutsideLoginFailure::IsOff => Self::new(
+                Code::OutsideLoginIsOff,
+                "Nobody comes in by it while it is off, so it is opened to nobody. Nothing was changed.",
+                "Turn it on first.",
             ),
             OutsideLoginFailure::WasUsed => Self::new(
                 Code::OutsideLoginWasUsed,

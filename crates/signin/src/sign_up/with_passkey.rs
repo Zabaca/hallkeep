@@ -7,6 +7,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use crate::coming::Brought;
 use crate::invitations::Typed;
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
@@ -21,6 +22,8 @@ use super::{IS_KNOWN, SaysNew};
 pub struct Fields {
     #[serde(default)]
     request: Option<String>,
+    #[serde(default)]
+    account: Option<Uuid>,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -59,6 +62,7 @@ pub async fn start<S: Storage>(
         address: String::new(),
         is_invited: false,
         keeps: Keeps::default(),
+        account: fields.account,
     };
     app.ask(&here, &step, options).await
 }
@@ -76,6 +80,7 @@ pub async fn finish<S: Storage>(
         person,
         name,
         parts,
+        account,
         ..
     } = app.step(&here, answer.step).await?
     else {
@@ -84,6 +89,12 @@ pub async fn finish<S: Storage>(
     if code != Some(id) {
         return Err(Problem::StepOver);
     }
+    let asked = Asked {
+        request,
+        account,
+        ..Asked::default()
+    };
+    let brought = Brought::of(&app, &here, &asked).await?;
     let passkeys = &here.site.passkeys;
     let title = "First passkey".to_owned();
     let passkey = app
@@ -100,12 +111,9 @@ pub async fn finish<S: Storage>(
         parts,
         passkey: Some(passkey),
     };
-    app.signs_up_as_new(&here, id, &page, new).await?;
+    app.signs_up_as_new(&here, id, &page, brought.as_ref(), new)
+        .await?;
     let session = here.start_session(&app, person, by).await?;
     let session = session.map_err(|_| Problem::from(&IS_KNOWN))?;
-    let asked = Asked {
-        request,
-        ..Asked::default()
-    };
     Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
 }

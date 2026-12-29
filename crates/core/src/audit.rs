@@ -902,6 +902,16 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         let_in: Option<OutsideLetIn>,
     },
+    /// The customers of this app can take it from then on, each by its own rules.
+    OutsideLoginOpened {
+        login: Named<OutsideLoginId>,
+        app: Mention<AppId>,
+    },
+    /// They cannot any more, and what it proved to them counts for nothing.
+    OutsideLoginClosed {
+        login: Named<OutsideLoginId>,
+        app: Mention<AppId>,
+    },
     /// Whoever did this signs in by it from now on, with the account there that they came with.
     OutsideLoginConnected {
         login: Named<OutsideLoginId>,
@@ -1140,6 +1150,7 @@ impl Event {
             // 44
             | Self::OutsideLoginRemoved { .. }
             | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideLoginClosed { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -1239,7 +1250,8 @@ impl Event {
             | Self::OutsideLoginConnected { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
-            | Self::OutsideLoginFailed { .. } => false,
+            | Self::OutsideLoginFailed { .. }
+            | Self::OutsideLoginOpened { .. } => false,
         }
     }
 
@@ -1368,6 +1380,8 @@ impl Event {
         "outside_login_tried",
         "outside_login_removed",
         "outside_login_turned_off",
+        "outside_login_opened",
+        "outside_login_closed",
         "outside_login_connected",
         "outside_login_disconnected",
         "outside_login_refused",
@@ -2500,6 +2514,20 @@ mod tests {
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
             ),
             (
+                Event::OutsideLoginOpened {
+                    login: google.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "outside_login_opened", "login": named_google, "app": wiki }),
+            ),
+            (
+                Event::OutsideLoginClosed {
+                    login: google.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "outside_login_closed", "login": named_google, "app": wiki }),
+            ),
+            (
                 Event::OutsideLoginTurnedOff {
                     login: google.clone(),
                     set_up: whole,
@@ -2770,6 +2798,10 @@ mod tests {
             (
                 "outside_login_turned_off",
                 json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
+            ),
+            (
+                "outside_login_closed",
+                json!({ "login": named, "app": mention }),
             ),
         ] {
             assert!(ends(kind, told), "{kind}");

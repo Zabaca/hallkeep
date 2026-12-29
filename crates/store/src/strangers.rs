@@ -15,12 +15,12 @@ use std::pin::Pin;
 
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
-    CodeFor, Connections, FrontChecks, Invitations, JobId, JoinsBy, KeyStorage, MailedCode,
-    MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
-    OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, OutsideSaml,
-    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
-    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins,
-    Work,
+    CodeFor, Connections, CustomerLogins, FrontChecks, Invitations, JobId, JoinsBy, KeyStorage,
+    MailedCode, MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey,
+    NewPerson, OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople,
+    OutsideSaml, PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode,
+    SignInRefusal, SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose,
+    WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -203,6 +203,22 @@ const PERSON_OF_ACCOUNT: Ask = |store, known| {
         };
         let now = OffsetDateTime::now_utc();
         let found = store.person_of_account(login, &account, now).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const PERSON_AT_APP: Ask = |store, known| {
+    Box::pin(async move {
+        let login = OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7());
+        let account = hallkeep_core::OutsideAccount {
+            issuer: "https://accounts.google.com".to_owned(),
+            subject: Uuid::now_v7().to_string(),
+        };
+        let at = hallkeep_core::AtApp {
+            app: known.app,
+            named: None,
+        };
+        let now = OffsetDateTime::now_utc();
+        let found = store.person_at_app(login, &account, at, now).await;
         assert_eq!(found, Ok(None));
     })
 };
@@ -685,6 +701,18 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_people::person_of_account",
         After(&[Try::SignInBegun], &[PERSON_OF_ACCOUNT]),
+    ),
+    (
+        "customer_logins::person_at_app",
+        After(&[Try::SignInBegun], &[PERSON_AT_APP]),
+    ),
+    (
+        "customer_logins::connect_at_customer",
+        Not("someone who showed just now who they are"),
+    ),
+    (
+        "customer_logins::uses_up",
+        Not("someone who showed just now who they are, or that an address is theirs"),
     ),
     (
         "outside_people::take_outside_begun",

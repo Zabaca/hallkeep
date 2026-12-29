@@ -284,6 +284,7 @@ impl Event {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. }
+            | Self::OutsideLoginOpened { .. }
             | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
@@ -323,7 +324,9 @@ impl Event {
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
-            Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
+            Self::OutsideLoginTurnedOff { .. } | Self::OutsideLoginClosed { .. } => {
+                Some(Risk::ChangesSignInRules)
+            }
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -513,11 +516,13 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::OutsideLoginOpened { .. }
             | Self::CustomerMakingTurnedOn { .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment.
-            | Self::OutsideLoginTurnedOff { .. } => true,
+            | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideLoginClosed { .. } => true,
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             _ => false,
         }
@@ -1260,6 +1265,12 @@ impl Asked {
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
             Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
                 about.saml_key = Some(*key);
+            }
+            Some(
+                Event::OutsideLoginOpened { login, app } | Event::OutsideLoginClosed { login, app },
+            ) => {
+                about.outside_login = Some(login.clone());
+                about.app = Some(app.clone());
             }
             Some(Event::OutsideLoginTurnedOff { login, .. }) => {
                 about.outside_login = Some(login.clone());
@@ -2120,6 +2131,22 @@ mod tests {
                     login: google(),
                     set_up: at_google(),
                     let_in: None,
+                },
+                Some(Risk::ChangesSignInRules),
+                admin,
+            ),
+            (
+                Event::OutsideLoginOpened {
+                    login: google(),
+                    app: app(),
+                },
+                Some(Risk::OpensToOthers),
+                admin,
+            ),
+            (
+                Event::OutsideLoginClosed {
+                    login: google(),
+                    app: app(),
                 },
                 Some(Risk::ChangesSignInRules),
                 admin,

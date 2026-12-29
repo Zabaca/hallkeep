@@ -12,6 +12,8 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
+PUT    /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app} change_organization
+DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app} change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
 ",
     // While it is on, only its title changes.
@@ -64,6 +66,16 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
             "outside_login_turned_off",
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
+        ),
+        (
+            "outside_login_opened",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "app": { "id": "{id}", "name": "notes", "title": "Notes" } }"#,
+        ),
+        (
+            "outside_login_closed",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "app": { "id": "{id}", "name": "notes", "title": "Notes" } }"#,
         ),
         (
             "outside_login_connected",

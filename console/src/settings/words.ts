@@ -22,6 +22,7 @@ export const words = {
     password: "a password",
     email_code: "a code by mail",
     outside_login: "another login",
+    outside_login_of_app: "the app's login at Google or GitHub",
   } as Record<string, string>,
   signInNow: (ways: string, second: boolean) =>
     second ? `With ${ways}, and a second step` : `With ${ways}, one step`,

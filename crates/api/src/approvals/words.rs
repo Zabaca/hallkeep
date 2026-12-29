@@ -136,6 +136,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OutsideLoginTurnedOff { login, .. } => {
             format!("Turn off the outside login {}", short(&login.name))
         }
+        Event::OutsideLoginOpened { app, .. } => {
+            format!("Let customers of {} sign in elsewhere", short(&app.title))
+        }
+        Event::OutsideLoginClosed { app, .. } => {
+            format!("Stop a way in for customers of {}", short(&app.title))
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -1438,6 +1444,16 @@ fn will(event: &Event, known: &[Known]) -> String {
             );
             [vec![whole], let_in].concat().join(" ")
         }
+        Event::OutsideLoginOpened { login, app } => format!(
+            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. You are not told who comes by it.",
+            quoted(&login.name),
+            of(app)
+        ),
+        Event::OutsideLoginClosed { login, app } => format!(
+            "Close the outside login {} to the customers of the app {}. Nobody there comes in by it from then on, and whoever is signed in by it alone is asked to sign in again, by something of their own. How many that are is not known here.",
+            quoted(&login.name),
+            of(app)
+        ),
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
         }

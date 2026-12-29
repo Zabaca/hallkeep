@@ -71,6 +71,7 @@ export const words = {
       totp: "a code from an authenticator app",
       recovery_code: "a recovery code",
       outside_login: "another login",
+      outside_login_of_app: "the app's login at Google or GitHub",
     } as Record<string, string>,
   },
   recovery: {

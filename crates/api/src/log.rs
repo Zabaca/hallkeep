@@ -1362,6 +1362,16 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
         }
+        Event::OutsideLoginOpened { login, app: one } => format!(
+            "opened the outside login {} to the customers of {}",
+            login.name,
+            app(one)
+        ),
+        Event::OutsideLoginClosed { login, app: one } => format!(
+            "closed the outside login {} to the customers of {}",
+            login.name,
+            app(one)
+        ),
         Event::OutsideLoginConnected { login, address } => format!(
             "connected an account of theirs at {}{}",
             login.name,
@@ -1864,6 +1874,7 @@ pub(crate) fn way_in(by: hallkeep_core::Method) -> &'static str {
         Method::Password => "a password",
         Method::EmailCode => "a code from an email",
         Method::OutsideLogin => "an outside login",
+        Method::OutsideLoginOfApp => "the app's login at Google or GitHub",
     }
 }
 

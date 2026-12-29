@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{OrganizationId, OutsideLoginId};
+use crate::{Method, OrganizationId, OutsideLoginId};
 
 /// An outside login through which somebody came, as it was set up at that moment.
 ///
@@ -37,31 +37,46 @@ enum CountsFor {
 /// ```compile_fail,E0618
 /// let typed = hallkeep_core::KnownServer::Google("https://login.example.com");
 /// ```
-///
-/// Nobody can take a login yet, so there is no value of this type at all:
-///
-/// ```compile_fail,E0451
-/// # use hallkeep_core::{KnownServer, OrganizationId, Taken};
-/// let taken = Taken { server: KnownServer::Google, by: OrganizationId::new(), nobody_yet: todo!() };
-/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Taken {
-    pub server: KnownServer,
-    pub by: OrganizationId,
-    nobody_yet: NobodyYet,
+struct Taken {
+    server: KnownServer,
+    by: OrganizationId,
 }
 
 /// A server whose address stands in the program, and that nobody who sets up a login can change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnownServer {
     Google,
+    #[serde(rename = "github")]
     GitHub,
 }
 
-/// Goes when there is a way to take a login, together with whatever checks that it was taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum NobodyYet {}
+impl KnownServer {
+    /// As its kind is stored, or none for a server whose address somebody typed.
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "google" => Some(Self::Google),
+            "github" => Some(Self::GitHub),
+            _ => None,
+        }
+    }
+
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::GitHub => "github",
+        }
+    }
+
+    /// What it is called where its login was taken. What the organization that set it up calls it is that one's.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::GitHub => "GitHub",
+        }
+    }
+}
 
 impl OutsideLogin {
     /// The login of an organization's own.
@@ -73,11 +88,35 @@ impl OutsideLogin {
         }
     }
 
+    /// The same login, as this customer of an app takes it that it was opened to.
+    #[must_use]
+    pub fn taken(self, server: KnownServer, by: OrganizationId) -> Self {
+        Self {
+            counts_for: CountsFor::Taken(Taken { server, by }),
+            ..self
+        }
+    }
+
     /// The one organization that what it proves says anything to.
     pub fn organization(&self) -> OrganizationId {
-        match &self.counts_for {
-            CountsFor::Organization(organization) => *organization,
-            CountsFor::Taken(taken) => match taken.nobody_yet {},
+        match self.counts_for {
+            CountsFor::Organization(organization) => organization,
+            CountsFor::Taken(taken) => taken.by,
+        }
+    }
+
+    /// Which server it is, where that organization took it and has not set it up itself.
+    pub fn taken_from(&self) -> Option<KnownServer> {
+        match self.counts_for {
+            CountsFor::Organization(_) => None,
+            CountsFor::Taken(taken) => Some(taken.server),
+        }
+    }
+
+    pub(crate) fn method(&self) -> Method {
+        match self.counts_for {
+            CountsFor::Organization(_) => Method::OutsideLogin,
+            CountsFor::Taken(_) => Method::OutsideLoginOfApp,
         }
     }
 }

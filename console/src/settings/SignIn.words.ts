@@ -10,6 +10,9 @@ export const words = {
   emailNote: "Whoever reads their mail gets in.",
   outside_login: "Another login",
   outsideNote: "Set through the API. It is not in use yet.",
+  outside_login_of_app: "The app's login at Google or GitHub",
+  ofAppNote:
+    "Set up by whoever makes the app. Each person connects their own account. It never takes the place of a second step.",
   secondGroup: "Second step",
   second: "Ask for a second step",
   secondNote: "After a password or a code by mail.",

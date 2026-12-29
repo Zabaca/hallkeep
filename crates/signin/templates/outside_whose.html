@@ -1,1 +1,1 @@
-{% if let Some(host) = way.button.host %}At {{ host }}, the login of {{ way.button.place }}{% else %}The login of {{ way.button.place }}{% endif %}
+{% if way.button.for_customers.is_some() %}Your own {{ way.button.title }} account{% else if let Some(host) = way.button.host %}At {{ host }}, the login of {{ way.button.place }}{% else %}The login of {{ way.button.place }}{% endif %}

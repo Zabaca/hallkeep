@@ -841,7 +841,7 @@ impl Tx<InOrganization> {
             // so an owner is looked at below like the others. An outside login is not theirs to lose.
             let came_from_outside = row.proofs.iter().any(|proof| {
                 matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(login))
-                    if login.organization() == by.organization())
+                    if login.organization() == by.organization() && login.taken_from().is_none())
             });
             let takes_outside = rules.methods.contains(&Method::OutsideLogin);
             if role == Role::Owner && came_from_outside && takes_outside {

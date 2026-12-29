@@ -506,6 +506,8 @@ async fn shown<S: Storage>(
             let of = WhoseLogins::Organization(invited.organization);
             let shown = app.storage.outside_buttons(of).await;
             let shown = shown.map_err(Problem::stored::<S>)?.into_iter();
+            // An invitation is taken with what is of the organization that it is to.
+            let shown = shown.filter(|button| button.for_customers.is_none());
             let way = |button: OutsideButton| WayOut {
                 at: here.link(&format!("/invitation/{link}/by/{}", button.login)),
                 button,

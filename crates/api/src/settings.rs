@@ -399,6 +399,7 @@ fn methods(all: &str) -> String {
             "password" => "a password".to_owned(),
             "email_code" => "a code sent by mail".to_owned(),
             "outside_login" => "another login that the organization connected".to_owned(),
+            "outside_login_of_app" => "the app's login at Google or GitHub".to_owned(),
             other => quoted(other),
         })
         .collect();
