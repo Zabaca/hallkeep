@@ -47,6 +47,9 @@ CREATE POLICY person_changes ON outside_people FOR UPDATE USING (person_id = sco
 -- And take it off, which needs no login that stands, nor to belong there still.
 CREATE POLICY person_takes_off ON outside_people FOR UPDATE USING (person_id = scope_person())
     WITH CHECK (person_id = scope_person() AND login_id IS NULL);
+-- With it goes what the login proved in a session that goes on, as with a password (0019).
+CREATE POLICY person_removes_outside ON session_proofs FOR DELETE USING (
+    person_id = scope_person() AND method = 'outside_login');
 -- What an organization had is removed 30 days after it ended (0050).
 CREATE POLICY removal_reads ON outside_people FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

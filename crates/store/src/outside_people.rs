@@ -909,6 +909,17 @@ mod tests {
         assert_eq!(done, Ok(Changed::Gone));
         assert_eq!(whose(store, a.outside, "0042").await, Some(found));
 
+        // The session that goes on has both.
+        let proves = format!(
+            "INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                outside_login_id, outside_edition)
+            SELECT gen_random_uuid(), '{}', '{}', 'outside_login', organization_id, now(), login_id, edition
+            FROM outside_editions WHERE login_id = '{}'",
+            a.member.session.as_uuid(),
+            found.as_uuid(),
+            a.outside.id
+        );
+        fixture.database.run(proves).await;
         let by = full(store, &a.member).await;
         let done = store.change_means(&by, &take_off, now()).await;
         assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
@@ -923,6 +934,10 @@ mod tests {
         );
         let own = a.member.session.as_uuid().to_string();
         assert_eq!(fixture.database.value(open).await, own);
+        let proofs = format!(
+            "SELECT string_agg(method, ',') FROM session_proofs WHERE session_id = '{own}'"
+        );
+        assert_eq!(fixture.database.value(proofs).await, "passkey");
         let noted = "SELECT concat(kind, details #>> '{login,name}', actor_id) FROM audit_log
             WHERE organization_id IS NOT NULL ORDER BY id DESC LIMIT 1";
         let title = "SELECT title FROM outside_logins ORDER BY organization_id = (
