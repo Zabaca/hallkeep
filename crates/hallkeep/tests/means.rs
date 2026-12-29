@@ -3543,3 +3543,89 @@ async fn letters_that_were_taken_together_end_together() {
     let known = place.mail.letters().into_iter();
     assert_eq!(known.filter(|one| one.to.starts_with("known")).count(), 10);
 }
+
+/// Whoever a move from another login brought and who has not come (ticket 36d-3).
+#[tokio::test]
+async fn letters_to_several_bring_in_who_never_came_and_ask_nothing_of_what_was_not() {
+    let mut place = Place::with_a_password().await;
+    for name in ["lee", "mia"] {
+        place
+            .run(&format!(
+                "INSERT INTO people (id, name) VALUES (md5('{name}')::uuid, '{name}');
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (gen_random_uuid(), md5('{name}')::uuid, '{name}@example.com', now());
+                INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                    SELECT md5('{name} here')::uuid, id, md5('{name}')::uuid, '{name}', '{name}@example.com', true
+                    FROM organizations;
+                INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+                        name_there, was_made)
+                    SELECT organization_id, id, person_id, 'authentik', '{name}', '{name}', true
+                    FROM memberships WHERE id = md5('{name} here')::uuid"
+            ))
+            .await;
+    }
+    // Mia came with a password, which is something from before.
+    place
+        .run(
+            "INSERT INTO passwords (person_id, hash, unused_until)
+            SELECT md5('mia')::uuid, hash, now() + interval '20 days' FROM passwords",
+        )
+        .await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let listed = place.browser.get(&format!("{here}/not-come")).await.json();
+    let ids = listed["items"].as_array().unwrap().iter();
+    let ids: Vec<_> = ids.map(|one| one["id"].clone()).collect();
+    assert_eq!(ids.len(), 2, "{listed}");
+
+    // No agent writes to several, whatever its role.
+    let letters = format!("{here}/not-come/letters");
+    let whom = json!({ "people": ids });
+    let new = json!({ "agent": "robot", "role": "admin" });
+    let made = place.browser.post(&format!("{here}/keys"), &new).await;
+    let made = made.json();
+    let asked = reqwest::Client::new()
+        .post(format!("{}{letters}", place.server.base))
+        .bearer_auth(made["secret"].as_str().unwrap())
+        .json(&whom);
+    let asked = asked.send().await.unwrap();
+    assert_eq!(asked.status(), 403);
+    let said: serde_json::Value = asked.json().await.unwrap();
+    assert_eq!(said["code"], "for_people", "{said}");
+    let started = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_started'";
+    assert_eq!(place.value(started).await, "0");
+
+    let sent = place.browser.post(&letters, &whom).await;
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    assert_eq!(sent.json()["sent"].as_array().unwrap().len(), 2);
+    assert!(!sent.body.contains("/recover/"), "{}", sent.body);
+
+    const ASKED: &str = "What should happen with how you signed in before?";
+    let mia = recovery_link_in(&place.letter("mia@example.com", 0).await);
+    let page = place.server.browser().get(&mia).await;
+    assert!(page.body.contains(ASKED), "{}", page.body);
+
+    let letter = place.letter("lee@example.com", 0).await;
+    assert!(letter.contains("Choose how you sign in"), "{letter}");
+    let lee = recovery_link_in(&letter);
+    let mut browser = place.server.browser();
+    for path in [lee.clone(), format!("{lee}/password")] {
+        let page = browser.get(&path).await;
+        assert!(!page.body.contains(ASKED), "{}", page.body);
+        assert!(!page.body.contains("a new pass"), "{}", page.body);
+    }
+    let done = browser.make(&lee, json!({}), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    let told = place.letter("lee@example.com", 1).await;
+    assert!(told.contains("You can sign in now"), "{told}");
+    assert!(!told.contains("before"), "{told}");
+
+    // Lee is off the list, and gets no second letter.
+    let counts = place.browser.get(&format!("{here}/not-come/counts")).await;
+    assert_eq!(counts.json()["people"], 1, "{}", counts.body);
+    let again = place.browser.post(&letters, &whom).await.json();
+    let not_sent = again["not_sent"].as_array().unwrap().iter();
+    let mut why: Vec<_> = not_sent.map(|one| one["code"].as_str().unwrap()).collect();
+    why.sort_unstable();
+    assert_eq!(why, ["has_come", "letter_on_its_way"], "{again}");
+    assert_eq!(again["sent"], json!([]));
+}
