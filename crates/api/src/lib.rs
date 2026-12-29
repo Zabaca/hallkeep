@@ -20,11 +20,12 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
+use hallkeep_core::provisioning::{AppSetup, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Customers, Departures, Explains, FrontChecks,
-    Installation, Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations,
-    OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps,
-    Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Explains,
+    FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing, Management,
+    Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions,
+    SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -45,11 +46,13 @@ mod groups;
 mod invitations;
 mod json;
 mod keys;
+mod leave_dates;
 mod limits;
 mod log;
 mod looks;
 mod mail;
 mod me;
+mod not_come;
 mod organization;
 mod outside_logins;
 mod people;
@@ -84,6 +87,7 @@ pub trait Storage:
     + Means
     + Invitations
     + Departures
+    + LeaveDates
     + Mailing
     + Organizations
     + SignUps
@@ -92,11 +96,13 @@ pub trait Storage:
     + Looks
     + Plans
     + Approvals
+    + Arrivals
     + Explains
     + Answers
     + SamlApps
     + SamlLogins
     + OutsideLogins
+    + Provisioning
     + Clone
     + 'static
 {
@@ -113,6 +119,7 @@ impl<S> Storage for S where
         + Means
         + Invitations
         + Departures
+        + LeaveDates
         + Mailing
         + Organizations
         + SignUps
@@ -121,11 +128,13 @@ impl<S> Storage for S where
         + Looks
         + Plans
         + Approvals
+        + Arrivals
         + Explains
         + Answers
         + SamlApps
         + SamlLogins
         + OutsideLogins
+        + Provisioning
         + Clone
         + 'static
 {
@@ -139,6 +148,8 @@ struct App<S> {
     post: Arc<dyn Postbox>,
     /// What knows SAML, and reaches the metadata of apps.
     saml: Arc<dyn SamlSetup>,
+    /// What knows SCIM, and reaches apps.
+    provisioning: Arc<dyn AppSetup>,
     tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
@@ -177,6 +188,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         log::routes(),
         invitations::routes(),
         departures::routes(),
+        leave_dates::routes(),
         mail::routes(),
         organization::routes(),
         sign_ups::routes(),
@@ -187,11 +199,13 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         plans::routes(),
         approvals::routes(),
         explain::routes(),
+        not_come::routes(),
         recovery::routes(),
         asking::routes(),
         saml_keys::routes(),
         saml::routes(),
         outside_logins::routes(),
+        provisioning::routes(),
     ]
     .into_iter()
     .flatten()
@@ -232,6 +246,7 @@ impl<S: Storage> Api<S> {
         ring: Arc<KeyRing>,
         post: Arc<dyn Postbox>,
         saml: Arc<dyn SamlSetup>,
+        provisioning: Arc<dyn AppSetup>,
     ) -> Self {
         Self {
             app: Arc::new(App {
@@ -239,6 +254,7 @@ impl<S: Storage> Api<S> {
                 ring,
                 post,
                 saml,
+                provisioning,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),
                 callers: limits::Callers::default(),

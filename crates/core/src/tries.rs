@@ -146,6 +146,13 @@ pub const ASKS: Rate = Rate {
     every: Duration::milliseconds(100),
 };
 
+/// How often one organization can have an app asked with a token that somebody has typed: 30 in the first hour, and 15 in
+/// each one after it. The address is typed as well, so this is what our program can be made to send to others.
+pub const TRIES_OF_APPS: Rate = Rate {
+    at_once: 15,
+    every: Duration::minutes(4),
+};
+
 impl Try {
     /// The numbers are for an office of 500 people behind one address, who all come at the same
     /// moment, each on the way to two apps.

@@ -1187,7 +1187,7 @@ mod tests {
                         browser: [78; 32],
                         person: me.person,
                         means: NewMeans::Password("new".to_owned()),
-                        keeps_old: self == Self::NewPassword,
+                        keeps_old: Some(self == Self::NewPassword),
                         letter: None,
                     };
                     let done = store.recover(&recovery, now()).await;

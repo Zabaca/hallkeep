@@ -20,14 +20,39 @@ use crate::Store;
 use crate::called::{Called, if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
+use crate::scope::{InOrganization, Tx};
 use crate::settling::waits_about;
+
+/// The account in the step at this place of `waits`, as `Step::asks_about` of the crate `scim` finds it.
+macro_rules! account_of {
+    ($step:literal) => {
+        concat!(
+            "waits #> '{",
+            $step,
+            ",matched,account}', waits #> '{",
+            $step,
+            ",change,account}', waits #> '{",
+            $step,
+            ",close,account}', waits #> '{",
+            $step,
+            ",unclear,another_id}', waits #> '{",
+            $step,
+            ",unclear,no_longer_fits}', waits #> '{",
+            $step,
+            ",unclear,somebody_elses,account}', waits #> '{",
+            $step,
+            ",unclear,several_people,account}'"
+        )
+    };
+}
 
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
 /// closed by hand in the app. A deletion that the app refused, or did not do for a day, is asked about as before.
 macro_rules! question {
     () => {
-        "CASE
+        concat!(
+            "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
         WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
             waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
@@ -38,15 +63,20 @@ macro_rules! question {
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
     o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
+    coalesce(seen ->> 'should' = 'have_none', false) AS is_out,
     o.id AS had_id, o.name::text AS had_by,
     (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
         WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
             FROM jsonb_path_query(waits, '$.**.strange[*].of[*].member') one)) AS beside,
-    coalesce(waits #> '{step,matched,account}', waits #> '{step,change,account}', waits #> '{step,close,account}',
-        waits #> '{step,unclear,another_id}', waits #> '{step,unclear,somebody_elses,account}',
-        waits #> '{step,unclear,several_people,account}', waits #> '{refused,step,close,account}',
-        waits #> '{given_up,step,close,account}') AS account,
+    nullif(coalesce(",
+            account_of!("step"),
+            ", ",
+            account_of!("refused,step"),
+            ", ",
+            account_of!("given_up,step"),
+            ", waits -> 'may_be_there'), 'null') AS account,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
+        )
     };
 }
 
@@ -87,6 +117,7 @@ macro_rules! whose {
             ")
             AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
         WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
+            AND k.seen ->> 'should' IS DISTINCT FROM 'stays'
             -- Somebody has said by name that it is another person's now, so nobody is asked about it for this one.
             AND NOT EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
                 AND g.membership_id <> k.membership_id AND g.waits #> '{agreed,step,unclear}' IS NOT NULL
@@ -129,17 +160,39 @@ fn question(row: &PgRow) -> Result<Question> {
     })
 }
 
+impl Tx<InOrganization> {
+    /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
+    /// theirs, so of `own` it is asked only when they are to have none.
+    async fn asks_of_one_still_used(
+        self,
+        app: AppId,
+        row: &PgRow,
+        asked: &Question,
+    ) -> Result<(Self, bool)> {
+        let own = MembershipId::from_uuid(row.try_get("membership_id")?);
+        let is_out: bool = row.try_get("is_out")?;
+        let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
+        let members: Vec<_> = others.chain(is_out.then_some(own)).collect();
+        let account = row.try_get::<Option<Json<Account>>, _>("account")?;
+        let addresses = account.map(|Json(one)| one.addresses.into_iter().chain([one.user_name]));
+        let addresses: Vec<_> = addresses.into_iter().flatten().collect();
+        self.still_used_by_others(app, own, &members, &addresses)
+            .await
+    }
+}
+
+#[derive(Deserialize)]
+struct Account {
+    id: String,
+    name: Option<String>,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    addresses: Vec<String>,
+}
+
 /// The account that it is about, for whoever says yes to it. `Waits` of the crate `scim` has it so.
 fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
-    #[derive(Deserialize)]
-    struct Account {
-        id: String,
-        name: Option<String>,
-        #[serde(default)]
-        user_name: String,
-        #[serde(default)]
-        addresses: Vec<String>,
-    }
     let Json(Account {
         id,
         name,
@@ -190,9 +243,12 @@ impl Store {
                 .map(|row| row.try_get("membership_id"))
                 .collect::<Result<_, _>>()?;
             let mut lost = tx.what_took(app, &ids).await?;
-            let mut read = |row: &PgRow| -> Result<Waiting> {
+            let mut all = Vec::with_capacity(rows.len());
+            for row in &rows {
                 let question = question(row)?;
-                Ok(Waiting {
+                let (back, is_still_used) = tx.asks_of_one_still_used(app, row, &question).await?;
+                tx = back;
+                all.push(Waiting {
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
@@ -203,11 +259,11 @@ impl Store {
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
                     beside: question.beside,
+                    is_still_used,
                     read: question.read,
                     waits: row.try_get("waits")?,
-                })
-            };
-            let all = rows.iter().map(&mut read).collect::<Result<_>>()?;
+                });
+            }
             Ok((tx, all))
         })
         .await
@@ -278,9 +334,15 @@ impl Store {
             .fetch_all(tx.connection())
             .await?;
             let mut all = Vec::with_capacity(rows.len());
+            let mut still_used = Vec::new();
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
                 let asked = question(row)?;
+                let (back, one_is) = tx.asks_of_one_still_used(app, row, &asked).await?;
+                tx = back;
+                if one_is {
+                    still_used.push(id);
+                }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
                 let member = Named {
@@ -311,6 +373,10 @@ impl Store {
                 .flat_map(|(_, _, event, _)| event.changes_people());
             if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
+            }
+            if !still_used.is_empty() {
+                still_used.sort_by_key(|id| whom.iter().position(|(one, _)| one == id));
+                return Err(ProvisioningFailure::StillUsed(still_used).into());
             }
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,

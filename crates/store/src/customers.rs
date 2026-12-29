@@ -580,30 +580,40 @@ impl Tx<InOrganization> {
         Err(Failure::TheirIdWasAnothers(had).into())
     }
 
-    /// Says what each of these customers is called, or since when it is gone. Asked each time that it is shown,
-    /// and written down nowhere.
+    /// Says what each of these customers is to whoever had the app, or that it is gone for good. A yes told them
+    /// what it was called then, and they are not told what it is renamed to (ADR 0002): while it is served that is
+    /// on the opening, and after that in this organization's own log. Asked each time that it is shown, and written
+    /// down nowhere.
     pub(crate) async fn names_had_by(mut self, had: Vec<&mut HadBy>) -> Result<Self> {
         let home = OrganizationId::from_uuid(self.organization());
         for one in had {
-            // The scope reads one organization, and needs no app to read it.
+            // Only whether it is there is read of it. The scope reads one organization, and needs no app to.
             let mut reading = self.enter(Maker(one.customer, AppId::new())).await?;
-            one.title = sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1")
-                .bind(one.customer.as_uuid())
-                .fetch_optional(reading.connection())
-                .await?;
-            one.gone_since = match one.title {
-                Some(_) => None,
-                None => {
-                    sqlx::query_scalar(
-                        "SELECT ended_at FROM organization_ends
-                        WHERE organization_id = $1 AND taken_back_at IS NULL",
-                    )
+            let there: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT FROM organizations WHERE id = $1)")
                     .bind(one.customer.as_uuid())
-                    .fetch_optional(reading.connection())
-                    .await?
-                }
-            };
+                    .fetch_one(reading.connection())
+                    .await?;
             self = reading.in_organization(home).await?;
+            one.gone = !there;
+            if one.gone {
+                continue;
+            }
+            one.title = sqlx::query_scalar(
+                "SELECT coalesce(
+                    (SELECT served_title::text FROM app_organizations
+                    WHERE organization_id = $1 AND served_organization_id = $2
+                    ORDER BY created_at DESC LIMIT 1),
+                    (SELECT l.details #>> '{organization,title}'
+                    FROM audit_log_about a
+                    JOIN audit_log l ON l.organization_id = a.organization_id AND l.id = a.entry_id
+                    WHERE a.organization_id = $1 AND a.about = $2 AND l.kind = 'organization_made'
+                    ORDER BY a.at LIMIT 1))",
+            )
+            .bind(self.organization())
+            .bind(one.customer.as_uuid())
+            .fetch_one(self.connection())
+            .await?;
         }
         Ok(self)
     }
@@ -1726,6 +1736,17 @@ pub(crate) mod tests {
             Reported::Of(report) => kept(&report),
             other => panic!("{other:?}"),
         };
+        assert_eq!(later().await, (2, vec![a.app]));
+        // A membership that they have left counts for nothing. The walls of a person hide what hangs on it too.
+        let left = |at: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET ended_at = {at} WHERE organization_id = '{id}'"
+            )
+        };
+        fixture.database.run(left("now()")).await;
+        assert_eq!(later().await, (2, vec![]));
+        fixture.database.run(left("NULL")).await;
         assert_eq!(later().await, (2, vec![a.app]));
         // It is looked up each time.
         let taken = format!("DELETE FROM access WHERE organization_id = '{id}'");

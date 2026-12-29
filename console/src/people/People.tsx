@@ -92,11 +92,21 @@ export default function People() {
   const people = useList("/people", {}, query, PAGE);
   const waiting = useList("/invitations", {}, { state: "open" });
   const ranOut = useList("/invitations", {}, { state: "expired" });
+  const notCome = useRead("/not-come/counts", {});
 
   const stateOfPerson = (person: Person): Row["state"] => {
     if (person.ended_at !== null) {
       const today = dayName(new Date(person.ended_at), new Date()) === time.today;
       return { tone: "plain", text: today ? words.leftToday : words.left };
+    }
+    if (person.leaving !== null) {
+      const day = dayName(new Date(person.leaving.at), new Date());
+      const when = day === time.today ? "today" : day;
+      // One that is held has passed, and they stayed.
+      return {
+        tone: "plain",
+        text: person.leaving.held ? words.wasToLeave(when) : words.leaves(when),
+      };
     }
     return person.id === organization.caller.id ? { tone: "plain", text: words.you } : undefined;
   };
@@ -127,8 +137,10 @@ export default function People() {
   const stillOpen = waiting.load.state === "ready" ? waiting.load.value.length : 0;
   /** Whether all that stands on the page has come once: later it changes as it is asked to. */
   const came = useRef(false);
-  if ([people, waiting, ranOut].every((one) => one.load.state !== "loading")) came.current = true;
+  if ([people, waiting, ranOut, notCome].every((one) => one.load.state !== "loading"))
+    came.current = true;
   const { load, total } = people;
+  const brought = notCome.load.state === "ready" ? notCome.load.value.people : 0;
   const alone = search === "" && !withLeft && total === 1 && invitations.length === 0;
   // What the list holds now, in words. While it is being read, and when nobody fits, its name.
   const said = () => {
@@ -166,6 +178,14 @@ export default function People() {
         {!came.current && <span data-coming hidden />}
         {alone && organization.may("manage_people") && <p>{words.alone}</p>}
         {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
+        {brought > 0 && search === "" && (
+          <p>
+            {words.notCome(brought)}{" "}
+            <button type="button" className="link-button" onClick={() => show("not-come")}>
+              {words.seeNotCome}
+            </button>
+          </p>
+        )}
         {!alone && <Field name="search" label={words.find} value={typed} onChange={setTyped} />}
         {waiting.load.state === "failed" && (
           <RuledList label={words.invited.title} of={waiting.load} empty={words.empty} />

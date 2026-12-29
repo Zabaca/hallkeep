@@ -11,7 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use hallkeep_core::{AppId, Asks, PersonId};
+use hallkeep_core::{Acting, AppId, Asks, OrganizationId, Organizations, PersonId};
 use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
@@ -3066,6 +3066,13 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
     };
     let of_harbour = "SELECT coalesce(max(their_id), 'nothing') FROM app_organizations WHERE served_title = 'Harbour Florist'";
     let opening = format!("{HERE}/apps/wiki/organizations/{made}");
+    // Lakeside takes another name, which is its own matter. And an agent waits for this also where agents
+    // otherwise wait for nothing.
+    let renamed = format!(
+        "UPDATE organizations SET title = 'Name of today' WHERE id = '{made}';
+        UPDATE organizations SET agents_need_approval = false"
+    );
+    server.database.run(renamed).await;
     for is_closed in [false, true] {
         if is_closed {
             assert!(owner.delete(&opening).await.status < 300);
@@ -3092,12 +3099,21 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
             "{had}: {}",
             page.body
         );
+        // What the yes is pressed on says what is done. Nothing is taken from anybody here.
+        assert!(
+            page.body.contains("to a new customer") && !page.body.contains("take access"),
+            "{had}: {}",
+            page.body
+        );
+        assert!(!page.body.contains("Name of today"), "{had}: {}", page.body);
     }
     // The list of what waits says the ids too.
     let list = owner.get(&format!("{HERE}/approvals")).await.body;
     for said in ["shop-7", "shop-8", "Lakeside Bakery"] {
         assert!(list.contains(said), "{said}: {list}");
     }
+    assert!(!list.to_lowercase().contains("take access"), "{list}");
+    assert!(!list.contains("Name of today"), "{list}");
     // One that nobody had is written freely, and so is one's own again after it was taken off.
     assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
     let off = format!("{HERE}/apps/wiki/customers/{harbour}");
@@ -3141,19 +3157,35 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
         refused.body
     );
 
-    // Once it is removed for good, its name is kept nowhere that says whose the id was: only since when it is gone.
-    let removed = format!(
-        "SET session_replication_role = replica;
-        INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{made}', '2026-05-12T12:00:00Z');
-        DELETE FROM organizations WHERE id = '{made}'"
+    // Whose it was last, when more than one had it.
+    let taken = json!({ "their_id": null, "in_place_of": "shop-8" });
+    assert_eq!(owner.patch(&off, &taken).await.status, 200);
+    let fourth = json!({ "title": "Fourth", "owner": "lee@example.com", "their_id": "shop-8" });
+    let refused = owner.post(&customers, &fourth).await;
+    assert!(
+        refused.body.contains("Harbour Florist") && !refused.body.contains("Lakeside"),
+        "{}",
+        refused.body
     );
-    server.database.run(removed).await;
+
+    // Once it is removed for good, only that it is gone is said.
+    let old = OrganizationId::from_uuid(made.parse().unwrap());
+    let name = format!("SELECT name FROM organizations WHERE id = '{made}'");
+    let name = server.database.value(&name).await;
+    let ended = server
+        .store
+        .end_organization(&Acting::operator(old), &name)
+        .await;
+    ended.unwrap();
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days'";
+    server.database.run(long_ago).await;
+    server.store.remove_ended().await.unwrap();
+    let there = format!("SELECT count(*) FROM organizations WHERE id = '{made}'");
+    assert_eq!(server.database.value(&there).await, "0");
     let refused = owner.post(&customers, &third).await;
     for page in [refused.body, owner.get(&entries).await.body] {
-        assert!(
-            page.contains("a customer that is gone since 12 May 2026"),
-            "{page}"
-        );
+        assert!(page.contains("a customer that is gone for good"), "{page}");
         assert!(!page.contains("called the customer Lakeside"), "{page}");
     }
     let mut third = third;

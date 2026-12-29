@@ -80,6 +80,9 @@ pub enum Risk {
     ChangesSignInPage,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
+    /// A date on which somebody leaves is set, moved or taken back. A hundred of them take nothing from
+    /// anybody on the day on which they are set, so no other rule would stop an agent.
+    ChangesLeaving,
     /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
     EndsOrganization,
 }
@@ -107,6 +110,7 @@ impl Risk {
             Self::ChangesMail => "changes_mail",
             Self::ChangesSignInPage => "changes_sign_in_page",
             Self::ChangesApproval => "changes_approval",
+            Self::ChangesLeaving => "changes_leaving",
             Self::EndsOrganization => "ends_organization",
         }
     }
@@ -158,8 +162,9 @@ pub struct ForGood {
     /// How it signs people in by SAML, its addresses and its certificates, once somebody came to it so or has an
     /// id of their own there. Before that, whoever set it up can do so again.
     pub saml: bool,
-    /// Of how many people an account there is known, or an address by which there can be one. People said yes to
-    /// it, or it is found again only for those who are still here: nobody closes the account of whoever has left.
+    /// Of how many people an account there is known, or was when it was connected before, or an address by which there
+    /// can be one. People said yes to it, or it is found again only for those who are still here: nobody closes the
+    /// account of whoever has left.
     pub accounts: usize,
     /// Whether one of these accounts is known by its id. A yes to a known account goes too then. A yes to what a
     /// preview showed is not counted, since a person can say it again.
@@ -238,11 +243,9 @@ impl Event {
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::OrganizationEnded { .. } => Some(Risk::EndsOrganization),
             // The app finds its customer by the id that it has for it, and with it all that it keeps of them. So
-            // one that is changed or taken off, and one that another customer had, say who is who.
-            Self::OrganizationMade {
-                had_by: Some(_), ..
-            }
-            | Self::CustomerChanged { was: Some(_), .. }
+            // one that is changed or taken off, and one that another customer had, say who is who. A new
+            // customer under such an id is left to open the app, as any other does: it waits all the same.
+            Self::CustomerChanged { was: Some(_), .. }
             | Self::CustomerChanged {
                 had_by: Some(_), ..
             } => Some(Risk::ChangesWhoIsWho),
@@ -276,6 +279,9 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            Self::LeaveDateSet { .. } | Self::LeaveDateTakenBack { .. } => {
+                Some(Risk::ChangesLeaving)
+            }
             Self::AppRemoved { for_good, .. } => {
                 (!for_good.is_nothing()).then_some(Risk::LosesForGood)
             }
@@ -301,12 +307,12 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            // A colour cannot say anything, and what is taken away leads and says nothing. A picture can
-            // say anything.
+            // A colour cannot say anything, and what is taken away leads and says nothing. A picture and
+            // a line can say anything.
             Self::LookChanged { changes, .. } => {
                 let says = |change: &Change| {
-                    (change.field.ends_with("_address") || change.field.starts_with("picture"))
-                        && !change.to.is_empty()
+                    let speaks = change.field == "line" || change.field.starts_with("picture");
+                    (speaks || change.field.ends_with("_address")) && !change.to.is_empty()
                 };
                 changes.iter().any(says).then_some(Risk::ChangesSignInPage)
             }
@@ -327,6 +333,7 @@ impl Event {
             | Self::SignedUp { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerChanged {
                 was: None,
@@ -363,6 +370,8 @@ impl Event {
             | Self::SignedOutElsewhere
             | Self::RecoveryStopped { .. }
             | Self::Recovered
+            // The program's own, when a date has come.
+            | Self::LeaveDateHeld { .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
@@ -397,6 +406,10 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginRemoved { .. }
+            // Of somebody's own, who has shown who they are, and what did not happen.
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginDisconnected { .. }
+            | Self::OutsideLoginFailed { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -445,6 +458,7 @@ impl Event {
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
     /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    /// Or somebody is to leave on a date, or no longer is: that takes nothing on the day, however many.
     pub fn always_waits(&self) -> bool {
         match self {
             Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
@@ -454,9 +468,18 @@ impl Event {
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
-            | Self::SignUpTurnedOn { .. } => true,
+            | Self::SignUpTurnedOn { .. }
+            | Self::LeaveDateSet { .. }
+            | Self::LeaveDateTakenBack { .. } => true,
             _ => false,
         }
+    }
+
+    /// A date for an owner or an admin takes a sign-in from the last minutes, as their end now does. A date for
+    /// anybody else takes none of a person, as their end takes none.
+    pub fn is_date_of_an_admin(&self) -> bool {
+        matches!(self, Self::LeaveDateSet { roles, .. } | Self::LeaveDateTakenBack { roles, .. }
+            if roles.iter().any(|role| *role >= Role::Admin))
     }
 
     /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
@@ -536,6 +559,9 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MembershipEnded { member, .. }
+            | Self::LeaveDateSet { member, .. }
+            | Self::LeaveDateTakenBack { member, .. }
+            | Self::LeaveDateHeld { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
@@ -550,6 +576,7 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
+            | Self::AccountStays { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -625,7 +652,9 @@ impl Event {
             | Self::InvitationMade { role, .. }
             | Self::AgentAdded { role, .. } => *role == Role::Owner,
             Self::KeyMade { role, .. } => role.is_none_or(|role| role == Role::Owner),
-            Self::MembershipEnded { roles, .. } => roles.contains(&Role::Owner),
+            Self::MembershipEnded { roles, .. }
+            | Self::LeaveDateSet { roles, .. }
+            | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
             Self::OrganizationEnded { .. } => true,
             _ => false,
@@ -700,6 +729,7 @@ impl Event {
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
+            | Self::AccountStays { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
@@ -984,6 +1014,8 @@ pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
         Event::RoleGiven { to: who, .. }
         | Event::RoleTaken { from: who, .. }
         | Event::MembershipEnded { member: who, .. }
+        | Event::LeaveDateSet { member: who, .. }
+        | Event::LeaveDateTakenBack { member: who, .. }
         | Event::MemberChanged { member: who, .. }
         | Event::RecoveryStarted { member: who }
         | Event::GroupMemberRemoved { member: who, .. }
@@ -1076,7 +1108,12 @@ impl Asked {
                 about.member = Some(who.clone());
                 about.role = Some(*role);
             }
-            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
+            Some(
+                Event::MembershipEnded { member, .. }
+                | Event::LeaveDateSet { member, .. }
+                | Event::LeaveDateTakenBack { member, .. }
+                | Event::RecoveryStarted { member },
+            ) => {
                 about.member = Some(member.clone());
             }
             Some(Event::MemberChanged { member, changes }) => {
@@ -1563,21 +1600,26 @@ pub enum ApprovalFailure {
     OtherApps,
 }
 
-/// Whether a session has had all that an organization asks for since a few minutes ago at most.
+/// Whether somebody has shown all that an organization asks for by themselves, a few minutes ago at most. Coming
+/// back from an outside login proves only that a browser was open.
 pub fn signed_in_lately(
     session: &SessionRow,
     organization: OrganizationId,
     rules: &Rules,
     now: OffsetDateTime,
 ) -> bool {
-    let counted = session.proofs_for(organization, rules, now);
+    let mut session = session.clone();
+    session.proofs.retain(|proof| proof.proven.is_own());
+    // Where nothing of their own opens anything, it says all the same that they are there.
+    let usual = rules.take_only_outside().then(Rules::default);
+    let counted = session.proofs_for(organization, usual.as_ref().unwrap_or(rules), now);
     counted.is_ok_and(|counted| now - counted.since < SIGNED_IN_LATELY)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
+    use crate::{GroupId, InvitationId, Mention, Method, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -1755,6 +1797,7 @@ mod tests {
         let left = |roles: &[Role]| Event::MembershipEnded {
             member: member(),
             roles: roles.iter().copied().collect(),
+            on_date: None,
         };
         let agent = |role| Event::AgentAdded {
             agent: who(AgentId::new()),
@@ -1883,11 +1926,7 @@ mod tests {
             (renamed(None), None, admin),
             (renamed(Some("shop-7")), Some(Risk::ChangesWhoIsWho), admin),
             (had(renamed(None)), Some(Risk::ChangesWhoIsWho), admin),
-            (
-                had(customer(Some(app()))),
-                Some(Risk::ChangesWhoIsWho),
-                admin,
-            ),
+            (had(customer(Some(app()))), Some(Risk::OpensToOthers), admin),
             (answered(true), Some(Risk::TakesInApp), admin),
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),
@@ -2487,8 +2526,18 @@ mod tests {
     #[test]
     fn a_sign_in_is_fresh_for_less_than_fifteen_minutes() {
         let now = OffsetDateTime::UNIX_EPOCH + Duration::days(365);
-        let ago = |ago: Duration| {
-            let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let here = OrganizationId::new();
+        let rules = Rules {
+            methods: [Method::Passkey, Method::OutsideLogin].into(),
+            ..Rules::default()
+        };
+        let only_outside = Rules {
+            methods: [Method::OutsideLogin].into(),
+            ..Rules::default()
+        };
+        let shown_to = |rules: &Rules, proofs: &[(SignedInBy, Duration)]| {
+            let proof =
+                |(by, ago): &(SignedInBy, Duration)| ProofRow::new(Proven::SignIn(*by), now - *ago);
             let session = SessionRow {
                 person_disabled_at: None,
                 revoked_at: None,
@@ -2496,13 +2545,38 @@ mod tests {
                 last_seen_at: now,
                 idle: Duration::ZERO,
                 seen_in: Vec::new(),
-                proofs: vec![ProofRow::new(passkey, now - ago)],
+                proofs: proofs.iter().map(proof).collect(),
             };
-            signed_in_lately(&session, OrganizationId::new(), &Rules::default(), now)
+            signed_in_lately(&session, here, rules, now)
         };
+        let shown = |proofs: &[_]| shown_to(&rules, proofs);
+        let ago = |ago| shown(&[(SignedInBy::Passkey, ago)]);
         assert!(ago(Duration::ZERO));
         assert!(ago(Duration::minutes(15) - Duration::SECOND));
         assert!(!ago(Duration::minutes(15)));
         assert!(!ago(Duration::HOUR));
+        // Refusal R60: by an outside login never, however short ago, nor does it make an old passkey younger.
+        let outside = SignedInBy::OutsideLogin(crate::OutsideLogin::only(here));
+        assert!(!shown(&[(outside, Duration::ZERO)]));
+        let both = |ago| shown(&[(SignedInBy::Passkey, ago), (outside, Duration::ZERO)]);
+        assert!(!both(Duration::HOUR));
+        assert!(both(Duration::MINUTE));
+        // Nor for an app that asks for a sign-in from just now.
+        let at = |ago: Duration| now - ago;
+        let session = crate::Session {
+            id: crate::SessionId::new(),
+            person: crate::PersonId::new(),
+            proofs: vec![
+                ProofRow::new(Proven::SignIn(SignedInBy::Passkey), at(Duration::HOUR)),
+                ProofRow::new(Proven::SignIn(outside), at(Duration::ZERO)),
+            ],
+        };
+        assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
+        assert_eq!(session.last_shown(false), Some(now));
+        assert!(!shown_to(&only_outside, &[(outside, Duration::ZERO)]));
+        assert!(shown_to(
+            &only_outside,
+            &[(SignedInBy::Passkey, Duration::ZERO)]
+        ));
     }
 }

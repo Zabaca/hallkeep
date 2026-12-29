@@ -520,7 +520,6 @@ fn flags(at: &str, body: &Value) -> Option<Vec<String>> {
             "owner" => "--owner",
             "their_id" => "--their-id",
             "in_place_of" => "--in-place-of",
-            "had_by" => "--had-by",
             "enabled" => "--enabled",
             "oidc.redirect_addresses" => "--redirect",
             "oidc.logout_addresses" => "--logout",

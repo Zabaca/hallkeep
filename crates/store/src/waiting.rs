@@ -261,7 +261,7 @@ impl Waiting for Store {
             .await
     }
 
-    async fn only_look(&self) -> Result<Look> {
+    async fn only_look(&self) -> Result<(String, Look)> {
         let found = self.together(|store| &store.pages.only_look, (), Self::only_looks);
         Ok(found.await?.unwrap_or_default())
     }

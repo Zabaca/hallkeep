@@ -1232,6 +1232,7 @@ mod tests {
         let left = Event::MembershipEnded {
             member: robin(),
             roles: BTreeSet::new(),
+            on_date: None,
         };
         let (group, person) = (
             Holder::Group(Mention {

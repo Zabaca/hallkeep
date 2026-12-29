@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use hallkeep_core::{AppId, Mention, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
+use hallkeep_store::testing::until;
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
 use test_server::{Answers, HANGS_UP, Security, TestServer};
@@ -3542,4 +3543,285 @@ async fn letters_that_were_taken_together_end_together() {
     assert_eq!(place.value(sooner).await, "0");
     let known = place.mail.letters().into_iter();
     assert_eq!(known.filter(|one| one.to.starts_with("known")).count(), 10);
+}
+
+/// Whoever a move from another login brought and who has not come (ticket 36d-3).
+#[tokio::test]
+async fn letters_to_several_bring_in_who_never_came_and_ask_nothing_of_what_was_not() {
+    let mut place = Place::with_a_password().await;
+    for name in ["lee", "mia"] {
+        brought(&place, name).await;
+    }
+    // Mia came with a password, which is something from before.
+    place
+        .run(
+            "INSERT INTO passwords (person_id, hash, unused_until)
+            SELECT md5('mia')::uuid, hash, now() + interval '20 days' FROM passwords",
+        )
+        .await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let listed = place.browser.get(&format!("{here}/not-come")).await.json();
+    let ids = listed["items"].as_array().unwrap().iter();
+    let ids: Vec<_> = ids.map(|one| one["id"].clone()).collect();
+    assert_eq!(ids.len(), 2, "{listed}");
+
+    // No agent writes to several, whatever its role.
+    let letters = format!("{here}/not-come/letters");
+    let whom = json!({ "people": ids });
+    let new = json!({ "agent": "robot", "role": "admin" });
+    let made = place.browser.post(&format!("{here}/keys"), &new).await;
+    let made = made.json();
+    let asked = reqwest::Client::new()
+        .post(format!("{}{letters}", place.server.base))
+        .bearer_auth(made["secret"].as_str().unwrap())
+        .json(&whom);
+    let asked = asked.send().await.unwrap();
+    assert_eq!(asked.status(), 403);
+    let said: serde_json::Value = asked.json().await.unwrap();
+    assert_eq!(said["code"], "for_people", "{said}");
+    let started = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_started'";
+    assert_eq!(place.value(started).await, "0");
+
+    let sent = place.browser.post(&letters, &whom).await;
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    assert_eq!(sent.json()["sent"].as_array().unwrap().len(), 2);
+    assert!(!sent.body.contains("/recover/"), "{}", sent.body);
+
+    const ASKED: &str = "What should happen with how you signed in before?";
+    let mia = recovery_link_in(&place.letter("mia@example.com", 0).await);
+    let page = place.server.browser().get(&mia).await;
+    assert!(page.body.contains(ASKED), "{}", page.body);
+
+    let letter = place.letter("lee@example.com", 0).await;
+    assert!(letter.contains("Choose how you sign in"), "{letter}");
+    let lee = recovery_link_in(&letter);
+    let mut browser = place.server.browser();
+    for path in [lee.clone(), format!("{lee}/password")] {
+        let page = browser.get(&path).await;
+        assert!(!page.body.contains(ASKED), "{}", page.body);
+        assert!(!page.body.contains("a new pass"), "{}", page.body);
+    }
+    let done = browser.make(&lee, json!({}), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    let told = place.letter("lee@example.com", 1).await;
+    assert!(told.contains("You can sign in now"), "{told}");
+    assert!(!told.contains("before"), "{told}");
+
+    // Lee is off the list, and gets no second letter.
+    let counts = place.browser.get(&format!("{here}/not-come/counts")).await;
+    assert_eq!(counts.json()["people"], 1, "{}", counts.body);
+    let again = place.browser.post(&letters, &whom).await.json();
+    let not_sent = again["not_sent"].as_array().unwrap().iter();
+    let mut why: Vec<_> = not_sent.map(|one| one["code"].as_str().unwrap()).collect();
+    why.sort_unstable();
+    assert_eq!(why, ["has_come", "letter_on_its_way"], "{again}");
+    assert_eq!(again["sent"], json!([]));
+}
+
+/// What the page says to do when a letter did not come brings another one, also while the first is still tried.
+#[tokio::test]
+async fn whoever_got_no_letter_gets_one_by_what_the_list_says_to_do() {
+    let mut place = Place::with_a_password().await;
+    let lee = brought(&place, "lee").await;
+    place.mail.answer(Answers {
+        letter: "450 4.7.1 quota for today",
+        ..Answers::default()
+    });
+    let here = "/api/v1/organizations/northwind-dental";
+    let (letters, whom) = (
+        format!("{here}/not-come/letters"),
+        json!({ "people": [lee] }),
+    );
+    let sent = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(sent["sent"].as_array().unwrap().len(), 1, "{sent}");
+    let tried = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery' AND last_error IS NOT NULL";
+    until("it was refused", async || place.value(tried).await == "1").await;
+    place.mail.answer(Answers::default());
+
+    let again = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(
+        again["not_sent"][0]["why"],
+        "A letter was written to them already. Nobody here sees whether it came. If it did not, stop it on their page, and send another."
+    );
+    let own = format!("{here}/people/{lee}/recovery");
+    assert_eq!(place.browser.delete(&own).await.status, 200);
+    let again = place.browser.post(&letters, &whom).await.json();
+    assert_eq!(again["sent"].as_array().unwrap().len(), 1, "{again}");
+    let letter = place.letter("lee@example.com", 0).await;
+    assert!(letter.contains("Choose how you sign in"), "{letter}");
+}
+
+const ASKED: &str = "What should happen with how you signed in before?";
+
+/// Somebody whom a move brought without anything to sign in with. It gives their id in the organization.
+async fn brought(place: &Place, name: &str) -> String {
+    place
+        .run(&format!(
+            "INSERT INTO people (id, name) VALUES (md5('{name}')::uuid, '{name}');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), md5('{name}')::uuid, '{name}@example.com', now());
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT md5('{name} here')::uuid, id, md5('{name}')::uuid, '{name}', '{name}@example.com', true
+                FROM organizations;
+            INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there,
+                    name_there, was_made)
+                SELECT organization_id, id, person_id, 'authentik', '{name}', '{name}', true
+                FROM memberships WHERE id = md5('{name} here')::uuid"
+        ))
+        .await;
+    let id = format!("SELECT md5('{name} here')::uuid");
+    place.value(&id).await
+}
+
+/// The same, and the link of the letter that an admin sent them.
+async fn is_written_to(place: &mut Place, name: &str) -> String {
+    let id = brought(place, name).await;
+    let letters = "/api/v1/organizations/northwind-dental/not-come/letters";
+    let whom = json!({ "people": [id] });
+    let sent = place.browser.post(letters, &whom).await.json();
+    assert_eq!(sent["sent"].as_array().unwrap().len(), 1, "{sent}");
+    recovery_link_in(&place.letter(&format!("{name}@example.com"), 0).await)
+}
+
+/// Whoever reads their mail signs in by a code.
+async fn comes_by_a_code(place: &Place, name: &str) -> Browser {
+    let address = format!("{name}@example.com");
+    let mut stranger = place.server.browser();
+    let page = asks_for_a_code(&mut stranger, &address).await;
+    let digits = digits_in(&place.letter(&address, 1).await);
+    let done = stranger.fill_in(&page, &[("code", &digits)]).await;
+    assert_eq!(done.onward(), "/");
+    stranger
+}
+
+/// Refusal: whoever came as them between opening the link and the new way in does not stay unasked.
+#[tokio::test]
+async fn whoever_came_as_them_meanwhile_does_not_stay_without_a_question() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let link = is_written_to(&mut place, "lee").await;
+    let mut lee = place.server.browser();
+    let page = lee.get(&link).await;
+    assert!(!page.body.contains(ASKED), "{}", page.body);
+    let form_before = page.form_token();
+    let (form, asked) = lee.start(&link, json!({ "old": "nothing" })).await;
+
+    let mut stranger = comes_by_a_code(&place, "lee").await;
+    let mut theirs = Passkey::new();
+    let name = json!({ "name": "Theirs" });
+    let made = stranger.make("/passkeys/new", name, &mut theirs).await;
+    assert!(made.status < 400, "{}", made.body);
+
+    let made = Passkey::new().make(&asked["options"]);
+    let done = lee.finish(&link, &form, &asked, made).await;
+    assert_eq!(done.status, 409);
+    assert_eq!(done.json()["code"], "recovery_asks_now");
+    let passkeys = "SELECT count(*) FROM passkeys WHERE person_id = md5('lee')::uuid";
+    assert_eq!(place.value(passkeys).await, "1");
+    // So does a page from before, with either way in, and the link works on.
+    let sent = json!({ "form": form_before, "data": { "old": "nothing" } });
+    let again = lee.post(&format!("{link}/start"), &sent).await;
+    assert_eq!(again.json()["code"], "recovery_asks_now");
+    let typed = [("old", "nothing"), ("password", "nine quiet yellow trains")];
+    let set = lee
+        .send_in(&format!("{link}/password"), &form_before, &typed)
+        .await;
+    assert_eq!(set.status, 422);
+    assert!(set.body.contains(ASKED), "{}", set.body);
+    assert!(set.body.contains("Somebody may have signed in as you"));
+    assert!(lee.get(&link).await.body.contains(ASKED));
+
+    let remove = json!({ "old": "remove" });
+    let done = lee.make(&link, remove, &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    assert_ne!(place.inside(&mut stranger).await, "in");
+    assert_eq!(place.value(passkeys).await, "1");
+}
+
+/// Refusal: it is judged under the lock, so also whoever comes while the password is being set is asked about.
+#[tokio::test]
+async fn whoever_comes_while_the_password_is_set_is_asked_about() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let link = is_written_to(&mut place, "lee").await;
+    let mut lee = place.server.browser();
+    let path = format!("{link}/password");
+    let form = lee.get(&path).await.form_token();
+    let mut holds = place.server.database.pool().begin().await.unwrap();
+    sqlx::raw_sql(
+        "SET LOCAL search_path = hallkeep;
+        SET LOCAL session_replication_role = replica;
+        SELECT FROM people WHERE id = md5('lee')::uuid FOR UPDATE;
+        UPDATE known_elsewhere SET came_at = now() WHERE person_id = md5('lee')::uuid",
+    )
+    .execute(&mut *holds)
+    .await
+    .unwrap();
+    let typed = [("old", "nothing"), ("password", "nine quiet yellow trains")];
+    let waits = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let comes = async {
+        until("it waits", async || place.value(waits).await != "0").await;
+        holds.commit().await.unwrap();
+    };
+    let (set, ()) = tokio::join!(lee.send_in(&path, &form, &typed), comes);
+    assert_eq!(set.status, 422);
+    assert!(set.body.contains(ASKED), "{}", set.body);
+    let passwords = "SELECT count(*) FROM passwords WHERE person_id = md5('lee')::uuid";
+    assert_eq!(place.value(passwords).await, "0");
+    let chosen = [("old", "remove"), ("password", "nine quiet yellow trains")];
+    let set = lee.send_in(&path, &form, &chosen).await;
+    assert_eq!(set.onward(), "/");
+}
+
+/// Refusal: whoever came by a code alone has set up nothing, and is signed in all the same. So it is asked.
+#[tokio::test]
+async fn whoever_came_by_a_code_alone_is_asked_about() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let link = is_written_to(&mut place, "lee").await;
+    let mut stranger = comes_by_a_code(&place, "lee").await;
+    assert_eq!(place.inside(&mut stranger).await, "in");
+    let mut lee = place.server.browser();
+    assert!(lee.get(&link).await.body.contains(ASKED));
+    let remove = json!({ "old": "remove" });
+    let done = lee.make(&link, remove, &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    assert_ne!(place.inside(&mut stranger).await, "in");
+}
+
+/// Refusal: an organization is not told that somebody is disabled in the whole installation. They get no letter, and
+/// the answers are those that everybody gets, and say who knows.
+#[tokio::test]
+async fn whoever_is_disabled_gets_no_letter_and_no_answer_says_so() {
+    let mut place = Place::with_a_password().await;
+    let lee = brought(&place, "lee").await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let whom = json!({ "people": [lee] });
+    let mut said = Vec::new();
+    for disabled in ["now()", "NULL"] {
+        let turn = "UPDATE people SET disabled_at";
+        place
+            .run(&format!(
+                "{turn} = {disabled} WHERE id = (SELECT person_id FROM memberships WHERE id = '{lee}')"
+            ))
+            .await;
+        let listed = place.browser.get(&format!("{here}/not-come")).await.body;
+        let letters = format!("{here}/not-come/letters");
+        let several = place.browser.post(&letters, &whom).await.body;
+        place.all_sent().await;
+        let own = format!("{here}/people/{lee}/recovery");
+        assert_eq!(place.browser.delete(&own).await.status, 200);
+        let one = place.browser.post(&own, &json!({})).await.body;
+        place.all_sent().await;
+        assert_eq!(place.browser.delete(&own).await.status, 200);
+        assert!(one.contains("Whoever has been disabled"), "{one}");
+        said.push((listed, several, one));
+        let came = place
+            .mail
+            .letters()
+            .iter()
+            .any(|letter| letter.to == "lee@example.com");
+        assert_eq!(came, disabled == "NULL");
+    }
+    assert_eq!(said[0], said[1]);
 }

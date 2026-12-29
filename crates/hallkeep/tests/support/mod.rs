@@ -128,6 +128,22 @@ impl Drop for Server {
 }
 
 impl Server {
+    /// Whoever is signed in anywhere comes by an outside login besides, just now, and the rules take that too.
+    pub async fn comes_by_an_outside_login(&self) {
+        let organization = "SELECT id FROM organizations";
+        let organization = self.database.value(organization).await;
+        self.database
+            .outside_login(organization.parse().unwrap())
+            .await;
+        let came = r#"UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.revoked_at IS NULL"#;
+        self.database.run(came).await;
+    }
+
     pub async fn start() -> Self {
         Self::start_with(None).await
     }
@@ -235,11 +251,11 @@ impl Server {
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
-    pub fn start_again(&mut self) {
+    pub fn start_again(&mut self) -> String {
         for _ in 0..10 {
             let said = self.try_to_start();
             if said.contains("Hallkeep has started.") {
-                return;
+                return said;
             }
             let late = ["unavailable", "connection_failed", "interrupted"];
             let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
@@ -467,7 +483,21 @@ impl Browser {
             });
         // One of another site, or of a program, is not held by our policy.
         let is_ours = request.headers().get("origin") == Some(&HeaderValue::from_static(ISSUER));
-        let response = self.http.execute(request).await.unwrap();
+        // What is too long is refused before the last of it is read, and the connection goes with the answer. Under
+        // load it can go while the rest is still being sent, before the answer is read: then it is asked again.
+        let length = request.body().and_then(|body| body.as_bytes());
+        let mut tries = if length.is_some_and(|sent| sent.len() > 512 * 1024) {
+            10
+        } else {
+            1
+        };
+        let response = loop {
+            tries -= 1;
+            match self.http.execute(request.try_clone().unwrap()).await {
+                Ok(response) => break response,
+                Err(error) => assert!(tries > 0 && error.is_request(), "{path}: {error:?}"),
+            }
+        };
         // One of our pages can be where a form led, and browsers hold its `form-action` against each address
         // that comes after it. So `Onward` in signin makes a page of its own of this.
         let to = response.headers().get("location");
@@ -513,6 +543,10 @@ impl Browser {
         self.send_json(reqwest::Method::POST, path, body).await
     }
 
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
     pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
         self.send_json(reqwest::Method::PATCH, path, body).await
     }
@@ -520,10 +554,6 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Page {
         self.send_json(reqwest::Method::DELETE, path, &json!({}))
             .await
-    }
-
-    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
-        self.send_json(reqwest::Method::PUT, path, body).await
     }
 
     /// As a page of ours sends a file.

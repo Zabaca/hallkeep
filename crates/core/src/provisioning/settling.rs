@@ -14,6 +14,10 @@ pub enum ShouldBe {
     Have(Profile),
     /// They have left, or cannot open it any more.
     HaveNone,
+    /// The same, and they have the app without this organization as well: through another one, or as a customer. The app
+    /// knows them by one id whichever way they come, so it is one account, and it stays as it is. Which way that is, is
+    /// told to nobody.
+    Stays,
 }
 
 /// All that is known of somebody and an app at one moment.
@@ -22,6 +26,8 @@ pub struct ToSettle {
     pub with: OwnConnection,
     pub should: ShouldBe,
     pub known: KnownAccount,
+    /// The app's ids of the accounts that were known as theirs when it was connected before.
+    pub had: Vec<String>,
     /// Since when an account was to be made for them of which nobody has heard whether it was.
     pub unsure_since: Option<OffsetDateTime>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
@@ -62,6 +68,7 @@ impl ToSettle {
 pub enum Side {
     Have,
     HaveNone,
+    Stays,
 }
 
 impl Side {
@@ -69,6 +76,7 @@ impl Side {
         match self {
             Self::Have => "have",
             Self::HaveNone => "have_none",
+            Self::Stays => "stays",
         }
     }
 }
@@ -78,6 +86,7 @@ impl ShouldBe {
         match self {
             Self::Have(_) => Side::Have,
             Self::HaveNone => Side::HaveNone,
+            Self::Stays => Side::Stays,
         }
     }
 }

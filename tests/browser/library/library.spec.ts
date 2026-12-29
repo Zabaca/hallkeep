@@ -10,6 +10,7 @@ import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { Device } from "../device.ts";
+import { anotherOrganization } from "../app.ts";
 import { expect, setUp, test } from "../hallkeep.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -93,7 +94,8 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
           ...["--tell-sign-out", `${url}/auth/backchannel`, "--offline-access", "--json"],
         ),
       );
-      hallkeep.run("access", "grant", "--app", name, "--person", address);
+      hallkeep.run("app-role", "add", name, "editor");
+      hallkeep.run("access", "grant", "--app", name, "--person", address, "--role", "editor");
       const { client_id, client_secret } = made.settings;
       return { issuer: hallkeep.address, clientId: client_id, clientSecret: client_secret };
     });
@@ -117,13 +119,16 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
       const me = await ask(page, `${urls[0]}/me`);
       expect(me.body).toMatchObject({ name: "Robin Vega", email: address, emailVerified: true });
       expect(me.body.sub).toMatch(/^[0-9a-f-]{36}$/);
+      expect(me.body.organization).toMatchObject({ name: "northwind-dental", title: "Northwind Dental" });
+      expect(me.body.roles).toEqual(["editor"]);
       const [cookie] = (await page.context().cookies(urls[0])).filter((one) => one.name.startsWith("hallkeep-"));
       expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax" });
 
       // Two processes of the app send the same refresh token at once, and nobody is signed out.
+      const { organization: here, roles: _, ...person } = me.body;
       for (const round of [1, 2]) {
         const both = await ask(page, `${urls[0]}/refresh`);
-        expect([round, both.body]).toEqual([round, [me.body, me.body]]);
+        expect([round, both.body]).toEqual([round, [person, person]]);
       }
 
       // Its API takes its own token, and not another app's.
@@ -138,6 +143,40 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
       const refused = await api(theirs);
       expect(refused.status()).toBe(401);
       expect((await refused.json()).error_description).toContain("for another app");
+
+      // They belong to a second organization, and go over to it: Hallkeep asks which, and for no passkey.
+      await anotherOrganization(hallkeep);
+      const [south] = await hallkeep.database`SELECT id FROM organizations WHERE name = 'southwind'`;
+      const at = (id: string) => ask(page, `${urls[0]}/at/${id}`);
+      expect((await at(here.id)).body).toEqual({ mayWrite: true });
+      expect(await (await api(mine)).json()).toMatchObject({ organization: { id: here.id } });
+      await page.goto(`${urls[0]}/reports`);
+      await page.getByRole("button", { name: "Another organization" }).click();
+      await page.getByRole("link", { name: "Southwind" }).click();
+      await expect(page).toHaveURL(`${urls[0]}/reports`);
+      await expect(page.getByText("At Southwind")).toBeVisible();
+      expect((await ask(page, `${urls[0]}/me`)).body).toEqual({
+        ...person,
+        organization: { id: south!.id, name: "southwind", title: "Southwind" },
+        roles: [],
+      });
+      // A page of the first, from another tab, and the token of the sign-in that they left.
+      expect(await at(here.id)).toMatchObject({ status: 409, body: { error: "organization" } });
+      expect((await at(south!.id)).body).toEqual({ mayWrite: false });
+      const who = (token: string) =>
+        page.context().request.get(`${urls[0]}/api/who`, { headers: { authorization: `Bearer ${token}` } });
+      expect((await who(mine)).status()).toBe(401);
+      const now = (await ask(page, `${urls[0]}/token`)).body.accessToken;
+      expect(await (await who(now)).json()).toMatchObject({ organization: { title: "Southwind" }, roles: [] });
+      // A link to the first one goes nowhere by itself.
+      const answer = await page.goto(`${urls[0]}/auth/sign-in?return_to=/reports&organization=${here.id}`);
+      expect(answer?.status()).toBe(409);
+      await page.getByRole("button", { name: "Go to the other organization" }).click();
+      await expect(page).toHaveURL(`${urls[0]}/reports`);
+      await expect(page.getByText("At Northwind Dental")).toBeVisible();
+      expect((await at(here.id)).body).toEqual({ mayWrite: true });
+      // From here on they have the one again.
+      await hallkeep.database`DELETE FROM access WHERE organization_id = ${south!.id}`;
 
       // Signing out from the app: here, and at Hallkeep.
       await page.goto(`${urls[0]}/`);
@@ -237,7 +276,8 @@ for (const runtime of ["bun", "node"] as const) {
         ...["--logout", `${url}/`, "--tell-sign-out", `${url}/auth/backchannel`, "--offline-access", "--json"],
       ),
     );
-    hallkeep.run("access", "grant", "--app", "notes", "--person", address);
+    hallkeep.run("app-role", "add", "notes", "editor");
+    hallkeep.run("access", "grant", "--app", "notes", "--person", address, "--role", "editor");
 
     const readme = await readFile(`${library}/README.md`, "utf8");
     const [example, onBun, onNode] = [...readme.matchAll(/```ts\n(.*?)```/gs)].map((found) => found[1]!);
@@ -259,13 +299,15 @@ for (const runtime of ["bun", "node"] as const) {
       CLIENT_SECRET: made.settings.client_secret,
       SECRET: randomBytes(32).toString("base64"),
     });
-    const hello = page.getByText("Hello Robin Vega");
+    const hello = page.getByText("Hello Robin Vega, at Northwind Dental");
+    const mayWrite = page.getByText("You may write here.");
     try {
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.goto(url);
       await page.getByRole("link", { name: "Sign in" }).click();
       await passkey(page);
       await expect(hello).toBeVisible();
+      await expect(mayWrite).toBeVisible();
 
       expect(await sent(port!, "TRACE", "/")).toBe(200);
       expect(await sent(port!, "TRACE", "/auth/sign-out")).toBe(405);
@@ -282,7 +324,7 @@ for (const runtime of ["bun", "node"] as const) {
       await moved;
       const silent = await page.goto(url);
       expect(silent?.status()).toBe(503);
-      expect(await silent?.json()).toMatchObject({ error: "unavailable" });
+      await expect(page.getByText("Try again in a moment")).toBeVisible();
       hallkeep.wake();
       await page.goto(url);
       await expect(hello).toBeVisible();

@@ -1,3 +1,5 @@
+import { onDay } from "../people/moment.ts";
+
 const numbers = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
 export const words = {
@@ -33,5 +35,16 @@ export const words = {
   onePasskey:
     "You have one passkey and no other way in. Without the device that holds it, you are locked out.",
   addWay: "Add another way in",
+  /** From 30 days before the first of the passwords ends that came from another login. */
+  notCome: (n: number, ends: string | null) => {
+    const who =
+      n === 1
+        ? "1 person who was brought from another login has not come yet."
+        : `${n.toLocaleString("en-GB")} people who were brought from another login have not come yet.`;
+    if (ends === null) return `${who} They get in by a letter alone.`;
+    return `${who} The first of their passwords ends ${onDay(ends)}.`;
+  },
+  writeToThem: "See who, and send them a letter",
+  seeNotCome: "See who",
   happened: "What happened",
 } as const;
