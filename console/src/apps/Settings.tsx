@@ -45,6 +45,8 @@ const OF_ANY = Object.keys({
   in_the_app: true,
   // Said before it is removed.
   for_good: true,
+  // Which template made it. It is no setting.
+  template: true,
 } satisfies Record<Exclude<keyof AppInFull, "oidc" | "saml">, true>);
 const KNOWN = [
   ...OF_ANY,

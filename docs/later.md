@@ -400,4 +400,16 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: `only_with.is` takes a mark that turns the direction of writing, and it is shown in "Who could come"; a title refuses it | Refuse it there too | PR 205 |
 | Outside logins: `client_secret` is documented as at most 2,048 letters, 4,097 were taken; the log calls a field `only` that the API calls `only_domain` and `only_with`; the page of the result says only the title, not which server it was | Make each the same | PR 205 |
 | Outside logins, no test notices when these go: "verified" said of every address, the limit of 20 logins, the room for tries begun, counting at the return address, a server's document kept for over an hour | A test each | PR 205 |
-
+| Signing up: a customer whose company has the app already is not told that signing up is apart from their company | A sentence before the button | PR 210 |
+| `hallkeep app sign-up --owner` with another address while it is on: the answer does not say that nobody new was invited; `--help` does | Say it in the answer | PR 210 |
+| Signing up as who one is: "This stops working" does not say that it stops everywhere and not only there | Words | PR 210 |
+| On a phone "Or ask an admin to open it to you." stands tight under the button | Space | PR 210 |
+| A certificate for each app: no test has the active key closed, the other open and everybody sent to the active one (`open.is_empty()` in `is_way_out`), and none goes back and forth and looks at the rows of those that stay | Two tests | PR 199 |
+| A certificate for each app: a yes that an agent got for one app and did not use still counts after a person took the app over and back again; the one for all apps does not (`since`) | The same `since` for one app | PR 199 |
+| Metadata names the former key first while any app stays; going back with one app left on the new key puts the new one first, though most apps have the old. It matters to an app that reads again and keeps only the first | First is what most apps have | PR 199 |
+| When the version before swaps the keys while apps stay, taking such an app to the former key ends in a fault of the database; beginning again, or taking all, mends it | Words, or a row put right on the way | PR 199 |
+| Provisioning: no test notices when the check goes that nobody who is out gets a hand over (`provisioning.rs`); the same is looked at again in `scim/src/taking.rs` | A test | PR 198 |
+| Trying SAML: two lines can be broken with no test red, `signed: connection.signed` (always both) and the address (always the first) | A test each; the probes are in `../hallkeep-wt/lists/r200a/` | PR 200 |
+| Trying SAML: with ForceAuthn the page does not say that they must sign in again; an address that is told only as an attribute and was not said to be theirs is asked for on the way, and the page does not say so | Two sentences | PR 200 |
+| `hallkeep try --sent` with another organization's address: the command warns, the page still says that the app opens | The page says it too | PR 200 |
+| Provisioning: a yes about an account is held against people's roles when it is said, and it lasts a day at most | Hold it against them once more when it is carried out | PR 198 |
