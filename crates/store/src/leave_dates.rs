@@ -5,7 +5,7 @@
 //! The clock of the program says nothing here: one that was set back or forward would end people early, or
 //! keep them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
     Acting, Actor, AgentId, DateBefore, DateToKnow, Event, LeaveDate, LeaveDates, Maker,
@@ -30,6 +30,8 @@ use crate::turns::Caller;
 /// How many dates that have come are looked at in one round. What is left is found in the next.
 const IN_A_ROUND: i64 = 100;
 const OF_ONE_IN_A_ROUND: i64 = 5;
+/// An organization that could not be had for so many of its people is left until the next time.
+const STUCK_AFTER: u8 = 2;
 
 /// A date as it stands in its row, with whoever set it as they are called now.
 macro_rules! select_dates {
@@ -374,7 +376,18 @@ impl LeaveDates for Store {
     }
 
     async fn end_who_is_due(&self) -> Result<usize> {
+        // Whoever could not be ended is asked for no more until nobody else is left, or the first few whose end
+        // does not work would keep all who are due after them.
+        let (mut tried, mut failed): (Vec<Uuid>, Option<Error>) = (Vec::new(), None);
+        // How often an organization could not be had. That can be one person's doing, and not twice over.
+        let (mut ended, mut waited): (usize, BTreeMap<Uuid, u8>) = (0, BTreeMap::new());
         loop {
+            let left: &Vec<Uuid> = &tried;
+            let stuck: &Vec<Uuid> = &waited
+                .iter()
+                .filter(|(_, times)| **times >= STUCK_AFTER)
+                .map(|(id, _)| *id)
+                .collect();
             let due: Vec<(Uuid, Uuid)> = self
                 .system(System::Jobs, |mut tx| async move {
                     // The walls show this scope what has come, and nothing else. Some of each
@@ -383,21 +396,24 @@ impl LeaveDates for Store {
                         "SELECT organization_id, membership_id FROM (
                             SELECT organization_id, membership_id, leaves_at, row_number() OVER (
                                 PARTITION BY organization_id ORDER BY leaves_at, membership_id) AS turn
-                            FROM leaving_dates) AS due
+                            FROM leaving_dates WHERE membership_id <> ALL ($3) AND organization_id <> ALL ($4)) AS due
                         WHERE turn <= $1 ORDER BY turn, leaves_at, membership_id LIMIT $2",
                     )
                     .bind(OF_ONE_IN_A_ROUND)
                     .bind(IN_A_ROUND)
+                    .bind(left)
+                    .bind(stuck)
                     .fetch_all(tx.connection())
                     .await?;
                     Ok::<_, Error>((tx, due))
                 })
                 .await?;
             if due.is_empty() {
-                return Ok(0);
+                // What failed is said once nothing else can be done.
+                return failed.filter(|_| ended == 0).map_or(Ok(ended), Err);
             }
             // An organization that is stuck holds up no other.
-            let (mut ended, mut failed, mut stuck) = (0, None, BTreeSet::new());
+            let mut stuck = BTreeSet::new();
             for (organization, member) in due {
                 if stuck.contains(&organization) {
                     continue;
@@ -407,24 +423,26 @@ impl LeaveDates for Store {
                     Ok(true) => ended += 1,
                     // Another copy did it, or it was moved. Or the organization ended since the list was
                     // read, and its dates with it.
-                    Ok(false) | Err(Error::Ended) => {}
+                    // Not again in this call, or a date that is left where nobody can be ended turns without a pause.
+                    Ok(false) | Err(Error::Ended) => tried.push(member),
                     Err(error) => {
-                        // An organization that cannot be had is left for this round. Any other one of its
-                        // dates may well work.
-                        if matches!(error, Error::Busy | Error::TooLong) {
+                        // An organization that cannot be had is left for this round, whether somebody holds it
+                        // (`Unavailable`), too many wait for it or it takes too long.
+                        if matches!(
+                            error,
+                            Error::Busy | Error::TooLong | Error::Unavailable | Error::Interrupted
+                        ) {
                             stuck.insert(organization);
+                            *waited.entry(organization).or_default() += 1;
                         }
+                        tried.push(member);
                         failed = Some(error);
                     }
                 }
             }
-            // What failed is said once nothing else can be done. A round in which another copy was first
-            // at all of them says nothing of those that are due after them, so the list is read again.
-            if ended > 0 {
+            // The list is read again until nobody is left, so that what is stuck costs its time once for many.
+            if ended >= usize::try_from(IN_A_ROUND).unwrap_or(100) {
                 return Ok(ended);
-            }
-            if let Some(error) = failed {
-                return Err(error);
             }
         }
     }
@@ -881,10 +899,126 @@ mod tests {
             a.organization, a.organization, b.organization, b.member.membership
         );
         fixture.database.run(many).await;
-        // One round: five of the first, and the one of the other.
-        assert_eq!(store.end_who_is_due().await, Ok(6));
-        assert!(!is_here(&fixture, b.member.membership).await);
-        assert_eq!(dates(&fixture).await, "15");
+        assert_eq!(store.end_who_is_due().await, Ok(21));
+        // The one of the other had their turn after the first of the many.
+        let before = format!(
+            "SELECT count(*)::text FROM memberships WHERE organization_id = '{}' AND ended_at < (
+                SELECT ended_at FROM memberships WHERE id = '{}')
+                AND name LIKE 'P %'",
+            a.organization, b.member.membership
+        );
+        assert_eq!(fixture.database.value(before).await, "1");
+    }
+
+    /// So many more of `organization`, all due a minute ago. Gives them in the order of their dates.
+    async fn many_due(
+        fixture: &Fixture,
+        organization: OrganizationId,
+        many: usize,
+        tag: &str,
+    ) -> Vec<String> {
+        let more = format!(
+            "SET session_replication_role = replica;
+            CREATE TEMP TABLE new AS
+                SELECT uuidv7() AS person, uuidv7() AS member, n FROM generate_series(1, {many}) n;
+            INSERT INTO people (id, name) SELECT person, '{tag} ' || n FROM new;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{organization}', person, '{tag} ' || n, '{tag}' || n || '@example.com' FROM new;
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                SELECT '{organization}', member, now() - interval '1 minute' + n * interval '1 millisecond',
+                    'owner' FROM new;
+            DROP TABLE new"
+        );
+        fixture.database.run(more).await;
+        let all = format!(
+            "SELECT string_agg(membership_id::text, ',' ORDER BY leaves_at) FROM leaving_dates
+            WHERE organization_id = '{organization}'"
+        );
+        let all = fixture.database.value(all).await;
+        all.split(',').map(str::to_owned).collect()
+    }
+
+    async fn due_of(fixture: &Fixture, organization: OrganizationId) -> String {
+        let count = format!(
+            "SELECT count(*)::text FROM leaving_dates WHERE organization_id = '{organization}'"
+        );
+        fixture.database.value(count).await
+    }
+
+    /// Those whose end does not work keep nobody else from theirs, of their own organization either.
+    #[tokio::test]
+    async fn who_cannot_be_ended_keeps_nobody_else_here() {
+        let fails = "RAISE EXCEPTION 'odd' USING ERRCODE = 'P0001'";
+        for (failing, how) in [(5, fails), (1, "PERFORM pg_sleep(60)")] {
+            let fixture = fixture().await;
+            let (a, b) = (fixture.a.organization, fixture.b.organization);
+            let ours = many_due(&fixture, a, 12, "a").await;
+            many_due(&fixture, b, 3, "b").await;
+            let list: Vec<_> = ours[..failing]
+                .iter()
+                .map(|one| format!("'{one}'"))
+                .collect();
+            let trigger = format!(
+                "CREATE FUNCTION public.odd() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                    IF NEW.id IN ({}) AND NEW.ended_at IS NOT NULL THEN {how}; END IF;
+                    RETURN NEW; END $$;
+                CREATE TRIGGER odd BEFORE UPDATE ON memberships FOR EACH ROW
+                    EXECUTE FUNCTION public.odd()",
+                list.join(",")
+            );
+            fixture.database.run(trigger).await;
+            let store = open(&fixture.database.url()).await;
+            let within = std::time::Duration::from_secs(60);
+            let ended = tokio::time::timeout(within, store.end_who_is_due()).await;
+            assert_eq!(ended, Ok(Ok(15 - failing)), "{how}");
+            assert_eq!(due_of(&fixture, a).await, failing.to_string(), "{how}");
+            assert_eq!(due_of(&fixture, b).await, "0", "{how}");
+            // What is left is said to have failed.
+            let again = tokio::time::timeout(within, store.end_who_is_due()).await;
+            assert!(matches!(again, Ok(Err(_))), "{how}: {again:?}");
+        }
+    }
+
+    /// An organization that somebody holds is waited for twice in a call, not once for each of its people.
+    #[tokio::test]
+    async fn one_that_is_held_is_waited_for_twice_at_most() {
+        let fixture = fixture().await;
+        let (a, b) = (fixture.a.organization, fixture.b.organization);
+        many_due(&fixture, a, 20, "a").await;
+        many_due(&fixture, b, 20, "b").await;
+        let mut holder = fixture.database.superuser().await;
+        let held = format!("BEGIN; SELECT FROM organizations WHERE id = '{a}' FOR UPDATE");
+        holder.execute(AssertSqlSafe(held)).await.unwrap();
+        let patience = std::time::Duration::from_secs(2);
+        let store = open(&fixture.database.url()).await.with_patience(patience);
+        let began = std::time::Instant::now();
+        assert_eq!(store.end_who_is_due().await, Ok(20));
+        // Twenty waits would be twenty times the patience.
+        assert!(began.elapsed() < patience * 10, "{:?}", began.elapsed());
+        assert_eq!(due_of(&fixture, a).await, "20");
+        assert_eq!(due_of(&fixture, b).await, "0");
+        holder.close().await.unwrap();
+    }
+
+    /// Should a date stand where nobody can be ended, a call comes to an end all the same.
+    #[tokio::test]
+    async fn a_date_that_ends_nobody_is_not_asked_for_again_in_the_same_call() {
+        let fixture = fixture().await;
+        let a = &fixture.a;
+        let left = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE id = '{1}';
+            INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_as)
+                VALUES ('{0}', '{1}', now(), 'owner')",
+            a.organization, a.member.membership
+        );
+        fixture.database.run(left).await;
+        let done = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            fixture.store.end_who_is_due(),
+        )
+        .await;
+        assert_eq!(done, Ok(Ok(0)));
     }
 
     /// Another copy was first at all that a round found. That none is left is not said before it is so.
