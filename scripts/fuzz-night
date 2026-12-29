@@ -145,7 +145,7 @@ one() {
   if [ "$word" = quiet ]; then
     echo "   nothing, after $runs inputs"
   else
-    echo "   something is wrong with $target. This log can be read by everybody, so why is in target/fuzz-night/log/$target.txt."
+    echo "   something is wrong with $target. Everybody can read this, so the reason is only in target/fuzz-night/log/$target.txt."
   fi
 }
 
