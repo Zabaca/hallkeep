@@ -25,8 +25,7 @@ export const unreadOf = (report: {
 
 export const words = {
   out: (name: string) => `${name} is out`,
-  ownStays: (organization: string) =>
-    `Their sign-in to Hallkeep itself stays theirs, and nothing of ${organization} is behind it.`,
+  ownStays: "Their sign-in to Hallkeep itself stays theirs.",
   noMore: (organization: string) =>
     `They can no longer sign in with Hallkeep to anything as a member of ${organization}.`,
   ended: (when: string, by: string | undefined) =>
@@ -47,6 +46,8 @@ export const words = {
     signedUnread: "Hallkeep could not read whether they signed in to it.",
     remove: "Remove their account there.",
     removeIf: "Remove their account there, if it has one.",
+    /** Said once over a list, of everybody alike: nobody is told who else they belong to. */
+    same: "If they have one of these apps through another organization too, it is the same account. Ask them before you remove it.",
     customer: "They are a customer of it as well, and keep that. Leave their account there.",
     /** For a word about their account that this page does not know. */
     look: "Look there.",
@@ -69,7 +70,7 @@ export const words = {
     see: "Open the invitation",
   },
   notice: {
-    front: "Its proxy turns them away at the next request.",
+    front: "Its proxy turns away the sign-ins that ended, at the next request.",
     ended: "It does not listen for sign-outs: its own session goes on until it ends it.",
     telling: "Hallkeep is still telling it that they are out.",
     last: (why: string) => `The last try: ${why}`,

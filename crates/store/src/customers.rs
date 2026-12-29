@@ -1102,6 +1102,35 @@ pub(crate) mod tests {
         assert_eq!(later().await, (2, vec![]));
     }
 
+    /// Another organization's app that is open here has customers of its own. Whoever is one of them is not said
+    /// to be one to the organization that the app is only open to.
+    #[tokio::test]
+    async fn that_somebody_is_a_customer_of_anothers_app_is_not_said_where_it_is_only_open() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let theirs = made(store, &by_b, b.app, 1).await;
+        takes(&fixture, theirs).await;
+        let to = SignsUpTo::Customer(theirs);
+        let signed_in = full(store, a.shared.person, a.shared.session).await;
+        let done = known(store, b.app, &to, &signed_in, "shared@example.com").await;
+        assert_eq!(done, Ok(SignedUp::Joined(theirs)));
+        fixture
+            .open_app(b.app, b.organization, a.organization)
+            .await;
+        let given = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+            a.organization, b.app, a.shared.membership
+        );
+        fixture.database.run(given).await;
+        let report = store.end_membership(&by, a.shared.membership, now()).await;
+        let report = report.unwrap();
+        let app = report.apps.iter().find(|app| app.app.id == b.app);
+        assert_eq!(app.map(|app| app.is_customer), Some(false), "{report:?}");
+    }
+
     #[tokio::test]
     async fn nobody_signs_up_where_the_app_takes_nobody_in() {
         let fixture = Fixture::create().await;

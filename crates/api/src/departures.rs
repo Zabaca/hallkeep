@@ -213,7 +213,8 @@ impl From<SignInsLeft> for SignInsShown {
 #[schema(example = "by_hand")]
 #[allow(dead_code, reason = "33f says the others")]
 pub enum AccountLeft {
-    /// If they have one, somebody has to remove it there. Hallkeep cannot see it.
+    /// If they have one, somebody has to remove it there. Hallkeep cannot see it. If they have the app through
+    /// another organization too, it is the same account: ask them before you remove it.
     ByHand,
     /// Hallkeep closed it, and then read in the app that it is closed.
     Closed,

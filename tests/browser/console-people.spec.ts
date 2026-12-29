@@ -120,7 +120,7 @@ for (const width of [1440, 360]) {
       "They can no longer sign in with Hallkeep to anything as a member of Northwind Dental.",
     );
     await expect(report).toContainText(
-      "Their sign-in to Hallkeep itself stays theirs, and nothing of Northwind Dental is behind it.",
+      "Their sign-in to Hallkeep itself stays theirs.",
     );
     await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
     // What they used stands open, what they never used is folded, and no app is named twice.
@@ -667,7 +667,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(waiting).toContainText(
     "Hallkeep could not tell it that they are out, and has given up: It answered with 500.",
   );
-  await expect(waiting).toContainText("Its proxy turns them away at the next request.");
+  await expect(waiting).toContainText("Its proxy turns away the sign-ins that ended, at the next request.");
   await expect(waiting).toContainText("It is not among the apps here any more.");
   await expect(waiting).toContainText("Look there.");
   await expect(page_).toContainText("230 more that they could open. No sign-in of theirs");

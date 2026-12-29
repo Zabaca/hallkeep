@@ -182,7 +182,7 @@ fn apps(report: &Value) -> String {
         )
     };
     let mut said = format!(
-        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there.{but} {known}\n\n{}",
+        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it.{but} {known}\n\n{}",
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
@@ -257,8 +257,8 @@ fn sign_ins(app: &Value, is_before: bool) -> String {
     };
     match (flag(app, "/front_check"), is_before) {
         (false, _) => said,
-        (true, true) => format!("{said}; its proxy will turn them away"),
-        (true, false) => format!("{said}; its proxy turns them away"),
+        (true, true) => format!("{said}; its proxy will turn those sign-ins away"),
+        (true, false) => format!("{said}; its proxy turns those sign-ins away"),
     }
 }
 
@@ -388,7 +388,7 @@ mod tests {
         });
         let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it. As a member of it, Hallkeep lets them into no app any more. To have them back, invite them again.
 
-Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
+Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
 
 APP     NAME    LAST SIGNED IN        ACCESS                  SIGN-INS
 Books   books   2027-01-08 09:30 UTC  own                     ended, app is not told
@@ -397,7 +397,7 @@ Desk    desk    2027-01-08 09:30 UTC  not open here any more  none
 Forum   forum   not in the log        group staff             ended, app told 2027-01-10 14:03 UTC
 Mail    mail    2027-01-08 09:30 UTC  group staff             ended, app is being told. So far: The app answered with 500.
 Shop    shop    2027-01-08 09:30 UTC  group staff             ended, app is being told
-Status  status  2027-01-08 09:30 UTC  group staff             ended, app is not told; its proxy turns them away
+Status  status  2027-01-08 09:30 UTC  group staff             ended, app is not told; its proxy turns those sign-ins away
 Wiki    wiki    2027-01-08 09:30 UTC  own, group staff        ended, app NOT told 2027-01-11 14:03 UTC: The app answered with 500.
 
 An app that was not told can keep them signed in until it ends that itself. Sign them out there.
@@ -448,8 +448,7 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
         theirs["account"] = json!("customer");
         report["apps"] = json!([theirs]);
         let said = departure(&report);
-        let not_there =
-            "remove it there. Not in Books: they are a customer there as well, and keep that.";
+        let not_there = "Ask them before you remove it. Not in Books: they are a customer there as well, and keep that.";
         assert!(said.contains(not_there), "{said}");
         assert!(!said.contains("can keep them signed in"), "{said}");
         report["apps"] = all;
@@ -482,7 +481,7 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
         let before = departure(&report);
         assert!(before.starts_with("This is what ends when Ana Duarte (ana@example.com) leaves.\n\nThe key that you use goes back to Ana Duarte, so it stops working with this."), "{before}");
         assert!(
-            before.contains("wiki  not in the log  own     open; its proxy will turn them away"),
+            before.contains("wiki  not in the log  own     open; its proxy will turn those sign-ins away"),
             "{before}"
         );
         assert!(before.contains("They have the roles admin."), "{before}");

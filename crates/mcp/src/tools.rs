@@ -1771,7 +1771,7 @@ fn by_hand(report: &Value) -> Value {
         .collect();
     let mut left = json!({
         "accounts_inside_apps": {
-            "what": "Hallkeep cannot see the accounts inside apps. Somebody has to look for theirs in each of these and remove it there. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
+            "what": "Hallkeep cannot see the accounts inside apps. Somebody has to look for theirs in each of these and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
             "signed_in_to": used,
             "known_since": own(text(report, "/log_since")),
         },
@@ -1869,7 +1869,7 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "person": person(&whom),
             "groups": shown(&before, "/groups", short),
             "roles": shown(&before, "/roles", |role| own(text(role, ""))),
-            "will_end": "Their membership, every sign-in of theirs to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
+            "will_end": "Their membership, every sign-in of theirs as a member here to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
             BY_HAND: by_hand(&before),
             "will_it_wait": will_wait,
             "next": "Nothing was done yet. Check that this is the one who leaves, then call person_leaves again with now.",
@@ -1892,7 +1892,7 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
         "done": true,
         "person": person(&whom),
         BY_HAND: by_hand(&said),
-        "next": "They can sign in to nothing here any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
+        "next": "As a member here they can sign in to nothing any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
     });
     if stops_you {
         put(
