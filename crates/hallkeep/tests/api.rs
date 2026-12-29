@@ -610,9 +610,10 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             letter: None,
             handed: false,
         },
+        their_id: None,
     };
     let owner = Acting::operator(a.organization);
-    store.make_customer(&owner, &new, now).await.unwrap();
+    store.make_customer(&owner, &new, None, now).await.unwrap();
     let ids = api.ids(a).await;
     let customer = new.id.to_string();
     let short_name = format!("SELECT name FROM organizations WHERE id = '{customer}'");

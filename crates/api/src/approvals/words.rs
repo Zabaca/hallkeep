@@ -1013,7 +1013,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             organization,
             for_app: Some(app),
         } => format!(
-            "Make the organization {} and open the app {} to it, as a customer. Its own owner decides who of its people can open the app.",
+            "Make the organization {} and open the app {} to it, as a customer. It is not made yet. Its owner can change everything there and nothing here, and can open the app once they join.",
             quoted(&organization.title),
             of(app)
         ),

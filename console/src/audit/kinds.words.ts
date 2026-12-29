@@ -182,6 +182,7 @@ export const kinds: Record<string, Kind> = {
   app_closed_to: told("An app was closed to an organization"),
   sign_up_turned_on: told("People were let sign up to an app"),
   sign_up_turned_off: told("Signing up to an app was stopped"),
+  customer_changed: told("An app's id for a customer was changed"),
   front_check_added: told("A front check was added"),
   front_check_changed: told("A front check was changed"),
   front_check_ended: told("A front check was ended"),

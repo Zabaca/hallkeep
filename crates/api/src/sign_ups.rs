@@ -2,17 +2,15 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, INVITATION_LASTS, Letter, MailRoute, NewCustomer, NewLink, OrganizationId, Permission,
-    Ref, SignUpSet, Thing, Whose, customers_of,
+    AppId, NewCustomer, OrganizationId, Permission, Ref, SignUpSet, Thing, customers_of,
 };
-use hallkeep_keys::{RandomToken, TokenKind, letter};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::caller::failed;
+use crate::customers::letter_to_owner;
 use crate::description::Shape;
-use crate::invitations::write;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::{Note, Short};
@@ -151,8 +149,7 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&shown))
 }
 
-/// The organization to make, with the letter to its owner. That goes out by the installation's mail server: the
-/// new one has none, and this one has no business with its invitations.
+/// The organization to make, with the letter to its owner.
 async fn for_them<S: Storage>(
     call: &Call<S>,
     set: &SignUpSet,
@@ -160,26 +157,14 @@ async fn for_them<S: Storage>(
 ) -> Result<NewCustomer, Problem> {
     let id = OrganizationId::new();
     let title = customers_of(&set.app.title);
-    let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
-    let address = format!("{}/invitation/{}", call.issuer, token.expose());
-    let who = call.storage.whoami(&call.by).await.map_err(failed)?;
-    let until = call.now + INVITATION_LASTS;
-    let mail = write(call, &owner, &who.name, &title, address, until);
-    let job = letter(&call.ring, Whose::Organization(id), None, &mail);
-    let letter = Letter {
-        job: job.map_err(Problem::failed)?,
-        through: MailRoute::Installation,
-    };
+    let link = letter_to_owner(call, id, &title, &owner).await?;
     Ok(NewCustomer {
         id,
         app: set.app.id,
         title,
         owner,
-        link: NewLink {
-            hash: *token.hash().as_bytes(),
-            letter: Some(letter),
-            handed: false,
-        },
+        link,
+        their_id: None,
     })
 }
 

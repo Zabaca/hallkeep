@@ -543,6 +543,10 @@ pub enum Thing {
     // 24
     /// An entry of the audit log.
     Entry,
+
+    // 42
+    /// A customer of an app.
+    Customer,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -559,6 +563,8 @@ pub enum Failure {
     NotAllowed(NotAllowed),
     /// The short name is in use.
     NameTaken,
+    /// Another customer of the app has this `their_id`.
+    TheirIdTaken,
     AlreadyInGroup,
     AlreadyHasAccess,
     NotInGroup,

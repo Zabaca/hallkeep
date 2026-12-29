@@ -141,6 +141,9 @@ codes! {
 
     // 14
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
+    // 42
+    CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
+    TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -473,6 +476,8 @@ impl Problem {
             ),
             // 24
             Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
+            // 42
+            Thing::Customer => (Code::CustomerNotFound, "customer of the app", "apps/{app}/customers"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -485,7 +490,8 @@ impl Problem {
             | Thing::Approval
             | Thing::SignIn
             | Thing::AccessRequest
-            | Thing::Entry => "id",
+            | Thing::Entry
+            | Thing::Customer => "id",
         };
         Self::new(
             code,
@@ -676,6 +682,13 @@ impl From<Failure> for Problem {
                 Code::NameTaken,
                 "Something of this kind in the organization has this name already.",
                 "Choose another name, or change the one that is there.",
+            )
+            .as_problem(),
+            Failure::TheirIdTaken => Fault::new(
+                "their_id",
+                Code::TheirIdTaken,
+                "Another customer of this app has this their_id already. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers?their_id=...\" shows which one. Give another, or take it from that one first.",
             )
             .as_problem(),
             Failure::AlreadyInGroup => Self::new(

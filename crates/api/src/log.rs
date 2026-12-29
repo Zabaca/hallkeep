@@ -1275,6 +1275,23 @@ pub fn did(event: &Event) -> String {
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
         }
+        Event::CustomerChanged {
+            app: one,
+            customer,
+            their_id,
+        } => match their_id {
+            Some(theirs) => format!(
+                "wrote down that {} calls the customer {} {}",
+                app(one),
+                customer.title,
+                quoted(theirs)
+            ),
+            None => format!(
+                "took off the id that {} had for the customer {}",
+                app(one),
+                customer.title
+            ),
+        },
         Event::AppOfferAnswered {
             app: one,
             by,

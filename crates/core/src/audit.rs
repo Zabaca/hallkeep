@@ -191,6 +191,14 @@ pub enum Event {
     SignUpTurnedOff {
         app: Mention<AppId>,
     },
+    /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
+    CustomerChanged {
+        app: Mention<AppId>,
+        customer: Mention<OrganizationId>,
+        /// None when it has none any more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+    },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
         owner: Named<MembershipId>,
@@ -854,6 +862,7 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1020,6 +1029,8 @@ impl Event {
         // 41
         "sign_up_turned_on",
         "sign_up_turned_off",
+        // 42
+        "customer_changed",
     ];
 }
 
@@ -1886,6 +1897,17 @@ mod tests {
             (
                 Event::SignUpTurnedOff { app: app.clone() },
                 json!({ "kind": "sign_up_turned_off", "app": wiki }),
+            ),
+            // 42
+            (
+                Event::CustomerChanged {
+                    app: app.clone(),
+                    customer: organization(),
+                    their_id: Some("acct-7".to_owned()),
+                },
+                json!({
+                    "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "acct-7",
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

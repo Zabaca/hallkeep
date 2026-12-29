@@ -21,9 +21,9 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
-    SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Asking, Customers, Departures, Explains, FrontChecks,
+    Installation, Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox,
+    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -33,6 +33,7 @@ mod approvals;
 mod apps;
 mod asking;
 mod caller;
+mod customers;
 mod departures;
 mod description;
 mod explain;
@@ -82,6 +83,7 @@ pub trait Storage:
     + Mailing
     + Organizations
     + SignUps
+    + Customers
     + FrontChecks
     + Plans
     + Approvals
@@ -108,6 +110,7 @@ impl<S> Storage for S where
         + Mailing
         + Organizations
         + SignUps
+        + Customers
         + FrontChecks
         + Plans
         + Approvals
@@ -169,6 +172,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         mail::routes(),
         organization::routes(),
         sign_ups::routes(),
+        customers::routes(),
         front_check::routes(),
         plans::routes(),
         approvals::routes(),
@@ -197,6 +201,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         asking::NAMES,
         log::NAMES,
         saml_keys::NAMES,
+        customers::NAMES,
     ]
     .into_iter()
     .flatten()

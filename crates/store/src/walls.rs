@@ -1448,6 +1448,8 @@ async fn keys_do_not_reach_across_organizations() {
     .await;
     let expected = [
         "access_app_id_role_id_fkey",
+        // The role in an app that an invitation brings, as in `access`.
+        "invitations_gives_role_fkey",
         "sign_ups_app_id_into_organization_id_fkey",
     ];
     assert_eq!(foreign, expected);

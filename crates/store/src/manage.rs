@@ -52,6 +52,7 @@ impl From<Error> for Failure {
             Error::Taken(Taken::Name) => Self::NameTaken,
             Error::Taken(Taken::GroupMember) => Self::AlreadyInGroup,
             Error::Taken(Taken::Access) => Self::AlreadyHasAccess,
+            Error::Taken(Taken::TheirId) => Self::TheirIdTaken,
             // The API writes none of the rows that the others are about.
             Error::Taken(_) | Error::Refused { .. } => Self::Fault,
         }

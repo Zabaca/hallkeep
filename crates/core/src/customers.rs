@@ -10,9 +10,10 @@ use std::future::Future;
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, Keeps, KeyId,
-    KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey, OrganizationId,
-    Permission, PersonId, Role, Rules, ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, Keeps, KeyId, KeyRefused,
+    KeyStorage, Listed, Made, Mention, Method, NameParts, NewLink, NewMeans, NewPasskey, Once,
+    OrganizationId, Page, Permission, PersonId, Ref, Role, Rules, ShownCode, Through, ToJoin,
+    decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -220,6 +221,16 @@ pub struct NewCustomer {
     pub title: String,
     pub owner: String,
     pub link: NewLink,
+    /// The app's own id for it, one for each customer of the app.
+    pub their_id: Option<String>,
+}
+
+/// A customer as whoever manages the app reads it. Nothing of its people is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Customer {
+    pub organization: Mention<OrganizationId>,
+    pub their_id: Option<String>,
+    pub since: OffsetDateTime,
 }
 
 /// Somebody who signs up to an app.
@@ -292,13 +303,41 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
     /// Makes an organization with its roles, opens the app to it and invites its first owner, all in one step. For
     /// whoever manages the apps of the organization that the app belongs to. It opens an app of theirs to people
     /// outside, as an offer does, so an agent waits for a person's word, whatever its key may do. One that is handed
-    /// the link could be that owner, and a key for named apps is refused that.
+    /// the link could be that owner, and a key for named apps is refused that. Says which organization it is: with
+    /// the same `once` again, the one that was made then.
     fn make_customer(
         &self,
         by: &Acting,
         new: &NewCustomer,
+        once: Option<&Once>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<InvitationId, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Made<OrganizationId>, Self::Error>> + Send;
+
+    /// The organizations that were made for an app of this one and keep it open, or the one that it calls
+    /// `their_id`.
+    fn customers(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        their_id: Option<&str>,
+        page: Page<OrganizationId>,
+    ) -> impl Future<Output = Result<Listed<Customer>, Self::Error>> + Send;
+
+    fn customer(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
+
+    /// Writes down the app's own id for a customer of it, or none.
+    fn set_their_id(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: OrganizationId,
+        their_id: Option<&str>,
+    ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
     /// What somebody who is signed in is asked before they sign up, or why they cannot. Nothing is changed.
     fn asked_at_sign_up(

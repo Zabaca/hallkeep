@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, ApprovalId, ApprovalState, ByName, Event, FailedLetter, Failure,
-    FullySignedIn, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
-    InvitationId, InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId,
+    AccessId, Accepted, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event, FailedLetter, Failure,
+    FullySignedIn, GroupId, Holder as GivenTo, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
+    InvitationId, InvitationState, Invitations, Invited, InvitedAs, InvitedTo, JobId, Keeps, KeyId,
     LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
     NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed,
     NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfLink, Once, Opens,
-    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, Rules, SENT_AGAIN_AFTER,
+    OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, RoleId, Rules, SENT_AGAIN_AFTER,
     Sending, SessionId, Sorted, Thing, Through, ToJoin, highest, may_invite, still_invites,
     within_makers,
 };
@@ -25,7 +25,7 @@ use crate::access::role;
 use crate::called::{Called, if_name_in};
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{Judged, before, listed, missing, role_in, rows_of, sorted};
+use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, Mode, System, Tx};
 use crate::sessions::hold;
@@ -116,6 +116,7 @@ impl Invitations for Store {
                 name: new.name.as_deref(),
                 role: new.role,
                 groups: &groups,
+                with_app: None,
             };
             tx.make_invitation(
                 id,
@@ -142,6 +143,7 @@ impl Invitations for Store {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
             may_invite(own.role(), was.role)?;
+            let with_app = tx.with_app(id).await?;
             tx.end_one(by, &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
@@ -149,6 +151,7 @@ impl Invitations for Store {
                 name: was.name.as_deref(),
                 role: was.role,
                 groups: &groups,
+                with_app,
             };
             let id = InvitationId::new();
             tx.make_invitation(
@@ -408,6 +411,14 @@ pub(crate) struct To<'a> {
     pub name: Option<&'a str>,
     pub role: Role,
     pub groups: &'a [GroupId],
+    pub with_app: Option<WithApp>,
+}
+
+/// The app that who joins by an invitation has at once, and a role in it if it brings one (ticket 42).
+#[derive(Clone, Copy)]
+pub(crate) struct WithApp {
+    pub app: AppId,
+    pub role: Option<RoleId>,
 }
 
 /// An invitation that somebody accepts.
@@ -630,6 +641,7 @@ impl Store {
                     let to = inside.settings(None).await?.organization.title;
                     let rules = inside.rules(None).await?.rules;
                     let was_here = inside.who_left(&used.address).await?.is_some();
+                    let app = inside.brought_app(&link).await?;
                     let mut finding = inside.enter(System::FindPerson).await?;
                     let mut holder = Holder::Nobody;
                     if used.by_mail {
@@ -646,6 +658,7 @@ impl Store {
                         by_mail: used.by_mail,
                         takes: rules.methods,
                         expires_at,
+                        app,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));
                     tx = finding.anywhere();
@@ -894,9 +907,9 @@ impl Tx<InOrganization> {
         let made = sqlx::query(
             "INSERT INTO invitations (organization_id, id, address, name, role_id, token_hash,
                 expires_at, by_mail, letter_id, made_by_membership, made_by_agent, made_with,
-                counted, created_at)
+                counted, created_at, gives_app, gives_role)
             SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12, $13,
-                clock_timestamp()
+                clock_timestamp(), $14, $15
             FROM roles WHERE organization_id = $1 AND app_id IS NULL AND key = $5",
         )
         .bind(self.organization())
@@ -912,6 +925,8 @@ impl Tx<InOrganization> {
         .bind(agent)
         .bind(with)
         .bind(counted)
+        .bind(to.with_app.map(|with| with.app.as_uuid()))
+        .bind(to.with_app.and_then(|with| with.role).map(RoleId::as_uuid))
         .execute(self.connection())
         .await?;
         if made.rows_affected() == 0 {
@@ -1205,6 +1220,27 @@ impl Tx<InOrganization> {
         Ok((self, found))
     }
 
+    /// What the link says of the app that it brings.
+    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<InvitedTo>> {
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT a.title::text, o.owner_title::text FROM invitations i
+            JOIN app_organizations o ON o.app_id = i.gives_app
+                AND o.served_organization_id = i.organization_id
+            JOIN apps a ON a.id = o.app_id
+            WHERE i.organization_id = $1 AND i.token_hash = $2",
+        )
+        .bind(self.organization())
+        .bind(link)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(row.and_then(|(title, owner)| {
+            Some(InvitedTo {
+                title,
+                owner_title: owner?,
+            })
+        }))
+    }
+
     /// The one that is open for this address, judged in the same way. Only for whoever has shown that it is theirs.
     pub(crate) async fn invited_at(
         mut self,
@@ -1243,26 +1279,46 @@ impl Tx<InOrganization> {
         Ok((tx, found.map(|(used, _)| used)))
     }
 
-    /// Gives a member who has just joined what the invitation promised, and uses it up.
+    /// The app that this one brings, while the app is open here.
+    async fn with_app(&mut self, id: InvitationId) -> Result<Option<WithApp>> {
+        let row: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT gives_app, gives_role FROM invitations WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(row.and_then(|(app, role)| {
+            Some(WithApp {
+                app: AppId::from_uuid(app?),
+                role: role.map(RoleId::from_uuid),
+            })
+        }))
+    }
+
+    /// Gives a member who has just joined what the invitation promised, and uses it up. Says which app it
+    /// brought, so that whoever gives that app too leaves it at once.
     pub(crate) async fn use_up(
         &mut self,
         used: &Used,
         member: Named<MembershipId>,
         now: OffsetDateTime,
-    ) -> Result<()> {
-        let done = sqlx::query(
+    ) -> Result<Option<AppId>> {
+        // Read as it is used up: whoever closes the app at this moment takes it off the row first, or waits.
+        let done: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
             "UPDATE invitations SET used_at = $3
-            WHERE organization_id = $1 AND id = $2 AND used_at IS NULL AND revoked_at IS NULL",
+            WHERE organization_id = $1 AND id = $2 AND used_at IS NULL AND revoked_at IS NULL
+            RETURNING gives_app, gives_role",
         )
         .bind(self.organization())
         .bind(used.id.as_uuid())
         .bind(now)
-        .execute(self.connection())
+        .fetch_optional(self.connection())
         .await?;
         // The lock on the organization keeps this from happening.
-        if done.rows_affected() != 1 {
+        let Some((app, app_role)) = done else {
             return Err(Error::Unavailable);
-        }
+        };
         // Everyone is a member without a row that says so.
         if used.role != Role::Member {
             sqlx::query(
@@ -1290,9 +1346,51 @@ impl Tx<InOrganization> {
         let actor = Actor::Person(member.id);
         let event = Event::InvitationAccepted {
             invitation: used.id,
-            member,
+            member: member.clone(),
         };
-        self.record(actor, &event).await
+        self.record(actor, &event).await?;
+        let Some(app) = app.map(AppId::from_uuid) else {
+            return Ok(None);
+        };
+        self.give_with_invitation(app, app_role, member).await?;
+        Ok(Some(app))
+    }
+
+    async fn give_with_invitation(
+        &mut self,
+        app: AppId,
+        role: Option<Uuid>,
+        member: Named<MembershipId>,
+    ) -> Result<()> {
+        let given = sqlx::query(
+            "INSERT INTO access (organization_id, id, app_id, membership_id, role_id)
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT ON CONSTRAINT access_once_key DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(AccessId::new().as_uuid())
+        .bind(app.as_uuid())
+        .bind(member.id.as_uuid())
+        .bind(role)
+        .execute(self.connection())
+        .await?;
+        if given.rows_affected() == 0 {
+            return Ok(());
+        }
+        let row = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text,
+                (SELECT r.key::text FROM roles r WHERE r.app_id = a.id AND r.id = $2) AS role
+            FROM apps a WHERE a.id = $1",
+        )
+        .bind(app.as_uuid())
+        .bind(role)
+        .fetch_one(self.connection())
+        .await?;
+        let event = Event::AccessGiven {
+            app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
+            to: GivenTo::Person(member),
+            role: row.try_get("role")?,
+        };
+        self.record(Actor::System, &event).await
     }
 
     /// Makes somebody new, who belongs here from then on. None when somebody signs in already with the address
@@ -1853,7 +1951,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
         MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,

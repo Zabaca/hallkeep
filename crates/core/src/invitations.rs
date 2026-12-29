@@ -237,6 +237,17 @@ pub struct Invited {
     /// How the organization lets people in.
     pub takes: BTreeSet<Method>,
     pub expires_at: OffsetDateTime,
+    /// The app that they have by joining, when the invitation brings one. They read who then sees that they
+    /// use it, before they join.
+    pub app: Option<InvitedTo>,
+}
+
+/// An app that an invitation brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedTo {
+    pub title: String,
+    /// The organization that the app belongs to.
+    pub owner_title: String,
 }
 
 impl Invited {
@@ -772,6 +783,7 @@ mod tests {
                     is_known: false,
                     has_left: false,
                     was_here: false,
+                    app: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
                     expires_at: DAY,

@@ -298,6 +298,7 @@ impl Event {
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::SignUpTurnedOff { .. }
+            | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -621,6 +622,7 @@ impl Event {
             | Self::SignedUp { app, .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::CustomerChanged { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
