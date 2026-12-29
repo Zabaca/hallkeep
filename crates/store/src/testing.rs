@@ -264,7 +264,8 @@ impl TestDatabase {
     pub async fn outside_login(&self, organization: OrganizationId) -> OutsideLogin {
         let id = OutsideLoginId::new();
         self.run(format!(
-            "INSERT INTO outside_logins (id, organization_id) VALUES ('{id}', '{organization}')"
+            "INSERT INTO outside_logins (id, organization_id, kind, title)
+                VALUES ('{id}', '{organization}', 'google', 'Google')"
         ))
         .await;
         self.outside_login_now(organization, id).await

@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, Plans, Postbox,
-    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, OutsideLogins,
+    Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -48,6 +48,7 @@ mod looks;
 mod mail;
 mod me;
 mod organization;
+mod outside_logins;
 mod people;
 mod plans;
 mod problem;
@@ -91,6 +92,7 @@ pub trait Storage:
     + Answers
     + SamlApps
     + SamlLogins
+    + OutsideLogins
     + Clone
     + 'static
 {
@@ -118,6 +120,7 @@ impl<S> Storage for S where
         + Answers
         + SamlApps
         + SamlLogins
+        + OutsideLogins
         + Clone
         + 'static
 {
@@ -181,6 +184,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         asking::routes(),
         saml_keys::routes(),
         saml::routes(),
+        outside_logins::routes(),
     ]
     .into_iter()
     .flatten()
@@ -202,6 +206,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         asking::NAMES,
         log::NAMES,
         saml_keys::NAMES,
+        outside_logins::NAMES,
     ]
     .into_iter()
     .flatten()

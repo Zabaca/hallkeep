@@ -46,7 +46,8 @@ const TAKES_IT_ALONG: &[(&str, &str)] = &[
     (
         "made again with the same id",
         "WITH gone AS (DELETE FROM outside_logins WHERE id = 'ID' RETURNING *) SELECT FROM gone;
-        INSERT INTO outside_logins (id, organization_id) VALUES ('ID', 'OWNER')",
+        INSERT INTO outside_logins (id, organization_id, kind, title)
+            VALUES ('ID', 'OWNER', 'google', 'Google')",
     ),
 ];
 
@@ -306,10 +307,21 @@ async fn a_proof_that_names_no_login_counts_for_nothing() {
 }
 
 /// What of a login counts: a change of it ends what the login proved.
-const COUNTS: &[&str] = &["created_at", "disabled_at", "id", "organization_id"];
+const COUNTS: &[&str] = &[
+    "client_id",
+    "created_at",
+    "disabled_at",
+    "id",
+    "issuer",
+    "kind",
+    "lets_in",
+    "only_claim",
+    "only_is",
+    "organization_id",
+];
 
-/// What of a login does not, with the reason at `outside_login_harmless` in 0048.
-const HARMLESS: &[&str] = &["title"];
+/// What of a login does not, with the reason at `outside_login_harmless` in 0055.
+const HARMLESS: &[&str] = &["title", "tried_at", "version"];
 
 /// Refusal R51: whoever adds a column to a login says here on which side it is. What says whom the login lets in,
 /// and what is believed of them, counts: the address, the client ID, whose people come, whether its second step is
