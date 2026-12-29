@@ -171,3 +171,15 @@ Two readers: one tried to mix customers up, with an app written by the README al
 **Weak:** a page that nobody leaves and comes back to is not asked about, so it shows the earlier role until then. Two windows side by side are asked about when one of them is pressed.
 
 **Three rows of the reading of 46b-2 are done with it:** a file sent as a note is refused, HEAD answers as GET does, each "Remove" says which note, every page has a heading and a `main` (the library's `problem` page too), a test holds that an address of one customer leads back to that one, and `try` says in a sentence when a port is taken or when it was stopped while it filled, and keeps to the address that Hallkeep knows.
+
+## Result of 46b-4, before the trial (2026-12-29)
+
+**Two pages:** [`docs/apps/README.md`](../apps/README.md) for whoever builds an app (what to decide, what the app does, what it cannot count on, another customer, before it is for real, when it does not work, without the library), and [`docs/apps/agents.md`](../apps/agents.md) for an agent (what to find out, the commands, the order of the changes, what never to do, what to test, what to report). The reference stays in the library's README, which has Express now.
+
+**The page for agents was followed once by its writer,** on a small Express app with SQLite, without sign-in and with data in it, against `scripts/demo` with an agent's key: tests as the page asks, the types, the three `curl` lines, and a sign-in, a change and a sign-out in a browser. That is no trial, since the writer knows the library. The trial with a fresh agent is the lead's.
+
+**Found by it, and mended:** on Express the library took the body away from the app. `toRequest` began to read as soon as it was called, so the app's own parser got an empty form, or waited for ever for a longer one. It reads now when somebody asks.
+
+**From `later.md`:** the page names the parameter `organization` (PR 186) and says that a changed role is up to five minutes late.
+
+**Not in the pages:** Next.js, Fastify and others by name, since none was tried. The README says what holds for each: one that has the web's `Request` gives it as it is.

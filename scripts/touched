@@ -234,6 +234,8 @@ place() {
     tests/saml/*) need judge saml ;;
     tests/outside/*) need judge outside ;;
     conformance/*) need judge conformance ;;
+    # What it has agents write is run by a test of the library.
+    docs/apps/agents.md) need library ;;
     # Its test runs with the library's.
     examples/app/*.md) need source ;;
     examples/app/*) need library ;;

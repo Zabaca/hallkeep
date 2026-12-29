@@ -1,6 +1,6 @@
 # @hallkeep/js
 
-Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
+Sign people in to a TypeScript app with Hallkeep, on Node 22 and later, Bun and Cloudflare Workers. It is for code that runs on a server. This is the reference. [An app of your own](../../docs/apps/README.md) says what to decide and in which order to go, and [the page for agents](../../docs/apps/agents.md) is for an agent that does it. It is not on npm yet: build it with `bun install && bun run build`, and depend on it by path (`"@hallkeep/js": "file:../hallkeep/packages/js"`).
 
 ## 1. Tell Hallkeep of the app
 
@@ -62,7 +62,7 @@ On **Bun**:
 Bun.serve({ port: 3000, fetch: app });
 ```
 
-On **Node** (read a request's body nowhere before `toRequest`):
+On **Node** (read a request's body nowhere before `handle`):
 
 ```ts
 import { createServer } from "node:http";
@@ -78,6 +78,29 @@ createServer(async (req, res) => {
   }
 }).listen(3000);
 ```
+
+On **Express**, before anything that reads a body:
+
+```js
+import { HallkeepError } from "@hallkeep/js";
+import { send, toRequest } from "@hallkeep/js/node";
+
+app.use(async (req, res, next) => {
+  res.locals.request = toRequest(req, "http://localhost:3000"); // the app's own address
+  const answer = await hallkeep.handle(res.locals.request);
+  if (answer) return send(answer, res);
+  next();
+});
+
+// your body parsers and routes, each with `await hallkeep.session(res.locals.request, ...)`
+
+app.use((error, req, res, next) => {
+  if (!(error instanceof HallkeepError)) return next(error);
+  return send(req.path.startsWith("/api/") ? error.response() : hallkeep.problem(error, res.locals.request), res);
+});
+```
+
+A framework that has the web's own `Request` gives it to `handle` and `session` as it is.
 
 On **Workers**, keep the sign-ins in Durable Objects, and make `hallkeep` once for each isolate:
 
