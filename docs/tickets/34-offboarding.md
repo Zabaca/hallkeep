@@ -37,7 +37,19 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - *Measured* with 230 apps, 50 groups, 5,000 people and 300,000 entries, while Postgres still took the tables for empty: 205 ms for what would end, 290 ms for the end with its report, 34 ms to read it later, on a machine with fifty things to do. The update beside eight browsers that sign in without a pause, and an end every 30 ms: 16 of 16 started, after 1 to 27 s (in an earlier 16, up to 42 s of the minute that it tries), and at 100 sign-ins a second after 0.1 to 1.6 s. No sign-in was cut off, and nobody got in for at most 0.23 s. With 0025 and 0026, which came with main and run in the same step, ten more starts all came through, and that was at most 0.49 s. What is left of the waiting is `people` and `sessions`, which sign-ins take in both orders. With 1,000,000 entries and 500,000 finished tellings it started after 1.2 s, all was read 18 s later, and of 1,593 sign-ins meanwhile the slowest took 90 ms.
 - *Known and borne:* an app that was told, or given up, more than 30 days before 0022 is `ended`, since nothing is left of that work. 1,000,000 entries that Postgres never counted take 52 s to read after the start; 1,000,000 on an old count reach the limit of 15 s once and go on when Postgres has counted them.
 - *Later:* a newer text of a file that was refused is not kept, so the report does not say that it names somebody.
-- *Left for this ticket:* `account` says `by_hand` for every app, and gets more words with 33. Lines that somebody can tick, leaving on a date, and several people at once. Agents have no person of their own yet, so only keys are listed.
+- *Left for this ticket:* `account` says `by_hand` for every app, and gets more words with 33. Lines that somebody can tick, and several people at once. Agents have no person of their own yet, so only keys are listed.
+
+### 34c, leaving on a date (migration 0071)
+
+`PUT` and `DELETE /people/{person}/leaving`, `GET /leaving`, `hallkeep person end --on` and `person stay`, the same as `person_leaves` with `on` and `stays`, and in the console "Now" or "On a date" where somebody is ended, the date on their page and in the list, and on Home who leaves in the next 14 days.
+
+- **One instant, and the database's clock says when it has come.** The program looks each second, and at its start before it answers anybody. The end is the end of today (`Tx::end`), made in the name of whoever set the date, with `due` in the report and `on_date` in the log.
+- **Refused when set as the end would be.** At the hour only the last owner is held: nothing is done, the date stays, and owners read it on Home. A higher role that the person got since is ended too, and owners read that.
+- **An agent's date always waits** (`changes_leaving`); one about an admin or an owner needs a sign-in from the last minutes of whoever allows it.
+- **A date ends** when the membership ends, when somebody comes back, and when the organization ends, also one that is brought back. At most two years ahead.
+- **The person is told nothing.** Before the date is set the console and the command say so when the person has a role and can therefore read it.
+- *Measured:* 300 dates due at once are ended in 22 s, 75 ms each, on a machine with a load of 70. They are ended before the start listens, so that many together would hold a start that long.
+- *Known:* the test of the migrations' order (`setup.rs`) leaves out what has a number from 0070 on, which cannot have run before 0050.
 
 ## From the reading of PR 141 (2026-12-27)
 
