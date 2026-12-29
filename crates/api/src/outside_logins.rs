@@ -113,7 +113,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LetInShown>(),
             let_in,
         )
-        .more("It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here."),
+        .more("It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have added a passkey, invited somebody or made them an admin: that is in the audit log."),
     ]
 }
 
@@ -724,7 +724,7 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
                 || {
                     wrong(
                         "This is not the id of an agent.",
-                        "Give the \"id\" of one in \"agents\" of \"GET .../let-in\".",
+                        "Give the \"id\" of each, as the list of whom the login let in has it.",
                     )
                 },
                 Ok,
@@ -800,7 +800,7 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
                 "The owners sign in by it and have nothing else that lets them in. It stays on.",
-                "An owner adds a passkey first, on their page \"How you sign in\". When none can, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\".",
+                "An owner adds a passkey first, on their own page at /ways-in. When none can, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\".",
             ),
             OutsideLoginFailure::OpenToTheWorld => Fault::new(
                 "lets_in",

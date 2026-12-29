@@ -789,8 +789,10 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        // A plan is a question too, though it is sent with a file.
-        if route.method == Method::GET || route.id == "make_plan" {
+        // A plan is a question too, though it is sent with a file. And whoever may turn off a login may read what of
+        // people is counted by it.
+        let counts = route.id == "get_outside_login_let_in";
+        if (route.method == Method::GET && !counts) || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(

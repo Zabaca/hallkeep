@@ -352,6 +352,29 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 - **No real server through the program, and nobody signed in to Google or GitHub,** as in part 1.
 - In three real browsers somebody leaves by the link and comes back with a no. The pages after a yes were looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe. No test does that again.
 
+## Result of part 2b-1, turning off
+
+Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off, and 2b-2 turns one on (0075). Until then only whoever runs the database turns one on, and this has no migration.
+
+- `POST /outside-logins/{outside_login}/turn-off` is an admin's word and **works at once**. Nothing is counted before it: the other server may have been broken into. The edition goes with it, and with that everything that it proved. One that is off stays off and says nothing twice.
+- `GET /outside-logins/{outside_login}/let-in` says whom it let in, and **the same before and after:** who is connected and since when, how many of them have to set something up or need a recovery, and the agents that go on, by any key that they have or had. Named agents end in the same step (`end_agents`) or later.
+- When none that is on is left, **the rules take no outside login any more.** Rules that took nothing else become the usual ones, with their second step.
+- **Refused when no owner could come in any more** who came by it, with what to do then. An owner who comes by another login that is on, or has means of their own, is enough.
+- **An agent waits for a person, also where agents need no yes.** Whoever says yes reads the counts. They are not held against the yes: whoever turns it off means it, however many came by it until then.
+- While one is on only its title changes. One that somebody is connected to, or whose agents go on, is not removed: by it they are found. Part 4 removes such a one.
+
+**Other than on paper**
+
+- **No name stands beside "has nothing else".** Section 5 names the owner among them. What somebody has to sign in with is theirs (ticket 24), so it is counted, and whoever joined within seven days or has not said that their address is theirs is counted apart.
+- **A new secret for one that is on is in 2b-2,** with everything else that takes an owner's word. Until then it is refused like any other change.
+- The agents are listed by the logins that stood behind a key. **Not listed:** a passkey that somebody added while they were in by the login, whom they invited, and what they changed. The audit log has it, and the text of the address says so.
+
+**Not there yet**
+
+- Apps are told nothing. Whoever is in one stays there until it asks again. The page of the yes says so.
+- The console has no button for it: part 4.
+- What an organization of thousands waits for the counts was not measured. They end after five seconds. Whoever turns it off themselves waits for no count.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.

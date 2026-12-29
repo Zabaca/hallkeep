@@ -1168,7 +1168,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             let_in,
         } => {
             let whole = format!(
-                "Turn off the outside login {}, which leads to {}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again.",
+                "Turn off the outside login {}, which leads to {}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
                 quoted(&login.name),
                 quoted(log::where_to(set_up))
             );
@@ -2147,6 +2147,55 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
+    #[test]
+    fn turning_off_an_outside_login_says_whom_it_shuts_out() {
+        let off = |let_in| {
+            Event::OutsideLoginTurnedOff {
+            login: Named {
+                id: hallkeep_core::OutsideLoginId::new(),
+                name: "Work".to_owned(),
+            },
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "open_id", "issuer": "https://login.northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            let_in: Some(let_in),
+        }
+        };
+        let begins = "Turn off the outside login \"Work\", which leads to \"https://login.northwind.example\". Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
+        let nobody = off(OutsideLetIn::default());
+        assert_eq!(
+            will(&nobody, &[]),
+            format!("{begins} Nobody here is connected to it.")
+        );
+        let some = off(OutsideLetIn {
+            people: 12,
+            joined_lately: 1,
+            address_not_said: 2,
+            sets_up: 1,
+            no_way: 3,
+            agents: 1,
+        });
+        assert_eq!(
+            will(&some, &[]),
+            format!(
+                "{begins} 12 people here are connected to it. 3 of them have nothing else that gets them in, and need a recovery. 1 of them has to set something up first, such as a second step. 1 of them joined in the last seven days, and what else they have is not told. 2 of them have not said yet that their addresses are theirs, and what else they have is not told. 1 agent has a key that was made by somebody who had come in by it, and goes on."
+            )
+        );
+        let mut asked = asked(vec![
+            some,
+            Event::SignInRulesChanged {
+                changes: Vec::new(),
+            },
+        ]);
+        asked.risks = [Risk::ChangesSignInRules].into();
+        assert_eq!(
+            title(&asked),
+            "Turn off the outside login \"Work\", and 1 more thing"
+        );
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

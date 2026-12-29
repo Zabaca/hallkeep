@@ -10,6 +10,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -558,6 +559,58 @@ async fn a_login_that_changes_on_the_way_lets_nobody_in() {
         .await;
     let is_off = all.asks(&stranger(), &way(id), None).await;
     assert_eq!((is_off.status, &is_off.body), (404, &nobody.body));
+}
+
+/// Refusals R26 and R51: an agent that turns one off waits for a person, who reads whom it shuts out. From their yes on
+/// nobody comes in by it, and whoever had come has to sign in again.
+#[tokio::test]
+async fn an_agent_turns_one_off_by_a_persons_yes_alone() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let new_here = "DELETE FROM outside_people;
+        UPDATE memberships SET created_at = now() - interval '30 days'";
+    all.fixture.database.run(new_here).await;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    let mut browser = stranger();
+    browser.session = session_of(&comes(&all, &browser, "theirs", ADDRESS).await);
+    let is_in = async || all.asks(&browser, "/apps", None).await.status == 200;
+    assert!(is_in().await);
+
+    let (key, id) = (all.key().await, all.login.id);
+    let (status, said) = all
+        .asks_api(&key, &format!("/{id}/turn-off"), json!({}))
+        .await;
+    assert_eq!((status, &said["code"]), (202, &json!("waits_for_approval")));
+    assert!(is_in().await);
+    let page = said["approval"]["page"].as_str().unwrap();
+    let admin = all.admin().await;
+    let asked = all.asks(&admin, page, None).await;
+    for told in [
+        "Turn off the outside login",
+        "which leads to",
+        "1 person here is connected to it",
+    ] {
+        assert!(asked.body.contains(told), "{told}: {}", asked.body);
+    }
+    let form = field(&asked.body, "form");
+    let form = format!("form={form}&seen={}&answer=yes", field(&asked.body, "seen"));
+    let done = all.asks(&admin, page, Some(form)).await;
+    assert!(done.status < 400, "{}: {}", done.status, done.body);
+
+    assert!(!is_in().await);
+    let is_off = all.asks(&stranger(), &way(id), None).await;
+    assert_eq!(is_off.status, 404);
+    let (_, said) = all.asks_api(&key, &format!("/{id}"), Value::Null).await;
+    assert_eq!(said["enabled"], false);
+    let (_, said) = all
+        .asks_api(&key, &format!("/{id}/let-in"), Value::Null)
+        .await;
+    assert_eq!(said["people"]["connected"], 1, "{said}");
+    assert_eq!(
+        said["connected"][0]["member"],
+        a.member.membership.to_string()
+    );
 }
 
 /// Refusal R60: an account is connected only by whoever is there now, by means of their own, in the browser that it

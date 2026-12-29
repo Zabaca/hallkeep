@@ -581,6 +581,27 @@ mod tests {
         }
     }
 
+    /// Refusal R51: rules that take nothing else become the usual ones, and no others are touched.
+    #[test]
+    fn rules_without_an_outside_login_take_something_still() {
+        let of = |methods: &[Method], second_step| Rules {
+            methods: methods.iter().copied().collect(),
+            second_step,
+            ..Rules::default()
+        };
+        let without = |rules: Rules| {
+            let change = rules.without_outside()?;
+            Some(rules.changed(&change).unwrap().0)
+        };
+        let outside = Method::OutsideLogin;
+        assert_eq!(without(of(&[Method::Password], false)), None);
+        assert_eq!(
+            without(of(&[outside, Method::Password], false)),
+            Some(of(&[Method::Password], false))
+        );
+        assert_eq!(without(of(&[outside], false)), Some(Rules::default()));
+    }
+
     #[test]
     fn settings_say_what_differs() {
         let settings = Settings {
