@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use hallkeep_core::provisioning::{
@@ -1227,8 +1228,8 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         let connected = async |address: &str| {
             run(format!(
                 "DELETE FROM provisioning WHERE app_id = '{app}';
-                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
-                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right, agreed_at)
+                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false, now())"
             ))
             .await;
         };
@@ -1238,6 +1239,16 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
             "INSERT INTO access (id, organization_id, app_id, membership_id) VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}')"
         ))
         .await;
+        if owner == b.organization {
+            // Nobody else is known at both, and Kim is no witness for themselves.
+            assert!(!stays().await);
+            run(both_know_somebody(
+                (a.organization, a.app),
+                (owner, app),
+                "U07QK3ZP9XA",
+            ))
+            .await;
+        }
         assert!(stays().await);
         assert!(!by_address().await, "it was told nothing yet");
         let kims = a.shared.person.as_uuid();
@@ -1281,7 +1292,7 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
             assert_eq!(stays().await, is_one, "{here} {at_the_other}");
         }
         run(format!(
-            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}')",
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}') AND membership_id IN ('{kim}', '{member}')",
             a.app
         ))
         .await;
@@ -1373,6 +1384,33 @@ async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
     assert_eq!(database.value(open).await, "0");
 }
 
+/// Somebody whom this app and another organization's know by one id, which says that both lead to the same accounts.
+fn both_know_somebody(
+    (owner, app): (OrganizationId, AppId),
+    (other, its): (OrganizationId, AppId),
+    id: &str,
+) -> String {
+    let mut sql = "SET session_replication_role = replica;".to_owned();
+    let person = PersonId::new().as_uuid();
+    write!(
+        sql,
+        "INSERT INTO people (id, name) VALUES ('{person}', 'Quinn');"
+    )
+    .unwrap();
+    for (organization, app) in [(owner, app), (other, its)] {
+        let member = MembershipId::new();
+        write!(
+            sql,
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{member}', '{organization}', '{person}', 'Quinn', 'quinn@example.com');
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                VALUES ('{organization}', '{app}', '{member}', '{id}');"
+        )
+        .unwrap();
+    }
+    sql
+}
+
 /// Refusal R40. Many are asked about at once, and nobody gets the answer that another one's app or account gives.
 #[tokio::test]
 async fn of_many_who_leave_at_once_each_has_their_own_answer() {
@@ -1397,8 +1435,8 @@ async fn of_many_who_leave_at_once_each_has_their_own_answer() {
     let connected = async |app: AppId, address: &str| {
         run(format!(
             "DELETE FROM provisioning WHERE app_id = '{app}';
-            INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
-                VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+            INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right, agreed_at)
+                VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false, now())"
         ))
         .await;
     };
@@ -1410,6 +1448,15 @@ async fn of_many_who_leave_at_once_each_has_their_own_answer() {
             a.app
         ))
         .await;
+        run("DELETE FROM app_accounts WHERE account_id LIKE 'U07QK3ZP%'".to_owned()).await;
+        for (app, by) in [(first, "U07QK3ZP9XA"), (second, "U07QK3ZP9XB")] {
+            run(both_know_somebody(
+                (a.organization, a.app),
+                (owner, app),
+                by,
+            ))
+            .await;
+        }
         for (who, there) in [(robin, here), (admin, there)] {
             run(format!(
                 "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)

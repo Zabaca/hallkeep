@@ -7,7 +7,7 @@ use axum::http::Method;
 use hallkeep_core::provisioning::{
     AccountTold, AppSetup, Changes, Closing, Connection, ConnectionChange, ExternalIds,
     FindsByAddress, Kind, Look, Preview, ProvisionedApp, ProvisioningFailure, Puzzle, SHOWN_FOR,
-    SealedToken, ShownLine, State, StepTold, Stopped, Untried, Ways, deletions_in_a_day,
+    SealedToken, ShownLine, State, StepTold, StillUsed, Stopped, Untried, Ways, deletions_in_a_day,
 };
 use hallkeep_core::{
     App, AppId, MayTry, MembershipId, Named, Permission, PreviewId, Ref, TRIES_OF_APPS, Thing,
@@ -72,7 +72,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             change,
         )
-        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
+        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
         .takes::<ProvisioningToChange>()
         .versioned()
         .tells_version(),
@@ -958,10 +958,11 @@ async fn lines<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 impl LineShown {
     fn of(line: ShownLine, told: &dyn AppSetup) -> Self {
-        let whose = if line.is_still_used {
-            Some(is_somebody_elses())
-        } else {
-            line.can_be_anothers.then(can_be_somebody_elses)
+        let used = match line.used {
+            StillUsed::No => None,
+            StillUsed::Unsure => Some(can_be_somebody_elses()),
+            StillUsed::PerhapsElsewhere => Some(can_be_used_elsewhere()),
+            StillUsed::Yes => Some(is_somebody_elses()),
         };
         Self {
             address: line.address,
@@ -971,7 +972,7 @@ impl LineShown {
                 .and_then(|kept| told.step(&kept))
                 .map(|step| StepShown::of(step, line.member.iter().chain(&line.others)))
                 .map(|step| StepShown {
-                    why: whose.or(step.why),
+                    why: used.or(step.why),
                     ..step
                 }),
             person: line.member.map(person),
@@ -1029,7 +1030,7 @@ impl StepShown {
 fn is_somebody_elses() -> Note {
     Note::new(
         "still_used",
-        "An address in this account is somebody else's, who still uses the app. Hallkeep leaves the account as it is.",
+        "An address in this account is somebody else's, who still has the app. They may use another account there, which Hallkeep cannot tell, so it leaves this one as it is.",
         "Look in the app whose it is. If it has to be closed all the same, that can only be done there.",
     )
 }
@@ -1040,6 +1041,15 @@ fn can_be_somebody_elses() -> Note {
         "can_be_anothers",
         "The app knew somebody else by an address in this account, and they may still use it. Hallkeep cannot tell whose it is.",
         "Look in the app whose it is. A person is asked before it is turned off, and Hallkeep does not delete it.",
+    )
+}
+
+/// The same where it is their own.
+fn can_be_used_elsewhere() -> Note {
+    Note::new(
+        "can_be_used_elsewhere",
+        "Several customers of an app can have one address there, so Hallkeep cannot tell whether this account is used elsewhere too.",
+        "Look in the app whether it still has work in it. A person is asked before it is turned off, and Hallkeep does not delete it.",
     )
 }
 
@@ -1072,7 +1082,7 @@ fn why(puzzle: Puzzle) -> Note {
         Puzzle::NoLongerFits => (
             "no_longer_fits",
             "The account was theirs, and nothing in it says so any more.",
-            "Look in the app whose it is now.",
+            "Look in the app whose it is now. If it is still theirs and has to be closed, that is done in the app. Hallkeep looks again each night.",
         ),
         Puzzle::LeftOut => (
             "left_out",
@@ -1194,7 +1204,7 @@ impl From<ProvisioningFailure> for Problem {
                 Self::new(
                     Code::AccountStays,
                     format!(
-                        "Somebody who uses it still has this app, so the App account that was asked about stays as it is for: {}. Nothing was agreed to.",
+                        "Somebody whose App account it is or was, or whose address is or was in it, still has this app in another way or may have it. So it stays as it is for: {}. Nothing was agreed to.",
                         ids.join(", ")
                     ),
                     "Leave it, and say yes to the others without it. If it has to go all the same, that can only be done in the app itself.",

@@ -97,6 +97,8 @@ impl Provisioning for Store {
             let id = tx.hold_app(app).await?;
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
+            // The token is for the host, so it is kept where only the path is another.
+            let had = tx.own_connection(id).await?.map(|had| had.token);
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
             // Two are never connected at once: every change holds the organization first, in all copies of the program.
             tx.is_alone_at(id, &becomes.address).await?;
@@ -120,7 +122,7 @@ impl Provisioning for Store {
                     changes.extend(forgotten(known));
                 }
             }
-            tx.save_connection(id, &becomes, change.token.as_ref())
+            tx.save_connection(id, &becomes, change.token.as_ref().or(had.as_ref()))
                 .await?;
             if is_another {
                 tx.take_yeses_back(id).await?;
@@ -1328,7 +1330,7 @@ mod tests {
         );
         fixture.database.run(&shown).await;
 
-        // Another token, another way and another path at the same host are the same accounts.
+        // Another token, another way and the same place written otherwise are the same accounts.
         for same in [
             ConnectionChange {
                 token: Some(SealedToken(vec![4])),
@@ -1338,7 +1340,7 @@ mod tests {
                 ways: Some(Ways::default()),
                 ..ConnectionChange::default()
             },
-            moved(&format!("{HERE}/two")),
+            moved(&format!("{HERE}/")),
         ] {
             let is = change(same).await;
             assert_eq!((is.known, is.forgotten), (1, 0));
@@ -1349,8 +1351,12 @@ mod tests {
         // What was shown was worked out with the connection as it was, and so was what somebody has said yes to.
         assert_eq!(count().await, "2 0");
 
-        let is = change(moved(ELSEWHERE)).await;
+        // Another path is another customer's, and the token is the host's.
+        let token = |at: Option<OwnConnection>| at.unwrap().token.0;
+        let had = token(store.connection_of(own, app).await.unwrap());
+        let is = change(moved(&format!("{HERE}/two"))).await;
         assert_eq!((is.state, is.known, is.forgotten), (State::SettingUp, 0, 2));
+        assert_eq!(token(store.connection_of(own, app).await.unwrap()), had);
         assert_eq!(count().await, "0 0");
         let shown = store.provisioning(&by, &reference).await.unwrap().unwrap();
         assert_eq!((shown.forgotten, shown.version), (0, is.version));

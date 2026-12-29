@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::provisioning::{
-    AccountThere, Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled,
-    ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
+    AccountThere, Found, KnownAccount, KnownThere, MADE_LATE, OwnConnection, ProvisioningFailure,
+    Settled, ShouldBe, Side, State, StillUsed, ToSettle, are_one_workspace, compared, is_one_place,
 };
 use hallkeep_core::{
     Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
@@ -181,77 +181,98 @@ struct Place<'a> {
     app: AppId,
     /// None where the app is not connected.
     address: Option<&'a str>,
-    /// The app's own id of the account. None where it is not known.
-    id: Option<&'a str>,
     /// The addresses in the account, where nothing else says whose it is.
     told: Option<&'a [String]>,
 }
 
 impl Tx<Anywhere> {
-    /// Whether each of these still uses an account at this place without the organization: they have the app through another
-    /// one, or any other app that is connected to the same place, whoever's it is. No more than the yes or no may be told.
+    /// Whether each of these people still uses their account in this app without the organization: they have the app through
+    /// another one, or any other app that is connected to the same place, whoever's it is. No more than the answer may be
+    /// told. With each comes the app's own id of the account, and `at` has the rest.
     ///
-    /// Many organizations can have one address at an app, where the token says whose accounts are meant. So an account
-    /// that is known by another id over there is another one, and does not count.
+    /// Many customers of an app can have one address there, where the token says whose accounts are meant. So an account
+    /// that is known by another id over there is another one, and does not count. Whether the connection of another
+    /// organization leads to the same accounts is told by everybody else whom both know ([`are_one_workspace`]), and not by
+    /// the one who is asked about, who may have made that connection.
     ///
     /// Each person is asked about in their own scope, and then each owner of other apps once for all of them: hundreds can
     /// leave at once who have dozens of apps each.
-    async fn still_use(self, all: &[(PersonId, Place<'_>)]) -> Result<(Self, Vec<bool>)> {
+    async fn still_use(
+        self,
+        at: Place<'_>,
+        all: &[(PersonId, Option<&str>)],
+    ) -> Result<(Self, Vec<StillUsed>)> {
         let mut now = self;
         let mut still_use = Vec::with_capacity(all.len());
         let mut others: BTreeMap<Uuid, BTreeMap<Uuid, Vec<usize>>> = BTreeMap::new();
-        for (which, (person, at)) in all.iter().enumerate() {
+        for (which, (person, _)) in all.iter().enumerate() {
             let mut theirs = now.for_who_still_has(*person).await?;
-            let has = theirs.has_without(*at).await?;
+            let has = theirs.has_without(at).await?;
             if !has && at.address.is_some() {
-                for (owner, app) in theirs.other_apps(*at).await? {
+                for (owner, app) in theirs.other_apps(at).await? {
                     let apps = others.entry(owner).or_default();
                     apps.entry(app).or_default().push(which);
                 }
             }
             now = theirs.anywhere();
-            still_use.push(has);
+            still_use.push(if has { StillUsed::Yes } else { StillUsed::No });
         }
-        for (owner, apps) in others {
-            let whom = apps.values().flatten().filter_map(|at| all.get(*at));
-            let whom: BTreeSet<Uuid> = whom.map(|(person, _)| person.as_uuid()).collect();
-            let mut there = now
-                .in_one_that_may_have_ended(OrganizationId::from_uuid(owner))
-                .await?;
-            let connected: Vec<(Uuid, String)> = sqlx::query_as(
-                "SELECT app_id, address FROM provisioning WHERE organization_id = $1 AND app_id = ANY ($2)",
+        let mut at_the_place = Vec::new();
+        for (owner, apps) in &others {
+            let owner = OrganizationId::from_uuid(*owner);
+            let mut there = now.in_one_that_may_have_ended(owner).await?;
+            let connected: Vec<(Uuid, String, bool)> = sqlx::query_as(
+                "SELECT app_id, address, agreed_at IS NOT NULL FROM provisioning
+                WHERE organization_id = $1 AND app_id = ANY ($2)",
             )
-            .bind(owner)
-            .bind(each(&Vec::from_iter(apps.keys()), |app| **app))
-            .fetch_all(there.connection())
-            .await?;
-            let known: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-                "SELECT k.app_id, m.person_id, k.account_id FROM app_accounts k
-                    JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
-                WHERE k.organization_id = $1 AND k.app_id = ANY ($2) AND m.person_id = ANY ($3)
-                    AND k.account_id IS NOT NULL",
-            )
-            .bind(owner)
-            .bind(each(&connected, |(app, _)| *app))
-            .bind(Vec::from_iter(whom))
+            .bind(owner.as_uuid())
+            .bind(Vec::from_iter(apps.keys().copied()))
             .fetch_all(there.connection())
             .await?;
             now = there.anywhere();
-            let known: BTreeMap<_, _> = known
-                .into_iter()
-                .map(|(app, person, id)| ((app, person), id))
-                .collect();
-            for (app, address) in &connected {
-                for which in apps.get(app).into_iter().flatten() {
-                    let (Some((person, at)), Some(is)) =
-                        (all.get(*which), still_use.get_mut(*which))
-                    else {
-                        continue;
-                    };
-                    let id = known.get(&(*app, person.as_uuid()));
-                    let is_same = at.id.zip(id).is_none_or(|(one, other)| one == other);
-                    *is |= is_same && at.address.is_some_and(|at| is_one_place(at, address));
+            for (app, address, is_agreed) in connected {
+                if at.address.is_some_and(|at| is_one_place(at, &address)) {
+                    let whom = apps.get(&app).into_iter().flatten().copied();
+                    at_the_place.push((owner, app, is_agreed, Vec::from_iter(whom)));
                 }
+            }
+        }
+        if at_the_place.is_empty() {
+            return Ok((now, still_use));
+        }
+        let mut own = now.in_one_that_may_have_ended(at.owner).await?;
+        let here = own.known_there(at.app.as_uuid(), None).await?;
+        now = own.anywhere();
+        let asked = all.iter().map(|(person, _)| person.as_uuid());
+        let people: Vec<_> = asked.chain(here.keys().copied()).collect();
+        for (owner, app, is_agreed, whom) in at_the_place {
+            let mut other = now.in_one_that_may_have_ended(owner).await?;
+            let there = other.known_there(app, Some(&people)).await?;
+            now = other.anywhere();
+            let says = |person: &Uuid| are_one_workspace(here.get(person)?, there.get(person)?);
+            let said: Vec<_> = there.keys().filter_map(says).collect();
+            for which in whom {
+                let (Some((person, id)), Some(is)) = (all.get(which), still_use.get_mut(which))
+                else {
+                    continue;
+                };
+                let person = person.as_uuid();
+                let theirs = there.get(&person).map(|one| one.id.as_str());
+                if id.zip(theirs).is_some_and(|(one, other)| one != other) {
+                    continue;
+                }
+                let own_word = says(&person);
+                let others_say = |word| {
+                    let own = usize::from(own_word == Some(word));
+                    said.iter().filter(|one| **one == word).count() > own
+                };
+                let is_used = match (others_say(true), others_say(false)) {
+                    _ if owner == at.owner => StillUsed::Yes,
+                    (true, false) if is_agreed => StillUsed::Yes,
+                    (false, true) => StillUsed::No,
+                    _ => StillUsed::PerhapsElsewhere,
+                };
+                *is = is_used.max(*is);
             }
         }
         Ok((now, still_use))
@@ -259,15 +280,15 @@ impl Tx<Anywhere> {
 }
 
 impl Tx<InOrganization> {
-    /// Which of these members still use their account in the app without this organization, whether or not they can open it
-    /// here.
+    /// Whether each of these members still uses their account in the app without this organization, whether or not they can
+    /// open it here.
     pub(crate) async fn who_has_without(
         mut self,
         app: AppId,
         members: &[MembershipId],
-    ) -> Result<(Self, BTreeSet<MembershipId>)> {
+    ) -> Result<(Self, Vec<(MembershipId, StillUsed)>)> {
         if members.is_empty() {
-            return Ok((self, BTreeSet::new()));
+            return Ok((self, Vec::new()));
         }
         let owner = OrganizationId::from_uuid(self.organization());
         let people: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
@@ -282,22 +303,46 @@ impl Tx<InOrganization> {
         .await?;
         let with = self.own_connection(app).await?;
         let address = with.as_ref().map(|with| with.connection.address.as_str());
-        let at = |id| Place {
+        let at = Place {
             owner,
             app,
             address,
-            id,
             told: None,
         };
         let all: Vec<_> = people
             .iter()
-            .map(|(_, person, id)| (PersonId::from_uuid(*person), at(id.as_deref())))
+            .map(|(_, person, id)| (PersonId::from_uuid(*person), id.as_deref()))
             .collect();
-        let (now, still_use) = self.anywhere().still_use(&all).await?;
-        let still_use = people.iter().zip(still_use).filter(|(_, is)| *is);
-        let have = still_use.map(|((member, ..), _)| MembershipId::from_uuid(*member));
-        let have = have.collect();
+        let (now, still_use) = self.anywhere().still_use(at, &all).await?;
+        let members = people.iter().map(|(id, ..)| MembershipId::from_uuid(*id));
+        let have = members.zip(still_use).collect();
         Ok((now.in_organization(owner).await?, have))
+    }
+
+    /// Whose account in this app is known by an id, by person: of everybody, or of these.
+    async fn known_there(
+        &mut self,
+        app: Uuid,
+        people: Option<&[Uuid]>,
+    ) -> Result<BTreeMap<Uuid, KnownThere>> {
+        let known: Vec<(Uuid, Uuid, String, Vec<String>, String)> = sqlx::query_as(
+            "SELECT m.person_id, m.id, k.account_id, k.known_as, m.address::text FROM app_accounts k
+                JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+            WHERE k.organization_id = $1 AND k.app_id = $2 AND k.account_id IS NOT NULL
+                AND ($3::uuid[] IS NULL OR m.person_id = ANY ($3))",
+        )
+        .bind(self.organization())
+        .bind(app)
+        .bind(people)
+        .fetch_all(self.connection())
+        .await?;
+        let known = known
+            .into_iter()
+            .map(|(person, member, id, known_as, address)| {
+                let ours = vec![address, member.to_string(), person.to_string()];
+                (person, KnownThere { id, known_as, ours })
+            });
+        Ok(known.collect())
     }
 
     /// The app itself, with every other one of the organization that is connected at the same place.
@@ -333,13 +378,16 @@ impl Tx<InOrganization> {
     ) -> Result<(Self, StillUsed)> {
         let owner = OrganizationId::from_uuid(self.organization());
         let (mut tx, still_have) = self.who_has_without(app, members).await?;
-        if !still_have.is_empty() {
+        // Of whoever cannot be told from somebody who uses it, no address says more.
+        let of_members = still_have.into_iter().map(|(_, is)| is).max();
+        let of_members = of_members.unwrap_or(StillUsed::No);
+        if of_members == StillUsed::Yes {
             return Ok((tx, StillUsed::Yes));
         }
         let addresses = account.addresses.iter();
         let addresses: Vec<_> = addresses.filter_map(|one| compared(one)).collect();
         if addresses.is_empty() {
-            return Ok((tx, StillUsed::No));
+            return Ok((tx, of_members));
         }
         let (own, made_at): (Uuid, Option<OffsetDateTime>) = sqlx::query_as(
             "SELECT person_id, (SELECT made_at FROM app_accounts
@@ -357,7 +405,6 @@ impl Tx<InOrganization> {
             owner,
             app,
             address: with.as_ref().map(|with| with.connection.address.as_str()),
-            id: None,
             told: None,
         };
         let apps = tx.own_apps_there(at).await?;
@@ -409,7 +456,7 @@ impl Tx<InOrganization> {
             .filter(|(.., since)| !since_made(*since));
         let addresses_of =
             |all: Vec<(String, _, _)>| all.into_iter().map(|(one, ..)| one).collect::<Vec<_>>();
-        let mut found = StillUsed::No;
+        let mut found = of_members;
         let mut now = finding.anywhere();
         for (told, so) in [
             (addresses_of(own_ones.collect()), StillUsed::Unsure),
@@ -420,11 +467,13 @@ impl Tx<InOrganization> {
                 ..at
             };
             let people = people.iter().filter(|_| !told.is_empty());
-            let all: Vec<_> = people.map(|one| (PersonId::from_uuid(*one), at)).collect();
-            let (back, still_use) = now.still_use(&all).await?;
+            let all: Vec<_> = people
+                .map(|one| (PersonId::from_uuid(*one), None))
+                .collect();
+            let (back, still_use) = now.still_use(at, &all).await?;
             now = back;
-            if still_use.contains(&true) {
-                found = so;
+            if still_use.contains(&StillUsed::Yes) {
+                found = found.max(so);
             }
         }
         Ok((now.in_organization(owner).await?, found))
@@ -505,8 +554,8 @@ impl Tx<InOrganization> {
         let (Some(row), Some(with)) = (row, with) else {
             return Ok((self, None));
         };
-        let (person, has): (Uuid, bool) = sqlx::query_as(
-            "SELECT m.person_id, m.ended_at IS NULL
+        let (person, shown, has): (Uuid, String, bool) = sqlx::query_as(
+            "SELECT m.person_id, m.address::text, m.ended_at IS NULL
                 AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1)
                 AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
@@ -532,11 +581,11 @@ impl Tx<InOrganization> {
                 owner,
                 app,
                 address: Some(&with.connection.address),
-                id: id.as_deref(),
                 told: None,
             };
-            let (now, still_use) = self.anywhere().still_use(&[(person, at)]).await?;
-            let still_uses = still_use.contains(&true);
+            let theirs = [(person, id.as_deref())];
+            let (now, still_use) = self.anywhere().still_use(at, &theirs).await?;
+            let still_uses = still_use.contains(&StillUsed::Yes);
             self = now.in_organization(owner).await?;
             if still_uses {
                 ShouldBe::Stays
@@ -558,6 +607,7 @@ impl Tx<InOrganization> {
             should,
             known: known_account(&row, member)?,
             had,
+            shown,
             unsure_since: row.try_get("unsure_since")?,
             waits: row.try_get("waits")?,
             wanted: row.try_get("wanted")?,
@@ -795,8 +845,11 @@ impl Store {
         app: AppId,
         members: &[MembershipId],
     ) -> Result<BTreeSet<MembershipId>> {
-        self.in_organization(owner, |tx| tx.who_has_without(app, members))
-            .await
+        let have = self
+            .in_organization(owner, |tx| tx.who_has_without(app, members))
+            .await?;
+        let have = have.into_iter().filter(|(_, is)| *is == StillUsed::Yes);
+        Ok(have.map(|(member, _)| member).collect())
     }
 
     /// Whether somebody still has the app without this organization who has to do with this account: one of these members, or
@@ -963,7 +1016,7 @@ impl Store {
                 return Ok((tx, false));
             }
             let (mut tx, still_have) = tx.who_has_without(app, from.as_slice()).await?;
-            if !still_have.is_empty() {
+            if still_have.iter().any(|(_, is)| *is == StillUsed::Yes) {
                 return Ok((tx, false));
             }
             // By nobody's word it would not have been found to be theirs while it was another's before.

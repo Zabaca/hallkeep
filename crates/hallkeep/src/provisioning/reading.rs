@@ -79,6 +79,8 @@ fn worked_out(
     let mut ids = HashSet::new();
     let steps = app.steps_alone(&asked, everybody, listing);
     for (person, step) in asked.iter().zip(steps) {
+        let shown = by_id.get(&person.id).map_or("", |one| &one.shown);
+        let step = leaving::has_something(step, person, shown);
         if let Some(id) = person.account.clone().filter(|_| leaving::is_open(&step)) {
             ids.insert(id.clone());
             others.entry(person.id).or_default().push((id, step));
@@ -123,8 +125,7 @@ fn worked_out(
             member: one.map(|one| (*id, one.side)),
             kind,
             step: Some(serde_json::to_string(step).map_err(NotDone::silence)?),
-            can_be_anothers: false,
-            is_still_used: false,
+            used: StillUsed::No,
         });
     }
     for one in people.iter().filter(|one| told(one).is_none()) {
@@ -132,8 +133,7 @@ fn worked_out(
             member: Some((one.known.member, one.side)),
             kind: Kind::NotTold,
             step: None,
-            can_be_anothers: false,
-            is_still_used: false,
+            used: StillUsed::No,
         });
     }
     for account in &preview.not_known {
@@ -146,8 +146,7 @@ fn worked_out(
                 Kind::OfOthers
             },
             step: Some(json!({ "account": account, "of": of }).to_string()),
-            can_be_anothers: false,
-            is_still_used: false,
+            used: StillUsed::No,
         });
     }
     let left_out = preview.left_out.iter();
@@ -259,11 +258,11 @@ impl<S: Sends> Accounts<'_, S> {
             return Ok(());
         };
         let is_used = self
-            .still_used(&Touched::new(id, account, beside(&step)))
+            .still_used(&Touched::of_whoever_left(id, account, beside(&step)))
             .await?;
         if is_used == StillUsed::Yes {
             line.kind = Kind::Asks;
-            line.is_still_used = true;
+            line.used = is_used;
             return Ok(());
         }
         let (now, is_unsure) = turned_off_if(is_used, step.clone());
@@ -273,7 +272,7 @@ impl<S: Sends> Accounts<'_, S> {
         }
         if is_unsure {
             line.kind = Kind::Asks;
-            line.can_be_anothers = true;
+            line.used = is_used;
         }
         Ok(())
     }

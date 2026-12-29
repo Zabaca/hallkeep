@@ -531,7 +531,7 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
     ] {
         for waits in shapes(&has(address)) {
             let asked = waits_with(&fixture, a, &waits).await;
-            assert_eq!(asked.is_still_used, is_used, "{waits}");
+            assert_eq!(asked.takes_no_yes(), is_used, "{waits}");
         }
     }
     for waits in [
@@ -540,10 +540,8 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         json!({ "step": { "unclear": { "several_accounts": ["7", "8"] } } }),
         json!({ "refused": { "why": "", "step": null } }),
     ] {
-        assert!(
-            !waits_with(&fixture, a, &waits).await.is_still_used,
-            "{waits}"
-        );
+        // It is not known, and that is not the same as nobody.
+        assert_eq!(waits_with(&fixture, a, &waits).await.used, None, "{waits}");
     }
 }
 
@@ -595,8 +593,8 @@ async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
         let all = fixture.store.accounts_that_wait(&by, &of_app, None, 10);
         let all = all.await.unwrap();
         let asked = &all[0];
-        assert_eq!(asked.is_still_used, !may, "{waits}");
-        assert_eq!(asked.can_be_anothers, !was_made, "{waits}");
+        assert_eq!(asked.takes_no_yes(), !may, "{waits}");
+        assert_eq!(asked.used == Some(StillUsed::Unsure), !was_made, "{waits}");
         let whom = [(robin.membership, asked.read)];
         let said = fixture
             .store

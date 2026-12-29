@@ -5352,11 +5352,11 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     let others = one["others"].as_array().unwrap();
     assert!(others.len() == 1 && others[0]["id"] != one["person"]["id"]);
     // That it can be somebody else's comes before all other reasons.
-    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"can_be_anothers\": true }'";
+    let unsure = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"unsure\" }'";
     api.fixture.database.run(unsure).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "can_be_anothers");
-    let used = "UPDATE provisioning_steps SET step = step || '{ \"is_still_used\": true }'";
+    let used = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"yes\" }'";
     api.fixture.database.run(used).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "still_used");

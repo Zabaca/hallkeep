@@ -2,7 +2,7 @@
 
 use time::{Duration, OffsetDateTime};
 
-use super::{KnownAccount, OwnConnection};
+use super::{KnownAccount, OwnConnection, YesTo};
 use crate::MembershipId;
 use crate::Profile;
 
@@ -28,6 +28,8 @@ pub struct ToSettle {
     pub known: KnownAccount,
     /// The app's ids of the accounts that were known as theirs when it was connected before.
     pub had: Vec<String>,
+    /// The address that the organization shows for them, also once they have left.
+    pub shown: String,
     /// Since when an account was to be made for them of which nobody has heard whether it was.
     pub unsure_since: Option<OffsetDateTime>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
@@ -110,16 +112,89 @@ pub struct AccountThere<'a> {
     pub addresses: &'a [String],
 }
 
-/// Whether somebody still uses an account in an app without this organization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether somebody still uses an account in an app without this organization. Of two answers the later one here counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StillUsed {
     No,
     /// It cannot be told. The app was told an address in it of somebody who had that address before the one whose it is to
     /// be, or was, and it was not made for this one while the address was theirs. Our id in it says nothing: a yes writes
     /// that into any account. A person may turn it off. Nobody deletes it.
     Unsure,
+    /// It cannot be told either. Its person has an app of another organization at the same place, and nothing says whether
+    /// the accounts there are the same ones ([`are_one_workspace`]). The same goes for it.
+    PerhapsElsewhere,
     Yes,
 }
+
+impl StillUsed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::Unsure => "unsure",
+            Self::PerhapsElsewhere => "perhaps_elsewhere",
+            Self::Yes => "yes",
+        }
+    }
+
+    /// None for a word of another version.
+    pub fn from_word(word: &str) -> Option<Self> {
+        let all = [Self::No, Self::Unsure, Self::PerhapsElsewhere, Self::Yes];
+        all.into_iter().find(|one| one.as_str() == word)
+    }
+
+    /// Whether a question about the account takes no yes with this `answer`. Where it cannot be told, it is turned off by one
+    /// and not deleted.
+    pub fn takes_no(self, answer: Option<YesTo>) -> bool {
+        self == Self::Yes || self.is_unsure() && answer == Some(YesTo::Delete)
+    }
+
+    /// Whether a person has to say so before the account is turned off, and nobody deletes it.
+    pub fn is_unsure(self) -> bool {
+        matches!(self, Self::Unsure | Self::PerhapsElsewhere)
+    }
+}
+
+/// Somebody whom two connections at one place know, as one of them does.
+#[derive(Clone)]
+pub struct KnownThere {
+    /// The app's own id of their account.
+    pub id: String,
+    /// What the app was told of them, the last one last.
+    pub known_as: Vec<String>,
+    /// Their address in the organization, and our ids for them.
+    pub ours: Vec<String>,
+}
+
+/// What somebody whom two connections at one place know says of whether these lead to the same accounts. Many customers of
+/// an app can have one address there, and then the token says whose accounts are meant. None when it says nothing.
+///
+/// The same id says that they do, unless it can be the same by chance or because the app makes it from what it is told.
+/// Different ids say that they do not where both were told the same address, since no two accounts of one customer have it.
+pub fn are_one_workspace(here: &KnownThere, there: &KnownThere) -> Option<bool> {
+    if here.id != there.id {
+        let told = |one: &KnownThere| super::compared(one.known_as.last()?);
+        let is_same = told(here).is_some_and(|address| told(there) == Some(address));
+        return is_same.then_some(false);
+    }
+    let id = here.id.to_lowercase();
+    let is_long = id.chars().count() >= SAYS_SOMETHING;
+    let names = [here, there]
+        .into_iter()
+        .flat_map(|one| one.known_as.iter().chain(&one.ours));
+    let is_made_of = |name: &String| {
+        let name = name.to_lowercase();
+        let before = name.split_once('@').map(|(before, _)| before.to_owned());
+        let bare = name.replace('-', "");
+        let mut parts = [Some(name), before, Some(bare)].into_iter().flatten();
+        parts.any(|part| part.chars().count() > 2 && id.contains(&part))
+    };
+    let is_random =
+        is_long && id.chars().any(char::is_alphabetic) && !names.into_iter().any(is_made_of);
+    is_random.then_some(true)
+}
+
+/// A shorter id can be the same at two customers of an app by chance.
+const SAYS_SOMETHING: usize = 8;
 
 /// How an account was found to be somebody's, by whoever asks nobody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,4 +212,73 @@ pub enum Found<'a> {
     HandedOver(&'a str, &'a [String], Option<&'a str>, MembershipId),
     /// It is there no more.
     Gone,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refusal R40. An id says that two connections lead to the same accounts only where it cannot be the same by chance, and is
+    /// not made of what the app is told of its person.
+    #[test]
+    fn only_an_id_that_says_something_tells_one_workspace() {
+        let ours = "01a2c346-7c9c-7108-a25f-cc20b1cd0611";
+        let one = |id: &str, known_as: &[&str]| KnownThere {
+            id: id.to_owned(),
+            known_as: known_as.iter().map(ToString::to_string).collect(),
+            ours: vec!["robin.lee@example.com".to_owned(), ours.to_owned()],
+        };
+        let told = &["r.lee", "robin@example.com"][..];
+        for (here, there, is) in [
+            ("U07QK3ZP9XA", "U07QK3ZP9XA", Some(true)),
+            // Anybody's at another customer.
+            ("12345678901", "12345678901", None),
+            ("U07QK3Z", "U07QK3Z", None),
+            // Made of what the app was told, so the same at each customer.
+            ("robin@example.com", "robin@example.com", None),
+            ("user-Robin@Example.com", "user-Robin@Example.com", None),
+            ("employee-robin-1", "employee-robin-1", None),
+            ("name:r.lee:a", "name:r.lee:a", None),
+            ("robin.lee@example.com", "robin.lee@example.com", None),
+            (ours, ours, None),
+            (
+                "x01A2C3467C9C7108A25FCC20B1CD0611",
+                "x01A2C3467C9C7108A25FCC20B1CD0611",
+                None,
+            ),
+            // No two accounts of one customer have one address.
+            ("U07QK3ZP9XA", "U99AAAAAAAA", Some(false)),
+            ("1", "2", Some(false)),
+        ] {
+            let is_one = are_one_workspace(&one(here, told), &one(there, told));
+            assert_eq!(is_one, is, "{here} {there}");
+        }
+        // Of two addresses, or of none, different ids say nothing: one person can have two accounts at one customer.
+        for known in [&["robin@home.example.com"][..], &[], &["r.lee"]] {
+            let is_one = are_one_workspace(&one("U07QK3ZP9XA", told), &one("U99AAAAAAAA", known));
+            assert_eq!(is_one, None, "{known:?}");
+        }
+        let nobody = |id| one(id, &[]);
+        assert_eq!(
+            are_one_workspace(&nobody("U07QK3ZP9XA"), &nobody("U99AAAAAAAA")),
+            None
+        );
+    }
+
+    /// Refusal R40. What cannot be told is turned off by a yes, and not deleted.
+    #[test]
+    fn what_cannot_be_told_is_deleted_by_no_yes() {
+        for (used, answer, takes_no) in [
+            (StillUsed::No, YesTo::Delete, false),
+            (StillUsed::Unsure, YesTo::Delete, true),
+            (StillUsed::Unsure, YesTo::TurnOff, false),
+            (StillUsed::PerhapsElsewhere, YesTo::Delete, true),
+            (StillUsed::PerhapsElsewhere, YesTo::TurnOff, false),
+            (StillUsed::Yes, YesTo::TurnOff, true),
+        ] {
+            assert_eq!(used.takes_no(Some(answer)), takes_no, "{used:?} {answer:?}");
+            assert_eq!(StillUsed::from_word(used.as_str()), Some(used));
+        }
+        assert!(StillUsed::Yes > StillUsed::PerhapsElsewhere && StillUsed::Unsure > StillUsed::No);
+    }
 }

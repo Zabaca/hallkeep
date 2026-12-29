@@ -82,6 +82,8 @@ pub fn asked(
         ..person.clone()
     };
     let step = before.and_then(Waits::step);
+    // Nothing in it was theirs, or this would be another question.
+    let step = step.filter(|step| !matches!(step, Step::Unclear(Unclear::NoLongerFits(_))));
     let mut all: Vec<_> = match (step, before.and_then(Waits::account)) {
         (Some(Step::Unclear(Unclear::SeveralAccounts(ids))), _) => ids.iter().map(with).collect(),
         (Some(step), Some(account)) if step.account().is_some() => {
@@ -107,6 +109,27 @@ pub fn asked(
     let is_new =
         |one: &Person| one.account != person.account && one.account.as_ref().is_some_and(&is_free);
     all.into_iter().filter(is_new).collect()
+}
+
+/// The same step, unless it closes an account that has nothing of theirs in it: no id of ours, no address or name that is
+/// known as theirs, and not the address that the organization shows for them. It is theirs by nothing but an id that was
+/// known when the app was connected before, and at another place that is somebody else's. Then no yes closes it.
+pub fn has_something(step: Step, person: &Person, shown: &str) -> Step {
+    let Step::Close {
+        account,
+        by: By::Address,
+        ..
+    } = &step
+    else {
+        return step;
+    };
+    let there = account.addresses.iter().chain([&account.user_name]);
+    let there: Vec<_> = there.filter(|one| !one.is_empty()).collect();
+    let mut theirs = person.known_as.iter().map(String::as_str).chain([shown]);
+    if theirs.any(|one| there.iter().any(|there| there.eq_ignore_ascii_case(one))) {
+        return step;
+    }
+    Step::Unclear(Unclear::NoLongerFits(account.clone()))
 }
 
 /// Whether there still is something to ask about the account that such a step is about. It can be closed or gone by
