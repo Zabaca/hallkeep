@@ -13,7 +13,7 @@ export const listTitle = (page: Page) => page.locator(".leaf-list h2.as-h1");
 export async function ask<T = { id: string }>(
   page: Page,
   hallkeep: Hallkeep,
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   data?: object,
 ): Promise<T> {

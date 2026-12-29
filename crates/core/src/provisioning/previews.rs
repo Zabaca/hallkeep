@@ -42,6 +42,8 @@ words!(
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
         /// app may not be told of them.
         NotTold = "not_told",
+        /// Its person has left or lost the app, and still has it without this organization. Nothing is done with it.
+        Stays = "stays",
         /// An account that somebody here has something to do with, and that is not to be theirs: they cannot open the app,
         /// or they stand under `not_told`. Nothing is done with it.
         OfOthers = "of_others",
@@ -63,6 +65,14 @@ words!(
 );
 
 impl Kind {
+    /// Whether an account of somebody who should have none would be closed, or somebody asked about it.
+    pub fn is_of_an_open_one(self) -> bool {
+        matches!(
+            self,
+            Self::Asks | Self::Delete | Self::DeleteAtOnce | Self::TurnOff
+        )
+    }
+
     /// Whether the account is not as it should be, and it waits for nobody that it is put right.
     pub fn is_put_right(self) -> bool {
         matches!(
@@ -88,6 +98,8 @@ impl Part {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToRead {
     pub known: KnownAccount,
+    /// The app's ids of the accounts that were known as theirs when it was connected before.
+    pub had: Vec<String>,
     pub side: Side,
     pub name: String,
     pub given_name: Option<String>,

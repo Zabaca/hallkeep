@@ -10,7 +10,7 @@
 #   scripts/check busy                              how long people wait while others are busy
 #   scripts/check console                           console/ by itself
 #   scripts/check browser <i/n> [<file>...]         the pages in a browser, or only those files of tests/browser
-#   scripts/check library                           packages/js
+#   scripts/check library                           packages/js, and examples/app with it
 #
 # Not among them: what other programs say of ours (.github/workflows/judges.yml).
 #

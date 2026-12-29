@@ -231,6 +231,13 @@ struct PersonLeaves {
     /// True to end it now. Leave it out first, and read what will end.
     #[serde(default)]
     now: bool,
+    /// Instead of now: the date and time at which they leave, with the time zone, such as
+    /// 2027-01-31T18:00:00+01:00.
+    #[serde(default)]
+    on: Option<String>,
+    /// True to take that date back.
+    #[serde(default)]
+    stays: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -345,7 +352,7 @@ impl Job {
                 "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person. An address that somebody here has already is refused, and nobody is invited."
             }
             Self::PersonLeaves => {
-                "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person."
+                "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person. With on the end begins at that time instead, and with stays that date is taken back: both always wait for a person, and somebody with a role there can read the date."
             }
             Self::PlanChanges => {
                 "Works out what several changes at once would do, and for whom, from a text in the form of a configuration file. Changes nothing. For the sign-in rules, for groups and who is in them, and for much at a time."
@@ -837,6 +844,10 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
                     let mut shown_as = person(one);
                     put(&mut shown_as, "roles", shown(one, "/roles", |role| own(text(role, ""))));
                     put(&mut shown_as, "groups", shown(one, "/groups", |group| theirs(text(group, "/name"))));
+                    let leaves = text(one, "/leaving/at");
+                    if !leaves.is_empty() {
+                        put(&mut shown_as, "leaves_on", own(leaves));
+                    }
                     shown_as
                 }),
                 "next": "Name a person to the other tools by their address or their id.",
@@ -1837,6 +1848,14 @@ fn by_hand(report: &Value) -> Value {
     left
 }
 
+fn one_of_these() -> NotDone {
+    NotDone::refused(
+        "value_wrong",
+        "Give one of now, on and stays. Nothing was done.",
+        "now ends it at once, on ends it at a date, stays takes that date back.",
+    )
+}
+
 async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     let whom = one_person(asks, &sent.person).await?;
     let id = text(&whom, "/id");
@@ -1846,6 +1865,33 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "They have left already. Nothing was done.",
             "search_log with about shows when, and who ended it.",
         ));
+    }
+    if let Some(on) = &sent.on {
+        if sent.now || sent.stays {
+            return Err(one_of_these());
+        }
+        let ask = Ask::put(["people", id, "leaving"], json!({ "at": on }));
+        let Answer { said, warning } = change(asks, ask).await?;
+        let answer = json!({
+            "done": true,
+            "person": person(&whom),
+            "leaves_on": own(text(&said, "/at")),
+            "until_then": "Nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
+        });
+        return Ok(warned(answer, warning));
+    }
+    if sent.stays {
+        if sent.now {
+            return Err(one_of_these());
+        }
+        let ask = Ask::delete(["people", id, "leaving"]);
+        let Answer { said, warning } = change(asks, ask).await?;
+        let answer = json!({
+            "done": true,
+            "person": person(&whom),
+            "was_to_leave_on": own(text(&said, "/at")),
+        });
+        return Ok(warned(answer, warning));
     }
     // It is refused with the same words as the end would be.
     let before = Ask::get(["people", id, "departure"]).with("before", Some("true"));

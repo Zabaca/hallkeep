@@ -318,6 +318,8 @@ enum Says {
     LessInAList,
     /// Every other time the addresses come in another order.
     InAnyOrder,
+    /// Our id is in its list, and not in the account by itself.
+    OurIdInAList,
 }
 
 struct TwoWays<'a> {
@@ -339,6 +341,10 @@ impl Sends for TwoWays<'_> {
                 one.remove("displayName");
                 one.remove("name");
             }
+        } else if self.says == Says::OurIdInAList
+            && let Some(one) = body.as_object_mut()
+        {
+            one.remove("externalId");
         } else if let Some(all) = body.get_mut("emails").and_then(Value::as_array_mut)
             && is_question
             && self.says == Says::InAnyOrder
@@ -401,4 +407,41 @@ async fn whoever_left_has_no_open_account_where_it_is_said_otherwise_each_time()
     assert_eq!(peer.all().await.len(), all.len());
     assert_eq!(world.held(&peer).await, [("goes 1".to_owned(), false)]);
     assert_eq!(world.asked().await[0].answer, Some(YesTo::Delete));
+}
+
+/// Refusal R40. Only the app's list says that an account is that of whoever left, and its number is not known here. It is
+/// not closed by that, and somebody is asked about it, whose yes is carried out.
+#[tokio::test]
+async fn whoever_left_is_asked_about_where_only_a_list_says_whose_it_is() {
+    for (closing, answer) in [
+        (Closes::Delete, YesTo::Delete),
+        (Closes::Deactivate, YesTo::TurnOff),
+    ] {
+        let (peer, world) = deletes(STRICT).await;
+        world.closing(closing).await;
+        world.have(&peer, "goes", 1).await;
+        let all = peer.all().await;
+        world
+            .run("UPDATE app_accounts SET account_id = NULL WHERE 'goes-1@example.com' = ANY (known_as)")
+            .await;
+        world.lose("goes").await;
+        let app = TwoWays {
+            peer: &peer,
+            says: Says::OurIdInAList,
+            read: AtomicUsize::new(0),
+        };
+        world.closes_all(&app).await;
+        assert_eq!(peer.all().await, all, "{closing:?}");
+        let asked = world.asked().await;
+        let answers: Vec<_> = asked.iter().map(|one| one.answer).collect();
+        assert_eq!(answers, [Some(answer)], "{closing:?}");
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        world.closes_all(&app).await;
+        let (is_open, _) = open(&peer).await;
+        assert!(
+            !is_open.contains(&"goes-1@example.com".to_owned()),
+            "{closing:?}"
+        );
+        assert_eq!(world.asked().await, [], "{closing:?}");
+    }
 }

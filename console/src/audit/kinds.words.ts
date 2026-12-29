@@ -61,6 +61,19 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  leave_date_set: sought(
+    "A date of leaving was set",
+    "dates of leaving",
+    "date of leaving that was set",
+    "dates of leaving that were set",
+  ),
+  leave_date_taken_back: sought(
+    "A date of leaving was taken back",
+    "dates taken back",
+    "date of leaving that was taken back",
+    "dates of leaving that were taken back",
+  ),
+  leave_date_held: told("A membership did not end on its date", "only owner"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",
@@ -218,6 +231,7 @@ export const kinds: Record<string, Kind> = {
     "An app was told to delete an account",
     "provisioning scim left removed",
   ),
+  account_stays: told("Someone's account in an app was left as it is", "provisioning scim closed"),
   outside_login_added: told("An outside login was added", "google github openid"),
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),
