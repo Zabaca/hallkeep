@@ -1018,7 +1018,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too.";
+    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too. An address that is wrong in there is set right by whoever looks after that server.";
     let (field, metadata) = sent_metadata(&mut call, FIX).await?;
     let is_wrong = |why: String| Fault::new(field, Code::ValueWrong, why, FIX);
     let said = call.saml.read_theirs(&metadata).map_err(is_wrong)?;
@@ -1031,8 +1031,7 @@ async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Its address where people sign in cannot be used. {}",
             why.detail
         );
-        let fix = "Whoever looks after that server sets the address that it gives out, or type the one that people open there, with its certificate and what it calls itself.";
-        return Err(Fault::new(field, Code::ValueWrong, why, fix).into());
+        return Err(is_wrong(why).into());
     }
     let each = said.certificates.iter();
     let certificates: Result<Vec<_>, _> = each
