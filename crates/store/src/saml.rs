@@ -544,6 +544,11 @@ impl Tx<InOrganization> {
         Err(SamlFailure::AnotherWay.into())
     }
 
+    /// How an app is connected now.
+    pub(crate) async fn saml_connection(&mut self, app: AppId) -> Result<SamlConnection> {
+        Ok(self.saml_app(&Ref::Id(app)).await?.connection)
+    }
+
     /// The app alone, without the key that signs what it is told and without a word of who else has its id.
     pub(crate) async fn add_saml(
         &mut self,

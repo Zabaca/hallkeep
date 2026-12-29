@@ -486,14 +486,37 @@ async fn a_word_of_one_app_in_a_plan_is_none_of_two_others() {
 /// for them holds nothing of the app yet. Otherwise each would wait for the other.
 #[tokio::test]
 async fn a_plan_that_waits_for_a_sign_in_holds_nothing_of_the_app() {
+    for beside in [None, Some("is made"), Some("moves")] {
+        waits_and_holds_nothing(beside).await;
+    }
+}
+
+/// The app is connected otherwise by the plan, or another one gets to its place.
+async fn waits_and_holds_nothing(beside: Option<&str>) {
     let fixture = shown().await;
     let (store, a) = (patient(&fixture.store), &fixture.a);
     let by = admin(&fixture, a).await;
-    let mut wanted = made("https://notes.example.com/aside");
+    let to = beside.map_or("https://notes.example.com/aside", |_| ANSWERS);
+    let mut wanted = made(to);
     let notes = new("notes", connection(ID, ANSWERS));
     let id = add(&store, &by, &notes).await.unwrap().app.id;
     // That is changed before how it is connected.
     wanted.apps[0].title = Some("Renamed".to_owned());
+    if let Some(how) = beside {
+        const OTHER: &str = "https://other.example.com";
+        if how == "moves" {
+            let second = new(
+                "second",
+                connection(OTHER, "https://other.example.com/saml"),
+            );
+            add(&store, &by, &second).await.unwrap();
+        }
+        let mut second = made(ANSWERS).apps.remove(0);
+        second.name = "second".to_owned();
+        second.title = Some("SECOND".to_owned());
+        second.saml.as_mut().unwrap().id = Some(at(OTHER.to_owned()));
+        wanted.apps.push(second);
+    }
     let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
 
     let mut comes = fixture.database.superuser().await;

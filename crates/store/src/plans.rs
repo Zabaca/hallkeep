@@ -252,8 +252,7 @@ impl Store {
                 .count_saml(&to_count, &say_again, planned.tells.saml)
                 .await?;
             // Before anything of these apps is held: whoever is on their way in holds this first.
-            let connects: Vec<_> = planned.steps.iter().filter_map(connects).collect();
-            tx.hold_saml_sign_ins(&connects).await?;
+            tx.hold_connecting(&planned.steps).await?;
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
             let (marks, named, made) = (planned.marks, planned.named, planned.made);
@@ -788,11 +787,26 @@ impl<'a> Work<'a> {
     }
 }
 
-/// The app whose sign-ins by SAML wait for this.
-fn connects(step: &Step) -> Option<AppId> {
-    match step {
-        Step::ChangeSaml(id, _) => Some(*id),
-        _ => None,
+impl Tx<InOrganization> {
+    /// The sign-ins by SAML that wait for these steps: at the apps that they change, and at those that are one place
+    /// with them then.
+    async fn hold_connecting(&mut self, steps: &[Step]) -> Result<()> {
+        let mut all = Vec::new();
+        for step in steps {
+            match step {
+                Step::AddSamlApp(_, new) => all.push((None, new.connection.clone())),
+                Step::ChangeSaml(id, change) => {
+                    let was = self.saml_connection(*id).await?;
+                    all.push((Some(*id), was.changed(change).0));
+                }
+                _ => {}
+            }
+        }
+        if all.is_empty() {
+            return Ok(());
+        }
+        let all: Vec<_> = all.iter().map(|(app, is)| (*app, is)).collect();
+        self.hold_places(&all).await
     }
 }
 
