@@ -8,7 +8,7 @@
 //! Whoever locks somebody's row in `app_accounts` and their job locks the row first, and of several rows those of
 //! the smaller membership.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::provisioning::{
     AccountThere, Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled,
@@ -188,48 +188,73 @@ struct Place<'a> {
 }
 
 impl Tx<Anywhere> {
-    /// Whether this person still uses an account at this place without the organization: they have the app through another
+    /// Whether each of these still uses an account at this place without the organization: they have the app through another
     /// one, or any other app that is connected to the same place, whoever's it is. No more than the yes or no may be told.
     ///
     /// Many organizations can have one address at an app, where the token says whose accounts are meant. So an account
     /// that is known by another id over there is another one, and does not count.
-    async fn still_uses(self, person: PersonId, at: Place<'_>) -> Result<(Self, bool)> {
-        let mut theirs = self.for_who_still_has(person).await?;
-        if theirs.has_without(at).await? {
-            return Ok((theirs.anywhere(), true));
+    ///
+    /// Each person is asked about in their own scope, and then each owner of other apps once for all of them: hundreds can
+    /// leave at once who have dozens of apps each.
+    async fn still_use(self, all: &[(PersonId, Place<'_>)]) -> Result<(Self, Vec<bool>)> {
+        let mut now = self;
+        let mut still_use = Vec::with_capacity(all.len());
+        let mut others: BTreeMap<Uuid, BTreeMap<Uuid, Vec<usize>>> = BTreeMap::new();
+        for (which, (person, at)) in all.iter().enumerate() {
+            let mut theirs = now.for_who_still_has(*person).await?;
+            let has = theirs.has_without(*at).await?;
+            if !has && at.address.is_some() {
+                for (owner, app) in theirs.other_apps(*at).await? {
+                    let apps = others.entry(owner).or_default();
+                    apps.entry(app).or_default().push(which);
+                }
+            }
+            now = theirs.anywhere();
+            still_use.push(has);
         }
-        let Some(address) = at.address else {
-            return Ok((theirs.anywhere(), false));
-        };
-        let others = theirs.other_apps(at).await?;
-        let mut now = theirs.anywhere();
-        for (owner, app) in others {
+        for (owner, apps) in others {
+            let whom = apps.values().flatten().filter_map(|at| all.get(*at));
+            let whom: BTreeSet<Uuid> = whom.map(|(person, _)| person.as_uuid()).collect();
             let mut there = now
                 .in_one_that_may_have_ended(OrganizationId::from_uuid(owner))
                 .await?;
-            let found: Option<(String, Option<String>)> = sqlx::query_as(
-                "SELECT c.address, (SELECT k.account_id FROM app_accounts k
-                    JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
-                    WHERE k.organization_id = $1 AND k.app_id = $2 AND m.person_id = $3)
-                FROM provisioning c WHERE c.organization_id = $1 AND c.app_id = $2",
+            let connected: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT app_id, address FROM provisioning WHERE organization_id = $1 AND app_id = ANY ($2)",
             )
             .bind(owner)
-            .bind(app)
-            .bind(person.as_uuid())
-            .fetch_optional(there.connection())
+            .bind(each(&Vec::from_iter(apps.keys()), |app| **app))
+            .fetch_all(there.connection())
+            .await?;
+            let known: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+                "SELECT k.app_id, m.person_id, k.account_id FROM app_accounts k
+                    JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+                WHERE k.organization_id = $1 AND k.app_id = ANY ($2) AND m.person_id = ANY ($3)
+                    AND k.account_id IS NOT NULL",
+            )
+            .bind(owner)
+            .bind(each(&connected, |(app, _)| *app))
+            .bind(Vec::from_iter(whom))
+            .fetch_all(there.connection())
             .await?;
             now = there.anywhere();
-            if let Some((other, id)) = found
-                && is_one_place(address, &other)
-                && at
-                    .id
-                    .zip(id.as_deref())
-                    .is_none_or(|(one, other)| one == other)
-            {
-                return Ok((now, true));
+            let known: BTreeMap<_, _> = known
+                .into_iter()
+                .map(|(app, person, id)| ((app, person), id))
+                .collect();
+            for (app, address) in &connected {
+                for which in apps.get(app).into_iter().flatten() {
+                    let (Some((person, at)), Some(is)) =
+                        (all.get(*which), still_use.get_mut(*which))
+                    else {
+                        continue;
+                    };
+                    let id = known.get(&(*app, person.as_uuid()));
+                    let is_same = at.id.zip(id).is_none_or(|(one, other)| one == other);
+                    *is |= is_same && at.address.is_some_and(|at| is_one_place(at, address));
+                }
             }
         }
-        Ok((now, false))
+        Ok((now, still_use))
     }
 }
 
@@ -241,9 +266,8 @@ impl Tx<InOrganization> {
         app: AppId,
         members: &[MembershipId],
     ) -> Result<(Self, BTreeSet<MembershipId>)> {
-        let mut have = BTreeSet::new();
         if members.is_empty() {
-            return Ok((self, have));
+            return Ok((self, BTreeSet::new()));
         }
         let owner = OrganizationId::from_uuid(self.organization());
         let people: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
@@ -258,21 +282,21 @@ impl Tx<InOrganization> {
         .await?;
         let with = self.own_connection(app).await?;
         let address = with.as_ref().map(|with| with.connection.address.as_str());
-        let mut now = self.anywhere();
-        for (member, person, id) in people {
-            let at = Place {
-                owner,
-                app,
-                address,
-                id: id.as_deref(),
-                told: None,
-            };
-            let (back, still_uses) = now.still_uses(PersonId::from_uuid(person), at).await?;
-            now = back;
-            if still_uses {
-                have.insert(MembershipId::from_uuid(member));
-            }
-        }
+        let at = |id| Place {
+            owner,
+            app,
+            address,
+            id,
+            told: None,
+        };
+        let all: Vec<_> = people
+            .iter()
+            .map(|(_, person, id)| (PersonId::from_uuid(*person), at(id.as_deref())))
+            .collect();
+        let (now, still_use) = self.anywhere().still_use(&all).await?;
+        let still_use = people.iter().zip(still_use).filter(|(_, is)| *is);
+        let have = still_use.map(|((member, ..), _)| MembershipId::from_uuid(*member));
+        let have = have.collect();
         Ok((now.in_organization(owner).await?, have))
     }
 
@@ -395,12 +419,12 @@ impl Tx<InOrganization> {
                 told: Some(&told),
                 ..at
             };
-            for person in people.iter().filter(|_| !told.is_empty()) {
-                let (back, still_uses) = now.still_uses(PersonId::from_uuid(*person), at).await?;
-                now = back;
-                if still_uses {
-                    found = so;
-                }
+            let people = people.iter().filter(|_| !told.is_empty());
+            let all: Vec<_> = people.map(|one| (PersonId::from_uuid(*one), at)).collect();
+            let (back, still_use) = now.still_use(&all).await?;
+            now = back;
+            if still_use.contains(&true) {
+                found = so;
             }
         }
         Ok((now.in_organization(owner).await?, found))
@@ -511,7 +535,8 @@ impl Tx<InOrganization> {
                 id: id.as_deref(),
                 told: None,
             };
-            let (now, still_uses) = self.anywhere().still_uses(person, at).await?;
+            let (now, still_use) = self.anywhere().still_use(&[(person, at)]).await?;
+            let still_uses = still_use.contains(&true);
             self = now.in_organization(owner).await?;
             if still_uses {
                 ShouldBe::Stays

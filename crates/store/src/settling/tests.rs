@@ -1372,3 +1372,89 @@ async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
         AND NOT relforcerowsecurity";
     assert_eq!(database.value(open).await, "0");
 }
+
+/// Refusal R40. Many are asked about at once, and nobody gets the answer that another one's app or account gives.
+#[tokio::test]
+async fn of_many_who_leave_at_once_each_has_their_own_answer() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let (robin, admin, kim) = (&a.member, &a.admin, &a.shared);
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let (first, second) = (AppId::new(), AppId::new());
+    let owner = b.organization;
+    for (app, name) in [(first, "first"), (second, "second")] {
+        run(format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{app}', '{owner}', id, '{name}', 'Theirs' FROM issuers LIMIT 1;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{owner}', '{app}', '{owner}')"
+        ))
+        .await;
+    }
+    let connected = async |app: AppId, address: &str| {
+        run(format!(
+            "DELETE FROM provisioning WHERE app_id = '{app}';
+            INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+                VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+        ))
+        .await;
+    };
+    connected(first, HERE).await;
+    connected(second, "https://other.example.com/scim/v2").await;
+    let knows = async |here: &str, there: &str| {
+        run(format!(
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{first}')",
+            a.app
+        ))
+        .await;
+        for (who, there) in [(robin, here), (admin, there)] {
+            run(format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    VALUES ('{}', '{}', '{}', '{who}-id');
+                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    SELECT '{owner}', '{first}', id, '{there}' FROM memberships
+                    WHERE organization_id = '{owner}' AND person_id = '{}'",
+                a.organization,
+                a.app,
+                who.membership,
+                who.person.as_uuid(),
+                who = who.membership,
+            ))
+            .await;
+        }
+    };
+    for (who, app) in [(robin, first), (admin, first), (kim, second)] {
+        let there = MembershipId::new();
+        let person = who.person.as_uuid();
+        run(format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT '{there}', '{owner}', '{person}', 'There', '{there}@example.com'
+                WHERE NOT EXISTS (SELECT FROM memberships WHERE organization_id = '{owner}' AND person_id = '{person}');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), '{owner}', '{app}', id FROM memberships
+                WHERE organization_id = '{owner}' AND person_id = '{person}'"
+        ))
+        .await;
+    }
+    let all = [robin.membership, admin.membership, kim.membership];
+    let have = async || {
+        let have = setup.store().who_still_has(a.organization, a.app, &all);
+        have.await.unwrap()
+    };
+    let (robins, admins) = (
+        format!("{}-id", robin.membership),
+        format!("{}-id", admin.membership),
+    );
+    knows(&robins, "another").await;
+    assert_eq!(have().await, [robin.membership].into());
+    knows("another", &admins).await;
+    assert_eq!(have().await, [admin.membership].into());
+    // Each other's is another one too.
+    knows(&admins, &robins).await;
+    assert_eq!(have().await, [].into());
+    connected(second, HERE).await;
+    assert_eq!(have().await, [kim.membership].into());
+}
