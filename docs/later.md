@@ -414,3 +414,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `hallkeep try --sent` with another organization's address: the command warns, the page still says that the app opens | The page says it too | PR 200 |
 | Provisioning: a yes about an account is held against people's roles when it is said, and it lasts a day at most | Hold it against them once more when it is carried out | PR 198 |
 | `hashing::tests::one_hash_of_ours_is_made_whatever_hash_they_have` (`signin`) was red once on a busy Mac; what it said was not kept, and 100 runs since are green. The one assertion in it that time can move is `most < least * 3`. The cause is not known | Whoever sees it red again keeps the whole output; then count what is made in place of measuring it | PR 201 |
+| Outside logins: how often a server's keys are asked for anew is counted for each sign-in and not for the server, so many at once ask many times | One question at a time for each server | PR 205 |
+| Outside logins: after a lost ring the page says only "Something went wrong here"; giving the secret again mends it. When GitHub refuses the addresses, it reads "answer does not read" | Say what to do; name the permission | PR 205 |
+| Outside logins: no test notices when the last look goes, whether the login was changed while its server was asked | His test is `changed_while_it_is_asked` in `../hallkeep-wt/lists/r205/` | PR 205 |
+| `cargo test -p hallkeep-signin` alone does not build: tokio's `test-util` is missing there | Name it in that crate | PR 205 |
