@@ -48,6 +48,7 @@ pub enum Job {
     GiveRole,
     InvitePerson,
     PersonLeaves,
+    DepartureReport,
     PlanChanges,
     ApplyPlan,
 }
@@ -242,6 +243,19 @@ struct PersonLeaves {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DepartureReport {
+    /// Who left: their email address, their whole name or their id.
+    person: String,
+    /// A line of the report to tick as done, as the report has it. Only when somebody has done it.
+    #[serde(default)]
+    tick: Option<String>,
+    /// A line whose tick to take back.
+    #[serde(default)]
+    untick: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlanChanges {
     /// What to change, in TOML. what_is_here with what=file shows all that is there now in this form. Write
     /// only what you want to set: whatever is not named stays as it is. A list that is named, such as the
@@ -269,7 +283,7 @@ struct ApplyPlan {
 }
 
 impl Job {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::WhatIsHere,
         Self::WhoCanUse,
         Self::ExplainSignIn,
@@ -280,6 +294,7 @@ impl Job {
         Self::GiveRole,
         Self::InvitePerson,
         Self::PersonLeaves,
+        Self::DepartureReport,
         Self::PlanChanges,
         Self::ApplyPlan,
     ];
@@ -300,6 +315,7 @@ impl Job {
             Self::GiveRole => "give_role",
             Self::InvitePerson => "invite_person",
             Self::PersonLeaves => "person_leaves",
+            Self::DepartureReport => "departure_report",
             Self::PlanChanges => "plan_changes",
             Self::ApplyPlan => "apply_plan",
         }
@@ -317,6 +333,7 @@ impl Job {
             Self::GiveRole => "Give or take a role in Hallkeep",
             Self::InvitePerson => "Invite a person",
             Self::PersonLeaves => "Somebody leaves",
+            Self::DepartureReport => "What is left of somebody who left",
             Self::PlanChanges => "Plan several changes",
             Self::ApplyPlan => "Apply a plan",
         }
@@ -354,6 +371,9 @@ impl Job {
             Self::PersonLeaves => {
                 "For somebody who leaves: ends their place in the organization, with every sign-in but those to apps with SAML, their access, groups, roles and the keys that they made. Without now it only says what will end and what is left to do by hand. An owner's or an admin's waits for a person. With on the end begins at that time instead, and with stays that date is taken back: both always wait for a person, and somebody with a role there can read the date."
             }
+            Self::DepartureReport => {
+                "Shows the report on somebody who left: what only a person can see or do, line by line, and who has ticked each. With tick a line is ticked as done, with untick that is taken back: it changes nothing but the report, and is written in the audit log under your name."
+            }
             Self::PlanChanges => {
                 "Works out what several changes at once would do, and for whom, from a text in the form of a configuration file. Changes nothing. For the sign-in rules, for groups and who is in them, and for much at a time."
             }
@@ -376,6 +396,7 @@ impl Job {
             | Self::GiveRole
             | Self::InvitePerson
             | Self::PersonLeaves
+            | Self::DepartureReport
             | Self::ApplyPlan => true,
         }
     }
@@ -392,6 +413,7 @@ impl Job {
             Self::GiveRole => schema_for!(GiveRole),
             Self::InvitePerson => schema_for!(InvitePerson),
             Self::PersonLeaves => schema_for!(PersonLeaves),
+            Self::DepartureReport => schema_for!(DepartureReport),
             Self::PlanChanges => schema_for!(PlanChanges),
             Self::ApplyPlan => schema_for!(ApplyPlan),
         };
@@ -432,6 +454,7 @@ impl Job {
             Self::GiveRole => give_role(asks, read(self, sent)?).await,
             Self::InvitePerson => invite_person(asks, read(self, sent)?).await,
             Self::PersonLeaves => person_leaves(asks, read(self, sent)?).await,
+            Self::DepartureReport => departure_report(asks, read(self, sent)?).await,
             Self::PlanChanges => plan_changes(asks, read(self, sent)?).await,
             Self::ApplyPlan => apply_plan(asks, read(self, sent)?).await,
         }
@@ -1791,6 +1814,22 @@ fn by_hand(report: &Value) -> Value {
         },
         "tokens": "An app that checks tokens by itself can let them in for up to five minutes more.",
     });
+    if items(report, "/apps").any(|app| !is_customer(&app)) {
+        let said = "An app that knows people by their address may give whoever has their address next the old account. Close it there before that address is invited again.";
+        put(&mut left, "before_the_address_is_used_again", said.into());
+    }
+    let open: Value = items(report, "/apps")
+        .filter(|app| app.get("anybody_may_sign_up") == Some(&Value::Bool(true)))
+        .filter(|app| !is_customer(app))
+        .map(short)
+        .collect();
+    if open != json!([]) {
+        let said = json!({
+            "what": "Anybody may sign up to these apps: they can come in again as somebody new, and an app that knows them by their address gives them their old account.",
+            "apps": open,
+        });
+        put(&mut left, "anybody_may_sign_up_to", said);
+    }
     if !unused.is_empty() {
         let named = unused.iter().take(UNUSED_NAMED);
         let could = json!({
@@ -1954,6 +1993,90 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
         put(&mut answer, "only_here", "Hallkeep could not write this report down, so nobody can read it again. Give all of it to the one you act for now.".into());
     }
     Ok(warned(answer, warning))
+}
+
+async fn departure_report<A: Asks>(asks: &A, sent: DepartureReport) -> Done {
+    let whom = one_person(asks, &sent.person).await?;
+    let id = text(&whom, "/id");
+    let tick = match (&sent.tick, &sent.untick) {
+        (None, None) => None,
+        (Some(line), None) => {
+            let body = json!({ "line": line });
+            Some(Ask::put(["people", id, "departure", "ticks"], body))
+        }
+        (None, Some(line)) => {
+            let ask = Ask::delete(["people", id, "departure", "ticks"]);
+            Some(ask.with("line", Some(line.as_str())))
+        }
+        (Some(_), Some(_)) => {
+            return Err(NotDone::refused(
+                "value_wrong",
+                "Give one of tick and untick. Nothing was done.",
+                "Each call changes one line.",
+            ));
+        }
+    };
+    if let Some(ask) = tick {
+        let Answer { said, warning } = change(asks, ask).await?;
+        let answer = json!({ "done": true, "person": person(&whom), "line": line_of(&said) });
+        return Ok(warned(answer, warning));
+    }
+    let report = ask(asks, Ask::get(["people", id, "departure"])).await?;
+    let answer = json!({
+        "person": person(&whom),
+        "left_at": own(text(&report, "/at")),
+        BY_HAND: by_hand(&report),
+        "lines": lines(&report),
+        "next": "Tick a line once somebody has done it: call departure_report with tick set to its line.",
+    });
+    Ok(answer)
+}
+
+/// Each line of a report that needs somebody, with what it is about and who ticked it.
+fn lines(report: &Value) -> Value {
+    let mut lines = Vec::new();
+    for (at, called) in [
+        ("/apps", "app"),
+        ("/files", "file"),
+        ("/invitations", "invitation_to"),
+        ("/keys", "key_of_agent"),
+    ] {
+        for one in items(report, at).filter(|one| !text(one, "/line").is_empty()) {
+            let what = match at {
+                "/apps" => short(one),
+                "/files" => theirs(text(one, "/file")),
+                "/invitations" => theirs(text(one, "/address")),
+                _ => theirs(text(one, "/agent/name")),
+            };
+            let mut line = line_of(one);
+            put(&mut line, called, what);
+            lines.push(line);
+        }
+    }
+    lines.into()
+}
+
+/// A line and its tick. A line of a file holds the file's name, which somebody chose.
+fn line_of(one: &Value) -> Value {
+    let line = text(one, "/line");
+    let line = if line.starts_with("file:") {
+        theirs(line)
+    } else {
+        own(line)
+    };
+    let ticked = one.get("ticked").filter(|ticked| !ticked.is_null());
+    let ticked = ticked.map(|ticked| {
+        let mut said = json!({
+            "by": own(text(ticked, "/by/kind")),
+            "at": own(text(ticked, "/at")),
+        });
+        let name = text(ticked, "/by/name");
+        if !name.is_empty() {
+            put(&mut said, "name", theirs(name));
+        }
+        said
+    });
+    json!({ "line": line, "ticked": ticked })
 }
 
 async fn plan_changes<A: Asks>(asks: &A, sent: PlanChanges) -> Done {

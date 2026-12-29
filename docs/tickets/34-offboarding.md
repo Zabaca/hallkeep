@@ -55,6 +55,16 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `customer`.
 - *Measured:* about 10 ends a second on a machine with a load of 40 to 55: 5,000 due at one moment take 8 minutes. Killed midway, every end is whole, and the next start goes on with the rest.
 
+### 34a, ticks and print (migration 0072)
+
+- **A line that needs a person has a name** (`app:`, `key:`, `invitation:` or `file:` and which one) and is ticked by it: `PUT` and `DELETE /people/{person}/departure/ticks`, `hallkeep person tick` and `untick`, the tool `departure_report`, and a box on the person's page. Each tick and each taking back is one entry of the log, which keeps the line by its id alone, so that nothing in it outlasts the taking out of a name. The first tick stays as it is until it is taken back.
+- **Which apps need a person:** those that they used, or where nobody can say, and not those that they keep as a customer. 33's words for an account that Hallkeep closes are not among this yet: an account that is closed, with its sign-ins ended, has to be left out of `needs_a_person` when 33 writes that in the report.
+- **Keys are one line each,** also several of one agent, since each is made anew by itself.
+- **The two sentences** of `later.md` are in the report, the command, the tool and the page. What an invited person reads at the invitation is as it was.
+- **Print** is the report alone, every part of it open, black on white also where the screen is dark.
+- **On paper** a time has its date, and whoever did something is named: paper is read on another day and by somebody else.
+- **A report that could not be written is not ticked:** there is nothing to keep a tick at.
+
 ### 34e, the names (migration 0073)
 
 `GET` and `DELETE /people/{person}/name`, `hallkeep remove-name` for whoever runs Hallkeep, and in the console a section on the page of somebody who left. No tool and no key: an owner who is there.

@@ -167,6 +167,7 @@ type CameRow = (
     Vec<String>,
     Vec<Option<OffsetDateTime>>,
     bool,
+    Option<Called>,
 );
 
 /// What there is to say of all that a change names.
@@ -720,7 +721,7 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Who signed up from outside and waits, and can open an app by this change, whichever way: it is given to them,
+    /// Who came by themselves and waits, and can open an app by this change, whichever way: it is given to them,
     /// or to a group that they are in, or they come into a group that has one.
     async fn strangers_let_in(&mut self) -> Result<Vec<Named<MembershipId>>> {
         if !self.watched.did.events.iter().any(Event::lets_people_in) {
@@ -797,8 +798,12 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         match who {
-            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::always_waits) => Ok(()),
-            Who::Agent { .. } => {
+            Who::Agent { asks, apps } => {
+                let switch = self.the_apps_switch(&did, apps.as_ref()).await?;
+                // Where the switch says nothing, the organization does.
+                if switch.unwrap_or(!asks) && !did.events.iter().any(Event::always_waits) {
+                    return Ok(());
+                }
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())
             }
@@ -817,6 +822,44 @@ impl Tx<InOrganization> {
                 Ok(self.signed_in_lately(person, session, now).await??)
             }
         }
+    }
+
+    /// What the switch of an app says, where a key that names the app makes a customer of it: go on, or wait,
+    /// whatever its organization says of its agents, since such a key stands on a server that strangers reach.
+    /// None for everything else, and for every other agent. It does not speak for an id that another customer
+    /// had, which always waits.
+    async fn the_apps_switch(
+        &mut self,
+        did: &Did,
+        apps: Option<&BTreeSet<AppId>>,
+    ) -> Result<Option<bool>> {
+        let Some(named) = apps else {
+            return Ok(None);
+        };
+        let made = did.events.iter().find_map(|event| match event {
+            Event::OrganizationMade {
+                for_app: Some(app), ..
+            } if named.contains(&app.id) => Some(app.id),
+            _ => None,
+        });
+        let Some(app) = made else {
+            return Ok(None);
+        };
+        // Held until this is done, so that turning it off waits for it, or it sees that it is off.
+        let on: bool = sqlx::query_scalar(
+            "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let risky = did.events.iter().filter(|event| event.risk().is_some());
+        // On, it lets through the making of one organization and nothing else that is risky.
+        Ok(if on && risky.count() > 1 {
+            None
+        } else {
+            Some(on)
+        })
     }
 
     /// Whether a person reads all that this does before it is done, or did.
@@ -1262,6 +1305,13 @@ impl Tx<InOrganization> {
                 FROM audit_log l
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
                     AND l.details ->> 'invitation' IN (SELECT invitation FROM joined)),
+            by_login AS (
+                SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
+                    l.details #>> '{login,name}' AS title
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'joined_by_outside_login'
+                    AND l.details #>> '{member,id}' = ANY($2::uuid[]::text[])
+                ORDER BY l.details #>> '{member,id}', l.at DESC),
             them AS (
                 SELECT id, name_here, address_key
                 FROM memberships WHERE organization_id = $1 AND id = ANY($2)),
@@ -1285,8 +1335,9 @@ impl Tx<InOrganization> {
                     FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
                 (SELECT coalesce(array_agg(o.ended_at ORDER BY o.place), '{}')
                     FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
-                m.is_stranger
+                m.is_stranger, b.title
             FROM memberships m
+            LEFT JOIN by_login b ON b.member = m.id::text
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
             WHERE m.organization_id = $1 AND m.id = ANY($2)",
@@ -1300,8 +1351,20 @@ impl Tx<InOrganization> {
         self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
-        for (id, person, address, is_said, since, actor, by, handed, names, ended, is_stranger) in
-            rows
+        for (
+            id,
+            person,
+            address,
+            is_said,
+            since,
+            actor,
+            by,
+            handed,
+            names,
+            ended,
+            is_stranger,
+            by_login,
+        ) in rows
         {
             let theirs = shown.get(&PersonId::from_uuid(person));
             // The address from before this change, as it stands beside the name. Of one that they have not said
@@ -1322,6 +1385,7 @@ impl Tx<InOrganization> {
                 }),
                 shown,
                 is_stranger,
+                by_login: by_login.map(|Called(title)| title),
                 like_them: left
                     .map(|(was, until)| Before {
                         was: title_shown(&was),
@@ -1999,8 +2063,6 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// What waits and was asked for with a key that goes back to this person, and stops when they leave. As
-    /// with [`Tx::keys_lowered`], nothing here says whether they are disabled.
     /// The keys of an agent that work, and those that one of its keys made, whether that works or not,
     /// and so on.
     async fn keys_from(

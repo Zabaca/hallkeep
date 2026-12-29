@@ -471,7 +471,7 @@ mod tests {
         fixture.database.run(sql).await;
     }
 
-    /// What is on, what the rules take, and what the log has of both.
+    /// The version that whoever turns it on has to have read.
     async fn version(fixture: &Fixture, login: OutsideLoginId) -> i64 {
         let is = format!("SELECT version::text FROM outside_logins WHERE id = '{login}'");
         fixture.database.value(is).await.parse().unwrap()
@@ -484,6 +484,7 @@ mod tests {
         on.map(|is| is.on)
     }
 
+    /// What is on, what the rules take, and what the log has of both.
     async fn state(fixture: &Fixture, side: &Side) -> String {
         let sql = format!(
             "SELECT concat(

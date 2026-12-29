@@ -1,7 +1,7 @@
 // The real program over an empty database of its own, and a browser with a passkey in software.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
@@ -150,6 +150,52 @@ export class Hallkeep {
     await this.database.unsafe("UPDATE hallkeep.organizations SET agents_need_approval = false");
   }
 
+  /**
+   * Puts an account that nobody here is known by where the program keeps one, for the browser that set off last, and
+   * gives the id of its page. No server of a test could bring one: the program asks each by https.
+   */
+  async cameBack(login: string, came: object): Promise<string> {
+    const [left] = await this.database`
+      SELECT id, login_id, sealed FROM outside_begun WHERE what = 'sign_in' ORDER BY id DESC LIMIT 1`;
+    if (left === undefined) throw new Error("nobody set off");
+    const { going } = JSON.parse(this.opened(left.login_id, left.id, left.sealed));
+    const id = randomUUID();
+    const sealed = this.sealed(login, id, JSON.stringify({ ...came, going }));
+    await this.database`
+      INSERT INTO outside_begun
+        (id, what, organization_id, login_id, edition, browser_hash, sealed, expires_at)
+      SELECT ${id}, 'unknown', organization_id, login_id, edition, ${Buffer.from(going.browser)},
+        ${sealed}, now() + interval '10 minutes'
+      FROM outside_editions WHERE login_id = ${login}`;
+    return id;
+  }
+
+  /** As crates/keys/src/ring.rs seals it: what it is for, which ring key, and AES-256-GCM. */
+  private place(login: string, id: string) {
+    const [, of, key] =
+      /^hk_ring_([0-9a-f]{16})_(\S+)/.exec(this.env.HALLKEEP_KEY_RING ?? "") ?? [];
+    if (of === undefined || key === undefined) throw new Error("the key ring reads otherwise");
+    const uuid = (text: string) => Buffer.from(text.replaceAll("-", ""), "hex");
+    const words = ["hallkeep sealed value", "outside begun"].map((one) => Buffer.from(one));
+    const context = Buffer.concat([words[0] as Buffer, uuid(login), uuid(id), words[1] as Buffer]);
+    return { of: Buffer.from(of, "hex"), key: Buffer.from(key, "base64url"), context };
+  }
+
+  private sealed(login: string, id: string, text: string): Buffer {
+    const { of, key, context } = this.place(login, id);
+    const nonce = randomBytes(12);
+    const seal = createCipheriv("aes-256-gcm", key, nonce).setAAD(context);
+    const body = Buffer.concat([seal.update(text, "utf8"), seal.final()]);
+    return Buffer.concat([Buffer.from([1]), of, nonce, body, seal.getAuthTag()]);
+  }
+
+  private opened(login: string, id: string, sealed: Buffer): string {
+    const { key, context } = this.place(login, id);
+    const open = createDecipheriv("aes-256-gcm", key, sealed.subarray(9, 21)).setAAD(context);
+    open.setAuthTag(sealed.subarray(-16));
+    return Buffer.concat([open.update(sealed.subarray(21, -16)), open.final()]).toString("utf8");
+  }
+
   recoveryLink(): string {
     return linkIn(this.run("recover-owner"));
   }
@@ -283,10 +329,12 @@ export function listen(page: Page, complaints: string[]) {
     // asks for a tab's picture by itself.
     const tabPicture = said.includes("/favicon.ico") && said.includes("img-src");
     // And this of a font whose page was left before it came: NS_BINDING_ABORTED.
-    const left = said.includes("downloadable font: download failed") && said.includes("status=2152398850");
+    const left =
+      said.includes("downloadable font: download failed") && said.includes("status=2152398850");
     // To take a picture in WebKit, Playwright adds a style sheet, which the page's policy refuses. A
     // run without pictures still hears of a sheet of the page's own.
-    const picture = process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
+    const picture =
+      process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
     // A run that keeps a trace, as CI's does, has Playwright put a script of its own into every frame,
     // and Chromium says that the view of a sign-in page does not run it. A script of the view's own would
     // be let through with it, so that it has none is held by `look.rs` of the page and by the journey of

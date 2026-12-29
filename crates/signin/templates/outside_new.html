@@ -1,0 +1,15 @@
+{% extends "door.html" %}
+{% block script %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script>{% endblock %}
+{% block title %}Join {{ place }}{% endblock %}
+{% block question %}Join {{ place }}{% endblock %}
+{% block more %}<p class="lede">You get six digits by email, and type them on the next page. Nobody has joined before that.</p>{% endblock %}
+{% block answer %}
+<form method="post" action="{{ at }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
+{% if let Some(invited) = invited %}<p class="big">The invitation is for <b class="address">{{ invited }}</b>. The link alone does not show that this address is yours.</p>
+<div class="stack"><button class="b yes">Send me a code</button></div>
+{% else %}<div class="f"><label for="address">Your email address</label><input class="in" id="address" name="address" type="email" autocomplete="username" value="{{ address }}"{% if wrong.is_some() %} aria-invalid="true" aria-describedby="address-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong %}<p class="wrong" id="address-wrong" role="alert">{{ message }}</p>{% endif %}</div>
+<button class="b yes">Send me a code</button>
+{% endif %}</form>
+{% if invited.is_none() %}<p class="other"><a href="{{ back }}">I sign in here already</a></p>
+{% endif %}{% endblock %}

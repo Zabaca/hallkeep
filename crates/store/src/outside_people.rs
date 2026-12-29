@@ -525,7 +525,7 @@ impl Tx<AsPerson> {
     }
 
     /// Each statement looks by itself whether the login stands, so that it cannot end between the look and the row.
-    async fn connect(
+    pub(crate) async fn connect(
         &mut self,
         login: OutsideLogin,
         account: &OutsideAccount,
@@ -679,7 +679,7 @@ pub(crate) mod tests {
         OffsetDateTime::now_utc()
     }
 
-    fn account(subject: &str) -> OutsideAccount {
+    pub(crate) fn account(subject: &str) -> OutsideAccount {
         OutsideAccount {
             issuer: ISSUER.to_owned(),
             subject: subject.to_owned(),
@@ -691,7 +691,7 @@ pub(crate) mod tests {
         decided.await.unwrap().expect("they have just signed in")
     }
 
-    async fn came(store: &Store, login: OutsideLogin) -> UnknownAccount {
+    pub(crate) async fn came(store: &Store, login: OutsideLogin) -> UnknownAccount {
         let unknown = UnknownAccount {
             id: Uuid::now_v7(),
             browser: BROWSER,

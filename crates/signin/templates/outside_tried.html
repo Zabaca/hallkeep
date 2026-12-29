@@ -18,15 +18,22 @@
 {% endif %}{% if let Some(came) = &came %}<h2>Who came</h2>
 <p>All of this is what the other server says.</p>
 <dl><dt>Name</dt><dd>{% if let Some(name) = &came.name %}<bdi>{{ name }}</bdi>{% else %}It gives none.{% endif %}</dd>
-<dt>Address</dt><dd>{% for (address, verified) in &came.addresses %}<bdi>{{ address }}</bdi> {% if *verified %}(verified, it says){% else %}(not verified, it says){% endif %}{% if !loop.last %}<br>{% endif %}{% else %}It gives none.{% endfor %}</dd>
-<dt>Its own id for them</dt><dd><code>{{ came.subject }}</code></dd></dl>
-<p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
-<h2>Who that would be here</h2>
+<dt>Address</dt><dd>{% for (address, verified) in &came.addresses %}<bdi>{{ address }}</bdi> {% if let Some(verified) = verified %}{% if *verified %}(verified, it says){% else %}(not verified, it says){% endif %}{% endif %}{% if !loop.last %}<br>{% endif %}{% else %}It gives none.{% endfor %}</dd>
+<dt>Its own id for them</dt><dd><code>{{ came.subject }}</code></dd>{% if let Some(saml) = &came.by_saml %}{% if let Some(kind) = &saml.kind %}
+<dt>What kind of id it says that is</dt><dd><code>{{ kind }}</code></dd>{% endif %}{% endif %}</dl>
+{% if let Some(saml) = &came.by_saml %}{% if saml.is_address %}<p role="alert">Your server tells people apart by their email address. If somebody leaves and somebody else gets the address, they come in here as the person before them. Set the name ID to something that never changes, then try again.</p>
+{% else %}<p>Hallkeep knows somebody again by that id alone.</p>
+{% endif %}<h2>Which certificate signed it</h2>
+<dl><dt>This one</dt><dd><code>{{ saml.signed }}</code></dd></dl>
+{% if !saml.never.is_empty() %}<dl><dt>{% if saml.never.len() == 1 %}This one has{% else %}These have{% endif %} never signed anything</dt><dd>{% for one in &saml.never %}<code>{{ one }}</code>{% if !loop.last %}<br>{% endif %}{% endfor %}</dd></dl>
+<p>Whoever has its key can come in as anybody here who uses this login. If your server is not about to use it, take it out.</p>
+{% endif %}{% else %}<p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
+{% endif %}<h2>Who that would be here</h2>
 <p>{{ came.here }}</p>
 <h2>Who could come</h2>
 <p>{{ came.who_could_come }}</p>
 <h2>What is next</h2>
-<p>Nothing for now. This version of Hallkeep can only try an outside login, and nobody can sign in with it yet. Whoever changes more of it than its title has to try it again.</p>
+<p>{{ came.next }}</p>
 {% endif %}{% if let Some(again) = again %}<p><a class="b" href="{{ again }}">Try it again</a></p>
 {% endif %}</section>
 </main>

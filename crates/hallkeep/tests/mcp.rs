@@ -1169,7 +1169,7 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
             .contains("text_by_others")
     );
     let first = agent.asks("tools/list", json!({}));
-    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 13);
     assert_eq!(
         first["result"]["tools"],
         agent.asks("tools/list", json!({}))["result"]["tools"]
@@ -1290,6 +1290,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             (SELECT id FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery');
         DELETE FROM organizations WHERE title LIKE 'Customers of %' OR title = 'Lakeside Bakery';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links; DELETE FROM app_their_ids;
+        DELETE FROM customer_letters;
         DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1361,6 +1362,9 @@ async fn all_that_is_told(
     let asked = by_agent(place, key, "post", &asked, &role).await;
     assert_eq!(asked.0, 202, "{}", asked.1);
     for (path, _, about) in routes.iter().filter(|(_, method, _)| *method == "get") {
+        if is_of_an_apps_key(about) {
+            continue;
+        }
         let at = place.filled_in(path).await;
         for (n, filter) in (0..).zip(filters(path, about, &app, &id.to_string())) {
             // One session may ask only so much at once.
@@ -1375,7 +1379,10 @@ async fn all_that_is_told(
         }
     }
 
-    for (path, method, _) in routes.iter().filter(|(_, method, _)| *method != "get") {
+    let writes = routes
+        .iter()
+        .filter(|(_, method, about)| *method != "get" && !is_of_an_apps_key(about));
+    for (path, method, _) in writes {
         for (first, body) in about_a_person(method, path, &app, &id.to_string(), &other) {
             for by_an_agent in [true, false] {
                 database.run(as_it_was.clone()).await;
@@ -1435,6 +1442,18 @@ async fn all_that_is_told(
     told.into_iter()
         .map(|(what, said)| (without_what_is_new(&what), without_what_is_new(&said)))
         .collect()
+}
+
+/// Only the app's own key calls these, at a customer of it. What it is told there is tried in `api`.
+fn is_of_an_apps_key(about: &Value) -> bool {
+    let of_a_key = [
+        "see_customer",
+        "list_customer_people",
+        "invite_to_customer_app",
+        "give_customer_access",
+        "take_customer_access",
+    ];
+    of_a_key.contains(&about["operationId"].as_str().unwrap())
 }
 
 /// How a route that reads is asked: as it is, and by each of its filters with all that it takes. What takes
@@ -1609,6 +1628,8 @@ fn about_a_person(
         ),
         // No key reaches it, and nobody but an owner, who is told the same of everybody who has not left.
         ("delete", "/people/{person}/name") => Vec::new(),
+        // A report is only on who has left, and they are here.
+        ("put" | "delete", "/people/{person}/departure/ticks") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
@@ -1640,6 +1661,7 @@ fn about_a_person(
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
         )
+        | ("post" | "delete", "/apps/{app}/customer-making")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {
@@ -1686,6 +1708,10 @@ async fn by_tools(
             "who_can_use" => vec![json!({ "app": app }), person],
             "explain_sign_in" | "end_access" | "give_access" => vec![person],
             "person_leaves" => vec![json!({ "person": id.to_string() })],
+            "departure_report" => vec![
+                json!({ "person": id.to_string() }),
+                json!({ "person": id.to_string(), "tick": "file:main.toml" }),
+            ],
             "plan_changes" => vec![
                 json!({ "text": "[rules]\nmethods = [\"email_code\"]\n" }),
                 json!({ "text": file }),

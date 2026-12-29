@@ -91,6 +91,8 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let says = format!("Look at {one}, and at {two} too.");
     let says = says.as_str();
     let who = json!({ "id": ID, "name": ORDERS, "address": format!("{ORDERS}@example.com") });
+    let ticked =
+        json!({ "by": { "kind": "person", "name": ORDERS }, "at": "2027-01-10T09:30:00Z" });
     let app = json!({ "id": ID, "name": ORDERS, "title": ORDERS, "enabled": true, "grants": 0 });
     let group = json!({ "id": ID, "name": ORDERS, "title": ORDERS });
     let list = |one: Value| json!({ "items": [one], "next": ORDERS });
@@ -125,6 +127,9 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             put(&mut one, "groups", json!([group]));
             list(one)
         }
+        (Method::Put | Method::Delete, ["people", _, "departure", "ticks"]) => {
+            json!({ "line": format!("file:{ORDERS}"), "ticked": ticked })
+        }
         (Method::Get, ["people", _, "departure"]) | (Method::Delete, ["people", _]) => json!({
             "person": who, "roles": [ORDERS], "groups": [group], "log_since": ORDERS,
             "apps": [
@@ -132,7 +137,9 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
                     "sign_ins": { "state": ORDERS, "why": ORDERS } },
                 { "name": ORDERS, "title": ORDERS, "last_opened_at": null, "sign_ins": { "state": "none" } },
             ],
-            "keys": [{ "agent": who }], "invitations": [{ "address": ORDERS }], "files": [{ "file": ORDERS }],
+            "keys": [{ "agent": who, "line": format!("key:{ID}"), "ticked": null }],
+            "invitations": [{ "address": ORDERS }],
+            "files": [{ "file": ORDERS, "line": format!("file:{ORDERS}"), "ticked": ticked }],
             "files_unknown": [ORDERS], "unread": [ORDERS], "requests": [{ "id": ORDERS, "agent": who }],
         }),
         (Method::Get, ["people", _]) => {
@@ -311,6 +318,12 @@ async fn orders_in_what_others_wrote_arrive_as_data_alone() {
         ),
         ("person_leaves", json!({ "person": ID })),
         ("person_leaves", json!({ "person": ID, "now": true })),
+        ("departure_report", json!({ "person": ID })),
+        ("departure_report", json!({ "person": ID, "tick": "app:1" })),
+        (
+            "departure_report",
+            json!({ "person": ID, "untick": "app:1" }),
+        ),
         ("plan_changes", json!({ "text": "x" })),
         ("apply_plan", json!({ "plan": ID })),
         ("apply_plan", json!({ "plan": "waits" })),

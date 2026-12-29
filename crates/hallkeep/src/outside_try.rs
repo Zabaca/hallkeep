@@ -245,7 +245,7 @@ pub struct Page {
 pub struct All {
     pub fixture: Fixture,
     pub ring: Arc<KeyRing>,
-    routes: TowerToHyperService<Router>,
+    pub routes: TowerToHyperService<Router>,
     api: TowerToHyperService<Router>,
     pub theirs: Arc<Theirs>,
     pub login: OutsideLoginSettings,
@@ -254,6 +254,11 @@ pub struct All {
 
 impl All {
     pub async fn start() -> Self {
+        Self::start_where(false).await
+    }
+
+    /// The same where the installation has a mail server, or none.
+    pub async fn start_where(sends_mail: bool) -> Self {
         let fixture = Fixture::create().await;
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let theirs = Arc::new(Theirs::new());
@@ -276,7 +281,10 @@ impl All {
             Arc::new(apps),
         );
         let others = hallkeep_signin::Others {
-            domains: hallkeep_sign_up::Domains::default(),
+            domains: hallkeep_sign_up::Domains {
+                throwaway: hallkeep_sign_up::Throwaway::with("thrown-away.example").unwrap(),
+                ..hallkeep_sign_up::Domains::default()
+            },
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.clone(), crate::outgoing::outgoing("")),
             sends: Asks(theirs.clone()),
@@ -287,7 +295,7 @@ impl All {
             Arc::default(),
             keys,
             ring.clone(),
-            false,
+            sends_mail,
             others,
         );
         let by = Acting::operator(fixture.a.organization);
@@ -420,7 +428,7 @@ impl All {
         }
     }
 
-    fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
+    pub fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
         format!("/outside/try/{}/{login}", side.organization)
     }
 
@@ -491,7 +499,7 @@ impl All {
     }
 
     /// Every row that there is, by its table.
-    async fn rows(&self) -> BTreeMap<String, String> {
+    pub async fn rows(&self) -> BTreeMap<String, String> {
         let tables = "SELECT string_agg(relname::text, ' ') FROM pg_class
             WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'";
         let mut rows = BTreeMap::new();
@@ -939,7 +947,7 @@ async fn the_page_of_a_try_says_what_is_missing_and_what_is_given_away() {
 
 /// Everything that is logged, at its most talkative.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(pub Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Log {
     fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {

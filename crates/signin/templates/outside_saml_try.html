@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+<title>Try {{ title }}</title>
+</head>
+<body>
+<main class="leaves whole">
+<section class="leaf">
+<h1>Try {{ title }}</h1>
+<p class="lede">You go there and come back with an account of your own. A try signs nobody in, connects nobody and lets nobody join.</p>
+</section>
+<section class="leaf sheet trial" aria-label="The outside login">
+<h2>Enter this at the other server first</h2>
+<dl><dt>Our metadata, which is also our ID</dt><dd><code>{{ our_id }}</code></dd>
+<dt>Where answers go</dt><dd><code>{{ answers_at }}</code></dd></dl>
+<p>{{ found_at }}</p>
+<p>If your server shows a page of its own that says no, it does not know Hallkeep yet. Compare our ID there, letter for letter.</p>
+<h2>The other server</h2>
+{% if !missing.is_empty() %}<p>This is not here yet: {% for one in &missing %}{{ one }}{% if !loop.last %}, {% endif %}{% endfor %}.</p>
+{% else if let Some(trouble) = &trouble %}<p role="alert">{{ trouble.detail }}</p>
+<p>{{ trouble.whose }}</p>
+{% endif %}<dl>{% if let Some(them) = &them %}<dt>It calls itself</dt><dd><code>{{ them }}</code></dd>{% endif %}{% if let Some((host, address)) = &sign_in %}
+<dt>People sign in at</dt><dd><b>{{ host }}</b><br><code>{{ address }}</code></dd>{% endif %}</dl>
+<h2>Who could come</h2>
+<p>{{ who_could_come }}</p>
+<h2>What you give away</h2>
+<p>{{ they_learn }}</p>
+<p>{{ whoever_runs_it }}</p>
+{% if missing.is_empty() && trouble.is_none() %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Go on to {{ title }}</button></form>
+{% endif %}</section>
+</main>
+</body>
+</html>
