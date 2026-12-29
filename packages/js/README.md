@@ -110,15 +110,21 @@ The two secrets do not go into that file: `wrangler secret put CLIENT_SECRET`, a
 
 Each customer is an organization, and **a sign-in is somebody at one of them.** Whoever belongs to two has the same `sub` at both. Three rules keep their data apart:
 
-1. **Keep everything by `session.organization.id`,** and what is somebody's own by that and `session.person.sub` together. By `sub` or `email` alone, what Ana has at Lakeside Bakery shows at Harbor Books.
+1. **Keep everything by `session.organization.id`,** and look for each thing by that and its own id together: at `/o/<Lakeside>/notes/17`, note 17 can be of Harbor Books, and only your query sees it. Keep what is somebody's own by that and `session.person.sub` together. By `sub` or `email` alone, what Ana has at Lakeside Bakery shows at Harbor Books.
 2. **Name the organization in the address of each page and form,** such as `/o/<id>/notes`, **and ask for the session there:**
 
    ```js
    const session = await hallkeep.session(request, { organization: idFromTheAddress });
    ```
 
-   A browser has one sign-in. Somebody who goes over to Harbor Books in one tab still has a form of Lakeside Bakery open in another, and without this it would write into the wrong one. With it, that throws a `HallkeepError` with the code `organization` (409), and `hallkeep.problem` answers with a page that has the button to go over.
+   A browser has one sign-in. Somebody who goes over to Harbor Books in one tab still has a form of Lakeside Bakery open in another, and without this it would write into the wrong one. With it, that throws a `HallkeepError` with the code `organization` (409), and `hallkeep.problem` answers with a page that has the button to go over. The same goes for what the script of a page fetches: give the organization in those addresses too. One that is given and is undefined, as when a route has another name for it, is an error and not a sign-in at any.
 3. **Look at the role each time:** `session.hasRole("editor")`. The app names its roles once, in `roles`, and any other is an error. Roles are those at this organization.
+
+**Your own forms need a guard against sister hosts.** The cookie does not come with a form of another site, but it does with one of `other.example.com` when the app is at `app.example.com`. The library's routes turn that away, and yours can too:
+
+```js
+if (request.method === "POST" && request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 403 });
+```
 
 To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `organization` or without it to be asked, and with `return_to`. A link cannot do it. `signInPath("/", { organization })` leads somebody who is not signed in yet to that one.
 
@@ -131,7 +137,7 @@ At Hallkeep this is the parameter `organization` of the request to sign in, for 
 ## What you get
 
 - `session.person` has `sub`, `name`, `email` and `emailVerified`. `sub` never changes. `email` is there only when Hallkeep knows that the address is theirs, and another organization can show another one.
-- Every five minutes `session` asks Hallkeep again whether the person may still be there, and which roles they have. **A role that was taken away can work for those five minutes,** since Hallkeep tells an app at once only of whoever lost it altogether. `refresh(request)` asks now: call it before what cannot be undone. When Hallkeep does not answer, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
+- Every five minutes `session` asks Hallkeep again whether the person may still be there, and which roles they have. **A role that was taken away can work for those five minutes,** since Hallkeep tells an app at once only of whoever lost it altogether. `refresh(request)` asks now: call it before what cannot be undone, and not for every request. Several calls at one moment for one person, from several copies of the app, can sign that person out. When Hallkeep does not answer, or does not say which roles they have by now, both throw a `HallkeepError` with the code `unavailable`, and the app keeps the sign-in. If Hallkeep did answer and the answer was lost both times it was asked, Hallkeep may end the sign-in when the person comes back more than 30 seconds later, and they sign in again.
 - `signInPath("/reports")` comes back to that path. Only paths of your app count, and one of more than 2,000 letters leads to the front page.
 - Signing out is a `POST` to `signOutPath`. It ends the sign-in at Hallkeep too: for that the browser is sent there with the ID token in the address, so the browser's history and the logs in front of Hallkeep can hold it.
 - PKCE, `state` and `nonce` are always on. The browser has one cookie with a sealed id; the tokens are kept in your store, sealed.

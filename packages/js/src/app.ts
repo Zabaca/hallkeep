@@ -11,7 +11,7 @@ import { type At, keysAreAway, tokenCheck, type TokenCheck, tokenWho, type Token
 import { cookiesOf, setCookie } from "./cookies.ts";
 import { HallkeepError, type Log, noting, toConsole } from "./errors.ts";
 import { ALGORITHMS, issuerAt } from "./issuer.ts";
-import { claimedId, mustBeAt, organizationId, type Present, presents, type Told, told } from "./person.ts";
+import { askedFor, claimedId, mustBeAt, organizationId, type Present, presents, type Told, told } from "./person.ts";
 import { sealer } from "./seal.ts";
 import type { Store } from "./store.ts";
 
@@ -66,7 +66,8 @@ export interface Hallkeep<Role extends string = string> {
    * they would otherwise read or change the wrong one's.
    */
   session(request: Request, at?: At): Promise<Session<Role> | null>;
-  /** The same, asking Hallkeep now: before what cannot be undone. */
+  /** The same, asking Hallkeep now: before what cannot be undone, and not for every request. Each call uses
+   * up a refresh token, and several at one moment from several copies of the app can sign somebody out. */
   refresh(request: Request, at?: At): Promise<Session<Role> | null>;
   /** Where a link to sign in leads. `returnTo` is a path of this app. */
   signInPath(returnTo?: string, options?: SignInOptions): string;
@@ -116,6 +117,8 @@ interface Kept extends Told {
   accessToken: string;
   accessEnds: number;
   idToken: string;
+  /** False from the new token on until Hallkeep has said who they are by now: what stands here is older. */
+  whole: boolean;
 }
 
 function random(): string {
@@ -218,7 +221,8 @@ export function createHallkeep<const Role extends string = never>(options: Optio
     const sealed = await store.get(key);
     if (!sealed) return undefined;
     const kept = await seals.open<Kept>("hallkeep-record", sealed);
-    if (!kept || kept.key !== key) return undefined;
+    // One of a version that kept less counts for nobody: they sign in again.
+    if (!kept || kept.key !== key || typeof kept.whole !== "boolean") return undefined;
     if (await store.get(under("ended", kept.sid))) {
       await store.delete(key);
       return undefined;
@@ -255,10 +259,11 @@ export function createHallkeep<const Role extends string = never>(options: Optio
     }
   }
 
-  async function ask(key: string): Promise<Session<Role> | null> {
+  /** Asks Hallkeep who they are by now, with a new token unless `renews` is false and the one there holds. */
+  async function ask(key: string, renews: boolean): Promise<Session<Role> | null> {
     const { configuration } = await read();
     // What is in the store now, and not what a request read before: each refresh token is used once.
-    const kept = await load(key);
+    let kept = await load(key);
     if (!kept) return null;
 
     const over = async (error: unknown): Promise<null> => {
@@ -272,32 +277,49 @@ export function createHallkeep<const Role extends string = never>(options: Optio
       throw failed(error);
     };
 
-    let tokens: Awaited<ReturnType<typeof oidc.refreshTokenGrant>>;
-    try {
-      tokens = await twice(() => oidc.refreshTokenGrant(configuration, kept.refreshToken));
-    } catch (error) {
-      return over(error);
-    }
-    const refreshToken = tokens.refresh_token ?? kept.refreshToken;
     /** What they had here is somebody else's or another organization's, so nothing of it goes on. */
-    const another = async (): Promise<never> => {
+    const another = async (refreshToken: string): Promise<never> => {
       await store.delete(key);
       await giveBack(configuration, refreshToken);
       throw new HallkeepError("sign_in", "Hallkeep answered for somebody else, or for another organization, than this sign-in is for. Sign in again.");
     };
-    const claims = tokens.claims();
-    if (claims && (claims.sub !== kept.person.sub || claimedId(claims) !== kept.organization.id)) return another();
-    // Signed out while Hallkeep was asked: it stays so.
-    if (!(await load(key))) return null;
-    const next: Kept = {
-      ...kept,
-      refreshToken,
-      accessToken: tokens.access_token,
-      accessEnds: Date.now() + (tokens.expiresIn() ?? 0) * 1000,
-      idToken: tokens.id_token ?? kept.idToken,
-    };
-    // Kept before anything else is asked: the token that was used up is good for nothing now.
-    await keep(next);
+    let next = kept;
+    if (renews || kept.accessEnds - Date.now() <= SOON) {
+      let tokens: Awaited<ReturnType<typeof oidc.refreshTokenGrant>>;
+      try {
+        let first = true;
+        tokens = await twice(async () => {
+          // Asked again seconds later: another process may have gone on from it, and it is used up.
+          if (!first) kept = (await load(key)) ?? kept!;
+          first = false;
+          return oidc.refreshTokenGrant(configuration, kept!.refreshToken);
+        });
+      } catch (error) {
+        return over(error);
+      }
+      const refreshToken = tokens.refresh_token ?? kept.refreshToken;
+      const claims = tokens.claims();
+      if (claims && (claims.sub !== kept.person.sub || claimedId(claims) !== kept.organization.id)) return another(refreshToken);
+      const now = await load(key);
+      // Signed out while Hallkeep was asked: it stays so.
+      if (!now) return null;
+      if (now.refreshToken === kept.refreshToken) {
+        next = {
+          ...kept,
+          refreshToken,
+          accessToken: tokens.access_token,
+          accessEnds: Date.now() + (tokens.expiresIn() ?? 0) * 1000,
+          idToken: tokens.id_token ?? kept.idToken,
+          whole: false,
+        };
+        // Kept before anything else is asked: the token that was used up is good for nothing now.
+        await keep(next);
+      } else {
+        // Another process wrote the same answer, or went on from it. What it wrote stays.
+        next = now;
+      }
+    }
+    const { refreshToken } = next;
     let says: Record<string, unknown>;
     try {
       says = await oidc.fetchUserInfo(configuration, next.accessToken, kept.person.sub);
@@ -305,16 +327,16 @@ export function createHallkeep<const Role extends string = never>(options: Optio
       return over(error);
     }
     const found = told(kept.person.sub, kept.organization.id, says);
-    if (!found) return another();
-    Object.assign(next, found);
+    if (!found) return another(refreshToken);
     const now = await load(key);
     if (!now) return null;
     if (now.refreshToken !== refreshToken) {
       // The one from before again: whoever reads next would send a token that was used up.
       if (now.refreshToken === kept.refreshToken) throw late();
-      // Another process went on from what this one wrote, and has asked later.
-      return shown(now);
+      // Another process went on from there. Its token stays, and it may not have heard yet who they are.
+      return shown({ ...now, ...found });
     }
+    next = { ...now, ...found, whole: true };
     await keep(next);
     return shown(next);
   }
@@ -324,11 +346,11 @@ export function createHallkeep<const Role extends string = never>(options: Optio
   // Hallkeep's same answer.
   const shares = globalThis.navigator?.userAgent !== "Cloudflare-Workers";
   const asking = new Map<string, Promise<Session<Role> | null>>();
-  function refreshed(key: string): Promise<Session<Role> | null> {
-    if (!shares) return ask(key);
+  function refreshed(key: string, renews: boolean): Promise<Session<Role> | null> {
+    if (!shares) return ask(key, renews);
     let running = asking.get(key);
     if (!running) {
-      running = ask(key).finally(() => asking.delete(key));
+      running = ask(key, renews).finally(() => asking.delete(key));
       asking.set(key, running);
     }
     return running;
@@ -452,6 +474,7 @@ export function createHallkeep<const Role extends string = never>(options: Optio
       accessToken: tokens.access_token,
       accessEnds: Date.now() + (tokens.expiresIn() ?? 0) * 1000,
       idToken: tokens.id_token!,
+      whole: true,
     });
     if ((await load(key))?.refreshToken !== tokens.refresh_token) throw late();
     // Who was signed in here before, if anyone, is replaced, and that sign-in ends at Hallkeep too.
@@ -529,11 +552,12 @@ export function createHallkeep<const Role extends string = never>(options: Optio
 
   function problem(error: HallkeepError, request: Request): Response {
     const { organization } = error;
+    const to = wanted(request);
     const field = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escaped(value)}">`;
     const onward =
       error.code === "organization" && organization
-        ? `<form method="post" action="${base}/switch">${field("organization", organization)}${field("return_to", wanted(request))}<button>Go to the other organization</button></form><p><a href="/">Stay here</a></p>`
-        : `<p><a href="${escaped(signInPath(wanted(request)))}">Sign in</a></p>`;
+        ? `<form method="post" action="${base}/switch">${field("organization", organization)}${field("return_to", to)}<p>The button signs you in there and opens ${to === "/" ? "the front page" : `<b>${escaped(to)}</b>`}.${request.method === "GET" ? "" : " What you sent is not sent again."}</p><button>Go to the other organization</button></form><p><a href="/">Stay here</a></p>`
+        : `<p><a href="${escaped(signInPath(to))}">Sign in</a></p>`;
     const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in</title><p>${escaped(error.shown)}</p>${onward}</html>`;
     return new Response(html, {
       status: error.status,
@@ -578,12 +602,13 @@ export function createHallkeep<const Role extends string = never>(options: Optio
   }
 
   /** The sign-in of this browser, held against the organization that is asked for before Hallkeep is. */
-  async function here(request: Request, at: At = {}, now = false): Promise<Session<Role> | null> {
+  async function here(request: Request, at?: At, now = false): Promise<Session<Role> | null> {
+    const asked = askedFor(at);
     const key = await keyOf(request);
     const kept = key ? await load(key) : undefined;
     if (!key || !kept) return null;
-    mustBeAt(at.organization, kept.organization);
-    return !now && kept.accessEnds - Date.now() > SOON ? shown(kept) : refreshed(key);
+    mustBeAt(asked, kept.organization);
+    return !now && kept.whole && kept.accessEnds - Date.now() > SOON ? shown(kept) : refreshed(key, now);
   }
 
   const tokens = { issuer, clientId, log, ...(options.fetch ? { fetch: options.fetch } : {}) };

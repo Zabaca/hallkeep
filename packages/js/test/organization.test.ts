@@ -54,6 +54,30 @@ describe("a session is at one organization", () => {
   });
 });
 
+test("an organization that is asked for and is not there is an error, and not a sign-in at any", async () => {
+  const one = setUp();
+  const request = one.browser.request("/");
+  const token = await sign("at+jwt", { sid: "any" });
+  for (const nothing of [undefined, null] as unknown as string[]) {
+    const at = { organization: nothing };
+    const asks = [
+      () => one.app.session(request, at),
+      () => one.app.refresh(request, at),
+      () => one.app.check(token, at),
+      () => one.app.who(token, at),
+    ];
+    for (const ask of asks) {
+      const error = await ask().then(
+        () => undefined,
+        (error) => error,
+      );
+      expect(error).toBeInstanceOf(HallkeepError);
+      expect(error.code).toBe("settings");
+      expect(one.logged.pop()).toContain(`at the organization ${nothing}`);
+    }
+  }
+});
+
 describe("roles", () => {
   test("one that the app does not name is given to nobody, and asking for it is an error", async () => {
     const one = setUp();
@@ -253,7 +277,7 @@ describe("a link", () => {
 
   test("back to a long path fits into a cookie, and to one that is too long goes to the front page", async () => {
     const path = (letters: number) => `/${"a".repeat(letters - 1)}`;
-    for (const [asked, back] of [[path(2000), path(2000)], [path(2001), "/"], [`/${"é".repeat(1500)}`, "/"]] as const) {
+    for (const [asked, back] of [[path(2000), path(2000)], [path(2001), "/"], [`/${"é".repeat(1500)}`, "/"], [`/#${"\\".repeat(1998)}`, "/"]] as const) {
       const one = setUp();
       const begun = await one.app.handle(one.browser.request(one.app.signInPath(asked, { organization: HARBOR.id })));
       for (const line of begun!.headers.getSetCookie()) expect(line.length).toBeLessThan(4096);
@@ -277,7 +301,11 @@ describe("the page that says what went wrong", () => {
     // Another organization wrote its title.
     expect(page).toContain("Harbor &lt;Books&gt;");
     expect(page).not.toContain("<script>");
-    expect(await ask(one.browser.request("/notes", { method: "POST" }))).toContain('name="return_to" value="/"');
+    expect(page).toContain("opens <b>/o/x%22%3E%3Cscript%3E?a=1&amp;b=2</b>.");
+    expect(page).not.toContain("not sent again");
+    const form = await ask(one.browser.request("/notes", { method: "POST" }));
+    expect(form).toContain('name="return_to" value="/"');
+    expect(form).toContain("opens the front page. What you sent is not sent again.");
   });
 
   test("and the answer for an API have no words about the settings", async () => {

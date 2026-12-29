@@ -21,8 +21,8 @@ use crate::shown::{pairs, text};
 
 #[derive(Subcommand)]
 pub enum Look {
-    /// What the sign-in pages show of the organization and of its apps: a picture, a colour, and links to
-    /// help, terms and privacy.
+    /// What the sign-in pages show of the organization and of its apps: a picture, a colour, a line of
+    /// text, and links to help, terms and privacy.
     Look {
         #[command(flatten)]
         place: Place,
@@ -48,6 +48,10 @@ pub enum LookCommand {
         /// stands on it, buttons too, is drawn so that it can be read
         #[arg(long)]
         colour: Option<String>,
+        /// One line of your own words, shown under your organization's name. Nothing in it can be a link
+        /// or a number to call
+        #[arg(long)]
+        line: Option<String>,
         /// Where somebody who cannot get in asks for help, beginning with https://
         #[arg(long = "help-address", value_name = "ADDRESS")]
         help_address: Option<String>,
@@ -102,6 +106,7 @@ pub enum LookCommand {
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Part {
     Colour,
+    Line,
     HelpAddress,
     TermsAddress,
     PrivacyAddress,
@@ -111,6 +116,7 @@ impl Part {
     fn field(self) -> &'static str {
         match self {
             Self::Colour => "colour",
+            Self::Line => "line",
             Self::HelpAddress => "help_address",
             Self::TermsAddress => "terms_address",
             Self::PrivacyAddress => "privacy_address",
@@ -181,6 +187,7 @@ pub async fn run(server: &Server, command: &Look) -> Done {
         LookCommand::Set {
             app,
             colour,
+            line,
             help_address,
             terms_address,
             privacy_address,
@@ -188,6 +195,7 @@ pub async fn run(server: &Server, command: &Look) -> Done {
         } => {
             let given = [
                 (Part::Colour, colour),
+                (Part::Line, line),
                 (Part::HelpAddress, help_address),
                 (Part::TermsAddress, terms_address),
                 (Part::PrivacyAddress, privacy_address),
@@ -264,6 +272,7 @@ fn shown(said: &Value) -> String {
         pictured("Picture", "picture"),
         pictured("Picture for dark", "picture_dark"),
         part("Colour", "colour"),
+        part("Line", "line"),
         part("Help", "help_address"),
         part("Terms", "terms_address"),
         part("Privacy", "privacy_address"),

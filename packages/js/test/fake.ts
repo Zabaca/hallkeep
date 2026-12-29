@@ -57,6 +57,10 @@ export class Fake {
   refreshes = 0;
   private readonly codes = new Map<string, { nonce: string; challenge: string; sid: string }>();
   private readonly at = new Map<string, typeof LAKESIDE>();
+  /** Gives the same answer again to a refresh token that comes again within 30 seconds, as Hallkeep does
+   * until the one that it gave is used. */
+  repeats = false;
+  private readonly given = new Map<string, { at: number; next: string; said: Response }>();
   /** Each refresh token and whether it was used, by sign-in. */
   private readonly families = new Map<string, Map<string, boolean>>();
 
@@ -133,12 +137,16 @@ export class Fake {
     const [sid] = [...this.families].find(([, tokens]) => tokens.has(token)) ?? [];
     if (!sid) return refuse();
     const family = this.families.get(sid)!;
+    const before = this.given.get(token);
+    if (this.repeats && before && Date.now() - before.at < 30_000 && family.get(before.next) === false) return before.said.clone();
     if (family.get(token)) {
       this.families.delete(sid);
       return refuse();
     }
     family.set(token, true);
-    return this.tokens(sid, {});
+    const said = await this.tokens(sid, {});
+    this.given.set(token, { at: Date.now(), next: [...family.keys()].at(-1)!, said });
+    return said.clone();
   }
 
   private async tokens(sid: string, more: JWTPayload): Promise<Response> {

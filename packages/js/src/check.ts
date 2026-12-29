@@ -4,7 +4,7 @@ import { errors, jwtVerify } from "jose";
 import * as oidc from "openid-client";
 import { HallkeepError, type Log, noting, toConsole } from "./errors.ts";
 import { ALGORITHMS, issuerAt } from "./issuer.ts";
-import { claimedId, mustBeAt, type Present, presents, told } from "./person.ts";
+import { askedFor, claimedId, mustBeAt, type Present, presents, told } from "./person.ts";
 
 export interface TokenCheckOptions {
   /** Hallkeep's public address, exactly as it is set there. */
@@ -19,7 +19,8 @@ export interface TokenCheckOptions {
 /** What a token has to be, beside good. */
 export interface At {
   /** The id of the organization that this is about, from the address or the body of the request. A sign-in
-   * at another one is refused with the code `organization`. */
+   * at another one is refused with the code `organization`. Left out, any will do; given as undefined, it is
+   * an error. */
   organization?: string;
 }
 
@@ -112,8 +113,9 @@ export function tokenCheck(options: TokenCheckOptions): TokenCheck {
 
   return (sent, at) =>
     noting(log, async () => {
+      const asked = askedFor(at);
       const claims = await check(bearer(sent));
-      mustBeAt(at?.organization, { id: claims.organization.id, title: "" });
+      mustBeAt(asked, { id: claims.organization.id, title: "" });
       return claims;
     });
 }

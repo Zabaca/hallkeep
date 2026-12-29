@@ -94,6 +94,14 @@ export function presents<Role extends string>(roles: readonly Role[]): (told: To
   };
 }
 
+/** The id that is asked for, if one is. One that is named and is not there is a mistake in the app, such as a
+ * part of the address that has another name: to pass over it would ask for none without a word. */
+export function askedFor(at: { organization?: string } = {}): string | undefined {
+  if (!("organization" in at)) return undefined;
+  if (typeof at.organization === "string") return at.organization;
+  throw new HallkeepError("settings", `The app asks for a sign-in at the organization ${at.organization}. Give the id from the address of the page, or leave organization out where a page is of none.`);
+}
+
 /** Turns away whoever is at another organization than the one that is asked for. */
 export function mustBeAt(asked: string | undefined, here: Pick<Organization, "id" | "title">): void {
   if (asked === undefined || organizationId(asked) === here.id) return;
