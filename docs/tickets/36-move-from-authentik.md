@@ -606,6 +606,8 @@ With one that is not `same` it says "Do not switch this app". With nobody who wa
 - *Of an app that is open to other organizations too* it says how many, and that nobody there was looked at.
 - *`ids_kept` and `new_to_it` are gone from the JSON,* since they said that an id is kept and not which. `check` needs a key that may manage apps now, where one that may read was enough.
 
+**Tried** against a real authentik 2026.11 with 200 people: of the ten apps with ids that are kept, `check` says of four that they can be switched. Of six it does not know, since nobody can open them here yet, as the page announced. No app was switched: that is 36e-2.
+
 **What it does not see:** whoever opened the app through another organization, more than a day after they were signed out of it (36d-2b), counts as `none_kept`. Once the page has kept an id for them it says `same`, although the app was told another before. The guide says to let nobody open an app from here before its ids are kept. And only the app knows what it has: the guide says to compare three ids in it.
 
 ## 36d-2c, the name: built
