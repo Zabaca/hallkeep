@@ -494,3 +494,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A look's picture that never comes leaves an empty frame in Firefox, and one with a question mark in WebKit | Nothing in its place | PR 220 |
 | A GIF, SVG, HEIC or AVIF sent to the API under its own type reads "The body has to be JSON" | Name PNG, JPEG and WebP; the command does | PR 220 |
 | A black logo cannot be seen on a dark screen, nor a white one on a light one, and nobody who sets one is told | Say it in the answer when a picture is nearly all of one shade | PR 220 |
+| The 30 pictures an hour are the organization's, and refused files count: an agent can use them up, and then a person's own picture is refused for the hour, and so is their yes to one that waited | Count agents apart, and do not count a yes | PR 220 |
+| The busy answer for a picture has the code `plans_busy` | A code of its own, or one for both | PR 220 |
+| The address of a look's picture carries the organization's id, so whoever sees the page can read when it was made | Nothing secret; an id of its own if a customer asks | PR 220 |
