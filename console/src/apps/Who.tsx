@@ -13,6 +13,7 @@ import { Name } from "../kit/Name.tsx";
 import { byName } from "../lib/by-name.ts";
 import { More } from "../log/Happened.tsx";
 import { toName } from "../people/to-name.ts";
+import { type AppRole, RoleChoice, useRoles } from "./Role.tsx";
 import { words } from "./Who.words.ts";
 
 const PAUSE = 200;
@@ -44,8 +45,13 @@ export const Who = ({
   const inLists = useInLists();
   const access = useList("/access", {}, { app });
   const opens = useList("/apps/{app}/people", { app }, { opens: true });
+  const roles = useRoles(app);
+  /** What a role is called, by the short name that access has. */
+  const called = (role: string) =>
+    roles.state === "ready" ? (roles.value.find((one) => one.name === role)?.title ?? role) : role;
   const may = organization.may("manage_access");
-  const nobody = access.load.state === "ready" && access.load.value.length === 0;
+  const given = access.load.state === "ready" ? access.load.value : undefined;
+  const nobody = given?.length === 0;
   const count =
     opens.load.state === "ready" && !nobody
       ? words.count(opens.load.value.length, opens.more !== undefined)
@@ -73,15 +79,19 @@ export const Who = ({
           <Loaded of={access.load} what={words.label}>
             {(all) => (
               <Lines label={words.label}>
-                {byName(all, (one) => one.group?.title ?? one.person?.name ?? "").map(
-                  ({ id: grant, person, group, role }) => (
+                {byName(all, nameOf).map((one) => {
+                  const { id: grant, person, group, role } = one;
+                  const who = nameOf(one);
+                  return (
                     <Line
                       key={grant}
                       act={
                         may
                           ? {
                               label: words.take,
-                              said: words.takeFrom(person?.name ?? group?.title ?? ""),
+                              said: words.takeFrom(
+                                role === null ? who : words.whoAs(who, called(role)),
+                              ),
                               busyLabel: words.taking,
                               action: async () => {
                                 await api.remove("/access/{access}", { access: grant });
@@ -100,10 +110,10 @@ export const Who = ({
                         <Handle kind="person" id={person.id} name={person.name} />
                       )}
                       {group !== null && <Handle kind="group" id={group.id} name={group.title} />}
-                      {role !== null && <span className="soft"> {words.as(role)}</span>}
+                      {role !== null && <span className="soft"> {words.as(called(role))}</span>}
                     </Line>
-                  ),
-                )}
+                  );
+                })}
               </Lines>
             )}
           </Loaded>
@@ -116,17 +126,27 @@ export const Who = ({
           {notLookedUp && <p role="status">{words.lacking.notLookedUp}</p>}
         </>
       )}
-      {may && access.load.state === "ready" && (
-        <LetIn
-          app={app}
-          given={access.load.value.map((one) => one.group?.id ?? one.person?.id ?? "")}
-          // Offered before anything is typed only while there is nobody to speak of.
-          suggest={nobody || onlyYou}
-        />
+      {/* Without its roles nobody would be asked for one, and somebody would be let in as nothing. */}
+      {may && given !== undefined && (
+        <Loaded of={roles} what={words.roles}>
+          {(roles) => (
+            <LetIn
+              app={app}
+              roles={roles}
+              given={given}
+              // Offered before anything is typed only while there is nobody to speak of.
+              suggest={nobody || onlyYou}
+            />
+          )}
+        </Loaded>
       )}
     </Section>
   );
 };
+
+type Given = Answer<"get", "/access">["items"][number];
+
+const nameOf = ({ group, person }: Given): string => group?.title ?? person?.name ?? "";
 
 type Lacking = Answer<"get", "/apps/{app}">["lacking_names"];
 
@@ -188,7 +208,20 @@ const Everyone = ({ of }: { of: Opens }) => {
 };
 
 /** Finds a person or a group by what is typed, and lets them in with one press. */
-const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest: boolean }) => {
+const LetIn = ({
+  app,
+  roles,
+  given,
+  suggest,
+}: {
+  app: string;
+  roles: AppRole[];
+  given: Given[];
+  suggest: boolean;
+}) => {
+  const [chosen, setChosen] = useState<string>();
+  // One that was removed meanwhile is no role to let anybody in with.
+  const role = roles.find((one) => one.id === chosen);
   const [typed, setTyped] = useState("");
   const [asked, setAsked] = useState("");
   const field = useRef<HTMLDivElement>(null);
@@ -199,6 +232,7 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
   }, [typed]);
   return (
     <div className="stack-tight" ref={field}>
+      <RoleChoice of={roles} value={role?.id} onChange={setChosen} />
       <Field
         name="let-in"
         label={words.find}
@@ -210,7 +244,11 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
       {(suggest || typed.trim() !== "") && (
         <Candidates
           app={app}
-          given={given}
+          role={role}
+          // With a role they can be let in who have the app without it, or with another.
+          given={given
+            .filter((one) => role === undefined || one.role === role.name)
+            .map((one) => one.group?.id ?? one.person?.id ?? "")}
           search={typed.trim() === "" ? "" : asked}
           // What they typed to find this one is done with. What they typed since is not.
           onGiven={() => setTyped((now) => (now === typed ? "" : now))}
@@ -223,12 +261,14 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
 
 const Candidates = ({
   app,
+  role,
   given,
   search,
   onGiven,
   attempt,
 }: {
   app: string;
+  role: AppRole | undefined;
   given: string[];
   search: string;
   onGiven: () => void;
@@ -244,13 +284,13 @@ const Candidates = ({
   const people = useRead("/people", {}, search === "" ? { limit: 1 } : { search, limit: MOST });
 
   const give = (to: { group: string } | { person: string }, name: string) => ({
-    label: words.give,
+    label: role === undefined ? words.give : words.giveAs(role.title),
     busyLabel: words.giving,
     action: async () => {
       const done = await attempt(
         "group" in to ? to.group : to.person,
         (why) => words.notGiven(name, why),
-        () => api.post("/access", {}, { app, ...to }),
+        () => api.post("/access", {}, { app, ...to, ...(role && { role: role.id }) }),
       );
       if (!done) return;
       onGiven();
@@ -269,7 +309,8 @@ const Candidates = ({
   if (offered.length === 0 && found.length === 0 && !you) {
     if (search === "") return null;
     const there = groups.load.value.items.length + people.load.value.items.length > 0;
-    return <p role="status">{there ? words.already : words.noMatch}</p>;
+    const already = role === undefined ? words.already : words.alreadyAs(role.title);
+    return <p role="status">{there ? already : words.noMatch}</p>;
   }
   return (
     <div role="status">
