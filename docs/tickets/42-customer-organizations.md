@@ -217,4 +217,4 @@ What differs from the paper, or it did not say:
 **Not done, and weak.**
 
 - The console has no switch on the app's page yet (42f).
-- With an address at its five, a key can still tell whether it belongs at a customer already, since nothing is written to whoever does. The key reads the people of its customers anyway.
+- With an address at its five, a key can still tell whether it belongs at one of this app's customers already, since nothing is written to whoever does and everybody else is refused. It learns nothing of another app's customers or of anyone elsewhere.
