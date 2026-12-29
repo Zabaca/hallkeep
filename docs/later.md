@@ -632,3 +632,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test notices when `whose == person` in `start_session_after` is taken out; by reading nothing mixes | A test | ticket 44, 2b-2 |
 | Moving: whether an app was ever open to others is read from the log, which misses one whose only other organization was a customer made for it and removed since, and counts an offer that was refused. Only for ids from before 0082; the names stay in both cases | None, or the sentence "or ever was" put right | ticket 36, PR 250 |
 | Moving: the very first sign-in to an app waits while a portion of its ids is being kept (by reading) | Measure with many ids | ticket 36, PR 250 |
+| Letters: no test notices when the filter for a title at the top that reads as a link, the look of a letter through the organization's own mail server, or the cut in the subject goes (three lines are written and tried, `lists/zz46s-lines.diff`) | With the next ticket that touches the letters | ticket 43, PR 253 |
+| Letters: a title of 200 letters without a space makes the letter too wide on a phone | `overflow-wrap: anywhere` on the outer part of `letter.html` | ticket 43, PR 253 |
+| With a white or a black look the notice on the sign-in page has no visible box; it reads well | An edge around it | ticket 43, PR 253 |
+| A very wide or very tall picture of an organization is too small to read on a phone | The console says which shape works | ticket 43, PR 253 |

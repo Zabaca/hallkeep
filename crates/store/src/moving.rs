@@ -2882,7 +2882,7 @@ pub(crate) mod tests {
     }
 
     /// An app that is removed while people are signed in to it is told by the id that it knows them by. When all is
-    /// told, the id goes too.
+    /// told, the id goes too, and what is kept of which addresses it was told.
     #[tokio::test]
     async fn an_app_that_is_removed_hears_the_id_that_it_knows() {
         let moving = Moving::begin().await;
@@ -2918,7 +2918,15 @@ pub(crate) mod tests {
             database.run(ago).await;
             store.remove_expired().await.unwrap();
             assert_eq!(moving.count("app_person_ids").await, left, "{days}");
+            let told = format!(
+                "SELECT count(*) FROM told_addresses WHERE app_id = '{}'",
+                a.app
+            );
+            let is_kept = database.value(told).await != "0";
+            assert_eq!(is_kept, left == "1", "{days}");
         }
+        // Another app's stay.
+        assert_ne!(moving.count("told_addresses").await, "0");
     }
 
     /// Refusal: an app is not said to know somebody by an id that is kept for another app, nor by somebody else's.

@@ -413,6 +413,8 @@ const EXPIRED: [&str; 32] = [
     // What waited for the app was told or given up long ago.
     "DELETE FROM app_person_ids WHERE app_id = ANY (ARRAY(
         SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
+    "DELETE FROM told_addresses WHERE app_id = ANY (ARRAY(
+        SELECT app_id FROM removed_apps WHERE removed_at < now() - interval '30 days'))",
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
     // 42a
     "DELETE FROM offers_taken_back WHERE taken_at < now() - interval '1 day'",

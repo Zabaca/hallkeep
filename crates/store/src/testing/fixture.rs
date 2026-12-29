@@ -785,6 +785,7 @@ async fn side(
         "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_agent, set_as) VALUES ($1, $7, now() + interval '30 days', $3, 'admin')",
         "INSERT INTO told_to_read (organization_id) VALUES ($1)",
         "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
+        "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address) SELECT $1, id, person_id, $2, told_address($2, address_key) FROM memberships WHERE organization_id = $1",
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",

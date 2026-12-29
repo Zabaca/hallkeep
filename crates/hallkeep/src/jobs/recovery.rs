@@ -89,6 +89,7 @@ fn no_link(to: &ToRecover) -> Mail {
         code: None,
         link: None,
         good_until: None,
+        look: None,
     }
 }
 
@@ -120,6 +121,7 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
             code: None,
             link: Some(("Choose how you sign in".to_owned(), link)),
             good_until: Some(now + to.lasts),
+            look: None,
         };
     }
     let within = match to.lasts.whole_days() {
@@ -136,6 +138,7 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         code: None,
         link: Some(("Get back in".to_owned(), link)),
         good_until: Some(now + to.lasts),
+        look: None,
     }
 }
 

@@ -130,6 +130,13 @@ pub fn tell(names: &[String], tells: &SignInTells, profile: &Profile) -> Map<Str
     told
 }
 
+/// The addresses among what [`tell`] says for these claims. The id is always told.
+pub fn addresses_in(names: &[String], profile: &Profile) -> impl Iterator<Item = String> {
+    let is_told = |claim: &str| claim == "sub" || names.iter().any(|name| name == claim);
+    let addresses = profile.addresses().filter(move |(claim, _)| is_told(claim));
+    addresses.map(|(_, one)| one.to_owned())
+}
+
 /// What an access token says of the organization, and the answer about a token: the claim with its id
 /// alone, which never changes for a sign-in to an app. An API that checks tokens by itself could otherwise
 /// not tell the people of two apart. What the organization is called and the person's roles can change, and
