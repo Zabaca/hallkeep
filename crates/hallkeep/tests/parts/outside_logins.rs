@@ -1,0 +1,49 @@
+//! What ticket 44 has in the API: outside logins that can be set up and tried.
+
+use super::Part;
+
+pub const PART: Part = Part {
+    needs: "
+GET    /api/v1/organizations/{organization}/outside-logins                 read
+POST   /api/v1/organizations/{organization}/outside-logins                 change_organization
+GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
+PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+",
+    held: 3,
+    ids: &[(
+        "outside_login",
+        "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
+    )],
+    headers: &[
+        "add_outside_login Idempotency-Key",
+        "change_outside_login If-Match",
+        "remove_outside_login If-Match",
+    ],
+    last: &["remove_outside_login"],
+    entries: &[
+        (
+            "outside_login_added",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_changed",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "changes": [{ "field": "only", "from": "", "to": "hd: northwind.example" }],
+                "set_up": { "kind": "google", "client_id": "hallkeep", "only": "hd: northwind.example",
+                    "lets_in": "everybody" } }"#,
+        ),
+        (
+            "outside_login_tried",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_removed",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
+                    "lets_in": "here_or_invited" } }"#,
+        ),
+    ],
+    ..Part::NONE
+};

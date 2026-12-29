@@ -7,6 +7,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
+use hallkeep_core::Look;
 
 use crate::assets;
 use crate::pages::Line;
@@ -56,10 +57,13 @@ pub async fn page<S: Storage>(
         None => None,
     };
     let (id, request) = request.unzip();
+    let for_app = request.and_then(|request| request.app);
+    // The app's look, under the line of this server: nobody is signing in to it.
+    let look = app.named(for_app.as_ref()).await?.look;
     show(&SignOutPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).looking(&look),
         name,
-        app: request.and_then(|request| request.app).map(|app| app.title),
+        app: for_app.map(|app| app.title),
         request: id.map(|id| id.to_string()),
     })
 }
@@ -71,16 +75,23 @@ pub async fn page<S: Storage>(
 pub struct SignedOutPage {
     assets: &'static str,
     line: Line,
+    look: Look,
     /// The app's title, and the address that it wants them back at.
     back: Option<(String, String)>,
 }
 
 impl SignedOutPage {
-    /// `issuer` is this server's address.
-    pub fn answer(issuer: &str, back: Option<(String, String)>) -> Response {
+    /// `issuer` is this server's address, and `look` that of the app that they came from.
+    pub fn answer(issuer: &str, back: Option<(String, String)>, look: Look) -> Response {
         let assets = assets::version();
         let line = Line::at(issuer);
-        match show(&Self { assets, line, back }) {
+        let page = Self {
+            assets,
+            line,
+            look,
+            back,
+        };
+        match show(&page) {
             Ok(mut page) => {
                 protect(page.headers_mut());
                 page
