@@ -584,3 +584,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The nights for the fuzz targets: a find is tried again without its target's own options, so one that only takes too much memory goes to `mended` (the night stays red all the same) | Read the options before the second try (`scripts/fuzz-night`) | PR 233 |
 | The nights for the fuzz targets: a target that is renamed or removed takes what was found with it, and the night is green | Red for a folder with finds that no target has. Until then: look into the finds before a target is renamed | PR 233 |
 | The nights read the newest 100 artifacts of a name alone, those of the mutants too | Read all pages | PR 233 |
+| An invitation that brings an app has no look when the app is removed between two reads of the same page | Borne: the next look at the page is right | ticket 43, part g |
