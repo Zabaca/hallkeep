@@ -202,7 +202,6 @@ fn takes_no_yes(asked: &Question, is_used: StillUsed) -> bool {
 struct Account {
     id: String,
     name: Option<String>,
-    external_id: Option<String>,
     #[serde(default)]
     user_name: String,
     #[serde(default)]

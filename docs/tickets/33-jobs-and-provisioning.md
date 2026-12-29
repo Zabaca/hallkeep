@@ -510,6 +510,8 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Tried:** 31 guards were taken out one at a time, and 28 made a test fail. That a row is the person's own is held by the walls as well, and that it is the app's by the hash. That only apps at the same place are looked through first saves work, since each is asked for its place again.
 
+**Tried after that** (what counts as made for somebody): 12 guards, and each made a test fail.
+
 **In its last round** (the address that goes from one to the next, and the time of the answer): over 979 pairs, an address that is known only to another organization took longer than one that nobody has in 472 and 513 of them, and in 491 and 492 with a customer made for the app. 13 guards were taken out one at a time, and each made a test fail. That as much is asked where nobody has the address is held by no test, only by that trial.
 
 **Known:** an address that somebody showed before 0076 and has changed since is not in it. An address that only the jobs of 33 wrote into an account is not either: that account is known by its number. When the organization that they came through is removed for good, what the app was told there is forgotten, until it is told again through another.
