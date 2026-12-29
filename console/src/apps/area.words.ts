@@ -1,6 +1,7 @@
 export const words = {
   apps: "Apps",
   kind: "App",
+  fromOther: "App from another organization",
   add: "Add an app",
   addWords: "new connect create single sign-on sso",
   why: "A sign-in",
