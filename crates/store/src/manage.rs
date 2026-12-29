@@ -726,10 +726,11 @@ impl Management for Store {
         &self,
         by: &Acting,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> Result<Listed<App>> {
         self.read(by, |mut tx| async move {
-            let apps = tx.apps(search, page).await?;
+            let apps = tx.apps(search, saml_id, page).await?;
             Ok((tx, apps))
         })
         .await
