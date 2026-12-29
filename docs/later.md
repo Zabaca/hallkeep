@@ -520,3 +520,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: what stands in `request`, `through` and `then` of a sign-in begun is kept unread, up to 29 KB a row and 3,000 rows a network | A limit on the length | PR 221 |
 | Provisioning: an account that was turned off, by the limit on deletions or because its person had left, stays off when they get the app by another organization afterwards; the log says only that it is left alone, or nothing | Open it again, or say that it is off | PR 223 |
 | Signing up: the first page and the last one show no colour and no links of the look that an organization or an app has | Take the look there as on the pages between | PR 224 |
+| The page for certificates: after a theft the stolen certificate's fingerprint stands there for that visit alone; loaded again, it is gone | Read it from the log, or keep the account until the apps are changed | 32g-5 |
