@@ -1,0 +1,2 @@
+{% if look.has_links() %}<p class="small links">{% if let Some(address) = &look.help_address %}<a href="{{ address }}" rel="noreferrer">Help</a>{% endif %}{% if let Some(address) = &look.terms_address %}<a href="{{ address }}" rel="noreferrer">Terms</a>{% endif %}{% if let Some(address) = &look.privacy_address %}<a href="{{ address }}" rel="noreferrer">Privacy</a>{% endif %}</p>
+{% endif %}

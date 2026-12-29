@@ -20,6 +20,7 @@ hallkeep-console = { path = "crates/console" }
 hallkeep-core = { path = "crates/core" }
 hallkeep-front-check = { path = "crates/front-check" }
 hallkeep-keys = { path = "crates/keys" }
+hallkeep-look = { path = "crates/look" }
 hallkeep-mcp = { path = "crates/mcp" }
 hallkeep-oidc = { path = "crates/oidc" }
 hallkeep-outside = { path = "crates/outside" }
