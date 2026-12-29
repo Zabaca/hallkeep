@@ -82,6 +82,7 @@ fn written(code: &CodeToSend, digits: &str, subject: String, text: String) -> Ma
         code: code.is_taken.then(|| digits.to_owned()),
         link: None,
         good_until: Some(code.expires_at),
+        look: None,
     }
 }
 

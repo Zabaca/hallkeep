@@ -380,6 +380,7 @@ impl<S: Storage> App<S> {
             code: None,
             link: None,
             good_until: None,
+            look: None,
         };
         let job = letter(&self.ring, Whose::Person(found.person), None, &mail);
         job.map(Some).map_err(Problem::failed)
