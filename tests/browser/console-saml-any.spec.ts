@@ -49,8 +49,7 @@ const metadata = ({
   "</SPSSODescriptor></EntityDescriptor>";
 
 const itsId = (page: Page) => page.getByLabel("What the app calls itself", { exact: true });
-const answers = (page: Page, nth = 1) =>
-  page.getByLabel(`Where it takes answers, ${nth}`, { exact: true });
+const answers = (page: Page, nth = 1) => page.getByLabel(`Where it takes answers, ${nth}`, { exact: true });
 const add = (page: Page) => page.getByRole("button", { name: "Add the app" });
 const which = (page: Page) => page.getByRole("group", { name: "Which is it?" });
 const read = async (page: Page, pasted: string) => {
@@ -62,9 +61,7 @@ const copied = async (page: Page, what: string) => {
   return page.evaluate(() => navigator.clipboard.readText());
 };
 const names = async (page: Page, hallkeep: Parameters<typeof ask>[1]) =>
-  (await ask<{ items: { name: string }[] }>(page, hallkeep, "GET", "/apps?limit=200")).items.map(
-    (one) => one.name,
-  );
+  (await ask<{ items: { name: string }[] }>(page, hallkeep, "GET", "/apps?limit=200")).items.map((one) => one.name);
 
 test("an app is added by what it says of itself, and its page then says what to do", async ({
   hallkeep,
@@ -83,9 +80,7 @@ test("an app is added by what it says of itself, and its page then says what to 
     "1. Put these into the app",
     "2. Tell Hallkeep about the app",
   ]);
-  await expect(beside(page)).toContainText(
-    "Until the app is added here, step 2, every sign-in from it is refused",
-  );
+  await expect(beside(page)).toContainText("Until the app is added here, step 2, every sign-in from it is refused");
 
   await page.getByText("It asks for them one at a time").click();
   await page.getByRole("button", { name: "Make the certificate" }).click();
@@ -108,13 +103,9 @@ test("an app is added by what it says of itself, and its page then says what to 
   const found = beside(page).locator(".found");
   await expect(found).toContainText("Read from what you pasted. Nothing is saved yet.");
   await expect(found).toContainText("It calls itself https://handbook.example.com.");
-  await expect(found).toContainText(
-    "https://handbook.example.com/saml, with who they are. Look at this address",
-  );
+  await expect(found).toContainText("https://handbook.example.com/saml, with who they are. Look at this address");
   await expect(found).toContainText("It asks for an ID that never changes.");
-  await expect(found).toContainText(
-    "It says that it signs its requests. Hallkeep does not check that unless",
-  );
+  await expect(found).toContainText("It says that it signs its requests. Hallkeep does not check that unless");
   expect(await names(page, hallkeep)).not.toContain("handbook");
   await expect(itsId(page)).toHaveValue("https://handbook.example.com");
   await expect(answers(page)).toHaveValue("https://handbook.example.com/saml");
@@ -173,9 +164,7 @@ test("two values that are typed are enough, and what is rare is under Advanced",
   await add(page).click();
   await expect(answers(page)).toBeFocused();
   // One is needed, and any more can go again.
-  await expect(page.getByRole("button", { name: "Remove Where it takes answers 1" })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("button", { name: "Remove Where it takes answers 1" })).toHaveCount(0);
   await answers(page).fill("handbook.example.com/saml");
   await page.getByRole("button", { name: "Add another" }).click();
   await expect(answers(page, 2)).toBeFocused();
@@ -186,9 +175,7 @@ test("two values that are typed are enough, and what is rare is under Advanced",
   // What the API says of the list as a whole is said, though no field is about it.
   await answers(page, 2).fill("https://handbook.example.com/saml");
   await add(page).click();
-  await expect(beside(page).getByRole("alert")).toContainText(
-    "The app has the same address twice.",
-  );
+  await expect(beside(page).getByRole("alert")).toContainText("The app has the same address twice.");
   await page.getByRole("button", { name: "Remove Where it takes answers 2" }).click();
 
   // Loaded again, what was typed is there.
@@ -237,11 +224,7 @@ test("two values that are typed are enough, and what is rare is under Advanced",
   });
 });
 
-test("what is wrong with what an app says is said, and what was typed stays", async ({
-  hallkeep,
-  device: _,
-  page,
-}) => {
+test("what is wrong with what an app says is said, and what was typed stays", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   const login = await ask<Login>(page, hallkeep, "GET", "/saml");
   await page.goto(`${home}/apps?open=new-app.any-saml`);
@@ -256,9 +239,7 @@ test("what is wrong with what an app says is said, and what was typed stays", as
   await expect(wrong).toContainText("The app's id and its address can be typed too.");
   // Nobody answers there.
   await read(page, "https://127.0.0.1:9/metadata");
-  await expect(wrong).toContainText(
-    "Open the link yourself and paste what is there, or type the two values below.",
-  );
+  await expect(wrong).toContainText("Open the link yourself and paste what is there, or type the two values below.");
   // People take the one for the other, in both places.
   for (const ours of [login.metadata_address, metadata({ id: login.id })]) {
     await read(page, ours);
@@ -277,16 +258,9 @@ test("what is wrong with what an app says is said, and what was typed stays", as
 
   // A kind of name that is not made here is taken with a warning.
   await read(page, metadata({ names: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" }));
-  await expect(beside(page).locator(".found")).toContainText(
-    "If it asks for that, nobody gets in.",
-  );
-  await expect(beside(page).locator(".found")).toContainText(
-    "Have the app ask for emailAddress or persistent",
-  );
-  await read(
-    page,
-    metadata({ addresses: ["https://a.example.com/saml", "https://b.example.com/saml"] }),
-  );
+  await expect(beside(page).locator(".found")).toContainText("If it asks for that, nobody gets in.");
+  await expect(beside(page).locator(".found")).toContainText("Have the app ask for emailAddress or persistent");
+  await read(page, metadata({ addresses: ["https://a.example.com/saml", "https://b.example.com/saml"] }));
   await expect(beside(page).locator(".found")).toContainText("one of 2 addresses");
   await expect(answers(page, 2)).toHaveValue("https://b.example.com/saml");
 });
@@ -316,33 +290,23 @@ test("an app that calls itself what another does is not added before somebody sa
   expect(await names(page, hallkeep)).not.toContain("labs-chat");
 
   // Another id is no question, and what was answered for one is not answered for the next.
-  await which(page)
-    .getByRole("radio", { name: /^Another account there/ })
-    .check();
+  await which(page).getByRole("radio", { name: /^Another account there/ }).check();
   await itsId(page).fill("https://other.example.com");
   await expect(which(page)).toHaveCount(0);
   await itsId(page).fill(id);
   await itsId(page).press("Tab");
   await expect(which(page).getByRole("radio", { checked: true })).toHaveCount(0);
 
-  await which(page)
-    .getByRole("radio", { name: /^The same account/ })
-    .check();
+  await which(page).getByRole("radio", { name: /^The same account/ }).check();
   await expect(which(page)).toContainText("the app has to say where it takes the answer");
   await answers(page).fill(`${id}/one`);
   await add(page).click();
-  await expect(
-    page.getByText("An app with the same id is here already with this address."),
-  ).toBeVisible();
+  await expect(page.getByText("An app with the same id is here already with this address.")).toBeVisible();
   await answers(page).fill(`${id}/two`);
-  await which(page)
-    .getByRole("radio", { name: /^Another account there/ })
-    .check();
+  await which(page).getByRole("radio", { name: /^Another account there/ }).check();
   await add(page).click();
   await expect(title(page)).toHaveText("Labs chat");
-  await expect(beside(page)).toContainText(
-    "which can be taken for the app Chat, as another account there",
-  );
+  await expect(beside(page)).toContainText("which can be taken for the app Chat, as another account there");
   // It leads to the one that is here, too.
   await page.goto(`${home}/apps?open=new-app.any-saml`);
   await itsId(page).fill(id);
@@ -361,8 +325,7 @@ test("the certificate that others made or changed meanwhile is the one that is s
   await page.goto(`${home}/apps?open=new-app.any-saml`);
   const make = page.getByRole("button", { name: "Make the certificate" });
   await expect(make).toBeVisible();
-  const keys = async () =>
-    (await ask<{ keys: { id: string }[] }>(page, hallkeep, "GET", "/saml")).keys;
+  const keys = async () => (await ask<{ keys: { id: string }[] }>(page, hallkeep, "GET", "/saml")).keys;
   await ask(page, hallkeep, "POST", "/saml/keys");
   const theirs = await keys();
   await make.click();
@@ -380,27 +343,19 @@ test("the certificate that others made or changed meanwhile is the one that is s
   await page.route("**/api/v1/organizations/*/saml", async (route) => {
     const answer = await route.fetch();
     const said = await answer.json();
-    const notes = [
-      { code: "saml_key_closed", detail: "It does not open.", fix: "Go over to the other." },
-    ];
+    const notes = [{ code: "saml_key_closed", detail: "It does not open.", fix: "Go over to the other." }];
     const keys = said.keys.map((one: object) => ({ ...one, certificate: null }));
     await route.fulfill({ response: answer, json: { ...said, keys, notes } });
   });
   await page.reload();
   await expect(page.getByText("It does not open. Go over to the other.")).toBeVisible();
   await page.getByText("It asks for them one at a time").click();
-  await expect(
-    page.getByRole("button", { name: "Copy Sign-in address, or SSO URL" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy Sign-in address, or SSO URL" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Certificate" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Save Certificate as a file" })).toHaveCount(0);
 });
 
-test("it fits a phone and a desk, light and dark, by keyboard", async ({
-  hallkeep,
-  device: _,
-  page,
-}) => {
+test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   const id = "https://chat.example.com";
   await ask(page, hallkeep, "POST", "/apps", {
@@ -431,9 +386,7 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({
   await expect(page.getByText("Say whether it is the same account.")).toBeVisible();
   await see("filled");
   await byKeyboard(page, "adding any app with SAML", "main");
-  await which(page)
-    .getByRole("radio", { name: /^Another account there/ })
-    .check();
+  await which(page).getByRole("radio", { name: /^Another account there/ }).check();
   await page.getByLabel("Its requests have to be signed").uncheck();
   await itsId(page).focus();
   await page.keyboard.press("Enter");
