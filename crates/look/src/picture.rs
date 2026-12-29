@@ -28,7 +28,7 @@ pub const MOST_WEBP_BYTES: usize = 128 * 1024;
 pub const MOST_SIDE: u32 = 1024;
 
 /// The most bytes that a picture drawn anew may be: it is loaded by everybody who opens a sign-in page.
-pub const MOST_KEPT: usize = 1024 * 1024;
+pub const MOST_KEPT: usize = 200 * 1024;
 
 /// What the PNG decoder may hold besides the dots.
 const PNG_ROOM: usize = 4 * 1024 * 1024;
@@ -89,7 +89,7 @@ pub enum Refused {
     #[error("The picture could not be read to its end. Save it again and send that.")]
     Broken,
     #[error(
-        "Drawn anew, the picture is more than 1 MB. Send one with fewer colours, or a smaller one."
+        "Drawn anew, the picture is more than 200 KB. Send one with fewer colours, or a smaller one."
     )]
     TooDetailed,
 }
@@ -169,12 +169,16 @@ fn read_png(sent: &[u8]) -> Result<Dots, Refused> {
     let frame = reader.next_frame(&mut bytes).map_err(broken)?;
     // To the end, so that a file that was cut off behind its dots is found.
     reader.finish().map_err(broken)?;
-    Ok(Dots {
+    // The note can stand after the dots, so it is read at the end.
+    let note = reader.info().exif_metadata.as_deref();
+    let turn = note.map_or(1, turn::orientation);
+    let dots = Dots {
         width: frame.width,
         height: frame.height,
         channels: frame.color_type,
         bytes,
-    })
+    };
+    Ok(turn::turned(dots, turn))
 }
 
 fn read_jpeg(sent: &[u8]) -> Result<Dots, Refused> {
@@ -198,12 +202,14 @@ fn read_jpeg(sent: &[u8]) -> Result<Dots, Refused> {
     };
     decoder.set_options(options.jpeg_set_out_colorspace(space));
     let bytes = decoder.decode().map_err(broken)?;
-    Ok(Dots {
+    let turn = decoder.exif().map_or(1, |note| turn::orientation(note));
+    let dots = Dots {
         width,
         height,
         channels,
         bytes,
-    })
+    };
+    Ok(turn::turned(dots, turn))
 }
 
 /// The WebP decoder unpacks a lossy frame at the size that the frame states, and only afterwards compares
@@ -257,12 +263,16 @@ fn read_webp(sent: &[u8]) -> Result<Dots, Refused> {
     };
     let mut bytes = vec![0; decoder.output_buffer_size().ok_or(Refused::Broken)?];
     decoder.read_image(&mut bytes).map_err(broken)?;
-    Ok(Dots {
+    // A note that cannot be read is no reason to refuse the picture.
+    let note = decoder.exif_metadata().ok().flatten();
+    let turn = note.map_or(1, |note| turn::orientation(&note));
+    let dots = Dots {
         width,
         height,
         channels,
         bytes,
-    })
+    };
+    Ok(turn::turned(dots, turn))
 }
 
 /// Takes the colour from every dot that lets all through. Nobody sees it, and an editor often leaves there
@@ -305,3 +315,4 @@ fn write(mut dots: Dots) -> Result<Picture, Refused> {
 
 #[cfg(test)]
 mod tests;
+mod turn;

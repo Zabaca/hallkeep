@@ -757,6 +757,8 @@ async fn side(
         "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
         "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
+        // With the key that signs, which is as if it did not stay.
+        "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",
         "INSERT INTO saml_addresses (organization_id, app_id, entity_id, place, address) VALUES ($1, $2, 'https://wiki.example.com', 1, 'https://wiki.example.com/saml')",
         "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called) VALUES ($1, $2, $7, 'called before')",
         "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id) SELECT $1, $2, 'https://wiki.example.com', $8, row_number() OVER (ORDER BY id), person_id FROM memberships WHERE organization_id = $1",

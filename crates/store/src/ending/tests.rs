@@ -1081,8 +1081,8 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "oidc::app_request_refused",
             "oidc::app_worked",
             // Whether somebody still has an app, so that their account there stays: a yes or no, and never through whom.
-            "settling::is_still_used",
             "settling::read_to_settle",
+            "settling::still_used_by_others",
             "settling::who_has_without",
             "signin::turned_away",
             "tries::note_one",
@@ -1094,15 +1094,31 @@ fn few_go_into_an_organization_that_may_have_ended() {
 /// nobody else who is asked about in the same trip.
 #[tokio::test]
 async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
-    use hallkeep_core::{Look, Waiting as _};
+    use hallkeep_core::{Look, LookChange, Looks as _, NewPicture, Waiting as _};
     let fixture = Fixture::create().await;
     let (a, b) = (&fixture.a, &fixture.b);
+    let by = crate::manage::tests::inside(&fixture.store, a, &a.admin).await;
+    let change = LookChange {
+        picture: Some(Some(NewPicture {
+            png: vec![7; 64],
+            width: 16,
+            height: 1,
+        })),
+        ..LookChange::default()
+    };
+    let set = fixture.store.change_look(&by, None, None, &change).await;
+    let picture = set.unwrap().shown.picture.unwrap();
+    let given = fixture.store.picture(a.organization, &picture.hash).await;
+    assert!(given.unwrap().is_some());
     let before = fixture.store.of_app(a.app).await.unwrap().unwrap();
     assert!(before.look.colour.is_some(), "{before:?}");
     // With two organizations, a sign-in for no app looks as neither.
     assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
     end(&fixture, a).await;
     assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
+    // Its picture is not given out, to whoever knows its name too.
+    let given = fixture.store.picture(a.organization, &picture.hash).await;
+    assert_eq!(given.unwrap(), None);
     let asked = fixture.store.clone().apps_shown(vec![a.app, b.app]).await;
     let asked = asked.unwrap();
     assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");

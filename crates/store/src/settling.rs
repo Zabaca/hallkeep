@@ -169,7 +169,7 @@ impl Tx<InOrganization> {
     /// in it by right. They need not belong here, and what is told is no more than the yes or no.
     ///
     /// The app is told no address that is not in here as [`compared`] has it.
-    pub(crate) async fn is_still_used(
+    pub(crate) async fn still_used_by_others(
         self,
         app: AppId,
         own: MembershipId,
@@ -579,8 +579,10 @@ impl Store {
         members: &[MembershipId],
         account: &[String],
     ) -> Result<bool> {
-        self.in_organization(owner, |tx| tx.is_still_used(app, own, members, account))
-            .await
+        self.in_organization(owner, |tx| {
+            tx.still_used_by_others(app, own, members, account)
+        })
+        .await
     }
 
     /// Ends the work on somebody, with what came of it, or with nothing when it could not be begun. The answer is

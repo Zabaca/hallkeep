@@ -468,7 +468,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 42] = [
+const SIDES: [(&str, Side); 43] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -510,6 +510,7 @@ const SIDES: [(&str, Side); 42] = [
     ("saml_addresses", Side::ForGood),
     // To the app, one that is added again is the same, and it is held to what the first was told.
     ("saml_app_ids", Side::Stay),
+    ("saml_apps_staying", Side::Again),
     ("saml_connections", Side::ForGood),
     ("saml_names", Side::Stay),
     ("saml_other_accounts", Side::Stay),

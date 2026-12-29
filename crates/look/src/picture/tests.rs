@@ -400,8 +400,131 @@ fn a_picture_that_is_too_large_to_keep_once_drawn_anew_is_refused() {
         channels: png::ColorType::Rgb,
         bytes: noise(1024 * height as usize * 3),
     };
-    assert!(write(dots(300)).is_ok());
-    assert_eq!(write(dots(400)), Err(Refused::TooDetailed));
+    // What is kept is loaded by everybody who opens a sign-in page: 200 KB of it at most.
+    assert!(write(dots(60)).is_ok());
+    assert_eq!(write(dots(70)), Err(Refused::TooDetailed));
+}
+
+/// EXIF that says which way up the dots are, in either order of bytes.
+fn says(orientation: u16, big: bool) -> Vec<u8> {
+    let short = |one: u16| {
+        if big {
+            one.to_be_bytes()
+        } else {
+            one.to_le_bytes()
+        }
+    };
+    let long = |one: u32| {
+        if big {
+            one.to_be_bytes()
+        } else {
+            one.to_le_bytes()
+        }
+    };
+    let mut tiff = if big {
+        b"MM\0*".to_vec()
+    } else {
+        b"II*\0".to_vec()
+    };
+    tiff.extend_from_slice(&long(8));
+    // Two tags: one that says something else, and the orientation.
+    tiff.extend_from_slice(&short(2));
+    for (tag, value) in [(0x0100, 3), (0x0112, orientation)] {
+        tiff.extend_from_slice(&short(tag));
+        tiff.extend_from_slice(&short(3));
+        tiff.extend_from_slice(&long(1));
+        tiff.extend_from_slice(&short(value));
+        tiff.extend_from_slice(&[0, 0]);
+    }
+    tiff
+}
+
+/// Three dots wide and two high, each a grey of its own:
+/// ```text
+/// 1 2 3
+/// 4 5 6
+/// ```
+#[test]
+fn dots_are_turned_as_each_of_the_eight_ways_says() {
+    for (orientation, width, becomes) in [
+        (1, 3, [1, 2, 3, 4, 5, 6]),
+        (2, 3, [3, 2, 1, 6, 5, 4]),
+        (3, 3, [6, 5, 4, 3, 2, 1]),
+        (4, 3, [4, 5, 6, 1, 2, 3]),
+        (5, 2, [1, 4, 2, 5, 3, 6]),
+        (6, 2, [4, 1, 5, 2, 6, 3]),
+        (7, 2, [6, 3, 5, 2, 4, 1]),
+        (8, 2, [3, 6, 2, 5, 1, 4]),
+    ] {
+        let dots = Dots {
+            width: 3,
+            height: 2,
+            channels: png::ColorType::Grayscale,
+            bytes: vec![1, 2, 3, 4, 5, 6],
+        };
+        let turned = turn::turned(dots, orientation);
+        assert_eq!(
+            (turned.width, turned.bytes),
+            (width, becomes.to_vec()),
+            "{orientation}"
+        );
+    }
+}
+
+/// A phone held upright keeps the dots lying, and says so. Each kind of picture can say it.
+#[test]
+fn a_picture_that_says_it_lies_on_its_side_is_drawn_upright_and_says_nothing() {
+    let note = says(6, true);
+    // Two dots side by side: red left, blue right. Turned to the right, red is above.
+    let dots = [255, 0, 0, 255, 0, 0, 255, 255];
+
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 2, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_chunk(png::chunk::eXIf, &note).unwrap();
+    writer.write_image_data(&dots).unwrap();
+    writer.finish().unwrap();
+
+    let mut webp = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut webp);
+    encoder.set_exif_metadata(note.clone());
+    encoder
+        .encode(&dots, 2, 1, image_webp::ColorType::Rgba8)
+        .unwrap();
+
+    for sent in [png, webp] {
+        let picture = clean(&sent).unwrap();
+        assert_eq!((picture.width(), picture.height()), (1, 2));
+        assert_eq!(self::dots(&picture).1, dots);
+        assert_eq!(pieces(picture.png()), ["IHDR", "IDAT", "IEND"]);
+    }
+
+    let body = [b"Exif\0\0".as_slice(), &says(8, false)].concat();
+    let mut jpeg = PLAIN_JPEG[..2].to_vec();
+    jpeg.extend_from_slice(&[0xff, 0xe1]);
+    jpeg.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+    jpeg.extend_from_slice(&body);
+    jpeg.extend_from_slice(&PLAIN_JPEG[2..]);
+    let picture = clean(&jpeg).unwrap();
+    assert_eq!((picture.width(), picture.height()), (12, 16));
+}
+
+/// What cannot be read leaves the dots as they are.
+#[test]
+fn a_note_that_cannot_be_read_turns_nothing() {
+    let good = says(6, false);
+    for end in 0..good.len() {
+        // Cut off anywhere before the value is whole.
+        let cut = turn::orientation(&good[..end]);
+        assert!(cut == 1 || end >= good.len() - 4, "{end}");
+    }
+    for (at, byte) in [(0, b'X'), (4, 0xff), (8, 1), (30, 9), (30, 0)] {
+        let mut bad = good.clone();
+        bad[at] = byte;
+        assert_eq!(turn::orientation(&bad), 1, "{at} {byte}");
+    }
 }
 
 #[test]

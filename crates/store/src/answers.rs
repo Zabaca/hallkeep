@@ -135,7 +135,7 @@ fn question(row: &PgRow) -> Result<Question> {
 impl Tx<InOrganization> {
     /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
     /// theirs, so of `own` it is asked only when they are to have none.
-    async fn is_question_of_one_still_used(
+    async fn asks_of_one_still_used(
         self,
         app: AppId,
         row: &PgRow,
@@ -148,7 +148,8 @@ impl Tx<InOrganization> {
         let account = row.try_get::<Option<Json<Account>>, _>("account")?;
         let addresses = account.map(|Json(one)| one.addresses.into_iter().chain([one.user_name]));
         let addresses: Vec<_> = addresses.into_iter().flatten().collect();
-        self.is_still_used(app, own, &members, &addresses).await
+        self.still_used_by_others(app, own, &members, &addresses)
+            .await
     }
 }
 
@@ -217,9 +218,7 @@ impl Store {
             let mut all = Vec::with_capacity(rows.len());
             for row in &rows {
                 let question = question(row)?;
-                let (back, is_still_used) = tx
-                    .is_question_of_one_still_used(app, row, &question)
-                    .await?;
+                let (back, is_still_used) = tx.asks_of_one_still_used(app, row, &question).await?;
                 tx = back;
                 all.push(Waiting {
                     member: Named {
@@ -311,7 +310,7 @@ impl Store {
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
                 let asked = question(row)?;
-                let (back, one_is) = tx.is_question_of_one_still_used(app, row, &asked).await?;
+                let (back, one_is) = tx.asks_of_one_still_used(app, row, &asked).await?;
                 tx = back;
                 if one_is {
                     still_used.push(id);

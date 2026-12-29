@@ -74,6 +74,7 @@
  {
   "name": "simplesamlphp-default",
   "takes": "_e18a009859d15d073ae73b9b42b493a903748c4551",
+  "says": "name",
   "given": {
    "at": "2026-12-28T00:46:57Z",
    "us": "https://login.example.com/outside/default/metadata",
