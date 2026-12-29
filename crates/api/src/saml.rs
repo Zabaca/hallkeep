@@ -540,6 +540,7 @@ pub struct Basics {
     pub title: String,
     pub launch_address: Option<String>,
     pub needs_full_name: bool,
+    pub template: Option<String>,
 }
 
 /// Adds an app, with the organization's first key for SAML if there is none. Beside it, whether it was made
@@ -557,6 +558,7 @@ pub async fn add<S: Storage>(
         needs_full_name: basics.needs_full_name,
         connection,
         another_account: change.another_account,
+        template: basics.template,
     };
     let key = crate::saml_keys::new_key(call).await?;
     let once = call.once.as_ref();

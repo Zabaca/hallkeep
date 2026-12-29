@@ -537,7 +537,7 @@ async fn link<S: Storage>(
     let (address, hash) = (address(token.expose()), *token.hash().as_bytes());
     let who = call.storage.whoami(&call.by).await.map_err(failed)?;
     let until = call.now + INVITATION_LASTS;
-    let mail = write(call, to, &who, address, until);
+    let mail = write(call, to, &who.name, &who.organization.title, address, until);
     let organization = call.by.organization();
     let job = match through {
         MailRoute::Organization => own_letter(&call.ring, organization, &mail),
@@ -558,16 +558,18 @@ async fn link<S: Storage>(
     })
 }
 
-fn write<S>(
+/// `name` is what whoever invites is called, and `title` where to.
+pub fn write<S>(
     call: &Call<S>,
     to: &str,
-    who: &hallkeep_core::Whoami,
+    name: &str,
+    title: &str,
     address: String,
     until: OffsetDateTime,
 ) -> Mail {
     // What they are called was chosen by whoever invites, and the letter comes from Hallkeep.
-    let title = Some(who.organization.title.as_str()).filter(|title| !could_be_a_link(title));
-    let name = Some(who.name.as_str()).filter(|name| !could_be_a_link(name));
+    let title = Some(title).filter(|title| !could_be_a_link(title));
+    let name = Some(name).filter(|name| !could_be_a_link(name));
     let invites = match (call.by.through(), name, title) {
         (Through::Session { .. }, Some(name), title) => {
             let title = title.unwrap_or("an organization");

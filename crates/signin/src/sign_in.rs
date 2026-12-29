@@ -263,6 +263,14 @@ impl<S: Storage> App<S> {
         kept.await.map_err(Problem::stored::<S>)
     }
 
+    /// Whether somebody new gets into the app by signing up. Not where the app names another organization than
+    /// the one that they would come into: they would have signed up, and be turned away.
+    pub async fn takes_new(&self, app: AppId, asked: &Asked) -> Result<bool, Problem> {
+        let takes = self.storage.takes_people(app).await;
+        let takes = takes.map_err(Problem::stored::<S>)?;
+        Ok(takes.is_some_and(|takes| asked.named().is_none_or(|named| named == takes.into)))
+    }
+
     /// What the last line of a page on the way to `app` names.
     pub async fn named(&self, app: Option<&Mention<AppId>>) -> Result<Option<AskedBy>, Problem> {
         let Some(app) = app else {
@@ -437,11 +445,17 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    let for_app = request.and_then(|(_, request)| request.app);
-    let by = app.named(for_app.as_ref()).await?;
+    let on_the_way_to = request.and_then(|(_, request)| request.app);
+    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    let takes_new = match &on_the_way_to {
+        Some(to) if session.is_none() && app.sends_mail => app.takes_new(to.id, &asked).await?,
+        _ => false,
+    };
+    let by = app.named(on_the_way_to.as_ref()).await?;
     show(&SignInPage {
         frame: frame.by(by),
-        app: for_app.map(|app| app.title),
+        app: on_the_way_to.map(|app| app.title),
+        takes_new,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,

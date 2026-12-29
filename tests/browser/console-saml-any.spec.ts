@@ -393,3 +393,35 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkee
   await expect(title(page)).toHaveText("Labs chat");
   await see("added");
 });
+
+test("a file that says nothing of names or certificates leaves what was chosen and pasted", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  await page.getByLabel("What is it called?").fill("Handbook");
+  const permanent = page.getByRole("radio", { name: /^An ID that never changes/ });
+  await permanent.check();
+  await page.locator("details.advanced > summary").click();
+  const checks = page.getByLabel("Its requests have to be signed");
+  await checks.check();
+  const certificates = page.getByLabel("The certificates that it signs with");
+  await certificates.fill("what was pasted");
+  const said =
+    '<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://handbook.example.com">' +
+    '<SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><AssertionConsumerService ' +
+    'Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://handbook.example.com/saml" index="0"/>' +
+    "</SPSSODescriptor></EntityDescriptor>";
+  await page.getByLabel("Its metadata: the link, or the text of the file").fill(said);
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(page.locator(".found")).toContainText("does not say which kind of name");
+  await expect(permanent).toBeChecked();
+  await expect(certificates).toHaveValue("what was pasted");
+  await checks.uncheck();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await expect(title(page)).toHaveText("Handbook");
+  const { saml } = await ask<{ saml: object }>(page, hallkeep, "GET", "/apps/handbook");
+  expect(saml).toMatchObject({ naming: { from: "permanent_id", format: "persistent" } });
+});

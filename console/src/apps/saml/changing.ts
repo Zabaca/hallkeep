@@ -12,6 +12,7 @@ import {
   keptAttribute,
   type Naming,
   numbersOf,
+  readFrom,
   toSend,
   usual,
 } from "./to-send.ts";
@@ -57,14 +58,9 @@ export const changeOf = (saml: Saml, changes: Partial<Held>) => {
   };
 };
 
-/** What the app says of itself now, over what the fields hold. What it does not say stays. */
+/** What the app says of itself now, over what the fields hold. Certificates that it has here stay as they are. */
 export const readOver = (said: Read, now: Held): Partial<Held> => ({
-  id: said.id,
-  ...(said.addresses.length === 0
-    ? {}
-    : { addresses: said.addresses.map((one) => one.address), numbers: numbersOf(said.addresses) }),
-  // With a note the kind of name is Hallkeep's guess, and another one makes everybody somebody else.
-  ...(said.notes.length === 0 ? { naming: said.naming.from as Naming } : {}),
+  ...readFrom(said),
   ...(said.certificates.length === 0
     ? {}
     : {

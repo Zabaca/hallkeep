@@ -60,10 +60,8 @@ test("what the app says of itself now goes over what the fields hold", () => {
     certificates: pem,
   });
   // What it does not say stays as it is, above all what people are called.
-  const note = { code: "saml_name_format_not_said", detail: "", fix: "" };
-  expect(readOver({ ...said, addresses: [], certificates: [], notes: [note] }, held)).toEqual({
-    id: "https://notes.example.net",
-  });
+  const less = { ...said, addresses: [], certificates: [], name_formats: ["transient"] };
+  expect(readOver(less, held)).toEqual({ id: "https://notes.example.net" });
 });
 
 test("a change reads as what was and what will be", () => {
