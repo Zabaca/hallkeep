@@ -723,7 +723,7 @@ pub(crate) mod tests {
         let kept = sqlx::query(
             "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, app_id, shown_until,
                 expires_at)
-            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now())",
+            VALUES ($1, $2, $3, 'sign_up', 'sealed', $4, now() + interval '1 hour', now() - interval '1 minute')",
         )
         .bind(code.id)
         .bind(code.browser.as_slice())
