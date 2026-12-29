@@ -1837,6 +1837,12 @@ export interface components {
             needs_full_name: boolean;
             oidc: components["schemas"]["Oidc"] | null;
             saml: components["schemas"]["Saml"] | null;
+            /**
+             * @description The name of the template that it was made from. Null for an app that was written out. It changes nothing
+             *     of what the app is or does.
+             * @example grafana
+             */
+            template: string | null;
             /** @example Grafana */
             title: string;
             /**
@@ -7163,6 +7169,7 @@ export interface operations {
                      *             "why": "changed",
                      *             "why_since": null
                      *           },
+                     *           "template": "grafana",
                      *           "title": "Grafana",
                      *           "version": 1
                      *         }
@@ -7339,6 +7346,7 @@ export interface operations {
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -7471,6 +7479,7 @@ export interface operations {
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -7871,6 +7880,7 @@ export interface operations {
                      *         "why": "changed",
                      *         "why_since": null
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -7962,6 +7972,7 @@ export interface operations {
                      *         },
                      *         "signed": "both"
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -8225,6 +8236,7 @@ export interface operations {
                      *         "why": "changed",
                      *         "why_since": null
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -10430,6 +10442,7 @@ export interface operations {
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
+                     *       "template": "grafana",
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }

@@ -557,6 +557,23 @@ Built 2026-12-28. Nothing in the program was changed: none of the three programs
 
 Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.
 
+## Result of signing aside
+
+Built 2026-12-28, after 32h. No migration.
+
+- **Answers by SAML are signed apart from the web threads,** a few at once, as passwords are looked at (`saml-sign-in`, `signing.rs`). Also the one that is signed only to measure whether an app would take it.
+- **Whoever is signed in goes before everybody else,** however long the others have waited. One person has only so many places at once, so nobody who is signed in holds up all others either.
+- **A place is taken before the sign-in is saved.** Whoever finds none reads "Many people are signing in at this moment" (`many_sign_in`), nothing was saved, and the same request works again. There are only so many places that all of them get their turn on a slow machine too. Should one still take too long, the page is the same and the app is to be opened again, as it says.
+- **An app's quiet question about nobody counts** as every sign-in that begins does, with the same limit. Over it the page says that it was tried too often. About somebody who is signed in it is not counted.
+- **An app that asked quietly reads the same page** where there is no turn, since an answer in its own terms would have to be signed as well.
+- **"Hallkeep cannot reach its database" is said only where nobody in this program heard from the database** while somebody waited. Otherwise it is "Hallkeep is doing as much as it can", also in the log.
+
+**Left where it is,** since it was measured to take little, or only an admin or an app with a good secret can ask for it: ID tokens, logout tokens, the token of a front check, our metadata, opening the key, and the answer about nobody that an explanation measures.
+
+**Tried:** each line that decides whose turn it is, where it is signed, and that nothing is asked of the database after a signature was broken by hand, and a test was red each time.
+
+**Left:** in a crowd it is now a connection to the database that people wait for, for as long as a page waits for one. Whoever gets none reads that Hallkeep is doing as much as it can. Nothing was saved, and the same request works again.
+
 ## 32g on paper
 
 Written 2026-12-28, before anything was built. It stands on the page that adds the ten apps of a template (`35-saml-console`) and on explaining and trying (32f). Names in the drawings are made up.

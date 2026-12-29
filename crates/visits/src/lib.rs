@@ -318,6 +318,22 @@ impl<S: SignIns + Waiting + Sessions + AccessStorage + Tries> Visits<'_, S> {
         found.map_err(Failed::stored::<S>)
     }
 
+    /// Counts a sign-in that begins, with all others from there.
+    pub async fn may_begin(&self, by: &By<'_>) -> Result<(), Stop> {
+        let session = Cookies::of(by.issuer).read(cookies(by.headers), TokenKind::Session);
+        let attempt = Attempt {
+            what: Try::SignInBegun,
+            about: None,
+            from: by.from,
+            at: by.at,
+            session: session.map(|cookie| *cookie.hash().as_bytes()),
+        };
+        match self.has_to_wait(attempt).await? {
+            Some(wait) => Err(Stop::TooManyTries { wait }),
+            None => Ok(()),
+        }
+    }
+
     /// Keeps a request for this browser alone, and sends the person to the page that `to` makes of
     /// its id.
     pub async fn keep_and_send(
@@ -326,18 +342,8 @@ impl<S: SignIns + Waiting + Sessions + AccessStorage + Tries> Visits<'_, S> {
         request: &PendingRequest,
         to: impl Fn(RequestId) -> String,
     ) -> Result<Response, Stop> {
+        self.may_begin(by).await?;
         let ours = Cookies::of(by.issuer);
-        let session = ours.read(cookies(by.headers), TokenKind::Session);
-        let attempt = Attempt {
-            what: Try::SignInBegun,
-            about: None,
-            from: by.from,
-            at: by.at,
-            session: session.map(|cookie| *cookie.hash().as_bytes()),
-        };
-        if let Some(wait) = self.has_to_wait(attempt).await? {
-            return Err(Stop::TooManyTries { wait });
-        }
         let kept_for = ours.keep_for(cookies(by.headers));
         let kept_for = kept_for.map_err(Failed::new)?;
         let visitor = Visitor {
