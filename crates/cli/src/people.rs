@@ -1,10 +1,12 @@
 //! Inviting people, changing and ending memberships, and the organization's own mail server. Its
 //! commands stand beside the others: `Command` and `PersonCommand` in `commands` flatten those of here.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 
 use clap::Subcommand;
+use hallkeep_core::MOST_ENDED_AT_ONCE;
 use serde_json::{Value, json};
 
 use crate::commands::Once;
@@ -81,13 +83,18 @@ pub enum Membership {
         #[command(flatten)]
         version: ItsVersion,
     },
-    /// End a person's place in the organization. As a member of it they keep no access to its apps, and every
-    /// sign-in of theirs to them ends. An app that does not listen for sign-outs, or uses SAML, is told nothing: if
-    /// they are in it, they stay in until it ends that itself. Without --yes it shows what would end, and changes
-    /// nothing.
+    /// End a person's place in the organization, or that of several at once. As a member of it they keep
+    /// no access to its apps, and every sign-in of theirs to them ends. An app that does not listen for
+    /// sign-outs, or uses SAML, is told nothing: if they are in it, they stay in until it ends that itself.
+    /// Without --yes it shows what would end, and changes nothing. Several, at most 50, are all ended or
+    /// none: every one that is refused is named. You leave by yourself, not in a list of others.
     End {
-        /// Their email address or id
-        person: String,
+        /// Their email address or id. Give more than one to end them together
+        #[arg(value_name = "PERSON", required_unless_present = "from")]
+        persons: Vec<String>,
+        /// A file with more of them, one a line, or - to read it from standard input
+        #[arg(long, value_name = "FILE")]
+        from: Option<String>,
         /// You have looked at what ends with it
         #[arg(long)]
         yes: bool,
@@ -278,10 +285,18 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             }))
         }
         Membership::End {
-            person,
+            persons,
+            from,
             yes,
-            on: Some(on),
-        } => leaves_on(server, person, on, *yes).await,
+            on,
+        } => {
+            let people = those_named(persons, from.as_deref())?;
+            match (people.as_slice(), on) {
+                ([person], Some(on)) => leaves_on(server, person, on, *yes).await,
+                ([person], None) => leaves_now(server, person, *yes).await,
+                (several, on) => several_leave(server, several, on.as_deref(), *yes).await,
+            }
+        }
         Membership::Stay { person } => {
             let id = person_id(server, person).await?;
             let ask = Ask::delete(&["people", &id, "leaving"]);
@@ -291,25 +306,6 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                     time(date, "/at")
                 )
             }))
-        }
-        Membership::End {
-            person,
-            yes,
-            on: None,
-        } => {
-            let id = person_id(server, person).await?;
-            if !yes {
-                let would = server.ask(before(&id)).await?;
-                return Err(Problem::new(
-                    Exit::Usage,
-                    "not_sure",
-                    "Nothing was changed.",
-                    "If that is what you want, say so with --yes.",
-                )
-                .with_departure(would));
-            }
-            let ask = Ask::delete(&["people", &id]);
-            Ok(Said::new(server.ask(ask).await?, departure))
         }
         Membership::Departure {
             person,
@@ -339,6 +335,143 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             }))
         }
     }
+}
+
+async fn leaves_now(server: &Server, person: &str, yes: bool) -> Done {
+    let id = person_id(server, person).await?;
+    if !yes {
+        let would = server.ask(before(&id)).await?;
+        return Err(Problem::new(
+            Exit::Usage,
+            "not_sure",
+            "Nothing was changed.",
+            "If that is what you want, say so with --yes.",
+        )
+        .with_departure(would));
+    }
+    let ask = Ask::delete(&["people", &id]);
+    Ok(Said::new(server.ask(ask).await?, departure))
+}
+
+/// Those who were named, by themselves and in a file with one a line, each once.
+fn those_named(persons: &[String], from: Option<&str>) -> Result<Vec<String>, Problem> {
+    let mut people: Vec<String> = persons.iter().map(|one| one.trim().to_owned()).collect();
+    if let Some(file) = from {
+        let text = text_in(file, "The list")?;
+        people.extend(text.lines().map(str::trim).map(str::to_owned));
+    }
+    let mut seen = HashSet::new();
+    people.retain(|one| !one.is_empty() && seen.insert(one.to_lowercase()));
+    let (detail, fix) = match people.len() {
+        0 => (
+            "Nobody was named. Nothing was changed.".to_owned(),
+            "Give an email address or an id, or --from a file with one a line.",
+        ),
+        1..=MOST_ENDED_AT_ONCE => return Ok(people),
+        many => (
+            format!(
+                "There are {many} of these, and at most {MOST_ENDED_AT_ONCE} are taken at once. Nothing was changed."
+            ),
+            "Give fewer at once, and the rest after that.",
+        ),
+    };
+    Err(Problem::usage("value_wrong", detail, fix))
+}
+
+/// Whether what was refused is about the one who was named, so that the others are still looked at.
+fn is_about_the_one(problem: &Problem) -> bool {
+    matches!(
+        problem.code(),
+        "person_not_found" | "person_unclear" | "value_wrong" | "last_owner" | "role_above_own"
+    )
+}
+
+/// What is said where some of those who were named are refused.
+fn none_of_them(faults: Vec<Value>) -> Problem {
+    // As the server answers where one is not there, and where something else stands in the way.
+    let gone = faults.iter().all(|one| one["code"] == "person_not_found");
+    let (exit, code) = if gone {
+        (Exit::NotFound, "person_not_found")
+    } else {
+        (Exit::Conflict, "some_refused")
+    };
+    Problem::with_faults(
+        exit,
+        code,
+        "Not all of them can be taken, so nothing was done with any.",
+        "Leave those out or see to each, then give the list again.",
+        faults,
+    )
+}
+
+/// Ends several at once, or sets one date for them. All or none of it.
+async fn several_leave(server: &Server, people: &[String], on: Option<&str>, yes: bool) -> Done {
+    // Each is looked up first, and all that are refused are named at once.
+    let (mut ids, mut faults) = (Vec::new(), Vec::new());
+    for (at, person) in people.iter().enumerate() {
+        match person_id(server, person).await {
+            Ok(id) => ids.push(id),
+            Err(problem) if is_about_the_one(&problem) => {
+                faults.push(problem.as_fault(&format!("people[{at}]"), person));
+            }
+            Err(problem) => return Err(problem),
+        }
+    }
+    if !faults.is_empty() {
+        return Err(none_of_them(faults));
+    }
+    if !yes {
+        let mut would = Vec::new();
+        for (at, id) in ids.iter().enumerate() {
+            match server.ask(before(id)).await {
+                Ok(report) => would.push(report),
+                Err(problem) if is_about_the_one(&problem) => {
+                    faults.push(problem.as_fault(&format!("people[{at}]"), &people[at]));
+                }
+                Err(problem) => return Err(problem),
+            }
+        }
+        if !faults.is_empty() {
+            return Err(none_of_them(faults));
+        }
+        let detail = match on {
+            None => format!(
+                "Nothing was changed. All {} leave, or none does.",
+                ids.len()
+            ),
+            Some(_) => format!(
+                "Nothing was changed. What would end is what each has today; what they get until then ends too. All {} are given the date, or none is, also one who has a date already.",
+                ids.len()
+            ),
+        };
+        return Err(Problem::new(
+            Exit::Usage,
+            "not_sure",
+            detail,
+            "If that is what you want, say so with --yes.",
+        )
+        .with_departure(would.into()));
+    }
+    let Some(on) = on else {
+        let ask = Ask::post(&["departures"], json!({ "people": ids }));
+        return Ok(Said::new(server.ask(ask).await?, |said| {
+            let reports = items(said, "/departures").iter().map(departure);
+            reports.collect::<Vec<_>>().join("\n\n")
+        }));
+    };
+    let ask = Ask::put(&["leaving"], json!({ "people": ids, "at": on }));
+    let set = server.ask(ask).await.map_err(Problem::by_flags)?;
+    Ok(Said::new(set, |said| {
+        let dates = items(said, "/items");
+        let names: Vec<_> = dates.iter().map(|one| text(one, "/person/name")).collect();
+        let when = dates.first().map(|one| time(one, "/date/at"));
+        format!(
+            "These {} leave on {}: {}. Until then nothing of theirs changes, and nobody tells them. To take one date back: \"hallkeep person stay PERSON\".",
+            names.len(),
+            when.unwrap_or_default(),
+            names.join(", ")
+        )
+    }))
 }
 
 /// Sets the date on which somebody leaves. Without `yes` it says what would end then, and who can read the date.
@@ -513,24 +646,32 @@ fn about_invitation(one: &Value) -> String {
     format!("{}\n{}", text(one, "/address"), pairs(&about))
 }
 
-/// The password from a file, so that nobody on this machine sees it among the running programs.
-fn password_in(file: &str) -> Result<String, Problem> {
-    let mut password = String::new();
+/// The text of a file, or of standard input for "-". Only so much of it is read.
+fn text_in(file: &str, what: &str) -> Result<String, Problem> {
+    const LONGEST: u64 = 64 * 1024;
+    let mut text = String::new();
     let read = if file == "-" {
-        std::io::stdin().read_to_string(&mut password)
+        std::io::stdin().take(LONGEST).read_to_string(&mut text)
     } else {
-        std::fs::File::open(Path::new(file)).and_then(|mut file| file.read_to_string(&mut password))
+        std::fs::File::open(Path::new(file))
+            .and_then(|file| file.take(LONGEST).read_to_string(&mut text))
     };
     read.map_err(|error| {
         Problem::usage(
             "file_unreadable",
             format!(
-                "The password could not be read ({}). Nothing was sent.",
+                "{what} could not be read ({}). Nothing was sent.",
                 error.kind()
             ),
-            "Give --password-file a file with the password in it, or - and the password on standard input.",
+            "Give a file that can be read, or - and the text on standard input.",
         )
     })?;
+    Ok(text)
+}
+
+/// The password from a file, so that nobody on this machine sees it among the running programs.
+fn password_in(file: &str) -> Result<String, Problem> {
+    let password = text_in(file, "The password")?;
     // An editor ends the last line, and that is not of the password.
     Ok(password.trim_end_matches(['\r', '\n']).to_owned())
 }
