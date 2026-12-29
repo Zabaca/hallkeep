@@ -3,6 +3,8 @@ import { Page, PageHead } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
+import { words as lookWords } from "../look/Look.words.ts";
+import { summary } from "../look/look.ts";
 import { lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
@@ -25,9 +27,13 @@ export default function Settings() {
   const settings = useRead("", {});
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
+  const look = useRead("/look", {});
 
   const all: Load<{ lines: Line[]; count: number }> =
-    settings.load.state === "ready" && rules.load.state === "ready" && mail.load.state === "ready"
+    settings.load.state === "ready" &&
+    rules.load.state === "ready" &&
+    mail.load.state === "ready" &&
+    look.load.state === "ready"
       ? ready(
           (() => {
             const counts = notUsual({
@@ -83,6 +89,13 @@ export default function Settings() {
                 setBy: bySettings,
               },
               {
+                id: "setting.look",
+                title: lookWords.title,
+                now: summary(look.load.value),
+                unusual: false,
+                setBy: bySettings,
+              },
+              {
                 id: "setting.name",
                 title: words.groups.name,
                 now: `${settings.load.value.title} · ${settings.load.value.name}`,
@@ -100,7 +113,9 @@ export default function Settings() {
           ? rules.load
           : mail.load.state === "failed"
             ? mail.load
-            : { state: "loading" };
+            : look.load.state === "failed"
+              ? look.load
+              : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

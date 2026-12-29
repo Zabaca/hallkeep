@@ -1,0 +1,39 @@
+.look-shown {
+  /* The ground of a sign-in page, so that the picture is seen as it will be. */
+  color-scheme: light;
+  display: inline-block;
+  justify-self: start;
+  max-width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--ground);
+}
+.look-shown.dark {
+  color-scheme: dark;
+}
+.look-shown img {
+  display: block;
+  max-width: 15rem;
+  max-height: 4.5rem;
+  width: auto;
+  height: auto;
+}
+.look-colour {
+  display: grid;
+  gap: var(--space-3);
+}
+.look-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+}
+.look-pick input {
+  width: 3.5rem;
+  height: 2.875rem;
+  padding: var(--space-1);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: var(--sheet);
+}

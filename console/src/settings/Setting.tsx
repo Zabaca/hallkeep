@@ -1,6 +1,7 @@
 import { useRead } from "../api/read.ts";
 import { Thing } from "../app/Page.tsx";
 import { NotFound } from "../frame/States.tsx";
+import { OrganizationLook } from "../look/OrganizationLook.tsx";
 import { Agents } from "./Agents.tsx";
 import { Kept } from "./Kept.tsx";
 import { Lasting } from "./Lasting.tsx";
@@ -19,6 +20,7 @@ export default function Setting({ id }: { id: string }) {
   if (id === "mail") return <Mail />;
   if (id === "log") return <Kept />;
   if (id === "name") return <Naming />;
+  if (id === "look") return <OrganizationLook />;
   return <NotFound home="." />;
 }
 
