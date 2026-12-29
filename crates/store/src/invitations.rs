@@ -3769,6 +3769,7 @@ pub(crate) mod tests {
         run("DELETE FROM passwords WHERE person_id = $1;
             DELETE FROM second_steps WHERE person_id = $1;
             DELETE FROM person_emails WHERE person_id = $1;
+            UPDATE outside_people SET login_id = NULL WHERE person_id = $1;
             UPDATE passkeys SET credential_id = 'theirs' WHERE person_id = $1")
         .await;
         let shown = JustShown::with(SignedInBy::Passkey, MeansVersion::default(), b"theirs");
@@ -3800,6 +3801,9 @@ pub(crate) mod tests {
         let show_address = "INSERT INTO person_emails (id, person_id, address, verified_at, given)
             VALUES (uuidv7(), $1, 'late@example.com', now(), true)";
         let change_password = "UPDATE passwords SET changed_at = now() WHERE person_id = $1";
+        let connect_account = "UPDATE outside_people p SET connected_at = now(), login_id = (
+                SELECT id FROM outside_logins l WHERE l.organization_id = p.organization_id LIMIT 1)
+            WHERE person_id = $1";
         for (happens, asks) in [
             (add_passkey, "passkey"),
             (set_password, "passkey password"),
@@ -3807,6 +3811,9 @@ pub(crate) mod tests {
             (set_up_step, "passkey password step"),
             (change_codes, "passkey password step"),
             (show_address, "passkey password step address"),
+            (connect_account, "passkey password step address account"),
+            // Taken off and connected again it is another one.
+            (connect_account, "passkey password step address account"),
         ] {
             run(happens).await;
             let keeps = ticks(&seen, |_| true);
@@ -3835,22 +3842,47 @@ pub(crate) mod tests {
                 (SELECT count(*) FROM passwords WHERE person_id = $1),
                 (SELECT count(*) FROM second_steps WHERE person_id = $1),
                 (SELECT count(verified_at) FROM person_emails WHERE person_id = $1),
+                (SELECT count(login_id) FROM outside_people WHERE person_id = $1),
                 (SELECT string_agg(id::text, ',') FROM sessions
                     WHERE person_id = $1 AND revoked_at IS NULL))";
         let left = left.replace("$1", &format!("'{id}'"));
         let left = fixture.database.value(left).await;
         assert!(
-            left.ends_with(&format!(" 0 0 0 {}", session.as_uuid())),
+            left.ends_with(&format!(" 0 0 0 0 {}", session.as_uuid())),
             "{left}"
         );
         assert!(!left.contains("another"), "{left}");
         let log = "SELECT string_agg(kind, ' ' ORDER BY kind)
             FROM (SELECT DISTINCT kind FROM audit_log
-                WHERE kind LIKE '%removed' OR kind = 'address_given_up') l";
+                WHERE kind LIKE '%removed' OR kind IN ('address_given_up', 'outside_login_disconnected')) l";
         assert_eq!(
             fixture.database.value(log).await,
-            "address_given_up passkey_removed password_removed recovery_codes_removed second_step_removed"
+            "address_given_up outside_login_disconnected passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
+    }
+
+    /// Refusal R60: what they did not say is theirs is gone, also for whoever is on their way back with it.
+    #[tokio::test]
+    async fn nobody_comes_in_by_an_account_that_they_did_not_say_is_theirs() {
+        use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.database.run("DELETE FROM outside_people").await;
+        let done = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(done, hallkeep_core::Connected::Done);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = decide_fully_signed_in(store, a.member.person, a.member.session, now()).await;
+        let member = member.unwrap().unwrap();
+        let joins = asked(store, hash(1), &member).await;
+        let keeps = ticks(&joins, |one| !matches!(one, Opens::Account(_)));
+        comes_as_it_goes(&fixture, a.outside, "0042", async {
+            let parts = NameParts::default();
+            let joined = store.join(hash(1), &member, &keeps, None, &parts, now());
+            assert_eq!(joined.await, Ok(Accepted::Joined));
+        })
+        .await;
     }
 
     /// And what is theirs stays, each by itself.

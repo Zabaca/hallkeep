@@ -1,4 +1,4 @@
-//! What ticket 44 has in the API: outside logins that can be set up and tried.
+//! What ticket 44 has in the API: outside logins that can be set up and tried, and what the log says of them.
 
 use super::Part;
 
@@ -43,6 +43,18 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
                     "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_connected",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_disconnected",
+            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+        ),
+        (
+            "outside_login_failed",
+            r#"{ "login": { "id": "{id}", "name": "Google" }, "why": "no_answer" }"#,
         ),
     ],
     ..Part::NONE

@@ -405,6 +405,10 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginRemoved { .. }
+            // Of somebody's own, who has shown who they are, and what did not happen.
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginDisconnected { .. }
+            | Self::OutsideLoginFailed { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -1594,21 +1598,26 @@ pub enum ApprovalFailure {
     OtherApps,
 }
 
-/// Whether a session has had all that an organization asks for since a few minutes ago at most.
+/// Whether somebody has shown all that an organization asks for by themselves, a few minutes ago at most. Coming
+/// back from an outside login proves only that a browser was open.
 pub fn signed_in_lately(
     session: &SessionRow,
     organization: OrganizationId,
     rules: &Rules,
     now: OffsetDateTime,
 ) -> bool {
-    let counted = session.proofs_for(organization, rules, now);
+    let mut session = session.clone();
+    session.proofs.retain(|proof| proof.proven.is_own());
+    // Where nothing of their own opens anything, it says all the same that they are there.
+    let usual = rules.take_only_outside().then(Rules::default);
+    let counted = session.proofs_for(organization, usual.as_ref().unwrap_or(rules), now);
     counted.is_ok_and(|counted| now - counted.since < SIGNED_IN_LATELY)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
+    use crate::{GroupId, InvitationId, Mention, Method, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -2512,8 +2521,18 @@ mod tests {
     #[test]
     fn a_sign_in_is_fresh_for_less_than_fifteen_minutes() {
         let now = OffsetDateTime::UNIX_EPOCH + Duration::days(365);
-        let ago = |ago: Duration| {
-            let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let here = OrganizationId::new();
+        let rules = Rules {
+            methods: [Method::Passkey, Method::OutsideLogin].into(),
+            ..Rules::default()
+        };
+        let only_outside = Rules {
+            methods: [Method::OutsideLogin].into(),
+            ..Rules::default()
+        };
+        let shown_to = |rules: &Rules, proofs: &[(SignedInBy, Duration)]| {
+            let proof =
+                |(by, ago): &(SignedInBy, Duration)| ProofRow::new(Proven::SignIn(*by), now - *ago);
             let session = SessionRow {
                 person_disabled_at: None,
                 revoked_at: None,
@@ -2521,13 +2540,38 @@ mod tests {
                 last_seen_at: now,
                 idle: Duration::ZERO,
                 seen_in: Vec::new(),
-                proofs: vec![ProofRow::new(passkey, now - ago)],
+                proofs: proofs.iter().map(proof).collect(),
             };
-            signed_in_lately(&session, OrganizationId::new(), &Rules::default(), now)
+            signed_in_lately(&session, here, rules, now)
         };
+        let shown = |proofs: &[_]| shown_to(&rules, proofs);
+        let ago = |ago| shown(&[(SignedInBy::Passkey, ago)]);
         assert!(ago(Duration::ZERO));
         assert!(ago(Duration::minutes(15) - Duration::SECOND));
         assert!(!ago(Duration::minutes(15)));
         assert!(!ago(Duration::HOUR));
+        // Refusal R60: by an outside login never, however short ago, nor does it make an old passkey younger.
+        let outside = SignedInBy::OutsideLogin(crate::OutsideLogin::only(here));
+        assert!(!shown(&[(outside, Duration::ZERO)]));
+        let both = |ago| shown(&[(SignedInBy::Passkey, ago), (outside, Duration::ZERO)]);
+        assert!(!both(Duration::HOUR));
+        assert!(both(Duration::MINUTE));
+        // Nor for an app that asks for a sign-in from just now.
+        let at = |ago: Duration| now - ago;
+        let session = crate::Session {
+            id: crate::SessionId::new(),
+            person: crate::PersonId::new(),
+            proofs: vec![
+                ProofRow::new(Proven::SignIn(SignedInBy::Passkey), at(Duration::HOUR)),
+                ProofRow::new(Proven::SignIn(outside), at(Duration::ZERO)),
+            ],
+        };
+        assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
+        assert_eq!(session.last_shown(false), Some(now));
+        assert!(!shown_to(&only_outside, &[(outside, Duration::ZERO)]));
+        assert!(shown_to(
+            &only_outside,
+            &[(SignedInBy::Passkey, Duration::ZERO)]
+        ));
     }
 }

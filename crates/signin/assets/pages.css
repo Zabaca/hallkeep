@@ -132,6 +132,12 @@ code {
   background: var(--on-accent-soft);
   border-color: var(--on-accent-soft);
 }
+.b small {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
+  font-weight: 450;
+}
 .b.key {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
