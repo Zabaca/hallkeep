@@ -1347,17 +1347,20 @@ impl Tx<InOrganization> {
     pub(crate) async fn invited_at(
         mut self,
         address: &str,
+        brings: Option<AppId>,
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
         let link: Option<[u8; 32]> = sqlx::query_scalar(
             "SELECT token_hash::bytea FROM invitations WHERE organization_id = $1
                 AND address_key = lower($2 COLLATE \"C\")
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+                AND ($4::uuid IS NULL OR gives_app = $4)
             ORDER BY id DESC LIMIT 1",
         )
         .bind(self.organization())
         .bind(address)
         .bind(now)
+        .bind(brings.map(AppId::as_uuid))
         .fetch_optional(self.connection())
         .await?;
         let Some(link) = link else {

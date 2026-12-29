@@ -6,7 +6,7 @@
 {% block answer %}
 {% if choices.is_empty() %}<p class="big">Whoever signs up to {{ takes.app.title }} has an address that a code has shown to be theirs. You have none yet. Have a code sent to yours, and come back here.</p>
 <div class="stack"><a class="b yes" href="{{ shows }}">Go to how I sign in</a></div>
-{% else %}<p class="big">{{ takes.into_title }} will show the one that you choose as yours, and none of the others.</p>
+{% else %}<p class="big">{{ self.called() }} will show the one that you choose as yours, and none of the others.</p>
 <div class="stack">
 {% for (address, to) in &choices %}<a class="b" href="{{ to }}">{{ address }}</a>
 {% endfor %}</div>

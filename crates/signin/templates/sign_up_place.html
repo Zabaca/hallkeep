@@ -1,0 +1,2 @@
+<input type="hidden" name="into" value="{{ comes_into.said }}">{% if comes_into.makes_own %}<div class="f"><label for="organization">What your organization is called</label><input class="in" id="organization" name="organization" autocomplete="organization" value="{{ comes_into.title }}"{% if comes_into.wrong_title.is_some() %} aria-invalid="true" aria-describedby="organization-wrong"{% endif %} required>{% if let Some(message) = comes_into.wrong_title %}<p class="wrong" id="organization-wrong" role="alert">{{ message }}</p>{% endif %}</div>
+{% endif %}

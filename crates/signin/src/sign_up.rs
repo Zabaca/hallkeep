@@ -5,6 +5,7 @@
 //! differs stands in the letter alone. Whoever signs in here already is signed in by the same digits.
 
 mod known;
+mod place;
 mod with_passkey;
 
 use std::borrow::Cow;
@@ -17,9 +18,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    AppId, Attempt, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts,
-    NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp,
-    SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    AppId, Attempt, CameTo, CodeFor, GoesInto, InvitedThere, JustShown, MaySignUp, MeansVersion,
+    NameParts, NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy,
+    SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
 };
 use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
@@ -37,6 +38,9 @@ use crate::site::{Here, Part};
 use crate::steps::Posted;
 use crate::{App, Storage};
 
+pub use place::SentPlace;
+use place::{CHANGED, Place, called};
+
 const NOT_OPEN: Told = Told {
     status: StatusCode::NOT_FOUND,
     code: "sign_up_not_open",
@@ -50,6 +54,12 @@ const NOT_THERE: Told = Told {
     code: "sign_up_not_there",
     title: "Nobody gets in there by signing up",
     detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+};
+
+/// The same of an app where each makes their own.
+const NOT_THERE_BUT_OWN: Told = Told {
+    detail: "The app asked for one organization that is there already, and people get into that one by an invitation alone. Ask somebody there to invite you. To start with an organization of your own, open the app from its first page and sign up from there. If you have been here before, open the app again and sign in.",
+    ..NOT_THERE
 };
 
 const OVER: Told = Told {
@@ -145,12 +155,28 @@ struct NamePage {
     invited: Option<InvitedThere>,
     /// Somebody there says yes before the app opens.
     waits: bool,
+    comes_into: Place,
     name: String,
     wrong_name: Option<&'static str>,
     typed: Typed,
 }
 
 impl NamePage {
+    fn called(&self) -> &str {
+        called(&self.takes.into)
+    }
+
+    /// The same page again, with what they have typed.
+    fn after(self, asked: Asked, typed: &Named, parts: Typed) -> Self {
+        Self {
+            asked,
+            comes_into: self.comes_into.after(&typed.place, &self.takes.into),
+            name: typed.name.trim().to_owned(),
+            typed: parts,
+            ..self
+        }
+    }
+
     fn as_what(&self) -> Option<&'static str> {
         invited_as(self.invited.as_ref()?.role)
     }
@@ -192,9 +218,10 @@ impl<S: Storage> App<S> {
         let takes = takes.map_err(Problem::stored::<S>)?;
         let takes = takes.ok_or(Problem::from(&NOT_OPEN))?;
         // Before anybody signs up: the app's own request would turn them away after it.
-        match asked.lets_in_through(takes.into) {
-            true => Ok(takes),
-            false => Err(Problem::from(&NOT_THERE)),
+        match (asked.lets_in_through(&takes.into), &takes.into) {
+            (true, _) => Ok(takes),
+            (false, GoesInto::TheirOwn) => Err(Problem::from(&NOT_THERE_BUT_OWN)),
+            (false, _) => Err(Problem::from(&NOT_THERE)),
         }
     }
 
@@ -278,17 +305,18 @@ impl<S: Storage> App<S> {
     }
 
     /// What the digits that they have typed are good for by now.
-    async fn may_go_on(&self, here: &Here, id: Uuid) -> Result<NamePage, Problem> {
+    async fn may_go_on(&self, here: &Here, id: Uuid, wants_own: bool) -> Result<NamePage, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
-        let may = self.storage.may_sign_up(shown(here, id), now()).await;
+        let may = self.storage.may_sign_up(shown(here, id), wants_own, now());
+        let may = may.await;
         let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
             MaySignUp::Yes {
                 address,
                 takes,
                 invited,
                 waits,
-            } => (address, takes, invited, waits),
+            } => (address, *takes, invited, waits),
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
@@ -301,6 +329,7 @@ impl<S: Storage> App<S> {
             asked: Asked::default(),
             send_to: format!("/sign-up/{id}/name"),
             address,
+            comes_into: Place::of(&takes.into),
             takes,
             name: name.unwrap_or_default(),
             invited,
@@ -314,6 +343,7 @@ impl<S: Storage> App<S> {
 /// What somebody new says of themselves.
 struct SaysNew {
     person: PersonId,
+    to: SignsUpTo,
     name: String,
     parts: NameParts,
     passkey: Option<NewPasskey>,
@@ -329,7 +359,7 @@ impl<S: Storage> App<S> {
     ) -> Result<(), Problem> {
         let signs_up = SignsUp {
             app: page.takes.app.id,
-            to: SignsUpTo::Customer(page.takes.into),
+            to: new.to,
             name: new.name,
             parts: new.parts,
             who: WhoSignsUp::New {
@@ -339,12 +369,15 @@ impl<S: Storage> App<S> {
             },
         };
         let (address, is_invited) = (&page.address, page.invited.is_some());
+        let is_elsewhere = matches!(page.takes.into, GoesInto::Invited { .. });
         let done = self.signs_up(here, &signs_up, address, is_invited).await?;
         Err(Problem::from(match done {
             SignedUp::Joined(_) => return Ok(()),
             SignedUp::NotShown => &OVER,
             SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
             SignedUp::Not(_) => &IS_KNOWN,
+            // The invitation is over since they read of it.
+            SignedUp::NotOpen if is_elsewhere => &CHANGED,
             SignedUp::NotOpen => &NOT_OPEN,
             // Whoever is new has just shown it, and waits for nothing.
             SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
@@ -523,12 +556,17 @@ async fn name_page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
+    who: Result<Query<known::As>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let page = app.may_go_on(&here, id).await?;
-    show(&NamePage {
-        asked: only_the_way(&Asked::of(asked)),
-        ..page
-    })
+    let asked = only_the_way(&Asked::of(asked));
+    let mut page = app
+        .may_go_on(&here, id, known::As::of(who).wants_own())
+        .await?;
+    if matches!(page.takes.into, GoesInto::Invited { .. }) {
+        let own = format!("{}&own", asked.at(&page.send_to));
+        page.comes_into.own_instead = Some(here.link(&own));
+    }
+    show(&NamePage { asked, ..page })
 }
 
 #[derive(Deserialize)]
@@ -542,6 +580,8 @@ struct Named {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(flatten)]
+    place: SentPlace,
 }
 
 async fn join<S: Storage>(
@@ -550,31 +590,30 @@ async fn join<S: Storage>(
     Posted(here, asked, typed): Posted<Named>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let page = app.may_go_on(&here, id).await?;
+    let page = app.may_go_on(&here, id, typed.place.wants_own()).await?;
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
-    let (Ok(name), Some(parts)) = (&name, parts) else {
-        let page = NamePage {
-            asked,
-            name: typed.name.trim().to_owned(),
-            wrong_name: name.err(),
-            typed: parts_typed,
-            ..page
-        };
+    if !typed.place.saw(&page.takes.into) {
+        let page = page.after(asked, &typed, parts_typed);
+        return show_as(StatusCode::CONFLICT, &page);
+    }
+    let to = typed.place.goes_to(&page.takes.into);
+    let (Ok(name), Some(parts), Ok(to)) = (&name, parts, to.clone()) else {
+        let mut page = page.after(asked, &typed, parts_typed);
+        page.wrong_name = name.err();
+        page.comes_into.wrong_title = to.err();
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
     };
     if typed.passkey.is_some() {
         return show(&NamePage {
             frame: Frame::without_script(&here).on(way_to(&page.takes)),
-            asked,
-            name: name.clone(),
-            typed: parts_typed,
-            ..page
+            ..page.after(asked, &typed, parts_typed)
         });
     }
     let person = PersonId::new();
     let new = SaysNew {
         person,
+        to,
         name: name.clone(),
         parts,
         passkey: None,

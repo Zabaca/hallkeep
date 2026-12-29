@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
+    Acting, AppId, Change, FullySignedIn, MeansVersion, Mention, NewCustomer, OrganizationId,
+    PersonId, Ref, Role, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage, title,
 };
 
 /// So many domains an app can name.
@@ -139,13 +139,41 @@ pub struct TakesPeople {
     /// What the organization is called that the app belongs to. It sees who uses the app.
     pub owner_title: String,
     /// Where they belong from then on.
-    pub into: OrganizationId,
-    pub into_title: String,
+    pub into: GoesInto,
     /// Only addresses of some domains can sign up. Which is told to nobody here: they are the companies that use
     /// the app.
     pub is_for_some: bool,
     /// See [`SignUpRules::waits`].
     pub waits: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoesInto {
+    /// The one that the app takes everybody into.
+    OneForAll { id: OrganizationId, title: String },
+    /// Another customer of an app that has each make their own. An invitation there is open for their address.
+    Invited { id: OrganizationId, title: String },
+    /// One that they make, as its owner.
+    TheirOwn,
+}
+
+impl GoesInto {
+    /// The organization, where there is one already.
+    pub fn there(&self) -> Option<(OrganizationId, &str)> {
+        match self {
+            Self::OneForAll { id, title } | Self::Invited { id, title } => Some((*id, title)),
+            Self::TheirOwn => None,
+        }
+    }
+
+    /// The same for the change that signs them up. The title is for one that they make.
+    pub fn with(&self, title: &str) -> SignsUpTo {
+        match self {
+            Self::OneForAll { id, .. } => SignsUpTo::Customer(*id),
+            Self::Invited { id, .. } => SignsUpTo::Invited(*id),
+            Self::TheirOwn => SignsUpTo::New(title.to_owned()),
+        }
+    }
 }
 
 /// Whether people can sign up to an app, as whoever looks after it reads it.
@@ -194,7 +222,7 @@ pub enum MaySignUp {
     Yes {
         /// The one that they have shown.
         address: String,
-        takes: TakesPeople,
+        takes: Box<TakesPeople>,
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,
@@ -239,13 +267,23 @@ pub trait SignUps: Storage {
 
     /// Whether somebody can sign up to an app as who they are, where people come into this organization. To be
     /// asked only for a session with a sign-in of its own
-    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)).
+    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)). None for `into` where they make their own.
     fn as_who_they_are(
         &self,
         person: PersonId,
         app: AppId,
-        into: OrganizationId,
+        into: Option<OrganizationId>,
     ) -> impl Future<Output = Result<AsWhoTheyAre, Self::Error>> + Send;
+
+    /// Where each makes their own: the customer of the app that an open invitation brings them into, by an address
+    /// that counts as theirs. The newest, when there are several.
+    fn invited_elsewhere(
+        &self,
+        by: &FullySignedIn,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<GoesInto>, Self::Error>> + Send;
 
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(
@@ -254,10 +292,12 @@ pub trait SignUps: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<CameTo>, Self::Error>> + Send;
 
-    /// Nothing is changed.
+    /// Nothing is changed. Where each makes their own, whoever is invited to another customer of the app goes into
+    /// that one, unless `wants_own`.
     fn may_sign_up(
         &self,
         code: ShownCode,
+        wants_own: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
 

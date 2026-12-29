@@ -9,6 +9,8 @@ use hallkeep_core::{
     SignUpFailure, SignedInBy, Through, WhoSignsUp, decide_inside,
 };
 
+mod invited;
+
 use super::*;
 use crate::customers::tests::{another, full, known, opens_to, second_app, signs};
 use crate::manage::tests::key_by;
@@ -280,11 +282,51 @@ async fn nobody_makes_a_customer_of_their_own_where_that_is_off() {
         own.comes("kim@example.com").await,
         SignedUp::Joined(_)
     ));
-    // There is no page for it yet.
+}
+
+/// Refusal: the pages before the last button say of an app where each makes their own what that button does: that it
+/// takes nobody once its organization has ended, and not with an address that somebody signs in with.
+#[tokio::test]
+async fn the_pages_say_where_each_makes_their_own() {
+    let own = Own::create().await;
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let may = async |address: &str| {
+        let code = shown(store, a.app, address).await;
+        store.may_sign_up(code, true, now()).await.unwrap()
+    };
+    let takes = store.takes_people(a.app).await.unwrap().unwrap();
+    assert_eq!(takes.into, GoesInto::TheirOwn);
+    assert_eq!(takes.owner_title, "Organization a");
+    assert!(!takes.waits && !takes.is_for_some);
+    let yes = may(ROBIN).await;
+    assert!(
+        matches!(yes, MaySignUp::Yes { waits: false, .. }),
+        "{yes:?}"
+    );
+    assert_eq!(may(B).await, MaySignUp::NotWithThis);
+
+    let some = SignUpRulesChange {
+        domains: Some(BTreeSet::from(["northwind.example".to_owned()])),
+        ..AS_IT_IS
+    };
+    own.set(&some).await.unwrap().unwrap();
+    assert!(
+        store
+            .takes_people(a.app)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_for_some
+    );
+    assert_eq!(may(ROBIN).await, MaySignUp::WrongDomain);
+
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        a.organization
+    );
+    own.fixture.database.run(ends).await;
     assert_eq!(store.takes_people(a.app).await.unwrap(), None);
-    let code = shown(store, a.app, "lee@example.com").await;
-    let may = store.may_sign_up(code, now()).await.unwrap();
-    assert_eq!(may, MaySignUp::NotOpen);
+    assert_eq!(may(ROBIN).await, MaySignUp::NotOpen);
 }
 
 /// Refusal: the domains hold for whoever makes an organization of their own as well, new or known. Which ones they are
@@ -409,7 +451,8 @@ async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
     let set = own.set(&OWN).await.unwrap().unwrap();
     assert!(set.rules.own);
     assert_eq!(set.into.map(|into| into.id), Some(new.id));
-    assert_eq!(store.takes_people(a.app).await.unwrap(), None);
+    let takes = store.takes_people(a.app).await.unwrap().unwrap();
+    assert_eq!(takes.into, GoesInto::TheirOwn);
     let kept_out = stranger(store, a.app, &for_all, "kim@example.com").await;
     assert_eq!(kept_out, SignedUp::NotOpen);
     let made = own.comes("lee@example.com").await;

@@ -136,7 +136,7 @@ impl Place {
         there
     }
 
-    async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
+    pub async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
         let asked = self.asked(prompt).await;
         browser.get(&format!("/oauth/authorize?{asked}")).await
     }
