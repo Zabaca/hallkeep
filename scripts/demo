@@ -220,6 +220,7 @@ env HALLKEEP_DATABASE_URL="$(database)" \
   HALLKEEP_KEY_RING_FILE="$here/key-ring" \
   HALLKEEP_LISTEN="127.0.0.1:$hallkeep_port" \
   HALLKEEP_PUBLIC_ADDRESS="$address" \
+  HALLKEEP_OUTGOING_NETWORKS=127.0.0.0/8 \
   nohup "$program" serve >"$here/printed.log" 2>"$here/hallkeep.log" </dev/null &
 began "$!" >"$here/began"
 echo "$!" >"$here/pid"
