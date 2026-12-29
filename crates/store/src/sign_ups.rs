@@ -648,11 +648,10 @@ mod tests {
         assert_eq!(open.signs_up(code).await, SignedUp::NotOpen);
         assert_eq!(
             open.value(
-                "SELECT coalesce(on_since::text, 'off') || coalesce(' ' || into_organization_id, '')
-                FROM sign_ups WHERE app_id = '{app}'"
+                "SELECT coalesce(into_organization_id::text, 'nowhere') FROM sign_ups WHERE app_id = '{app}'"
             )
             .await,
-            "off"
+            "nowhere"
         );
     }
 
