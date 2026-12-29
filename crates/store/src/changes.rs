@@ -329,7 +329,13 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         for (who, is_out) in &noted.lost {
             assert!(is_out, "{name}: {who} lost access and is still signed in");
         }
-        assert_eq!(noted.thrown_out, [""; 0], "{name}: they still have access");
+        // Whose account was somebody else's is out of the apps too, though they may still open them: whoever came in
+        // by it may be the one who is in them.
+        if name == "remove_account" {
+            assert_ne!(noted.thrown_out, [""; 0], "{name}: nobody is out");
+        } else {
+            assert_eq!(noted.thrown_out, [""; 0], "{name}: they still have access");
+        }
         if !noted.lost.is_empty() {
             takes_access.push(name);
         }

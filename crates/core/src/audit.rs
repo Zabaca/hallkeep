@@ -902,9 +902,6 @@ pub enum Event {
         /// None where they had taken it off, or the login was gone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<Named<OutsideLoginId>>,
-        /// As in [`Event::OutsideLoginConnected`].
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        address: Option<String>,
     },
     /// Nobody comes in by it from then on, and what it proved counts for nothing.
     OutsideLoginTurnedOff {
@@ -2519,11 +2516,10 @@ mod tests {
                 Event::OutsideAccountRemoved {
                     member: member.clone(),
                     login: Some(google.clone()),
-                    address: Some("sam@example.com".to_owned()),
                 },
                 json!({
                     "kind": "outside_account_removed", "member": { "id": id, "name": "Robin" },
-                    "login": named_google, "address": "sam@example.com",
+                    "login": named_google,
                 }),
             ),
             (

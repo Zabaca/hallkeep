@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::called::Called;
 use crate::manage::missing;
 use crate::scope::{InOrganization, Tx};
+use crate::sessions::hold;
 use crate::tokens::Ended;
 use crate::{Result, Store};
 
@@ -75,14 +76,15 @@ impl Store {
             if held.iter().any(|role| *role > own.role()) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
+            // Whoever is coming in by it at this moment is in before this and signed out by it, or stays out.
+            tx.ask_as(person, hold(person)).await?;
             let accounts = tx.accounts_beside(person).await?;
             let is = accounts.into_iter().find(|one| one.id == id);
             let is = is.ok_or(OutsideLoginFailure::NoSuchAccount)?;
-            tx.release(person, &is, now).await?;
+            tx.release(person, member, &is, now).await?;
             let event = Event::OutsideAccountRemoved {
                 member: name,
                 login: is.login.clone(),
-                address: is.address.clone(),
             };
             tx.record(by.actor(), &event).await?;
             // The sessions that came by it are over, and what rests on them with them.
@@ -132,6 +134,7 @@ impl Tx<InOrganization> {
     async fn release(
         &mut self,
         person: PersonId,
+        member: MembershipId,
         is: &MemberAccount,
         now: OffsetDateTime,
     ) -> Result<()> {
@@ -150,6 +153,18 @@ impl Tx<InOrganization> {
         if gone.rows_affected() != 1 {
             return Err(OutsideLoginFailure::NoSuchAccount.into());
         }
+        self.visit(person).await?;
+        // What they were halfway in by counts no more, nor does an app that outlasts signing out: ADR 0007.
+        let ended = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "UPDATE people SET means_version = means_version + 1 WHERE id = '{0}';
+            SELECT end_admissions_of('{0}', '{member}')",
+            person.as_uuid()
+        )))
+        .execute(self.connection())
+        .await;
+        let returned = self.come_back().await;
+        ended?;
+        returned?;
         let Some(login) = &is.login else {
             // Whoever took it off signed out everywhere else by that.
             return Ok(());
@@ -173,11 +188,14 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Failure, OutsideLogins, Risk};
+    use hallkeep_core::{
+        Failure, JustShown, OutsideLogins, OutsidePeople, Risk, Sessions, SignInRefusal, SignedInBy,
+    };
 
     use super::*;
     use crate::approvals::waits;
     use crate::manage::tests::{agent, inside};
+    use crate::outside_people::tests::{account as account_there, connects};
     use crate::outside_switch::tests::{begin, connect, make_owner, number};
     use crate::testing::Fixture;
 
@@ -325,12 +343,59 @@ mod tests {
         assert_eq!(remove(&operator, a.member.membership).await, Ok(()));
     }
 
+    #[tokio::test]
+    async fn whoever_is_halfway_in_by_it_stays_out() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        connects(store, &a.member, a.outside, "0042").await;
+        let known = store
+            .person_of_account(a.outside, &account_there("0042"), now())
+            .await;
+        let (person, version) = known.unwrap().unwrap();
+        let member = a.member.membership;
+        let had = store.outside_accounts_of(&by, member).await.unwrap();
+        store
+            .remove_outside_account(&by, member, had[0].id, now())
+            .await
+            .unwrap();
+        let shown = JustShown::new(SignedInBy::OutsideLogin(a.outside), version);
+        let came = store.start_session(person, shown, [77; 32], now()).await;
+        assert_eq!(
+            came.unwrap().map(drop),
+            Err(SignInRefusal::OutsideLoginChanged)
+        );
+    }
+
+    /// What an app keeps working with while nobody is there was given to whoever came in, so it ends too.
+    #[tokio::test]
+    async fn what_outlasts_signing_out_of_an_app_ends_with_it() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        connect(&fixture, a, &a.member, a.outside).await;
+        let admission = format!(
+            "SELECT count(*) FROM admissions WHERE membership_id = '{}' AND ended_at IS NULL",
+            a.member.membership
+        );
+        assert!(number(&fixture, &admission).await > 0);
+        let member = a.member.membership;
+        let had = store.outside_accounts_of(&by, member).await.unwrap();
+        store
+            .remove_outside_account(&by, member, had[0].id, now())
+            .await
+            .unwrap();
+        assert_eq!(number(&fixture, &admission).await, 0);
+    }
+
     /// Whatever the organization lets its agents do: it is somebody's way in, and frees an account for another.
     #[tokio::test]
     async fn an_agent_waits_for_a_yes() {
         let fixture = begin().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let (by, _) = agent(store, a, "helper", [7; 32]).await;
+        let anything = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(anything).await;
         connect(&fixture, a, &a.member, a.outside).await;
         let had = store
             .outside_accounts_of(&by, a.member.membership)

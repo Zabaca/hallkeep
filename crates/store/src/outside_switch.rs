@@ -655,6 +655,23 @@ pub(crate) mod tests {
         assert_eq!(fixture.database.value(of_it).await, "0", "none in the log");
     }
 
+    /// Also where agents need no yes: whoever was connected by it has a way in fewer, and what it let in is not found
+    /// by it any more.
+    #[tokio::test]
+    async fn an_agent_waits_to_remove_one_with_people() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(alone).await;
+        connect(&fixture, a, &a.member, a.outside).await;
+        let owner = Acting::operator(a.organization);
+        let off = store.turn_off_outside_login(&owner, a.outside.id, &[], now());
+        assert!(!off.await.unwrap().on);
+        let with_key = agent(store, a, "watcher", [5; 32]).await.0;
+        let removed = store.remove_outside_login(&with_key, a.outside.id, None);
+        waits(removed.await);
+    }
+
     /// When somebody has turned it off meanwhile, whoever opens the request reads who it was.
     #[tokio::test]
     async fn a_request_that_is_over_says_who_turned_it_off() {
