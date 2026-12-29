@@ -110,45 +110,66 @@ impl<S> Tx<S> {
     }
 }
 
+/// That a membership `m` has an app `o`, by itself or by a group. Of whoever is known by nothing but these addresses, $4,
+/// it counts only where the owner of the app knows one of them to be theirs already: the organization shows it, they
+/// said there that it is theirs, and they have opened the app through it or it was made for the app. Of any other
+/// address nothing is said, because whoever may write into an account of the app would learn from it who else has the
+/// app (ADR 0002).
+macro_rules! has_it {
+    () => {
+        "EXISTS (SELECT FROM access g
+            WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
+                AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
+                    WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
+        AND ($4::text[] IS NULL OR m.address_said AND m.address_key = ANY ($4)
+            AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+                AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
+            AND (o.made_for_app
+                OR EXISTS (SELECT FROM admissions a WHERE a.organization_id = m.organization_id
+                    AND a.membership_id = m.id AND a.app_id = o.app_id)
+                OR EXISTS (SELECT FROM last_opened l WHERE l.organization_id = m.organization_id
+                    AND l.membership_id = m.id AND l.app_id = o.app_id)))"
+    };
+}
+
 impl Tx<AsOneWhoStillHas> {
     /// Whether this person has an app of the organization without it: through another one, which can have been made for the
     /// app. It is read as the person, who sees all that they belong to, and no more than the yes or no may be told
     /// (ADR 0002). That the app is turned off for now changes nothing, and neither does that the other organization has
     /// ended, until it is removed.
-    async fn has_without(&mut self, owner: OrganizationId, app: AppId) -> Result<bool> {
-        let has = sqlx::query_scalar(
+    async fn has_without(&mut self, at: Place<'_>) -> Result<bool> {
+        let has = sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT FROM memberships m
                 JOIN app_organizations o ON o.served_organization_id = m.organization_id
                 WHERE m.person_id = $1 AND m.ended_at IS NULL AND m.organization_id <> $2
-                    AND o.organization_id = $2 AND o.app_id = $3
-                    AND EXISTS (SELECT FROM access g
-                        WHERE g.organization_id = m.organization_id AND g.app_id = $3
-                            AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
-                                WHERE i.organization_id = m.organization_id AND i.membership_id = m.id))))",
-        )
+                    AND o.organization_id = $2 AND o.app_id = $3 AND ",
+            has_it!(),
+            ")"
+        ))
         .bind(self.person())
-        .bind(owner.as_uuid())
-        .bind(app.as_uuid())
+        .bind(at.owner.as_uuid())
+        .bind(at.app.as_uuid())
+        .bind(at.told)
         .fetch_one(self.connection())
         .await?;
         Ok(has)
     }
 
-    /// Every other app that this person has in any way, by whose it is.
-    async fn other_apps(&mut self, owner: OrganizationId, app: AppId) -> Result<Vec<(Uuid, Uuid)>> {
-        let apps = sqlx::query_as(
+    /// Every other app that this person has in any way, by whose it is. Of whoever is known by an address, only those of the
+    /// same owner: of another one's app it knows nothing.
+    async fn other_apps(&mut self, at: Place<'_>) -> Result<Vec<(Uuid, Uuid)>> {
+        let apps = sqlx::query_as(concat!(
             "SELECT DISTINCT o.organization_id, o.app_id FROM memberships m
                 JOIN app_organizations o ON o.served_organization_id = m.organization_id
                 WHERE m.person_id = $1 AND m.ended_at IS NULL AND (o.organization_id, o.app_id) <> ($2, $3)
-                    AND EXISTS (SELECT FROM access g
-                        WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
-                            AND (g.membership_id = m.id OR g.group_id IN (SELECT i.group_id FROM group_members i
-                                WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
-                ORDER BY 1, 2",
-        )
+                    AND ($4::text[] IS NULL OR o.organization_id = $2) AND ",
+            has_it!(),
+            " ORDER BY 1, 2"
+        ))
         .bind(self.person())
-        .bind(owner.as_uuid())
-        .bind(app.as_uuid())
+        .bind(at.owner.as_uuid())
+        .bind(at.app.as_uuid())
+        .bind(at.told)
         .fetch_all(self.connection())
         .await?;
         Ok(apps)
@@ -164,6 +185,8 @@ struct Place<'a> {
     address: Option<&'a str>,
     /// The app's own id of the account. None where it is not known.
     id: Option<&'a str>,
+    /// The addresses in the account, where nothing else says whose it is.
+    told: Option<&'a [String]>,
 }
 
 impl Tx<Anywhere> {
@@ -174,13 +197,13 @@ impl Tx<Anywhere> {
     /// that is known by another id over there is another one, and does not count.
     async fn still_uses(self, person: PersonId, at: Place<'_>) -> Result<(Self, bool)> {
         let mut theirs = self.for_who_still_has(person).await?;
-        if theirs.has_without(at.owner, at.app).await? {
+        if theirs.has_without(at).await? {
             return Ok((theirs.anywhere(), true));
         }
         let Some(address) = at.address else {
             return Ok((theirs.anywhere(), false));
         };
-        let others = theirs.other_apps(at.owner, at.app).await?;
+        let others = theirs.other_apps(at).await?;
         let mut now = theirs.anywhere();
         for (owner, app) in others {
             let mut there = now
@@ -244,6 +267,7 @@ impl Tx<InOrganization> {
                 app,
                 address,
                 id: id.as_deref(),
+                told: None,
             };
             let (back, still_uses) = now.still_uses(PersonId::from_uuid(person), at).await?;
             now = back;
@@ -255,8 +279,8 @@ impl Tx<InOrganization> {
     }
 
     /// Whether somebody has the app without this organization who has to do with an account in it: one of these members, or
-    /// whoever has shown that one of these addresses is theirs. `own` is whose account it is to be, whose own addresses are
-    /// in it by right. They need not belong here, and what is told is no more than the yes or no.
+    /// whoever one of these addresses belongs to, as far as the app was told so. `own` is whose account it is to be, whose own
+    /// addresses are in it by right. They need not belong here, and what is told is no more than the yes or no.
     ///
     /// The app is told no address that is not in here as [`compared`] has it.
     pub(crate) async fn still_used_by_others(
@@ -285,6 +309,7 @@ impl Tx<InOrganization> {
             app,
             address: with.as_ref().map(|with| with.connection.address.as_str()),
             id: None,
+            told: Some(&addresses),
         };
         let mut finding = tx.enter(System::FindPerson).await?;
         let people: Vec<Uuid> = sqlx::query_scalar(
@@ -407,6 +432,7 @@ impl Tx<InOrganization> {
                 app,
                 address: Some(&with.connection.address),
                 id: id.as_deref(),
+                told: None,
             };
             let (now, still_uses) = self.anywhere().still_uses(person, at).await?;
             self = now.in_organization(owner).await?;

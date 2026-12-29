@@ -52,6 +52,19 @@ impl World {
         .await;
     }
 
+    /// Kim opens the app through the other organization, which tells it the address that is shown there.
+    async fn opens_it_elsewhere(&self) {
+        self.has_it_elsewhere(Through::AnotherOrganization).await;
+        let Fixture { a, b, .. } = &self.fixture;
+        self.run(&format!(
+            "INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
+            VALUES (gen_random_uuid(), '{}', 'app_opened', 'person', '{}', jsonb_build_object('app',
+                jsonb_build_object('id', '{}', 'name', 'wiki', 'title', 'Wiki')))",
+            b.organization, b.shared.membership, a.app
+        ))
+        .await;
+    }
+
     async fn loses_it_elsewhere(&self) {
         let Fixture { a, b, .. } = &self.fixture;
         self.run(&format!(
@@ -566,7 +579,7 @@ async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it(
         let what = format!("{robin_leaves} {comes_after_the_yes} {kim_is_here}");
         let (peer, world, robins) = robins_is_kims(robin_leaves, kim_is_here).await;
         if !comes_after_the_yes {
-            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            world.opens_it_elsewhere().await;
         }
         world.wants().await;
         world.hours(&peer).await;
@@ -586,7 +599,7 @@ async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it(
         let said = world.yes_to(&[&asked]).await;
         if comes_after_the_yes {
             assert_eq!(said, Ok(()), "{what}");
-            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            world.opens_it_elsewhere().await;
         } else {
             assert_eq!(
                 said,
@@ -666,7 +679,7 @@ async fn an_account_with_the_address_of_somebody_who_uses_it_is_not_closed_unask
             ))
             .await;
         if comes_at.is_none() {
-            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            world.opens_it_elsewhere().await;
         }
         world.looks().await;
         world.does_kind(&peer, "find_accounts").await;
@@ -675,7 +688,7 @@ async fn an_account_with_the_address_of_somebody_who_uses_it_is_not_closed_unask
         let way = Way::new(&peer, async |now, method| {
             assert_eq!(method, Method::Get, "{what}");
             if Some(now) == comes_at && !has_come.swap(true, Ordering::Relaxed) {
-                world.has_it_elsewhere(Through::AnotherOrganization).await;
+                world.opens_it_elsewhere().await;
             }
             None
         });
@@ -814,4 +827,105 @@ async fn a_yes_to_several_says_whose_account_stays() {
     let all = peer.all().await;
     assert!(all.iter().any(|one| one["id"] == id.as_str()));
     assert!(!all.iter().any(|one| one["id"] == robins.as_str()));
+}
+
+/// Refusal R40. Whoever manages the app writes an address into the account of somebody who has left, and asks. The answer is
+/// the same for each, whoever has the address and whatever they have elsewhere, but for one that the app was told
+/// already, or has from a customer of its own.
+#[tokio::test]
+async fn nobody_learns_from_an_account_who_has_the_app_elsewhere() {
+    const PRIVATE: &str = "private@example.com";
+    let none = Through::AnotherOrganization;
+    for (what, address, is_shown, through, opens, is_told) in [
+        (
+            "nobody's",
+            "nobody@example.com",
+            true,
+            Some(none),
+            true,
+            false,
+        ),
+        ("only typed", PRIVATE, false, Some(none), true, false),
+        ("without the app", PRIVATE, true, None, false, false),
+        ("not known there", PRIVATE, true, Some(none), true, false),
+        ("never opened", KIM, true, Some(none), false, false),
+        ("not said to be theirs", KIM, true, Some(none), true, false),
+        ("opened", KIM, true, Some(none), true, true),
+        (
+            "opened, and it has ended",
+            KIM,
+            true,
+            Some(none),
+            true,
+            true,
+        ),
+        (
+            "never opened, and it has ended",
+            KIM,
+            true,
+            Some(none),
+            false,
+            false,
+        ),
+        (
+            "of a customer",
+            KIM,
+            true,
+            Some(Through::ACustomer),
+            false,
+            true,
+        ),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(Closes::Delete).await;
+        world.hours(&peer).await;
+        let robins = id_of(&peer, "member-a@example.com").await;
+        world.is_open_elsewhere(through.unwrap_or(none)).await;
+        world.kim_leaves(false).await;
+        let kim = world.fixture.b.shared.person.as_uuid();
+        world
+            .run(&format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{kim}', '{PRIVATE}', {})",
+                if is_shown { "now()" } else { "NULL" }
+            ))
+            .await;
+        if what == "not said to be theirs" {
+            let sql = "SET session_replication_role = replica; UPDATE memberships SET address_said = false WHERE id =";
+            let kim = world.fixture.b.shared.membership;
+            world.run(&format!("{sql} '{kim}'")).await;
+        }
+        match through {
+            Some(_) if opens => world.opens_it_elsewhere().await,
+            Some(through) => world.has_it_elsewhere(through).await,
+            None => {}
+        }
+        if what.ends_with("it has ended") {
+            let there = world.fixture.b.organization;
+            let sql = "INSERT INTO organization_ends (organization_id, ended_at) VALUES";
+            world.run(&format!("{sql} ('{there}', now())")).await;
+        }
+        let to =
+            json!({ "userName": address, "displayName": "x", "emails": [{ "value": address }] });
+        peer.alter(&robins, to).await;
+        world.leaves(world.robin()).await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        let asked = asked
+            .iter()
+            .find(|one| one.member.name == "member")
+            .unwrap();
+        assert_eq!(asked.is_still_used, is_told, "{what}");
+        assert_eq!(asked.beside, [], "{what}");
+        let said = world.yes_to(&[asked]).await;
+        assert_eq!(said.is_err(), is_told, "{what} {said:?}");
+        world.hours(&peer).await;
+        let is_there = peer
+            .all()
+            .await
+            .iter()
+            .any(|one| one["id"] == robins.as_str());
+        assert_eq!(is_there, is_told, "{what}");
+    }
 }
