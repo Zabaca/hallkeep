@@ -667,6 +667,14 @@
               }
             ]
           },
+          "template": {
+            "description": "The name of the template that it was made from. Null for an app that was written out. It changes nothing\nof what the app is or does.",
+            "example": "grafana",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "example": "Grafana",
             "type": "string"
@@ -687,6 +695,7 @@
           "grants",
           "launch_address",
           "needs_full_name",
+          "template",
           "created_at",
           "oidc",
           "saml"
@@ -2011,6 +2020,10 @@
             "example": "wiki.example.com",
             "type": "string"
           },
+          "into": {
+            "$ref": "#/components/schemas/Short",
+            "description": "The organization that whoever signs up to the app becomes a member of."
+          },
           "invitation": {
             "description": "The id of the invitation, whom it is for, and what comes with it.",
             "format": "uuid",
@@ -2331,7 +2344,9 @@
               "signed_up",
               "look_changed",
               "organization_ended",
-              "organization_brought_back"
+              "organization_brought_back",
+              "sign_up_turned_on",
+              "sign_up_turned_off"
             ],
             "examples": [
               "app_added"
@@ -7367,6 +7382,64 @@
         "example": "told",
         "type": "string"
       },
+      "SignUp": {
+        "description": "Whether people can sign up to an app by themselves.",
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "open": {
+            "example": true,
+            "type": "boolean"
+          },
+          "organization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "Where whoever signs up belongs. Null until it was turned on for the first time."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "description": "Since when they can. Null while they cannot.",
+            "example": "2026-08-23T09:30:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app",
+          "open",
+          "since",
+          "organization",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "SignUpToOpen": {
+        "example": {
+          "owner": "robin@example.com"
+        },
+        "properties": {
+          "owner": {
+            "description": "Who is to own the organization of those who sign up. They get a letter with an invitation. It is needed\nthe first time, and later it changes nothing.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "State": {
         "enum": [
           "done",
@@ -9586,6 +9659,7 @@
                         "why": "changed",
                         "why_since": null
                       },
+                      "template": "grafana",
                       "title": "Grafana",
                       "version": 1
                     }
@@ -9766,6 +9840,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -9913,6 +9988,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10292,6 +10368,7 @@
                     },
                     "signed": "both"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10544,6 +10621,7 @@
                     "why": "changed",
                     "why_since": null
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -10763,6 +10841,7 @@
                     "why": "changed",
                     "why_since": null
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -13687,6 +13766,7 @@
                     "token_address": "https://login.example.com/oauth/token",
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
+                  "template": "grafana",
                   "title": "Grafana",
                   "version": 1
                 },
@@ -13780,6 +13860,343 @@
           }
         },
         "summary": "Makes a new secret for an app, in place of the one it has."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/sign-up": {
+      "delete": {
+        "description": "Whoever has signed up stays, and so does the organization that was made for them: turned on again, people go there as before. To close the app to all of them, use \"close_app\". Needs the permission `manage_apps`.",
+        "operationId": "stop_sign_up",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "open": true,
+                  "organization": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "since": "2026-08-23T09:30:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SignUp"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lets nobody new sign up to an app."
+      },
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "get_sign_up",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "open": true,
+                  "organization": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "since": "2026-08-23T09:30:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SignUp"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows whether people can sign up to an app by themselves, and where they belong then."
+      },
+      "post": {
+        "description": "The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. Needs the permission `manage_apps`.",
+        "operationId": "let_people_sign_up",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "owner": "robin@example.com"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SignUpToOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "open": true,
+                  "organization": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "since": "2026-08-23T09:30:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/SignUp"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lets anybody sign up to an app by themselves, once they have shown an email address by a code."
       }
     },
     "/api/v1/organizations/{organization}/audit-log": {
@@ -13894,7 +14311,9 @@
                 "signed_up",
                 "look_changed",
                 "organization_ended",
-                "organization_brought_back"
+                "organization_brought_back",
+                "sign_up_turned_on",
+                "sign_up_turned_off"
               ],
               "type": "string"
             }
@@ -14145,7 +14564,9 @@
                 "signed_up",
                 "look_changed",
                 "organization_ended",
-                "organization_brought_back"
+                "organization_brought_back",
+                "sign_up_turned_on",
+                "sign_up_turned_off"
               ],
               "type": "string"
             }

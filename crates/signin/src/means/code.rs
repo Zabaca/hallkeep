@@ -11,7 +11,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, OrganizationId, PersonId,
+    AppId, CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, OrganizationId, PersonId,
     SignInRefusal, SignedInBy, TriedCode, Try, UsedCode,
 };
 use hallkeep_keys::{SixDigits, code_asked, open_digits, seal_digits};
@@ -38,16 +38,12 @@ pub async fn ask<S: Storage>(
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
     }
-    let after = after.ok().and_then(|Query(after)| after.after);
-    let after = after.and_then(|id| Uuid::try_parse(&id).ok());
     let asked = Asked::of(asked);
     let way = app.at_sign_in(&here, &asked).await?;
     show(&AskCodePage {
         frame: Frame::of(&here).on(way),
         asked,
-        address: after
-            .and_then(|id| here.typed_by(id.as_bytes()))
-            .unwrap_or_default(),
+        address: After::address(after, &here),
         wrong: None,
     })
 }
@@ -58,10 +54,20 @@ pub struct After {
     after: Option<String>,
 }
 
+impl After {
+    /// The address that this browser typed for it.
+    pub fn address(after: Result<Query<Self>, QueryRejection>, here: &Here) -> String {
+        let after = after.ok().and_then(|Query(after)| after.after);
+        let after = after.and_then(|id| Uuid::try_parse(&id).ok());
+        let typed = after.and_then(|id| here.typed_by(id.as_bytes()));
+        typed.unwrap_or_default()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Address {
     #[serde(default)]
-    address: String,
+    pub address: String,
 }
 
 /// A code that was right.
@@ -72,13 +78,14 @@ struct Right {
 
 impl<S: Storage> App<S> {
     /// Makes a code and queues its letter. Gives the code's id. `says_to` are the organizations that the
-    /// person says the address to, once the digits are right.
-    async fn send_code(
+    /// person says the address to, once the digits are right, and `app` is the one that somebody signs up to.
+    pub async fn send_code(
         &self,
         here: &Here,
         address: &str,
         purpose: CodeFor,
         person: Option<PersonId>,
+        app: Option<AppId>,
         says_to: &[OrganizationId],
     ) -> Result<Uuid, Problem> {
         let id = Uuid::now_v7();
@@ -89,6 +96,7 @@ impl<S: Storage> App<S> {
             address: address.to_owned(),
             purpose,
             person,
+            app,
             sealed: seal_digits(&self.ring, id, &digits, says_to).map_err(Problem::failed)?,
         };
         let now = OffsetDateTime::now_utc();
@@ -98,7 +106,26 @@ impl<S: Storage> App<S> {
         Ok(id)
     }
 
-    /// Tries a code that was sent, which counts whether or not it is right. It is used only when it was.
+    /// Tries a code that was sent, which counts whether or not it is right. The second is there when it was, and
+    /// is whom the person says the address to.
+    pub async fn digits_are(
+        &self,
+        here: &Here,
+        id: Uuid,
+        purpose: CodeFor,
+        typed: &str,
+    ) -> Result<(Option<TriedCode>, Option<Vec<OrganizationId>>), Problem> {
+        let now = OffsetDateTime::now_utc();
+        let tried = self.storage.try_code(id, here.browser(), purpose, now);
+        let Some(tried) = tried.await.map_err(Problem::stored::<S>)? else {
+            return Ok((None, None));
+        };
+        let opened = open_digits(&self.ring, id, tried.sealed.clone()).map_err(Problem::failed)?;
+        let is_right = SixDigits::are(typed, opened.digits());
+        Ok((Some(tried), is_right.then(|| opened.says_to())))
+    }
+
+    /// The same, and it is used when it was right.
     async fn code_is_right(
         &self,
         here: &Here,
@@ -106,22 +133,14 @@ impl<S: Storage> App<S> {
         purpose: CodeFor,
         typed: &str,
     ) -> Result<(Option<TriedCode>, Option<Right>), Problem> {
-        let now = OffsetDateTime::now_utc();
-        let tried = self.storage.try_code(id, here.browser(), purpose, now);
-        let Some(tried) = tried.await.map_err(Problem::stored::<S>)? else {
-            return Ok((None, None));
+        let (tried, right) = self.digits_are(here, id, purpose, typed).await?;
+        let Some(says_to) = right else {
+            return Ok((tried, None));
         };
-        let opened = open_digits(&self.ring, id, tried.sealed.clone()).map_err(Problem::failed)?;
-        if !SixDigits::are(typed, opened.digits()) {
-            return Ok((Some(tried), None));
-        }
         // Of two who type it at once, one is right.
-        let used = self.storage.use_code(id, now).await;
-        let right = used.map_err(Problem::stored::<S>)?.map(|used| Right {
-            used,
-            says_to: opened.says_to(),
-        });
-        Ok((Some(tried), right))
+        let used = self.storage.use_code(id, OffsetDateTime::now_utc()).await;
+        let used = used.map_err(Problem::stored::<S>)?;
+        Ok((tried, used.map(|used| Right { used, says_to })))
     }
 }
 
@@ -148,7 +167,7 @@ pub async fn asked<S: Storage>(
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let id = app
-        .send_code(&here, &address, CodeFor::SignIn, None, &[])
+        .send_code(&here, &address, CodeFor::SignIn, None, None, &[])
         .await?;
     let to = asked.at(&format!("/sign-in/code/{id}"));
     let mut response = Redirect::to(&here.link(&to)).into_response();
@@ -158,7 +177,7 @@ pub async fn asked<S: Storage>(
 }
 
 /// The same address, saying which code came before.
-fn and_after(path: &str, id: Uuid) -> String {
+pub fn and_after(path: &str, id: Uuid) -> String {
     let with = if path.contains('?') { '&' } else { '?' };
     format!("{path}{with}after={id}")
 }
@@ -166,8 +185,10 @@ fn and_after(path: &str, id: Uuid) -> String {
 fn page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
         frame: Frame::of(here),
+        purpose: CodeFor::SignIn,
+        to: None,
         send_to: format!("/sign-in/code/{id}"),
-        again: Some(and_after(&asked.at("/sign-in/code"), id)),
+        again: and_after(&asked.at("/sign-in/code"), id),
         asked,
         wrong,
     }
@@ -189,7 +210,7 @@ pub async fn page<S: Storage>(
 #[derive(Deserialize)]
 pub struct Digits {
     #[serde(default)]
-    code: String,
+    pub code: String,
 }
 
 /// The organizations that show an address, by the page that they ask for a code on: their ids with commas
@@ -207,7 +228,7 @@ impl Named {
     }
 }
 
-fn wrong_digits(reference: Option<String>) -> Wrong {
+pub fn wrong_digits(reference: Option<String>) -> Wrong {
     Wrong {
         title: "These digits do not work",
         detail: "Look at the newest letter. A code works once, for ten minutes, and only in the browser it was asked for from. After five wrong tries you need another.",
@@ -288,7 +309,14 @@ pub async fn code_to_show<S: Storage>(
     }
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
-    let code = app.send_code(here, address, CodeFor::Verify, Some(by.person()), says_to);
+    let code = app.send_code(
+        here,
+        address,
+        CodeFor::Verify,
+        Some(by.person()),
+        None,
+        says_to,
+    );
     let to = asked.at(&format!("/ways-in/codes/{}", code.await?));
     Ok(Redirect::to(&here.link(&to)).into_response())
 }
@@ -296,8 +324,10 @@ pub async fn code_to_show<S: Storage>(
 fn verify_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
         frame: Frame::of(here),
+        purpose: CodeFor::Verify,
+        to: None,
         send_to: format!("/ways-in/codes/{id}"),
-        again: None,
+        again: asked.at("/ways-in"),
         asked,
         wrong,
     }

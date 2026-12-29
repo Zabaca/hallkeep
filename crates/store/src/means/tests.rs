@@ -140,6 +140,7 @@ fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
         address: SHARED.to_owned(),
         purpose,
         person,
+        app: None,
         sealed: b"sealed".to_vec(),
     }
 }

@@ -27,6 +27,9 @@ POST   /api/v1/organizations/{organization}/offers/{offer}/accept         manage
 DELETE /api/v1/organizations/{organization}/offers/{offer}                manage_apps
 GET    /api/v1/organizations/{organization}/apps-from-others              read
 DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/sign-up            read
+POST   /api/v1/organizations/{organization}/apps/{app}/sign-up            manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage_apps
 ",
     // Something that is open from one organization to another: for each side a third one, with an app
     // that is open to it.
@@ -62,7 +65,7 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
         ("to", "SELECT md5('third {organization}')::uuid"),
         ("served", "SELECT md5('third {organization}')::uuid"),
     ],
-    held: 16,
+    held: 19,
     headers: &[
         "add_app_role Idempotency-Key",
         "change_app_role If-Match",
@@ -114,6 +117,14 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
         (
             "app_offered",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "to": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+        ),
+        (
+            "sign_up_turned_on",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "into": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
+        ),
+        (
+            "sign_up_turned_off",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
         ),
         (
             "app_offer_answered",

@@ -277,6 +277,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                 created_at: NOW,
                 launch_address: new.launch_address,
                 needs_full_name: new.needs_full_name,
+                template: new.template,
                 connection: AppConnection::Oidc(OidcConnection {
                     client_id: id.to_string(),
                     public: new.secret.is_none(),
@@ -341,6 +342,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                         created_at: NOW,
                         launch_address: new.launch_address,
                         needs_full_name: new.needs_full_name,
+                        template: new.template,
                         connection: AppConnection::Saml(Box::new(new.connection)),
                     },
                     secret: None,

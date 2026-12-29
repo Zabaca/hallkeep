@@ -59,7 +59,8 @@ async fn ended_before(fixture: &Fixture, side: &Side, ago: &str) {
     fixture.database.run(sql).await;
 }
 
-/// How many rows each table has that say in one of these columns that they are of this organization.
+/// How many rows each table has that say in one of these columns that they are of this organization: those that point
+/// to it, and those that hold its id without a key, going by their name.
 async fn rows_of(fixture: &Fixture, side: &Side) -> Vec<(String, i64)> {
     let mut superuser = fixture.database.superuser().await;
     let columns: Vec<(String, String)> = sqlx::query_as(
@@ -68,7 +69,10 @@ async fn rows_of(fixture: &Fixture, side: &Side) -> Vec<(String, i64)> {
             SELECT c.relname, a.attname FROM pg_constraint f
             JOIN pg_class c ON c.oid = f.conrelid
             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (f.conkey)
-            WHERE f.contype = 'f' AND f.confrelid = 'hallkeep.organizations'::regclass)
+            WHERE f.contype = 'f' AND f.confrelid = 'hallkeep.organizations'::regclass
+            UNION
+            SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+            WHERE c.relkind = 'r' AND a.attname LIKE '%organization_id' AND NOT a.attisdropped)
         ORDER BY 1, 2",
     )
     .fetch_all(&mut superuser)
@@ -250,6 +254,30 @@ async fn one_that_has_ended_is_as_one_that_never_was_for_whoever_names_it() {
             Ok(Err(hallkeep_core::SignedUp::NotOpen))
         ));
     }
+}
+
+/// Refusal: an app that names an organization in its request learns no more of one that has ended than of an id that
+/// nobody has, also from somebody who belongs to it.
+#[tokio::test]
+async fn an_app_that_names_one_that_has_ended_names_nobody() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let (person, session) = (b.shared.person, b.shared.session);
+    let named = async |organization: OrganizationId| {
+        let decided = decide_access(store, person, a.app, Some(organization), session, now());
+        match decided.await.unwrap() {
+            Decision::Refused(refused) => format!("{:?}", refused.reason),
+            _ => "gets in".to_owned(),
+        }
+    };
+    let nobody = named(OrganizationId::new()).await;
+    let before = named(b.organization).await;
+    assert_ne!(before, nobody);
+    end(&fixture, b).await;
+    assert_eq!(named(b.organization).await, nobody);
 }
 
 /// Refusal: the program of an app is kept out of a customer that has ended, as out of one that was never made for it.
@@ -506,7 +534,7 @@ async fn it_is_brought_back_as_it_was_and_not_after_30_days() {
     let owner = owns(&fixture, a, &a.shared).await;
     let off = format!(
         "INSERT INTO apps (id, organization_id, issuer_id, name, title, disabled_at)
-        SELECT gen_random_uuid(), '{}', id, 'off-before', 'Off', now() - interval '1 day' FROM issuers",
+        SELECT gen_random_uuid(), '{}', id, 'off-before', 'Off', now() - interval '60 days' FROM issuers",
         a.organization
     );
     database.run(off).await;
@@ -656,6 +684,8 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     for (purpose, table) in places {
         assert!(found(purpose, table).await > 0, "{table}");
     }
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
+    assert_eq!(owners.unwrap().len(), 2);
     let before = [ground(a.app).await, ground(b.app).await];
     assert!(!before.contains(&"none".to_owned()), "{before:?}");
 
@@ -664,6 +694,10 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
         assert_eq!(found(purpose, table).await, 0, "{table}");
     }
     assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
+    // Two are asked for in one trip, by two visitors, and the other one's still gets its answer.
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
+    let owners: Vec<_> = owners.unwrap().into_keys().collect();
+    assert_eq!(owners, [b.app]);
 
     let operator = Acting::operator(a.organization);
     let back = store.bring_back(&operator).await;
@@ -740,29 +774,51 @@ async fn who_loses_an_app_with_it_is_counted() {
     assert_eq!(count().await, 0);
 }
 
-/// Refusal: one with very many people does not stay for good. Each of them has changed another.
+/// Refusal: one with very many people does not stay for good. With each of them that goes Postgres looks at whatever
+/// may point to them, and here each has changed another. Read by an index that is as much for each, however many they
+/// are; read through everybody it was too slow at 100,000 (`scripts/large remove`).
 #[tokio::test]
 async fn one_with_many_people_is_removed_as_well() {
-    let fixture = Fixture::create().await;
-    let (store, a) = (&fixture.store, &fixture.a);
+    const PEOPLE: usize = 3000;
+    let mut fixture = Fixture::create().await;
+    let organization = fixture.a.organization;
     let many = format!(
         "SET session_replication_role = replica;
         INSERT INTO people (id, name)
-            SELECT md5('many ' || n)::uuid, 'Person ' || n FROM generate_series(1, 100000) n;
+            SELECT md5('many ' || n)::uuid, 'Person ' || n FROM generate_series(1, {PEOPLE}) n;
         INSERT INTO memberships (id, organization_id, person_id, name, address, changed_at,
                 changed_by_membership)
-            SELECT md5('member ' || n)::uuid, '{}', md5('many ' || n)::uuid, 'Person ' || n,
-                'person' || n || '@example.com', now(), md5('member ' || (n % 100000 + 1))::uuid
-            FROM generate_series(1, 100000) n;
-        ANALYZE people; ANALYZE memberships",
-        a.organization
+            SELECT md5('member ' || n)::uuid, '{organization}', md5('many ' || n)::uuid, 'Person ' || n,
+                'person' || n || '@example.com', now(), md5('member ' || (n % {PEOPLE} + 1))::uuid
+            FROM generate_series(1, {PEOPLE}) n;
+        ANALYZE people; ANALYZE memberships"
     );
     fixture.database.run(many).await;
-    end(&fixture, a).await;
-    ended_before(&fixture, a, "31 days").await;
-    // In small portions it would go at some time too, after hours.
-    let gone = tokio::time::timeout(std::time::Duration::from_secs(180), store.remove_ended());
-    assert_eq!(gone.await, Ok(Ok(vec![a.organization])));
+    end(&fixture, &fixture.a).await;
+    ended_before(&fixture, &fixture.a, "31 days").await;
+    let before = fixture.all_read().await;
+    assert_eq!(fixture.store.remove_ended().await, Ok(vec![organization]));
+    let read = fixture.all_read().await - before;
+    assert!(read < 200 * PEOPLE, "{read} rows for {PEOPLE} people");
+}
+
+/// The same of whatever points to a row that goes, in tables that have few rows here and can have very many. What
+/// points to it from another table went before, so an index that begins with the organization finds nothing more to
+/// read. A table that points to itself is still full, and needs one for the row.
+#[tokio::test]
+async fn whatever_points_to_what_goes_is_found_by_an_index() {
+    let fixture = Fixture::create().await;
+    let without = "WITH points AS (
+            SELECT f.*, (SELECT attnum FROM pg_attribute a WHERE a.attrelid = f.conrelid
+                AND a.attname = 'organization_id') AS whose
+            FROM pg_constraint f JOIN pg_attribute a ON a.attrelid = f.confrelid AND a.attname = 'organization_id'
+            WHERE f.contype = 'f' AND f.connamespace = 'hallkeep'::regnamespace)
+        SELECT coalesce(string_agg(conname, ' ' ORDER BY conname), '') FROM points f WHERE NOT EXISTS (
+            SELECT FROM pg_index i WHERE i.indrelid = f.conrelid AND i.indkey[0] = ANY (f.conkey)
+                AND (f.conrelid <> f.confrelid OR i.indkey[0] <> f.whose OR i.indkey[1] = ANY (f.conkey))
+                AND (i.indpred IS NULL
+                    OR pg_get_expr(i.indpred, i.indrelid) ~ '^\\(\\w+ IS NOT NULL\\)$'))";
+    assert_eq!(fixture.database.value(without).await, "");
 }
 
 /// Refusal: what takes too long in large portions goes in smaller ones, and does not stay.
@@ -852,8 +908,91 @@ async fn nothing_is_removed_of_one_that_has_not_ended_long_ago() {
     assert_eq!(logged(b.organization).await, Ok(0), "only in its own scope");
 }
 
-/// A table that a later ticket makes is in the list, or it is found here. If it were not, the organization would not
-/// go either.
+/// Refusal: the walls and the triggers under the removal hold by themselves, each without the others before it. Nothing
+/// goes of one that ended less than 30 days ago, whatever the scope `removal` is asked to remove.
+#[tokio::test]
+async fn nothing_is_removed_before_its_time_by_the_walls_alone() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    end(&fixture, a).await;
+    let id = a.organization;
+    let of_it = |tx: Tx<System>| async move {
+        let mut tx = tx;
+        let sql = "SELECT count(*) FROM groups WHERE organization_id = $1";
+        let seen: i64 = sqlx::query_scalar(sql)
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+        Ok((tx, seen))
+    };
+    ended_before(&fixture, a, "29 days").await;
+    assert_eq!(store.system(System::Removal, of_it).await, Ok(0));
+    // What it does not see it cannot remove, so the other wall is held to be the same in each table.
+    let others = "SELECT count(*) FROM pg_policy r JOIN pg_policy d ON d.polrelid = r.polrelid
+        WHERE r.polname = 'removal_reads' AND d.polname = 'removal_removes'
+            AND pg_get_expr(r.polqual, r.polrelid) <> pg_get_expr(d.polqual, d.polrelid)";
+    assert_eq!(database.value(others).await, "0");
+
+    // No wall holds a superuser, and the triggers do.
+    let removes = async |table: &str, column: &str| {
+        let mut superuser = database.superuser().await;
+        let scope = "SELECT set_config('hallkeep.system', 'removal', false)";
+        superuser.execute(scope).await.unwrap();
+        let sql = format!("DELETE FROM {table} WHERE {column} = '{id}'");
+        let done = superuser.execute(AssertSqlSafe(sql)).await;
+        let refused = done.map_err(|error| error.as_database_error().unwrap().message().to_owned());
+        refused.map(|done| done.rows_affected())
+    };
+    for (table, column, why) in [
+        (
+            "audit_log",
+            "organization_id",
+            "the audit log is kept as long as its organization says",
+        ),
+        (
+            "subjects",
+            "organization_id",
+            "the id an app knows a person by never changes",
+        ),
+        (
+            "memberships",
+            "organization_id",
+            "a membership is ended, not removed",
+        ),
+        ("organizations", "id", "an organization is not removed"),
+    ] {
+        assert_eq!(removes(table, column).await, Err(why.to_owned()), "{table}");
+    }
+    // In time the first of them goes, so it was the time that kept it.
+    ended_before(&fixture, a, "31 days").await;
+    assert_ne!(store.system(System::Removal, of_it).await, Ok(0));
+    assert!(removes("audit_log", "organization_id").await.is_ok());
+}
+
+/// One that cannot be removed keeps no other from it, and what went wrong is said all the same.
+#[tokio::test]
+async fn one_that_cannot_be_removed_keeps_no_other() {
+    let fixture = Fixture::create().await;
+    let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+    for side in [a, b] {
+        end(&fixture, side).await;
+    }
+    // The one that fails comes first.
+    ended_before(&fixture, a, "32 days").await;
+    ended_before(&fixture, b, "31 days").await;
+    let held = format!(
+        "CREATE TABLE holds (organization_id uuid NOT NULL REFERENCES organizations);
+        INSERT INTO holds VALUES ('{}')",
+        a.organization
+    );
+    database.run(held).await;
+    assert_eq!(store.remove_ended().await, Err(Error::Reference));
+    let left = "SELECT string_agg(id::text, ' ') FROM organizations";
+    assert_eq!(database.value(left).await, a.organization.to_string());
+}
+
+/// A table that a later ticket makes is in the list, or it is found here, by its key or by the name of its column. If
+/// one with a key were not, the organization would not go either; without a key its id would stay for good.
 #[tokio::test]
 async fn a_new_table_that_is_not_in_the_list_is_found() {
     let fixture = Fixture::create().await;
@@ -881,9 +1020,11 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
     };
     assert_eq!(missing().await, [""; 0], "put it into TABLES");
     let policies = "SELECT coalesce(string_agg(c.relname, ' '), '') FROM pg_class c
-        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND EXISTS (
+        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r' AND (EXISTS (
             SELECT FROM pg_constraint f WHERE f.conrelid = c.oid
                 AND f.confrelid = 'hallkeep.organizations'::regclass)
+            OR EXISTS (SELECT FROM pg_attribute t WHERE t.attrelid = c.oid
+                AND t.attname LIKE '%organization_id' AND NOT t.attisdropped))
         AND c.relname NOT IN ('offers_taken_back', 'organization_ends', 'recovery_links')
         AND 2 <> (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid
             AND p.polname IN ('removal_reads', 'removal_removes'))";
@@ -896,7 +1037,15 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
         a.organization
     );
     fixture.database.run(new).await;
-    assert_eq!(missing().await, ["newcomers.organization_id"]);
+    let without_a_key = "CREATE TABLE strangers (served_organization_id uuid NOT NULL)";
+    fixture.database.run(without_a_key).await;
+    assert_eq!(
+        missing().await,
+        [
+            "newcomers.organization_id",
+            "strangers.served_organization_id"
+        ]
+    );
     end(&fixture, a).await;
     ended_before(&fixture, a, "31 days").await;
     assert_eq!(store.remove_ended().await, Err(Error::Reference));
@@ -946,14 +1095,10 @@ async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
     // With two organizations, a sign-in for no app looks as neither.
     assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
     end(&fixture, a).await;
-    // The last line of a page still says whose the app is: without it, a page of the app would stand
-    // under the name of whoever else is here.
-    let ended = fixture.store.of_app(a.app).await.unwrap().unwrap();
-    assert_eq!((ended.owner, ended.look), (before.owner, Look::default()));
+    assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
     let asked = fixture.store.clone().apps_shown(vec![a.app, b.app]).await;
     let asked = asked.unwrap();
-    assert_eq!(asked[&a.app].look, Look::default(), "{asked:?}");
-    assert!(asked.contains_key(&b.app), "{asked:?}");
+    assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");
     // With one left, the look of no app is that one's.
     let only = fixture.store.only_look().await.unwrap();
     assert_eq!(only.colour, asked[&b.app].look.colour, "{only:?}");

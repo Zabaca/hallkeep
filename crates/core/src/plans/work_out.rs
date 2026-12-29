@@ -253,6 +253,11 @@ fn as_in_file(changes: Vec<Change>) -> Vec<Change> {
     named.collect()
 }
 
+/// The name of the template that an app of the file is made from.
+fn template_of(wanted: &WantedApp) -> Option<String> {
+    wanted.of_template.as_ref()?.template.clone()
+}
+
 /// That it is another account, as a setting of its own: no connection holds it.
 fn another_account(is_said: bool) -> Option<Change> {
     is_said.then(|| Change {
@@ -1178,6 +1183,7 @@ impl Work<'_> {
             outlasts_sign_out: wanted.outlasts_sign_out.unwrap_or(false),
             tell_sign_out_address: wanted.tell_sign_out_address.as_deref().and_then(or_none),
             needs_full_name: wanted.needs_full_name.unwrap_or(false),
+            template: template_of(wanted),
         };
         let organization = self.was.settings.organization.id;
         let there = added(id, &new, organization, self.now);
@@ -1257,6 +1263,7 @@ impl Work<'_> {
             needs_full_name: wanted.needs_full_name.unwrap_or(false),
             connection,
             another_account: saml.another_account,
+            template: template_of(wanted),
         };
         let usual = App {
             id,
@@ -1268,6 +1275,7 @@ impl Work<'_> {
             created_at: self.now,
             launch_address: None,
             needs_full_name: false,
+            template: new.template.clone(),
             connection: AppConnection::Saml(Box::new(new.connection.clone())),
         };
         let (app, mut changes) = usual.changed(&AppChange {
@@ -1308,7 +1316,7 @@ impl Work<'_> {
             app: None,
             name: new.name.clone(),
             title: new.title.clone(),
-            template: of_template.and_then(|of| of.template.clone()),
+            template: template_of(wanted),
             does: SamlDoes::default(),
         });
         let organization = self.was.settings.organization.id;
@@ -2395,6 +2403,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
         created_at: now,
         launch_address: None,
         needs_full_name: false,
+        template: new.template.clone(),
         connection: AppConnection::Oidc(OidcConnection {
             client_id: id.to_string(),
             public: new.secret.is_none(),

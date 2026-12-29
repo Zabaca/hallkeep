@@ -27,8 +27,8 @@ const PORTIONS: u32 = 2000;
 /// What an organization has, each table before those that its rows point to. With each the columns that say whose a
 /// row is. What hangs on a sign-in to an app goes with it.
 ///
-/// A new table has to be put here and gets the policies that migration 0050 makes for each: a test finds one that is
-/// missing. If one were missing still, Postgres would not let the organization itself go.
+/// A new table has to be put here, and its own migration makes the policies that 0050 made for these: a test finds one
+/// that is missing. If one were missing still, Postgres would not let the organization itself go.
 const TABLES: &[(&str, &[&str])] = &[
     ("app_sessions", ITS_OWN),
     ("refresh_tokens", ITS_OWN),
@@ -89,6 +89,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("keys", ITS_OWN),
     ("memberships", ITS_OWN),
     ("agents", ITS_OWN),
+    ("sign_ups", &["organization_id", "into_organization_id"]),
     (
         "app_organizations",
         &["organization_id", "served_organization_id"],

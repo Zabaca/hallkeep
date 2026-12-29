@@ -482,7 +482,9 @@ impl Tx<InOrganization> {
             title: new.title.clone(),
         };
         let address = new.launch_address.clone();
-        self.create_app_rows(&[(app.clone(), address)]).await?;
+        let template = new.template.clone();
+        self.create_app_rows(&[(app.clone(), address, template)])
+            .await?;
         if new.needs_full_name {
             self.need_full_names(&[id]).await?;
         }
@@ -1021,6 +1023,7 @@ pub(crate) mod tests {
             title: name.to_uppercase(),
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection,
             another_account: false,
         }

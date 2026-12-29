@@ -364,12 +364,12 @@ impl Organizations for Store {
                     let from = refused_at + REFUSED_FOR;
                     return Err(OrganizationFailure::OfferRefusedLately(from).into());
                 }
-                // As for an id that nobody has.
-                if !tx.ended_among(&[to.as_uuid()]).await?.is_empty() {
-                    return Err(OrganizationFailure::NobodyToOffer.into());
-                }
                 let waiting;
-                (tx, waiting) = tx.offers_waiting(to).await?;
+                (tx, waiting) = match tx.offers_waiting(to).await {
+                    // As for an id that nobody has.
+                    Err(Error::Ended) => return Err(OrganizationFailure::NobodyToOffer.into()),
+                    waiting => waiting?,
+                };
                 if waiting.of_this_one >= OFFERS_TO_ONE {
                     return Err(OrganizationFailure::TooManyOffersToOne.into());
                 }
@@ -1718,7 +1718,11 @@ impl Tx<InOrganization> {
             return Ok(self);
         }
         let word = std::mem::take(&mut self.word);
-        let mut there = self.in_organization(offered.owner).await?;
+        let mut there = match self.in_organization(offered.owner).await {
+            // As for an offer that nobody made: that it has ended is not for others to know.
+            Err(Error::Ended) => return Err(missing(Thing::Offer)),
+            there => there?,
+        };
         // The offer can be one that was taken back with its app.
         let app = match there.own_app(&Ref::Id(offered.app)).await {
             Ok(app) => app,

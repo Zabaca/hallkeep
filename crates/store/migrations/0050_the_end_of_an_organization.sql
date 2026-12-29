@@ -130,20 +130,36 @@ BEGIN ATOMIC
 END;
 
 -- The scope `removal` reads and removes what such an organization had, in every table, and nothing of any other.
--- src/ending.rs says in which order, and its test finds a table that is missing here or there: whoever makes one
--- that belongs to an organization writes this policy for it.
+-- src/ending.rs says in which order, and its test finds a table that is missing here or there.
+--
+-- These are the tables up to 0049, by name. A later migration can have run before this one or after it, and all
+-- databases are to end alike: so whoever makes a table that belongs to an organization makes these two policies for
+-- it in the same migration, whatever its number. `offers_taken_back` (0053) needs none: it keeps a row for a day,
+-- whoever it is of, so none is left by then.
 DO $$
 DECLARE
     of_one record;
+    its_tables text[] := ARRAY[
+        'access', 'access_lost', 'access_requests', 'admissions', 'agent_sign_ins', 'agents', 'app_accounts',
+        'app_offers', 'app_organizations', 'app_person_ids', 'app_sessions', 'approvals', 'apps',
+        'apps_that_worked', 'audit_log', 'audit_log_about', 'auth_codes', 'created_once', 'departure_apps',
+        'departures', 'front_checks', 'front_sessions', 'group_members', 'groups', 'invitation_groups',
+        'invitations', 'jobs', 'kept_hosts', 'key_apps', 'keys', 'known_elsewhere', 'known_files',
+        'last_opened', 'last_told', 'log_to_read', 'mail_settings', 'managed', 'membership_roles',
+        'memberships', 'moves', 'named_in_files', 'named_in_plans', 'not_told', 'oidc_connections',
+        'organizations', 'outside_editions', 'outside_logins', 'plans', 'provisioning',
+        'provisioning_previews', 'provisioning_steps', 'refresh_tokens', 'roles', 'saml_addresses',
+        'saml_app_ids', 'saml_connections', 'saml_keys', 'saml_names', 'saml_other_accounts',
+        'saml_person_ids', 'saml_requests', 'session_presence', 'session_proofs', 'subjects', 'told_to_read'
+    ];
 BEGIN
     FOR of_one IN
         SELECT table_name AS name, string_agg(format('%I IN (SELECT organization_id
                 FROM hallkeep.organization_ends WHERE taken_back_at IS NULL
-                    AND ended_at < now() - interval ''30 days 1 hour'')', column_name), ' OR ') AS is_its
+                    AND ended_at < now() - interval ''30 days 1 hour'')', column_name), ' OR '
+                ORDER BY column_name) AS is_its
         FROM information_schema.columns
-        -- `offers_taken_back` (0053) keeps a row for a day, whoever it is of, so none is left by then. It is named
-        -- because in some databases it was there first, and in all of them the walls are to be the same.
-        WHERE table_schema = 'hallkeep' AND table_name NOT IN ('organization_ends', 'offers_taken_back')
+        WHERE table_schema = 'hallkeep' AND table_name = ANY (its_tables)
             AND (column_name IN ('organization_id', 'served_organization_id', 'kept_for')
                 OR table_name = 'organizations' AND column_name = 'id')
         GROUP BY table_name

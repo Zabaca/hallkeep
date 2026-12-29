@@ -263,6 +263,14 @@ impl<S: Storage> App<S> {
         kept.await.map_err(Problem::stored::<S>)
     }
 
+    /// Whether somebody new gets into the app by signing up. Not where the app names another organization than
+    /// the one that they would come into: they would have signed up, and be turned away.
+    pub async fn takes_new(&self, app: AppId, asked: &Asked) -> Result<bool, Problem> {
+        let takes = self.storage.takes_people(app).await;
+        let takes = takes.map_err(Problem::stored::<S>)?;
+        Ok(takes.is_some_and(|takes| asked.named().is_none_or(|named| named == takes.into)))
+    }
+
     /// What a page on the way to `app` shows of it. Nothing where there is no app.
     pub async fn named(&self, app: Option<&Mention<AppId>>) -> Result<Way, Problem> {
         let Some(app) = app else {
@@ -276,23 +284,33 @@ impl<S: Storage> App<S> {
     /// The same for a page that is on the way somewhere: the app of the request that it is a step of.
     /// Nothing on the way to a page of Hallkeep's own.
     pub async fn on_the_way(&self, here: &Here, asked: &Asked) -> Result<Way, Problem> {
-        if asked.own().is_some() {
-            return Ok(Way::default());
-        }
-        let found = self.request(here, asked.request.as_deref()).await?;
-        let app = found.and_then(|(_, request)| request.app);
+        let app = self.app_asked_for(here, asked).await?;
         self.named(app.as_ref()).await
     }
 
     /// The same for a page that signs somebody in.
     pub async fn at_sign_in(&self, here: &Here, asked: &Asked) -> Result<Way, Problem> {
-        let way = self.on_the_way(here, asked).await?;
-        self.or_the_only_look(way).await
+        let app = self.app_asked_for(here, asked).await?;
+        self.signing_in_to(app.as_ref()).await
     }
 
-    /// A sign-in for no app looks as the only organization does.
-    pub async fn or_the_only_look(&self, mut way: Way) -> Result<Way, Problem> {
-        if way.by.is_none() {
+    async fn app_asked_for(
+        &self,
+        here: &Here,
+        asked: &Asked,
+    ) -> Result<Option<Mention<AppId>>, Problem> {
+        if asked.own().is_some() {
+            return Ok(None);
+        }
+        let found = self.request(here, asked.request.as_deref()).await?;
+        Ok(found.and_then(|(_, request)| request.app))
+    }
+
+    /// The way of a page that signs somebody in to `app`. With no app it looks as the only organization
+    /// does. An app of which nothing is said, as its organization has ended, takes no other's look.
+    pub async fn signing_in_to(&self, app: Option<&Mention<AppId>>) -> Result<Way, Problem> {
+        let mut way = self.named(app).await?;
+        if app.is_none() {
             let look = self.storage.only_look().await;
             way.look = look.map_err(Problem::stored::<S>)?;
         }
@@ -449,12 +467,17 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    let for_app = request.and_then(|(_, request)| request.app);
-    let way = app.named(for_app.as_ref()).await?;
-    let way = app.or_the_only_look(way).await?;
+    let on_the_way_to = request.and_then(|(_, request)| request.app);
+    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    let takes_new = match &on_the_way_to {
+        Some(to) if session.is_none() && app.sends_mail => app.takes_new(to.id, &asked).await?,
+        _ => false,
+    };
+    let way = app.signing_in_to(on_the_way_to.as_ref()).await?;
     show(&SignInPage {
         frame: frame.on(way),
-        app: for_app.map(|app| app.title),
+        app: on_the_way_to.map(|app| app.title),
+        takes_new,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,

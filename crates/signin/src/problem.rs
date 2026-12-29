@@ -9,7 +9,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Outage, Storage};
+use hallkeep_core::{A_MOMENT, Outage, Storage};
 use serde::Serialize;
 use time::Duration;
 
@@ -38,6 +38,54 @@ impl From<&'static Told> for Problem {
             told,
             reference: None,
         }
+    }
+}
+
+/// What has had as many letters to people who sign up as it gets. None of them says whether an address is known,
+/// since each counts for every address alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Address,
+    Network,
+    App,
+}
+
+impl Held {
+    fn words(self, wait: &str) -> (&'static str, &'static str, String) {
+        match self {
+            Self::Address => (
+                "sign_up_address_held",
+                "Letters enough went to this address today",
+                format!(
+                    "Look at the newest one, also in the spam folder. The next can go out {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+            Self::Network => (
+                "sign_up_network_held",
+                "Many are signing up from where you are",
+                format!(
+                    "Nothing is wrong with your address. Try again {wait}, or from another network, such as your phone's."
+                ),
+            ),
+            Self::App => (
+                "sign_up_app_held",
+                "Many are signing up to this app",
+                format!(
+                    "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                ),
+            ),
+        }
+    }
+}
+
+/// How long something takes, as one says it, and never less than it is.
+fn in_about(wait: Duration) -> String {
+    let minutes = wait.whole_seconds().max(1).unsigned_abs().div_ceil(60);
+    match minutes {
+        1 => "in a minute".to_owned(),
+        2..60 => format!("in {minutes} minutes"),
+        60 => "in an hour".to_owned(),
+        _ => format!("in {} hours", minutes.div_ceil(60)),
     }
 }
 
@@ -94,6 +142,11 @@ pub enum Problem {
     ProgramAnswered,
     /// Too much was tried from one place, or about one thing.
     TooManyTries {
+        wait: Duration,
+    },
+    /// No more letters go out to people who sign up, for a while.
+    SignUpHeld {
+        by: Held,
         wait: Duration,
     },
     /// The words are the module's whose page it is.
@@ -177,7 +230,7 @@ impl Problem {
             | Self::AppSignOut { .. } => StatusCode::BAD_REQUEST,
             Self::RequestOver | Self::ProgramAnswered => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::TooManyTries { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyTries { .. } | Self::SignUpHeld { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Told { told, .. } => told.status,
             Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
             Self::StepOver => StatusCode::CONFLICT,
@@ -299,11 +352,26 @@ impl Problem {
                 "This was answered already",
                 "If you pressed twice, your first answer counts: look in the program whether it was let in. It is also over an hour after it began, and in another browser. Then begin again in the program.",
             ),
+            Self::TooManyTries { wait } | Self::SignUpHeld { wait, .. } if *wait <= A_MOMENT => (
+                "try_again",
+                "Try again in a moment",
+                "Nothing was done with this try, and nothing that you typed was looked at. Go back and do it once more.",
+            ),
             Self::TooManyTries { .. } => (
                 "too_many_tries",
                 "That was tried too often",
                 "Nothing was done with this try. Wait a few minutes, then try again. If you have a passkey, that can get you in meanwhile.",
             ),
+            Self::SignUpHeld { by, wait } => {
+                let (code, title, detail) = by.words(&in_about(*wait));
+                return Shown {
+                    code,
+                    title,
+                    detail,
+                    fields: &[],
+                    reference: None,
+                };
+            }
             Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (
                 "took_too_long",
@@ -389,7 +457,7 @@ impl Problem {
                 }
             }
         };
-        if let Self::TooManyTries { wait } = self {
+        if let Self::TooManyTries { wait } | Self::SignUpHeld { wait, .. } = self {
             let wait = wait.whole_seconds().max(1).into();
             response.headers_mut().insert(header::RETRY_AFTER, wait);
         }
@@ -473,6 +541,28 @@ mod tests {
         let told = serde_json::to_string(&shown).unwrap();
         assert!(!told.contains("database"), "{told}");
     }
+
+    /// Whoever pressed a button once is told so when there was no turn to count it, and that is no fault of theirs.
+    #[test]
+    fn whoever_waits_for_a_moment_did_nothing_too_often() {
+        let tried = |wait| Problem::TooManyTries { wait };
+        let held = |by| move |wait| Problem::SignUpHeld { by, wait };
+        let all: [(&dyn Fn(Duration) -> Problem, &str); 4] = [
+            (&tried, "too_many_tries"),
+            (&held(Held::Address), "sign_up_address_held"),
+            (&held(Held::Network), "sign_up_network_held"),
+            (&held(Held::App), "sign_up_app_held"),
+        ];
+        for (problem, code) in all {
+            assert_eq!(problem(A_MOMENT).shown().code, "try_again");
+            let longer = problem(A_MOMENT + Duration::SECOND);
+            assert_eq!(longer.shown().code, code);
+            for one in [problem(A_MOMENT), longer] {
+                assert_eq!(one.status(), StatusCode::TOO_MANY_REQUESTS);
+            }
+        }
+    }
+
     #[test]
     fn a_database_that_is_away_or_busy_is_no_fault_of_hallkeeps() {
         for (outage, code) in [
