@@ -718,6 +718,19 @@ impl Tx<InOrganization> {
             .bind(id.as_uuid())
             .execute(self.connection())
             .await?;
+        // At a customer of the app a no counts like a taking, which its key does not undo (migration 0065). It is
+        // forgotten when a person there gives them the app.
+        sqlx::query(
+            "INSERT INTO app_access_taken (organization_id, app_id, membership_id)
+            SELECT $1, o.app_id, $3 FROM app_organizations o
+            WHERE o.served_organization_id = $1 AND o.app_id = $2 AND o.made_for_app
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(request.app.id.as_uuid())
+        .bind(request.person.id.as_uuid())
+        .execute(self.connection())
+        .await?;
         let event = Event::AccessDeclined {
             member: request.person.named(),
             app: request.app.clone(),

@@ -437,6 +437,8 @@ pub enum CodeFor {
     Verify,
     /// To sign up to an app, or to sign in for whoever is here already.
     SignUp,
+    /// To join an organization by an account at its outside login.
+    Join,
 }
 
 impl CodeFor {
@@ -445,6 +447,7 @@ impl CodeFor {
             Self::SignIn => "sign_in",
             Self::Verify => "verify",
             Self::SignUp => "sign_up",
+            Self::Join => "join",
         }
     }
 }
@@ -460,6 +463,8 @@ pub struct MailedCode {
     pub person: Option<PersonId>,
     /// The app that somebody signs up to.
     pub app: Option<AppId>,
+    /// The account that somebody new came with, by the id that it waits under.
+    pub account: Option<Uuid>,
     /// The digits, sealed for this id.
     pub sealed: Vec<u8>,
 }
@@ -493,6 +498,9 @@ pub struct CodeToSend {
     pub has_somebody: bool,
     /// For somebody who signs up. They get a letter whether they are known or not.
     pub signs_up: Option<LetterToSignUp>,
+    /// The title of the organization that somebody new joins. Who has the address already is not looked at, and the
+    /// letter is the same for everybody.
+    pub joins: Option<String>,
 }
 
 /// What only the letter may say, since whoever reads it has the address.

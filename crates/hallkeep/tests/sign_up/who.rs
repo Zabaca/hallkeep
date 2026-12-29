@@ -76,7 +76,7 @@ async fn whoever_signs_up_waits_until_somebody_there_says_yes() {
     );
 
     let letter = place.letter(ROBIN, 0).await;
-    let says = "Somebody who signed up by themselves asks for access to Notes";
+    let says = "Somebody who came by themselves asks for access to Notes";
     assert!(letter.contains(says), "{letter}");
     assert!(!letter.contains("new.example"), "{letter}");
     let who = place.owner.get(&format!("{there}/access-requests")).await;

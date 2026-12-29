@@ -181,6 +181,9 @@ pub enum Event {
         /// is told of it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<Proven>,
+        /// The outside login of the organization that is in `with`, as it was called then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<Named<OutsideLoginId>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         not_kept: Vec<NotKept>,
     },
@@ -244,6 +247,11 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+    /// Somebody whom nobody had invited came by an outside login that lets in everybody, and belongs here since.
+    JoinedByOutsideLogin {
+        member: Named<MembershipId>,
+        login: Named<OutsideLoginId>,
+    },
     /// Anybody can sign up to the app from then on, and belongs to this organization by it.
     SignUpTurnedOn {
         app: Mention<AppId>,
@@ -258,6 +266,14 @@ pub enum Event {
         waits: bool,
     },
     SignUpTurnedOff {
+        app: Mention<AppId>,
+    },
+    /// From then on a key that names the app makes a customer of it without asking anybody.
+    CustomerMakingTurnedOn {
+        app: Mention<AppId>,
+    },
+    /// The app's own key asks a person again before it makes a customer of the app.
+    CustomerMakingTurnedOff {
         app: Mention<AppId>,
     },
     /// Who can sign up is another one, or whether they wait, while it is on.
@@ -278,6 +294,12 @@ pub enum Event {
         /// Another customer that the app called by the new one before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         had_by: Option<HadBy>,
+    },
+    /// In the log of the app's organization: its key invited somebody to a customer. Whom is in the customer's log
+    /// alone, and the letters of a day are counted by these (ticket 42).
+    CustomerInvited {
+        app: Mention<AppId>,
+        customer: Mention<OrganizationId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -385,6 +407,9 @@ pub enum Event {
         /// The role in the app that came with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
     AccessTaken {
         app: Mention<AppId>,
@@ -392,6 +417,9 @@ pub enum Event {
         /// The role in the app that came with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
 
     AgentAdded {
@@ -520,6 +548,9 @@ pub enum Event {
         /// The agent that invited was handed the link.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
+        /// The app whose key did it, at a customer of it (ticket 42).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_app: Option<Mention<AppId>>,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -874,10 +905,21 @@ pub enum Event {
     /// Whoever did this signs in by it from now on, with the account there that they came with.
     OutsideLoginConnected {
         login: Named<OutsideLoginId>,
+        /// Which account, by the address that the login's server gave for it. The organization set that server up, and
+        /// the page said that its admins read this. The account's id there is told to nobody.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
     },
     /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
     /// another organization and did not say that it is theirs.
     OutsideLoginDisconnected {
+        login: Named<OutsideLoginId>,
+        /// As in [`Event::OutsideLoginConnected`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+    },
+    /// Whoever did this came by it with their account, and was not let in: they belong to the organization no more.
+    OutsideLoginRefused {
         login: Named<OutsideLoginId>,
     },
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
@@ -1101,7 +1143,9 @@ impl Event {
             // 12
             | Self::RecoveryStopped { .. }
             // 41
-            | Self::SignUpTurnedOff { .. } => true,
+            | Self::SignUpTurnedOff { .. }
+            // 42e
+            | Self::CustomerMakingTurnedOff { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
@@ -1117,10 +1161,13 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -1190,6 +1237,7 @@ impl Event {
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. } => false,
         }
@@ -1309,6 +1357,7 @@ impl Event {
         "account_stays",
         // 40
         "signed_up",
+        "joined_by_outside_login",
         // 43
         "look_changed",
         "organization_ended",
@@ -1321,6 +1370,7 @@ impl Event {
         "outside_login_turned_off",
         "outside_login_connected",
         "outside_login_disconnected",
+        "outside_login_refused",
         "outside_login_failed",
         // 41
         "sign_up_turned_on",
@@ -1328,6 +1378,9 @@ impl Event {
         "sign_up_turned_off",
         // 42
         "customer_changed",
+        "customer_invited",
+        "customer_making_turned_on",
+        "customer_making_turned_off",
     ];
 }
 
@@ -1540,6 +1593,7 @@ mod tests {
                     email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
+                    login: None,
                     not_kept: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
@@ -1552,10 +1606,11 @@ mod tests {
                     email: None,
                     sign_in: Some(id),
                     with: vec![totp],
+                    login: Some(google.clone()),
                     not_kept: vec![NotKept::Limits, NotKept::AttributeSet],
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": [],
-                    "sign_in": id, "with": [{ "second_step": "totp" }],
+                    "sign_in": id, "with": [{ "second_step": "totp" }], "login": named_google,
                     "not_kept": ["limits", "attribute_set"] }),
             ),
             (
@@ -1757,6 +1812,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: None,
+                    by_app: None,
                 },
                 json!({ "kind": "access_given", "app": wiki, "to": { "group": staff } }),
             ),
@@ -1765,6 +1821,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: Some("editor".to_owned()),
+                    by_app: None,
                 },
                 json!({ "kind": "access_given", "app": wiki, "to": { "group": staff }, "role": "editor" }),
             ),
@@ -1773,6 +1830,7 @@ mod tests {
                     app: app.clone(),
                     from: Holder::Person(member.clone()),
                     role: None,
+                    by_app: None,
                 },
                 json!({ "kind": "access_taken", "app": wiki, "from": { "person": robin } }),
             ),
@@ -1910,6 +1968,7 @@ mod tests {
                     groups: vec![group.clone()],
                     by_hand: true,
                     handed: true,
+                    by_app: None,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
 "role": "member", "groups": [staff], "by_hand": true, "handed": true }),
@@ -2374,6 +2433,13 @@ mod tests {
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
+            (
+                Event::JoinedByOutsideLogin {
+                    member: member.clone(),
+                    login: google.clone(),
+                },
+                json!({ "kind": "joined_by_outside_login", "member": robin, "login": named_google }),
+            ),
             // 44
             (
                 Event::LookChanged {
@@ -2452,14 +2518,24 @@ mod tests {
             (
                 Event::OutsideLoginConnected {
                     login: google.clone(),
+                    address: Some("robin@example.com".to_owned()),
                 },
-                json!({ "kind": "outside_login_connected", "login": named_google }),
+                json!({
+                    "kind": "outside_login_connected", "login": named_google, "address": "robin@example.com",
+                }),
             ),
             (
                 Event::OutsideLoginDisconnected {
                     login: google.clone(),
+                    address: None,
                 },
                 json!({ "kind": "outside_login_disconnected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginRefused {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_refused", "login": named_google }),
             ),
             (
                 Event::OutsideLoginFailed {
@@ -2521,6 +2597,21 @@ mod tests {
                     "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
                     "was": "shop-3",
                 }),
+            ),
+            (
+                Event::CustomerInvited {
+                    app: app.clone(),
+                    customer: organization(),
+                },
+                json!({ "kind": "customer_invited", "app": wiki, "customer": northwind }),
+            ),
+            (
+                Event::CustomerMakingTurnedOn { app: app.clone() },
+                json!({ "kind": "customer_making_turned_on", "app": wiki }),
+            ),
+            (
+                Event::CustomerMakingTurnedOff { app: app.clone() },
+                json!({ "kind": "customer_making_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

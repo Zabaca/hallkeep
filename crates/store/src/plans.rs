@@ -577,6 +577,7 @@ impl<'a> Work<'a> {
                         app: self.app(app)?,
                         to: self.holder(&grant.to)?,
                         role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                        by_app: None,
                     };
                     tx.record(by.actor(), &event).await?;
                 }
@@ -601,6 +602,7 @@ impl<'a> Work<'a> {
                             app: self.app(*app)?,
                             from: self.holder(&grant.to)?,
                             role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                            by_app: None,
                         });
                     }
                 }

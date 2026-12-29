@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 25] = [
+const SHARES: [Share; 26] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::not_come::every_change(walk)),
@@ -230,6 +230,7 @@ const SHARES: [Share; 25] = [
     |walk| Box::pin(crate::answers::every_change(walk)),
     |walk| Box::pin(crate::customers::every_change(walk)),
     |walk| Box::pin(crate::outside_settings::every_change(walk)),
+    |walk| Box::pin(crate::outside_new::every_change(walk)),
     |walk| Box::pin(crate::looks::every_change(walk)),
     |walk| Box::pin(crate::ending::every_change(walk)),
     |walk| Box::pin(crate::sign_ups::every_change(walk)),
@@ -350,6 +351,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "apply_or_try turns an app off",
         "apply_or_try removes a group",
         "apply_or_try removes an app",
+        "take_app",
         "end_by",
         "end_by_date",
         "end_memberships",
@@ -421,10 +423,15 @@ async fn every_change_is_in_the_log_of_its_organization() {
         let kinds = change.noted.own.split_whitespace().count();
         let expected = match change.name {
             // An agent with its key, and an invitation in the place of another.
+            // What an app's key does at a customer is in the customer's log, where the app is named and no agent,
+            // and its letters are in the log of the app's organization.
+            "invite_to_app" | "give_app" | "take_app" => 0,
             // The organization that people go into who sign up.
             "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
             // And its app that is turned off.
             "end_by" => 2,
+            // And the account that they came with.
+            "join_by_account" => 2,
             // One for each thing that it does, and one for the plan.
             name if name.starts_with("apply_or_try") => 2,
             _ => 1,
@@ -450,12 +457,19 @@ async fn no_change_is_made_by_someone_who_stands_there_no_more() {
 /// The functions in a file that change something in an organization for someone who asks.
 fn changes_in(text: &str) -> Vec<String> {
     let changes = |code: &str| {
-        let changes = [".change(", ".take_away(", ".change_in(", ".do_plan("];
+        let changes = [
+            ".change(",
+            ".take_away(",
+            ".change_in(",
+            ".change_for_app(",
+            ".do_plan(",
+        ];
         changes.iter().any(|call| code.contains(call))
     };
     let mut found = functions_with(text, changes);
     // These two are what the others are made with.
-    found.retain(|function| !["change", "take_away"].contains(&function.as_str()));
+    found
+        .retain(|function| !["change", "take_away", "change_for_app"].contains(&function.as_str()));
     found
 }
 

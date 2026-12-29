@@ -4,6 +4,7 @@
 //! creates a record ([`crate::NewGroup`] and its like) has no field for one, and the store makes it.
 //! A customer's own id for something goes in its `external_id`.
 
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 macro_rules! id {
@@ -104,6 +105,15 @@ shown_id!(
     /// another browser.
     RequestId
 );
+impl RequestId {
+    /// When it was kept, to the millisecond.
+    pub fn made_at(self) -> OffsetDateTime {
+        let at = self.0.get_timestamp().map(|at| at.to_unix());
+        let at = at.map(|(seconds, nanos)| i128::from(seconds) * 1_000_000_000 + i128::from(nanos));
+        let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp_nanos(at).ok());
+        at.unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    }
+}
 shown_id!(
     /// A login at another server, as an organization set it up.
     OutsideLoginId
@@ -159,6 +169,13 @@ mod tests {
         let (first, second) = (GroupId::new(), GroupId::new());
         assert!(first < second);
         assert_eq!(first.as_uuid().get_version_num(), 7);
+    }
+
+    #[test]
+    fn a_request_says_when_it_was_kept() {
+        let before = OffsetDateTime::now_utc() - time::Duration::MILLISECOND;
+        let at = RequestId::new().made_at();
+        assert!((before..=OffsetDateTime::now_utc()).contains(&at), "{at}");
     }
 
     #[test]

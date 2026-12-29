@@ -1889,22 +1889,22 @@ async fn ids_that_are_kept_are_not_said_to_be_missing_when_the_app_cannot_be_rea
     }
 }
 
-/// Refusal R41: once an app is open to another organization, the names and the ids that are kept for it stay for
-/// everybody alike, whoever opened it from where, also when it is closed again.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
-    for closes in [false, true] {
-        let names = ["Kim Aziz", "Lee Hart", "Max Roth"];
-        let all = (1..).zip(names).map(|(at, name)| {
+const THREE: [&str; 3] = ["Kim Aziz", "Lee Hart", "Max Roth"];
+
+impl Move {
+    /// Three people, of whom Wiki is told by the name with which they sign in.
+    async fn of_three() -> Self {
+        let all = (1..).zip(THREE).map(|(at, name)| {
             let mut one = person(at, name);
             one["is_told_by_login"] = json!(true);
             one["has_digits"] = json!(true);
             one
         });
-        let mut there = Move::of(all.collect()).await;
-        there.whole().await;
-        let key = there.key().await;
-        // Two of them belong to the other one too, and can open it from there.
+        Self::of(all.collect()).await
+    }
+
+    /// Kim and Max belong to the other one too, and can open the app from there.
+    async fn opens_to_southwind(&self) {
         let other = "INSERT INTO organizations (id, name, title) VALUES (gen_random_uuid(), 'southwind', 'Southwind');
             INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
                 SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address, true
@@ -1915,18 +1915,51 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
             INSERT INTO access (id, organization_id, app_id, membership_id)
                 SELECT gen_random_uuid(), o.id, a.id, m.id FROM apps a, organizations o
                 JOIN memberships m ON m.organization_id = o.id WHERE o.name = 'southwind'";
-        there.server.database.run(other).await;
-        for (at, login) in ["kim.a", "lee.h", "max.r"].into_iter().enumerate() {
-            let mut people = there.people.lock().unwrap();
-            people[at]["username"] = json!(login);
-            people[at]["uid"] = json!(format!("hash-new-{at}"));
-        }
-        let mut max = there.server.browser();
+        self.server.database.run(other).await;
+    }
+
+    /// As its owner closes it.
+    async fn closes_to_southwind(&mut self) {
+        let here = "/api/v1/organizations/northwind-dental/apps/wiki/organizations";
+        let open = self.owner.0.get(here).await.json();
+        let open = open["items"].as_array().unwrap().iter();
+        let mut open = open.map(|one| one["id"].as_str().unwrap());
+        let own = self
+            .value("SELECT id FROM organizations WHERE name = 'northwind-dental'")
+            .await;
+        let other = open.find(|one| *one != own).unwrap();
+        let closed = self.owner.0.delete(&format!("{here}/{other}")).await;
+        assert!((200..300).contains(&closed.status), "{}", closed.body);
+    }
+
+    /// Max, signed in.
+    async fn max(&self) -> Browser {
+        let mut max = self.server.browser();
         let sent = [("address", "person3@example.com"), ("password", PASSWORD)];
         let page = max.fill_in("/sign-in/password", &sent).await;
         let digits = Totp::kept(ItsDatabase::KEY).unwrap();
         let digits = digits.digits_at(OffsetDateTime::now_utc());
         max.fill_in(&page.onward(), &[("code", &digits)]).await;
+        max
+    }
+}
+
+/// Refusal R41: once an app is open to another organization, the names and the ids that are kept for it stay for
+/// everybody alike, whoever opened it from where, also when it is closed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
+    for closes in [false, true] {
+        let names = THREE;
+        let mut there = Move::of_three().await;
+        there.whole().await;
+        let key = there.key().await;
+        there.opens_to_southwind().await;
+        for (at, login) in ["kim.a", "lee.h", "max.r"].into_iter().enumerate() {
+            let mut people = there.people.lock().unwrap();
+            people[at]["username"] = json!(login);
+            people[at]["uid"] = json!(format!("hash-new-{at}"));
+        }
+        let mut max = there.max().await;
 
         let mut before = None;
         for opens in [false, true] {
@@ -1934,9 +1967,7 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
                 there.opens_from(&mut max, "southwind").await;
             }
             if opens && closes {
-                let closed = "DELETE FROM app_organizations
-                    WHERE organization_id <> served_organization_id";
-                there.server.database.run(closed).await;
+                there.closes_to_southwind().await;
             }
             let (_, path) = there.asks();
             let page = there.owner.0.get(&path).await.body;
@@ -1956,8 +1987,9 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
             let of = |line: &&str| names.iter().any(|name| line.contains(name));
             let lines: Vec<_> = page.lines().filter(of).map(ToOwned::to_owned).collect();
             let (_, _, mut check) = there.checks(&key, "wiki");
-            // That it is open to others is said of the app, and no more once it is closed.
+            // That it is open to others is said of the app, and until when none is kept once it is closed.
             check["other_organizations"].take();
+            check["no_ids_until"].take();
             let read = (lines, check);
             assert_eq!(*before.get_or_insert_with(|| read.clone()), read);
         }
@@ -1973,5 +2005,80 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
             FROM known_elsewhere k JOIN app_person_ids i USING (organization_id, person_id)";
         let as_they_came = "login1 hash-1, login2 hash-2, login3 hash-3";
         assert_eq!(there.value(kept).await, as_they_came);
+    }
+}
+
+/// Refusal R41: who came to an app from another organization, and whether anybody did, is told to nobody here when the
+/// ids are kept. The page, `check` and the command say one time, a day after the closing, and after it they go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here() {
+    for opens in [false, true] {
+        let mut there = Move::of_three().await;
+        // They are brought, and the app is made after that, so no id is kept yet.
+        let id = there.agreed().await;
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("from-authentik");
+        there.brings(&id, &format!("--into {}", folder.display()));
+        there.applies(&folder).await;
+        let key = there.key().await;
+        there.opens_to_southwind().await;
+        if opens {
+            let mut max = there.max().await;
+            there.opens_from(&mut max, "southwind").await;
+        }
+        let (_, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        let open =
+            "What Wiki knows people by is not copied while it is open to another organization";
+        assert!(page.contains(open), "{page}");
+        assert!(!page.contains("find their own things again"), "{page}");
+        let times = THREE.map(|name| page.matches(name).count());
+        assert_eq!(times, [times[0]; 3], "{page}");
+        there.closes_to_southwind().await;
+
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        there.says_yes(&path).await;
+        let done = there.brings(&id, "");
+        let wiki = &done["apps"][0];
+        assert_eq!(wiki["code"], "app_served_others", "{wiki:#}");
+        assert_eq!((&wiki["kept"], &wiki["of"]), (&json!(0), &json!(3)));
+        assert_eq!(wiki["not_kept"], json!([]));
+        let kept = "SELECT count(*) FROM audit_log WHERE kind = 'app_person_id_kept'";
+        assert_eq!(there.value(kept).await, "0");
+        let (exit, _, check) = there.checks(&key, "wiki");
+        assert_eq!(exit, 11, "{check:#}");
+        let until = check["no_ids_until"].as_str().unwrap();
+        let form = &time::format_description::well_known::Rfc3339;
+        let until = OffsetDateTime::parse(until, form).unwrap();
+        let said = hallkeep_core::day_and_time(until);
+        assert!(
+            wiki["fix"].as_str().unwrap().contains(&said),
+            "{said}: {wiki:#}"
+        );
+        let of_wiki = format!("What Wiki knows people by is not copied before {said}");
+        assert!(page.contains(&of_wiki), "{page}");
+        // What is said of one of them is said of all.
+        for text in [&page, &check.to_string(), &wiki.to_string()] {
+            let times = THREE.map(|name| text.matches(name).count());
+            assert_eq!(times, [times[0]; 3], "{text}");
+        }
+
+        let day = "SET session_replication_role = replica;
+            UPDATE audit_log SET at = at - interval '1442 minutes' WHERE kind = 'app_closed_to'";
+        there.server.database.run(day).await;
+        let (id, path) = there.asks();
+        assert!(
+            !there
+                .owner
+                .0
+                .get(&path)
+                .await
+                .body
+                .contains("is not copied before")
+        );
+        there.says_yes(&path).await;
+        let done = there.brings(&id, "");
+        assert_eq!(done["apps"][0]["kept"], 3, "{opens}: {done:#}");
     }
 }

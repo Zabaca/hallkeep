@@ -92,6 +92,7 @@ mod tests {
             domains: Arc::default(),
             hashing: Hashing::new(),
             new_passkeys: NewPasskeys::default(),
+            saml: Arc::default(),
         };
         let attempt = Attempt {
             what: Try::Link,
