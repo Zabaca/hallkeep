@@ -568,7 +568,8 @@ async fn a_try_counts_for_the_login_as_it_was() {
     let over = "This sign-in is over";
 
     let query = all.goes(&admin).await;
-    let expired = "UPDATE outside_begun SET expires_at = now()";
+    // Well before now, since the program looks at a clock of its own.
+    let expired = "UPDATE outside_begun SET expires_at = now() - interval '1 minute'";
     all.fixture.database.run(expired).await;
     all.is_refused(&all.returns(&admin, &query).await, over)
         .await;
