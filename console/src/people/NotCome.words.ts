@@ -25,8 +25,8 @@ export const words = {
       "In it is a link with which they choose how they sign in. It works once, for seven days, and goes to their own address. Sending it says that you know these people.",
     needs: "Who needs one",
     password: (n: number) => `Whose password still works (${number(n)})`,
-    passwordHelp:
-      "They can sign in with it until its day. A letter helps whoever has forgotten it.",
+    works: "Who can sign in with it",
+    worksHelp: "A letter helps whoever has forgotten it.",
     marked: (of: number) => `${number(of)} at most can be marked at once.`,
     left: (n: number) =>
       n === 0

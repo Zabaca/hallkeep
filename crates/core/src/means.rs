@@ -533,9 +533,22 @@ pub struct Recovering {
     /// owner, and no owner has anything that the rules take, as where only a code by email is taken and
     /// no mail is sent. Only a link from the machine itself does that.
     pub opens: Vec<String>,
+    /// Whether they were brought from another login and have not signed in here yet.
+    pub is_first: bool,
 }
 
 impl Recovering {
+    /// Whether there is nothing that they signed in with before, so that nobody asks them what becomes of it.
+    pub fn has_nothing_before(&self) -> bool {
+        let Has {
+            passkeys,
+            password_since,
+            second_step,
+            ..
+        } = self.has;
+        self.is_first && passkeys == 0 && password_since.is_none() && !second_step
+    }
+
     /// Whether their second step goes. Whoever comes back with a password would be asked for one that
     /// they have just been unable to show, and their app stays only when they have shown it.
     pub fn loses_step(&self, with_password: bool, keeps_old: bool) -> bool {

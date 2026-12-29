@@ -1690,6 +1690,7 @@ impl Tx<AsPerson> {
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
             opens: Vec::new(),
+            is_first: self.may_come_by_letter().await?,
             has,
         }))
     }

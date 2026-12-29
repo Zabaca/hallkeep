@@ -1,0 +1,171 @@
+import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { addPeople, ask, beside, held, northwind, title } from "./console.ts";
+import { Device } from "./device.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
+
+/** What a move from another login leaves of each: that it made them, and until when their password counts. */
+async function brought(hallkeep: Hallkeep, all: { name: string; days?: number }[]) {
+  const people = await addPeople(
+    hallkeep,
+    all.map(({ name }) => ({ name, address: `${name.toLowerCase().replace(" ", ".")}@example.com` })),
+  );
+  const db = hallkeep.database;
+  for (const { name, days } of all) {
+    const id = people.get(name) ?? "";
+    await db`INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+      SELECT organization_id, id, person_id, 'authentik', ${randomUUID()}, ${name}, true FROM memberships WHERE id = ${id}`;
+    await db`INSERT INTO person_emails (id, person_id, address, verified_at)
+      SELECT gen_random_uuid(), person_id, address, now() FROM memberships WHERE id = ${id}`;
+    if (days === undefined) continue;
+    await db`INSERT INTO passwords (person_id, hash, unused_until)
+      SELECT person_id, 'x', now() + make_interval(days => ${days}) FROM memberships WHERE id = ${id}`;
+  }
+  return people;
+}
+
+/** At both widths, light and dark. */
+async function shown(page: Page, name: string) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1440]) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width, height: Math.max(height, 780) });
+      await held(page, name, `${width}-${colorScheme}`);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+test("an admin sees who has not come and writes to those who need a letter", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  // Nothing is said where no move brought anybody.
+  await page.goto(`${home}/people`);
+  await expect(title(page)).toHaveText("7 people");
+  await expect(page.getByText("brought from another login")).toHaveCount(0);
+
+  const people = await brought(hallkeep, [
+    { name: "Bea Lindqvist" },
+    { name: "Carl Moreau", days: 20 },
+    { name: "Dina Farouk" },
+    { name: "Emil Novak" },
+    { name: "Vera Holt" },
+  ]);
+  await ask(page, hallkeep, "POST", `/people/${people.get("Emil Novak")}/roles`, { role: "helper" });
+  await page.goto(home);
+  await expect(page.getByText("5 people who were brought from another login have not come yet.")).toBeVisible();
+  await shown(page, "not-come-home");
+  await page.getByRole("link", { name: "See who, and send them a letter" }).click();
+  await expect(title(page)).toHaveText("5 people have not come yet");
+  const at = beside(page);
+  await expect(at).toContainText("4 of them get in by a letter alone.");
+  // Whoever needs one is marked, and nobody else.
+  const box = (name: string) => at.getByRole("checkbox", { name });
+  await expect(box("Bea Lindqvist")).toBeChecked();
+  await expect(box("Emil Novak")).toHaveCount(0);
+  await at.getByText("Whose password still works (1)").click();
+  await expect(box("Carl Moreau")).not.toBeChecked();
+  await expect(at).toContainText(/\d+ letters can still go today/);
+  await expect(at.getByRole("button", { name: "Send 3 letters" })).toBeVisible();
+  await shown(page, "not-come");
+
+  // With the keyboard alone, one is taken out and another put in.
+  await box("Dina Farouk").focus();
+  await page.keyboard.press("Space");
+  await box("Carl Moreau").focus();
+  await page.keyboard.press("Space");
+  await expect(box("Dina Farouk")).not.toBeChecked();
+  await expect(box("Carl Moreau")).toBeChecked();
+  // Vera leaves between the marking and the press.
+  await ask(page, hallkeep, "DELETE", `/people/${people.get("Vera Holt")}`);
+  await at.getByRole("button", { name: "Send 3 letters" }).focus();
+  await page.keyboard.press("Enter");
+  const came = at.getByRole("heading", { name: "2 letters are on the way" });
+  await expect(came).toBeFocused();
+  await expect(at).toContainText("1 person got none");
+  await expect(at).toContainText("They have left. To have them back, invite them.");
+  await expect(at.getByRole("region", { name: "A letter is on its way" })).toContainText("Bea Lindqvist");
+  await shown(page, "not-come-sent");
+  await at.getByRole("button", { name: "Write to others" }).click();
+  await expect(box("Dina Farouk")).toBeChecked();
+
+  // Bea follows the link, chooses how to sign in, and is off the list.
+  const link = await hallkeep.mailbox.link("bea.lindqvist@example.com");
+  const context = await browser.newContext();
+  const bea = await context.newPage();
+  await Device.in(context, bea);
+  await bea.goto(link);
+  await expect(bea.getByRole("heading", { level: 1 })).toHaveText("Make a passkey, Bea Lindqvist");
+  // There was nothing before, so nothing is asked about it.
+  await expect(bea.getByRole("radio")).toHaveCount(0);
+  await shown(bea, "not-come-letter");
+  await bea.getByRole("button", { name: "Make your passkey" }).click();
+  await expect(bea).toHaveURL(/\/apps$/);
+  await context.close();
+  await page.reload();
+  await expect(title(page)).toHaveText("3 people have not come yet");
+  await expect(at).not.toContainText("Bea Lindqvist");
+
+  await expect(box("Dina Farouk")).toBeChecked();
+  await expect(at.getByRole("button", { name: "Send 1 letter" })).toBeVisible();
+  for (const name of ["Carl Moreau", "Dina Farouk", "Emil Novak"])
+    await ask(page, hallkeep, "DELETE", `/people/${people.get(name)}`);
+  await page.reload();
+  await expect(title(page)).toHaveText("Everybody has come");
+});
+
+test("before the press it says how many letters can go today, and an owner sees whose password stays", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  await brought(hallkeep, [{ name: "Bea Lindqvist" }, { name: "Dina Farouk" }, { name: "Vera Holt" }]);
+  let change: Record<string, unknown> = {};
+  await page.route("**/not-come/counts", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), ...change } });
+  });
+  const at = beside(page);
+  const button = at.getByRole("button", { name: /^Send/ });
+  const opens = async (changed: Record<string, unknown>) => {
+    change = changed;
+    await page.goto(`${home}/people?open=not-come`);
+    await expect(title(page)).toHaveText("3 people have not come yet");
+  };
+
+  await opens({
+    letters: { left: 2, most: 200, at_once: 100 },
+    owners_who_wait: [{ name: "Vera Holt", address: "vera.holt@example.com" }],
+  });
+  await expect(at).toContainText("3 are marked, so the first 2 of them get theirs.");
+  await expect(button).toHaveText("Send 2 letters");
+  await expect(at.getByRole("region", { name: "Owners who have not come" })).toContainText("Vera Holt");
+  await shown(page, "not-come-few");
+
+  await opens({ letters: { left: 0, most: 200, at_once: 100 } });
+  await expect(at).toContainText("No more letters can go today.");
+  await expect(button).toHaveCount(0);
+
+  // More than can be written to at once are never marked to begin with.
+  await opens({ letters: { left: 200, most: 200, at_once: 2 } });
+  await expect(at.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await at.getByRole("checkbox", { name: "Vera Holt" }).check();
+  await expect(at).toContainText("2 at most can be marked at once.");
+  await expect(button).toHaveCount(0);
+
+  // Whoever may only read sees who, and no box.
+  await opens({ letters: null });
+  await expect(at.getByRole("list", { name: "Who has not come" })).toContainText("Dina Farouk");
+  await expect(at.getByRole("checkbox")).toHaveCount(0);
+  await expect(button).toHaveCount(0);
+});

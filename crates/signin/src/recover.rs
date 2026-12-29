@@ -163,6 +163,7 @@ fn page_of(
     RecoverPage {
         frame: Frame::of(here),
         link,
+        is_new: found.has_nothing_before(),
         name: found.name,
         needs: found.needs,
         keys: KeysShown::of(keys),
@@ -234,6 +235,12 @@ impl Choice {
             _ => None,
         }
     }
+
+    /// The same of whom it is for. Where nothing was there before, nothing was asked, and nothing goes.
+    fn of(&self, found: &Recovering) -> Option<bool> {
+        self.keeps_old()
+            .or_else(|| found.has_nothing_before().then_some(true))
+    }
 }
 
 pub async fn page_again<S: Storage>(
@@ -256,7 +263,7 @@ pub async fn start<S: Storage>(
     Sent(here, choice): Sent<Choice>,
 ) -> Result<Response, Problem> {
     let (link, found) = enough(&app, &here, &link).await?;
-    let Some(keeps_old) = choice.keeps_old() else {
+    let Some(keeps_old) = choice.of(&found) else {
         let (name, message) = ("old", CHOOSE);
         return Err(Problem::Fields(vec![WrongField {
             name,
@@ -316,11 +323,22 @@ impl<S: Storage> App<S> {
         let title = Some(title.as_str()).filter(|title| !could_be_a_link(title));
         let title = title.unwrap_or("Hallkeep");
         let hello = greeting(&found.name);
+        let (subject, what) = if found.has_nothing_before() {
+            let what = format!(
+                "Someone has just used the link that was sent to you, and set up a way to sign in as you at {title}."
+            );
+            ("You can sign in now", what)
+        } else {
+            let what = format!(
+                "Someone has just got back in as you with a recovery link, and set up a new way to sign in at {title}. {old}{keys}"
+            );
+            ("You are back in", what)
+        };
         let mail = Mail {
             to: address.clone(),
-            subject: "You are back in".to_owned(),
+            subject: subject.to_owned(),
             text: format!(
-                "{hello}\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {title}. {old}{keys}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out."
+                "{hello}\n\n{what}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out."
             ),
             code: None,
             link: None,
@@ -404,6 +422,7 @@ fn password_page_of(
         address: found.address.clone().unwrap_or_default(),
         loses_step: found.loses_step(true, true),
         had_password: found.replaces_password(true),
+        is_new: found.has_nothing_before(),
         keys: KeysShown::of(keys),
         old,
         wrong,
@@ -440,7 +459,7 @@ pub async fn password<S: Storage>(
     let Some(address) = found.address.clone() else {
         return Err(Problem::from(&MORE_NEEDED));
     };
-    let old = typed.choice.keeps_old();
+    let old = typed.choice.of(&found);
     let keys = keys_of(&app, &found).await?;
     let again = |wrong, wrong_old| {
         let link = link.clone();

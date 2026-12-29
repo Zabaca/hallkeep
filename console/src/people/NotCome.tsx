@@ -179,7 +179,8 @@ const Write = ({
               <summary>{words.write.password(others.total ?? able.length)}</summary>
               <Checks
                 name="password"
-                legend={words.write.passwordHelp}
+                legend={words.write.works}
+                help={words.write.worksHelp}
                 under
                 options={able.map(option)}
                 value={marked}
