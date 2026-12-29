@@ -419,6 +419,26 @@ Built 2026-12-29, on 2b-2, with 0083. From here on an organization can use an ou
 - `/ways-in` itself asks for something of one's own, so somebody who has only an outside login does not get to it, and reads the way to a passkey on the page to sign in.
 - An account that went on to a colleague of somebody who was ended cannot be freed by an admin: part 4.
 
+## Part 5 on paper (2026-12-29): everybody must come through it
+
+Said again and more closely than under "What an admin sets", from the code as it is after 2b-3. Where the two differ, this counts.
+
+1. **What an owner sees.** On the page of the sign-in rules, once a login is on: "Everybody must come through Google". Below it the owners, each with a tick, and their own name ticked and fast: "When Google does not answer, or lets you in no more, only these owners get in, with a passkey. Everybody else waits." Beside it how many people have never come by the login, since those have to do so next.
+2. **It is the rule `outside_login` alone, and beside it the owners by name,** `owners_with_passkey`. For an owner who is named there the rules take a passkey too, and nothing else of theirs: no password, no code by mail. For everybody else means of their own open nothing here, and go on opening what is theirs elsewhere.
+3. **Only an owner sets it, signed in,** and no agent, no file and no operator: who sets it has to show three things that nobody can show for them. They are among those named; they have a passkey; and they came by that login within the last 15 minutes, so it works for one person at least.
+4. **What is said of the others is nothing.** Whether another owner has a passkey is theirs to know. So the page asks to ask them, and no refusal and no count says it of somebody by name.
+5. **The names change** by the same word, while the rule stands. That they came by the login is not asked again: it may be away just then.
+6. **A name counts while they are an owner here,** looked at with each decision. Whoever loses the role or leaves is as everybody else at that moment, and with the role given back the name counts again.
+7. **The last of them stays.** An owner's role or membership is not taken where no other owner is left who gets in by these rules, which asks of each owner by the rules that hold for them. One's own last passkey can still go, as today where a person has another way in, and whoever runs Hallkeep is told of an organization that no owner gets into.
+8. **When that server is away:** a named owner comes in with the passkey, and can let everybody have other ways again, with one change of the rules or by turning the login off. That is an admin's word, as it is for every rule. An agent's request to go back waits for a yes, also where agents need none.
+9. **When nobody named is left all the same,** the link made at the machine adds a passkey to the rules, as today.
+10. **Whatever else is added to the methods, or the last login turned off, takes the names out** in the same change, and the log says so.
+11. **Where it is kept:** with the rules, as the ids of memberships, and written only where there are any. A version of Hallkeep from before does not know the word and lets nobody in there, which is what it does with every rule that it cannot read. No migration: 0063 stays empty.
+12. **Hallkeep's own second step after it.** The rule "a second step" then holds for whoever comes by an outside login as well: the digits, or a passkey of theirs, which is two things by itself. Where it is off, that server's word is enough. So there is no switch "I trust its second step" beside it. Whoever has neither gets a passkey by the way of 2b-3: a link to their address.
+13. **Not in it:** `auth_time`, another answer for each of two logins, naming a group in place of owners.
+
+**Decided against:** naming an owner who has only a password (that is what the rule is there to end); taking every owner without names (whoever makes somebody an owner would open a way past the login without a word).
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.
