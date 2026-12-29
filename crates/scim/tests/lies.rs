@@ -545,6 +545,38 @@ async fn an_account_that_was_there_is_not_taken_for_a_new_one() {
     }
 }
 
+/// The name that an app hears at sign-in is no other address, also where it reads as one.
+#[tokio::test]
+async fn an_account_with_the_name_that_it_was_sent_is_a_new_one() {
+    let mut robin = has(ROBIN, "Robin Vega");
+    let Should::Have(profile) = &mut robin.should else {
+        unreachable!()
+    };
+    profile.user_name = Some("robin@old.example.com".to_owned());
+    for (named, is_new) in [("robin@old.example.com", true), (KIM, false)] {
+        let after = with(
+            account(ROBIN, "Robin Vega"),
+            json!({ "id": "a", "externalId": id(&robin), "userName": named }),
+        );
+        let app = App::new(
+            "https://app.example.com/scim/v2",
+            hallkeep_scim::Token::new(TOKEN).unwrap(),
+            Ways::default(),
+            Closing::Deactivate,
+            false,
+        );
+        let app = app.unwrap();
+        let sends = Makes {
+            answer: answer(201, &after.to_string()),
+            after: vec![after],
+            is_made: false.into(),
+        };
+        let step = app.look_up(&sends, &robin, &nobody(), NOW).await.unwrap();
+        let taken = app.take(&sends, &robin, &step, NOW).await.unwrap();
+        assert_eq!(taken.is_new, is_new, "{named}");
+    }
+}
+
 /// Whoever leaves would keep the second one.
 #[tokio::test]
 async fn a_second_account_with_our_id_is_seen_and_in_any_capitals() {

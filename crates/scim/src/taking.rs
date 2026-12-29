@@ -291,9 +291,12 @@ impl App {
     /// Whether an account has what was sent to have it made, and no other address.
     fn is_as_sent(&self, named: &Person, profile: &Profile, there: &AppAccount) -> bool {
         let ways = self.ways();
-        let own = compared(&profile.address);
+        let own = [compared(&profile.address), compared(profile.called())];
         matching::differences(named, profile, there, ways).is_empty()
-            && there.leads_from().into_iter().all(|one| Some(one) == own)
+            && there
+                .leads_from()
+                .into_iter()
+                .all(|one| own.contains(&Some(one)))
     }
 
     /// Whether an account that is there after one was made is the new one: it has our id. An app that keeps
