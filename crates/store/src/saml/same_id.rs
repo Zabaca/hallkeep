@@ -182,13 +182,12 @@ impl Tx<InOrganization> {
         Ok(titles.collect::<Result<_, _>>()?)
     }
 
-    /// How many people who are still here the app has been told of under the id that it has. An id of their own stays what it is
-    /// whatever the others are called, but not when all names are of another kind.
+    /// How many people who are still here the app has been told of, under whatever id it had then: an app that got
+    /// another id knows them still. Where it really is another app they are too many, which is the safe side. An id of
+    /// their own stays what it is whatever the others are called, but not when all names are of another kind.
     async fn known_by_name(&mut self, app: AppId, with_own: bool) -> Result<u32> {
         let people: i64 = sqlx::query_scalar(
             "SELECT count(DISTINCT n.person_id) FROM saml_names n
-            JOIN saml_connections c ON c.organization_id = $1 AND c.app_id = $2
-                AND c.entity_id = n.entity_id
             WHERE n.organization_id = $1 AND n.app_id = $2 AND ($3 OR NOT EXISTS (
                 SELECT FROM saml_person_ids i JOIN memberships m
                     ON m.organization_id = $1 AND m.id = i.membership_id
@@ -512,8 +511,8 @@ mod tests {
     use hallkeep_core::{
         AppChange, Approvals, Asked, Decision, Event, Failure, GrantFilter, Holder, Management,
         MembershipId, NotAllowed, Organizations, Page, Permission, Plans, Ref, Risk, Role,
-        SamlAddress, SamlApp, SamlApps, SamlChange, SamlFailure, SamlOpened, SamlSource, Thing,
-        Yes, decide_access,
+        SamlAddress, SamlApp, SamlApps, SamlChange, SamlFailure, SamlNameFrom, SamlNamingChange,
+        SamlOpened, SamlSource, Thing, Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
@@ -1008,6 +1007,9 @@ mod tests {
             refused,
             Err(Error::Management(Failure::NotFound(Thing::App)))
         ));
+        let Ref::Id(app) = first else { panic!() };
+        assert_eq!(store.saml_same_id(&by, app).await.unwrap().len(), 1);
+        assert_eq!(store.saml_same_id(&theirs, app).await.unwrap(), []);
     }
 
     /// What somebody is called in another organization is not known here, so it is not said that nobody waits:
@@ -1200,6 +1202,42 @@ mod tests {
             (came.name.as_str(), kept),
             ("member-a@example.com", came.app.connection.id)
         );
+    }
+
+    /// Whoever changes the kind of name ticks this number, so it is not less than there are.
+    #[tokio::test]
+    async fn an_app_that_got_another_id_still_knows_whoever_was_there() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+        let permanent = SamlNamingChange {
+            from: Some(SamlNameFrom::PermanentId),
+            ..SamlNamingChange::default()
+        };
+        let other_kind = SamlChange {
+            naming: Some(connection(ID, ANSWERS).naming.changed(&permanent)),
+            ..SamlChange::default()
+        };
+        let known = async || {
+            let does = store.saml_would(&by, &app, &other_kind).await;
+            does.unwrap().renamed
+        };
+        fixture.database.run("DELETE FROM saml_names").await;
+        assert_eq!(known().await, 0);
+        for who in [&a.member, &a.admin] {
+            let came = opened_by(&fixture, &app, who).await;
+            assert!(matches!(came, SamlOpened::Opened(_)));
+        }
+        assert_eq!(known().await, 2);
+        let moved = with_id("https://other.example.com");
+        store
+            .change_saml_app(&by, &app, None, &moved)
+            .await
+            .unwrap();
+        assert_eq!(known().await, 2);
+        // One of them comes back, and is still one.
+        opened_by(&fixture, &app, &a.member).await;
+        assert_eq!(known().await, 2);
     }
 
     /// The app of the first organization is open to the second as well, and to its member.

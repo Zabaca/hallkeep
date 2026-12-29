@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use hallkeep_core::Holder;
+use hallkeep_core::{Holder, IdsOf};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -92,7 +92,7 @@ impl KnownBy {
             Self::Hashed => "hashed_user_id",
             Self::Number => "user_id",
             Self::Uuid => "user_uuid",
-            Self::Login => "user_username",
+            Self::Login => IdsOf::LOGIN,
             Self::Address => "user_email",
             Self::Upn => "user_upn",
         }

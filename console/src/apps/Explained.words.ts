@@ -55,6 +55,7 @@ export const words = {
   } as Record<string, ((app: string) => string) | undefined>,
   leave: "If you did not just try to sign in, leave this as it is. Nothing is broken by it.",
   there: ", under Advanced",
+  byIt: ", with the command below",
   below: "The new secret is shown on this page, to be copied.",
   question: (app: string) => `${app} wants people sent back to`,
   usual: "That is usual: an app has a page of its own for it.",
@@ -86,4 +87,6 @@ export const words = {
   mayMiss: (app: string) =>
     `${app} has not asked Hallkeep for the name or the address yet. Only if it says that it has none: turn on "Name and address, also in the ID token" under Advanced and sign in again.`,
   underAdvanced: "You can add it on the app's page, under Advanced.",
+  inEither: (app: string) =>
+    `Change it in ${app} itself, or here on its page, under Advanced, where you see first what that does.`,
 } as const;

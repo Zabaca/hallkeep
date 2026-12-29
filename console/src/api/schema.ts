@@ -2299,6 +2299,12 @@ export interface components {
              */
             lacking_names_not_looked_up: boolean;
             /**
+             * @description The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could
+             *     not be read.
+             * @example null
+             */
+            same_saml_id: components["schemas"]["SameSamlId"][] | null;
+            /**
              * @description The configuration file that sets this. Null when none does.
              * @example hallkeep.toml
              */
@@ -4251,6 +4257,12 @@ export interface components {
         };
         /** @description Whether a person can open an app. */
         PersonOpening: components["schemas"]["OpeningAnswer"] & {
+            /**
+             * @description Whether the app knew them before it came here, by an id from another login server that is kept for them.
+             *     It takes whoever has none for somebody new when they first come from here.
+             * @example false
+             */
+            known_before: boolean;
             person: components["schemas"]["Who"];
         };
         /** @description Part of a list. */
@@ -4713,6 +4725,15 @@ export interface components {
              * @example 1
              */
             times: number;
+        };
+        /** @description Another app here that calls itself the same. */
+        SameSamlId: components["schemas"]["Short"] & {
+            /**
+             * @description Whether a person said that the two are two accounts at their service, each with people of its own.
+             *     Otherwise they count as one: whoever has a name at one is the same person at the other.
+             * @example false
+             */
+            another_account: boolean;
         };
         /** @description How an app is connected with SAML. */
         Saml: {
@@ -7858,6 +7879,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {
@@ -8214,6 +8236,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "same_saml_id": null,
                      *       "saml": {
                      *         "addresses": [
                      *           {
@@ -9417,6 +9440,7 @@ export interface operations {
                      *               "role": null
                      *             }
                      *           ],
+                     *           "known_before": false,
                      *           "opens": true,
                      *           "person": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
