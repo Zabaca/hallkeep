@@ -4,6 +4,7 @@ import { loading, ready } from "../lib/load.ts";
 import { toProblem } from "../lib/problem.ts";
 import {
   type Answer,
+  type Api,
   type Got,
   onUnsure,
   type Params,
@@ -234,6 +235,44 @@ const PAGE = 200;
 /** How many pages of each list are shown, for as long as the tab is open. */
 const pages = new Map<string, number>();
 
+/** So many pages of a list, or all that there are. */
+const pagesOf = async <P extends ListPath>(
+  api: Api,
+  path: P,
+  params: Params<P>,
+  query: object | undefined,
+  page: number,
+  upTo: () => number,
+) => {
+  const items: Item<P>[] = [];
+  let next: string | null = null;
+  let total: number | undefined;
+  for (let at = 0; at < upTo(); at += 1) {
+    const asked = { ...query, limit: page, ...(next === null ? {} : { after: next }) };
+    const { value } = await api.get(path, params, asked as unknown as Query<P>);
+    const list = value as { items: Item<P>[]; next: string | null; total?: number };
+    total = list.total;
+    items.push(...list.items);
+    next = list.next;
+    if (next === null) break;
+  }
+  return { value: { items, more: next !== null, total } };
+};
+
+/** A whole list, for what may only be said when each of them was looked at. */
+export const useAll = <P extends ListPath>(
+  path: P,
+  params: Params<P>,
+): { load: Load<Item<P>[]> } => {
+  const api = useApi();
+  const { caller } = useOrganization();
+  const reading = useReading(keyOf(caller.id, path, params, "all"), () =>
+    pagesOf(api, path, params, undefined, PAGE, () => Number.POSITIVE_INFINITY),
+  );
+  const load = reading.get();
+  return { load: load.state === "ready" ? ready(load.value.value.items) : load };
+};
+
 /** A list, as far as it was asked for. */
 export const useList = <P extends ListPath>(
   path: P,
@@ -244,21 +283,9 @@ export const useList = <P extends ListPath>(
   const api = useApi();
   const { caller } = useOrganization();
   const key = keyOf(caller.id, path, params, query, page);
-  const reading = useReading(key, async () => {
-    const items: Item<P>[] = [];
-    let next: string | null = null;
-    let total: number | undefined;
-    for (let at = 0; at < (pages.get(key) ?? 1); at += 1) {
-      const asked = { ...query, limit: page, ...(next === null ? {} : { after: next }) };
-      const { value } = await api.get(path, params, asked as unknown as Query<P>);
-      const list = value as { items: Item<P>[]; next: string | null; total?: number };
-      total = list.total;
-      items.push(...list.items);
-      next = list.next;
-      if (next === null) break;
-    }
-    return { value: { items, more: next !== null, total } };
-  });
+  const reading = useReading(key, () =>
+    pagesOf(api, path, params, query, page, () => pages.get(key) ?? 1),
+  );
   const load = reading.get();
   const more = useCallback(async () => {
     const shown = pages.get(key) ?? 1;

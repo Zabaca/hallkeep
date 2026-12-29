@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, Named,
-    OrganizationId, OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role,
-    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
+    Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, OrganizationId,
+    OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow,
+    SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -139,9 +139,9 @@ pub struct Granted {
 /// What the decision has for an app to be told. Nobody gets in with it: that takes a [`Granted`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignInTells {
-    /// The organization the access was given in, as its name is now. What the person belongs to
+    /// The organization the access was given in, as it is called now. What the person belongs to
     /// besides is not told.
-    pub organization: Named<OrganizationId>,
+    pub organization: Mention<OrganizationId>,
     /// The person's roles in the app.
     pub roles: BTreeSet<String>,
     /// The names of the person's groups. None when they came through another organization than the
@@ -301,7 +301,7 @@ impl Granted {
         &self.tells
     }
 
-    pub fn organization(&self) -> &Named<OrganizationId> {
+    pub fn organization(&self) -> &Mention<OrganizationId> {
         &self.tells.organization
     }
 
@@ -565,9 +565,10 @@ impl Live {
     ) -> Granted {
         let place = self.row.place();
         let tells = SignInTells {
-            organization: Named {
+            organization: Mention {
                 id: place.organization,
                 name: self.organization.name,
+                title: self.organization.title,
             },
             roles: self.row.access.into_iter().flatten().collect(),
             groups: (place.organization == app.owner).then_some(self.row.groups),

@@ -551,7 +551,7 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 **Decided here, where it differs from the paper**
 
 - *All or nothing is for apps that know people by what they sign in as, or by code.* An app that knows them by another id and is only told the sign-in name goes person by person: whoever has another one there by now is left out and named.
-- *The sign-in name with which somebody came stays.* It is kept once, for all apps. If they have another there by the next page, an app that is told it gets no id for them: it would be told the old name with the new id. The owner and whoever runs the move both read it, so the page has the number 2, and a yes to a page of 2a brings nobody: it takes a new page.
+- *The sign-in name with which somebody came stays* (until 36d-2c). It is kept once, for all apps. If they have another there by the next page, an app that is told it gets no id for them: it would be told the old name with the new id. The owner and whoever runs the move both read it, so the page has the number 2, and a yes to a page of 2a brings nobody: it takes a new page.
 - *All ids of an app are looked at first,* against each other and against what is here. Whoever is refused is named, and the others are kept, 500 at a time. If somebody opens the app from here in the meantime, they are left out too.
 - *`check` names whom an app takes for somebody new,* among those who can open it here, and says nothing of ids where there is nobody. The API says it of each who can open an app (`known_before`). The console does not show it.
 - *Three people to compare are the first by name,* so a second run shows the same three.
@@ -574,8 +574,7 @@ Until 36d-2c is in, the page says too much with "All else can be undone. You can
 - *The command counts everybody of whom the owner read,* also those of whom the page said that no id can be kept, and names them with the same reason.
 - *"No ids are kept" stands only where there are none.* Otherwise it says how many are there from before. What is said of an app comes from what is in the database after the run, and not from what the run did.
 - *Whoever opened the app through another organization* is seen across the walls, by their sign-ins to it, also after it was closed to that one. They are left out as whoever opened it from here. Such a sign-in is deleted a day after its end, so before that the command says when not to go on. A mark that lasts would have to be kept for everybody who opens any app, and is not built.
-- **Is a wrong id put right by the next yes, as the name is? Yes,** as long as no app was told of the person by it: it will be built with the name in 36d-2c, where what an app was told is in the database for good. An owner sets no id by hand: they could only copy what the page can read by itself. An id that an app was told stays, and then the app is not switched, or the two are joined in the app.
-
+- **Is a wrong id put right by the next yes, as the name is? Yes,** as long as no app was told of the person by it: built with the name in 36d-2c, where what an app was told is in the database for good. An owner sets no id by hand: they could only copy what the page can read by itself. An id that an app was told stays, and then the app is not switched, or the two are joined in the app.
 - *Found on the way: the second page for a large company was never made.* For 10,000 people who had come, asking whom of them the organization knows took more than 15 s and was broken off: behind the walls Postgres went through everybody for each of them. It takes 0.15 s now, all ids that are kept are read in 0.1 s, and a test counts what is read.
 
 After it: the whole suite, the page in the browser, and "Done when" against 2026.11.1.
@@ -583,3 +582,108 @@ After it: the whole suite, the page in the browser, and "Done when" against 2026
 **The demand on 36e is wider by this:** `check APP` stops where the **id** that is kept is not the one of today, and not only where the sign-in name is. The API gives nobody the ids for that. `check` sends what authentik tells the app of each person today, and is told of whom another one is kept, of whom none, and of whom an app was told already. It takes the right to manage the app, in the organization that the app is of. So no id leaves Hallkeep, an agent that may read learns none, and whoever guesses learns only what the app itself would tell them.
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
+
+## 36d-2c, the name: built
+
+2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.
+
+**What it does.** The page has the number 4. It names whoever has another sign-in name in authentik by now with both names, marked to look at before the yes. With the yes the command gives them the one there, before anybody new comes, and then puts right the ids that were kept of them and that no app was told. Whoever keeps theirs is named with the reason, by the page and by the command:
+
+- **an app was told it already.** The page has the app's name. That app knows them on by the one here, so it is not among those in which they start from nothing.
+- **somebody else here has the new one, or one that reads the same, and keeps it.** That can be somebody who was ended here.
+- **they can change theirs in authentik themselves.** The paper did not have this one. Whoever may write their own name could otherwise take the free name of somebody who left, and an owner cannot see that they wrote it a moment ago.
+- **they stay behind, are disabled or are gone,** as before.
+
+**Decided here, where it differs from the paper**
+
+- *That an app was told of somebody is kept with their id at the app* (`app_person_ids.told_at`), written with the sign-in and before the app hears of it. The paper went by `app_sessions` and `last_opened`. The first goes a day after its end, the second with the log, and after that the name of somebody whom an app has known for years could have been changed. It also sees who came through another organization. An account in the app counts from the moment at which the app is told an address for it.
+- *An id from before 0051 counts as told where nobody can say.* The migration goes by the sign-ins, `last_opened` and the accounts. The second goes with the log, which can be kept for as little as 30 days, so an id that is older than that counts as told also without a trace.
+- *It is no mark for everybody who opens an app.* It stands with an id that is kept, and whoever opened the app through another organization before that has none yet. For them each sign-in to any app would have to leave a row for good, also of people whom no move brought. That is not cheap, so what 36d-2b leaves open there stays open, and the command says when not to go on.
+- *An app that knows people by their sign-in name counts as one that is told it,* also when it gets no `preferred_username`.
+- *Any id that no app was told is put right,* not only one that is made of the sign-in name: also one that is made of an address. The page says for each app for how many, and of whom it stays. It goes by the same rule as the store (`who_waits_in_vain`, in the core). The command says of whoever is still known by another id whether the next yes helps.
+- *Two who have each other's names or ids are put right at once.* Whoever waits for somebody who stays as they are waits in vain, and so does whoever waits for them (`who_waits_in_vain`). A name that is let go of can go to somebody new by the same yes.
+- *An id that an app was told goes only with the app or with the organization.* Upkeep takes it away once the app is removed, and it goes with everything else 30 days after an organization ended. The test of that removal has such ids now: without this the organization could never have been removed.
+- *The unique name is looked at as the statement ends* (`DEFERRABLE`). Postgres then takes no `ON CONFLICT` without a target on that table, and nothing but a helper of the tests had one.
+- *The log has it* (`brought_name_changed`), for each person and without the names.
+
+The demand on 36e stands: where the two names differ after all this, `check APP` has to stop. Whether the app was told is in the database for it now.
+
+**Measured** in the store, in a build for tests on a loaded machine, for 10,000 people at one app. To say on the page who has another name: 0.4 s. Before, it took more than 15 s and was broken off, because behind the walls Postgres went through everybody for each of them; a test counts what is read now. To put 10,000 names right: 20 to 35 s, 500 at a time. If each waits for another's, all go in one change, 15 to 26 s, and as many ids in 14 to 36 s. Nobody of these can sign in to an app meanwhile. That many who all wait for each other is made up: it is a few in a real company.
+
+**Tried against a real authentik,** 2026.11 and 2026.8: two people of 200 have each other's sign-in names there by the second page. The next yes put both right, and all 1,970 ids are again what authentik tells the apps that day.
+
+**First round of the readers (hk-r12-1 and hk-r13-1, on d5600041).** Four things that were said and not so:
+
+- *The page and the command said that an app knows everybody again by the ids alone*, while it was told somebody else's sign-in name of one of them. An app counts as right now only when nobody who is here has another name than there: whoever comes, stays behind, or is there no more. The command says `an id is kept of 4 of 4`, that the app is told another name, and not to switch it; `--json` has `told_another_sign_in_name` for each app.
+- *An app of which no id is kept because of that was "nobody who comes can open it".* It is not, as soon as one person can.
+- *Whoever was left out of the run, or of whom the owner did not read, and has another name here from an earlier one* was not named with it. The command goes by all who are here now.
+- *Nobody gets a name of which the owner read that it stays*, also when nothing is in its way any more. That was so and no test held it. One does now.
+
+And two more:
+
+- *Whoever wrote their sign-in name themselves, by authentik's log, is named with it as what is known,* first and apart from those of whom nobody can say, because they are older than the log or because it does not tell what was before. The page says it wherever it named both alike: at the apps that are told one, at the names that a yes puts right, and where it is not settled yet whether an app is told one. So it holds for whoever comes for the first time too. The command names them before an app is switched, and says of no such app that it knows everybody again. An owner may say yes to it all the same: whoever is really called that has to have a way.
+- *The test of somebody who opened the app through another organization* went in through the app's own. It goes through the other one now, holds that by the log, and is red when the trigger counts only its own.
+
+**Second round (hk-r12-1, on ff2c766f).** Main is joined up to 73f8f9fb.
+
+- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of a name that they saved and still have. Of whoever wrote another one before, the page says that they may have.
+- *The command now says of how many nobody can tell* whether they wrote theirs, and which page names them. `--json` has `may_have_written_sign_in_name`, a number.
+- *Whoever is disabled in authentik or gone from it* stood under "Have another sign-in name there by now". They have a heading of their own, and `gone_there` in `--json`. At each app they still count in `told_another_sign_in_name`: it is told a name that cannot be looked up there any more.
+- *Whom the command names as having written theirs* is held by a test now: whoever is here, also when this run left them out, and nobody who is not here.
+
+## 36d-2c, before any code
+
+Written 2026-12-28 on top of 36d-2b. Read in the code that is there; nothing was run. It takes the place of "If the owner changes their mind the same day" where the two differ.
+
+**The line between what can be put right and what cannot is whether an app was told.** Whoever nobody told of can be let go or put right here whole. Once an app has seen somebody by an id or a sign-in name, it keeps their things under it, and nothing here changes that. The database knows it already: a sign-in to the app that began (`app_sessions`), one that is over (`last_opened`), or an account in it (`app_accounts`). The first two are what `OpenedAlready` goes by. The third has to come to it.
+
+### Three things that an owner can do
+
+| What | How | For whom |
+|---|---|---|
+| **Take back the yes** | A button on the page of the move, until its day is over. No page and no command goes by it any more | Nobody has come by it yet, or the rest is not to come |
+| **Take back the people** | On the same page, a second question with both numbers: "Take back 178 people? 2 stay: they have signed in here." By a sign-in from the last 15 minutes, as the yes. After the day the same for one person, on their page in the console and as `hallkeep person take-back`, since the page is gone by then | Whom a move made, who was never here, has no role but member, was put into no group by hand and has no account in an app |
+| **Put a sign-in name right** | **By the next yes, and with no button.** The page says "Lee Hart is boss here, and lee at the old login by now. With your yes it is lee here too". If the one here is right, it is given back to them in authentik and the list read again, as now | Whoever comes by today's list, also if they have signed in here, as long as no app that is told sign-in names was told of them |
+
+Where such an app was told already, the page says so by name, and that this app must not be switched, or not without that person's things being moved in the app itself. That is the one case that stays for good.
+
+### Whoever stays behind, is disabled or is gone
+
+Their name is not put right, since no owner reads a line of theirs. Whoever stays behind is settled in authentik first and then comes by the next page. Whoever left is ended here, as anybody who leaves.
+
+### What it needs in the database (0051)
+
+- `known_elsewhere.brought_by`, the move that brought them. Its row goes after a day, so there is no foreign key. It is empty for whoever came before 0051, and they are taken back one by one.
+- `known_elsewhere.let_go_at`. The row stays, so that the next page can say "was taken back on 3 January", and an owner who removed somebody on purpose does not bring them again by a yes to 200 names: they are a list of their own, marked "Look at this before you say yes".
+- The id there and the sign-in name are one person's only among rows that were not let go. Two people who swapped names have to be put right in one statement, so the two `UNIQUE` become constraints that are looked at when the statement ends, for the rows that count (`EXCLUDE ... WHERE (let_go_at IS NULL) DEFERRABLE`). To try first: that an index of that kind is as fast for 10,000 people, and that nothing names the old ones in an `ON CONFLICT`. In `moving.rs` nothing does.
+- `name_there` may change, and a row of `app_person_ids` may go, while the app was not told of that person. Two triggers hold that and not the program alone. Today both refuse always.
+- Whoever is brought again after they were taken back is **a new person with a new membership.** The old one stays ended, as the log has it. So `LeftHere` must not see an address of somebody who was let go, or nobody could come back.
+
+### What happens to whoever is taken back
+
+The membership ends by the same way as any other, with its line in the log and its report. Their password and digits go, and the ids that were kept for them. No letter is sent: they have never heard of this login. Their address was never shown to be theirs, so nothing of that is to be let go.
+
+### Refusals to write first
+
+1. Whoever has signed in, or got in by a letter, a moment before is not taken back. The person is held as they are when they are brought.
+2. Whoever was a member before the move is never taken back by it.
+3. No name and no id changes at an app that was told of them: by a sign-in, by one that is over, by an account.
+4. The last owner who can get in is not taken back.
+5. By no yes from before: whoever was taken back does not come by the same command with the old id of the move.
+6. An owner of another organization, an admin and an agent get the same answer as for a page that is not there.
+7. Nobody gets the name or the id of somebody who was not let go, also when two swap and a third takes one of theirs.
+
+### In which order, and how large
+
+| Part | Lines without tests |
+|---|---|
+| 0051, letting go and putting a name right in the store, with the two triggers | 300 |
+| The name by the next yes: page, `bring`, and `keep_app_person_ids` for whoever has another by now. The page has the number 4 | 200 |
+| Taking back: the page, the console, `person take-back`, the log | 350 |
+
+With 850 it is more than the 600 that were guessed. The name comes first, since the page sends owners to it today, and it can be merged by itself. Taking back can follow.
+
+### For the lead
+
+- *Putting a name right by the next yes, without a button,* is what I would do. The other way is a button for each person, which 200 names make a day's work.
+- *The ids go with the person,* which differs from what was written before ("only with the app"): then the app had to go and come again. As no app was told, nothing is lost by it.

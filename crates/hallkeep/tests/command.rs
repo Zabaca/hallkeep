@@ -12,6 +12,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::{Value, json};
 use support::authentik::an_authentik;
@@ -332,6 +334,32 @@ async fn the_key_for_saml_is_changed_with_the_command() {
     assert!(over.contains(&format!("Key {} (signed before)", id(0))));
     let ended = owner.types(&format!("saml end-key {}", id(0))).good();
     assert!(!ended.contains(&id(0)), "{ended}");
+
+    // Once more, and each app by itself.
+    owner
+        .types("saml add notes --title Notes --id https://notes.example.com --address https://notes.example.com/saml")
+        .good();
+    let both = owner.types("saml new-key --json").json();
+    let id = |at: usize| both["keys"][at]["id"].as_str().unwrap().to_owned();
+    let (before, next) = (id(0), id(1));
+    let either = format!("saml sign-with {next} --apps-stay --app notes");
+    assert_eq!(owner.types(&either).exit, 2);
+    let begun = owner
+        .types(&format!("saml sign-with {next} --apps-stay"))
+        .good();
+    let still = format!("Key {before} (signed before, and still does for Notes)");
+    assert!(begun.contains(&still), "{begun}");
+    owner
+        .types(&format!("saml end-key {before}"))
+        .bad(6, "saml_key_signs");
+    let over = owner
+        .types(&format!("saml sign-with {next} --app notes"))
+        .good();
+    assert!(
+        over.contains(&format!("Key {before} (signed before)")),
+        "{over}"
+    );
+    owner.types(&format!("saml end-key {before}")).good();
 }
 
 /// What an app says of itself, with something in its id that a shell would run.
@@ -2508,4 +2536,33 @@ async fn a_printed_command_has_only_plain_words_in_it() {
     let said = export("whole.toml");
     assert!(said.contains("The file staff & co.toml sets"), "{said}");
     assert!(said.contains("with --takes-over NAME."), "{said}");
+}
+
+#[tokio::test]
+async fn a_picture_is_set_from_a_file_and_taken_away_again() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    // One white dot.
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEUaf2RUs9sEAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
+    let file = owner.home.path().join("dot.png");
+    let file = file.to_str().unwrap().to_owned();
+    std::fs::write(&file, STANDARD.decode(dot).unwrap()).unwrap();
+    let said = owner.types_words(&["look", "picture", &file]).good();
+    assert!(said.contains("1 by 1"), "{said}");
+    let said = owner
+        .types_words(&["look", "picture", &file, "--dark"])
+        .good();
+    assert!(said.contains("Picture for dark"), "{said}");
+    let said = owner.types("look remove-picture").good();
+    assert!(said.contains("none"), "{said}");
+    let long = owner.home.path().join("long.png");
+    let long = long.to_str().unwrap().to_owned();
+    std::fs::write(&long, vec![0; 600 * 1024]).unwrap();
+    owner
+        .types_words(&["look", "picture", &long])
+        .bad(2, "file_not_read");
+    owner
+        .types("look picture nowhere.png")
+        .bad(2, "file_not_read");
 }

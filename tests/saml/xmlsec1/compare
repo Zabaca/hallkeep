@@ -1,0 +1,31 @@
+#!/bin/sh
+# Of every answer that Hallkeep takes, xmlsec1 has to have hashed the very bytes that Hallkeep read (ADR 0010).
+# In /documents: `taken` has a name and the signed element in each line, and beside it stand the answer, the
+# certificate and what was read. Stops at the first that is not so.
+set -eu
+cd /documents
+
+fail() {
+  echo "xmlsec1: $1" >&2
+  exit 1
+}
+
+count=0
+while read -r name element; do
+  place="/*[local-name()='Response']/*[local-name()='Signature']"
+  [ "$element" = Response ] || place="/*[local-name()='Response']/*[local-name()='Assertion']/*[local-name()='Signature']"
+  xmlsec1 --verify --lax-key-search --enabled-key-data rsa --pubkey-cert-pem "$name.pem" \
+    --enabled-reference-uris same-doc \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:protocol:Response \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:assertion:Assertion \
+    --node-xpath "$place" --verbose --store-references --print-debug "$name.xml" >/tmp/said 2>&1 ||
+    fail "refused the $element of $name.xml"
+  sed -n '/^== PreDigest data - start buffer:$/,/^== PreDigest data - end buffer/p' /tmp/said | sed '1d;$d' >/tmp/hashed
+  { cat "$name.read" && echo; } >/tmp/read
+  [ "$(wc -c </tmp/read)" -gt 500 ] || fail "nothing was read of $name.xml"
+  cmp /tmp/hashed /tmp/read || fail "hashed something else than was read of $name.xml"
+  count=$((count + 1))
+done <taken
+# Twelve good ones, thirteen hostile ones that speak of nobody else, and eight of real servers.
+[ "$count" -eq 33 ] || fail "$count answers were taken, and not 33"
+echo "xmlsec1: of $count answers it hashed the very bytes that were read"

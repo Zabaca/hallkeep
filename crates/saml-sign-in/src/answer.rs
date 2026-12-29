@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Granted, Named, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat,
+    Granted, Mention, Profile, Proven, SamlApp, SamlConnection, SamlNameAsked, SamlNameFormat,
     SamlSigned, SamlSource, SignInTells, Tried,
 };
 use hallkeep_saml::{
@@ -54,9 +54,10 @@ impl Decided {
     pub fn of_anybody(app: &SamlApp, groups: &BTreeSet<String>, roles: &BTreeSet<String>) -> Self {
         Self {
             tells: SignInTells {
-                organization: Named {
+                organization: Mention {
                     id: app.owner,
                     name: String::new(),
+                    title: String::new(),
                 },
                 roles: roles.clone(),
                 groups: Some(groups.clone()),
@@ -229,7 +230,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use hallkeep_core::{
-        AppId, Mention, Named, OrganizationId, SamlAddress, SamlAttribute, SamlNameFrom, SamlNaming,
+        AppId, Mention, OrganizationId, SamlAddress, SamlAttribute, SamlNameFrom, SamlNaming,
     };
     use hallkeep_saml::{LONGEST_NAME, NewKey};
     use time::macros::datetime;
@@ -275,9 +276,10 @@ mod tests {
         let group = |at: usize| format!("{at:0>200}");
         Decided {
             tells: SignInTells {
-                organization: Named {
+                organization: Mention {
                     id: OrganizationId::new(),
-                    name: "Northwind".to_owned(),
+                    name: "northwind".to_owned(),
+                    title: "Northwind".to_owned(),
                 },
                 roles: BTreeSet::new(),
                 groups: Some((0..many).map(group).collect()),

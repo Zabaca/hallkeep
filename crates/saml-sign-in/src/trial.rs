@@ -355,7 +355,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let Some(would) = would.map_err(Failed::stored::<S>)? else {
             return Ok(None);
         };
-        let opened = open_with_certificate(&self.ring, &keys);
+        let opened = open_with_certificate(&self.ring, &keys, app.app.id);
         let (signer, signs) = opened.map_err(Failed::new)?;
         // It has a made-up name and was over long ago, but the groups, the roles and the key are the real ones. An
         // app that does not look at the clock would take it, so it never leaves the function that measures it.
