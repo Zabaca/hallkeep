@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Method, Named,
+    OrganizationId, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words,
+    origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -518,6 +519,10 @@ impl Event {
             | Self::OutsideLoginTurnedOff { .. }
             | Self::OutsideLoginTurnedOn { .. } => true,
             Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            // An owner had everybody come through the outside login, and from then on nobody has to.
+            Self::SignInRulesChanged { changes } => changes
+                .iter()
+                .any(|one| one.field == "methods" && one.from == Method::OutsideLogin.as_str()),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             _ => false,
         }
@@ -1778,7 +1783,7 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GroupId, InvitationId, Mention, Method, ProofRow, Proven, SignedInBy};
+    use crate::{GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -2052,6 +2057,11 @@ mod tests {
             set_up: crate::OutsideLoginNoted { on, ..at_google() },
         };
         assert!(in_use(true, "client_secret").always_waits());
+        let ways = |from: &str| Event::SignInRulesChanged {
+            changes: vec![change("methods", from, "outside_login, passkey")],
+        };
+        assert!(ways("outside_login").always_waits());
+        assert!(!ways("password, passkey").always_waits());
         assert!(!in_use(true, "title").always_waits());
         assert!(!in_use(false, "client_secret").always_waits());
         let (owner, admin) = (Role::Owner, Role::Admin);

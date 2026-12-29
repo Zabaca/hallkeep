@@ -261,6 +261,8 @@ codes! {
     OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
+    OnlyOutsideByOwner "only_outside_by_owner" FORBIDDEN "Only an owner has everybody come through the outside login",
+    OnlyOutsideNotReady "only_outside_not_ready" CONFLICT "Not everybody can come through the outside login yet",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.

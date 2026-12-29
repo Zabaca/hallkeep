@@ -51,6 +51,7 @@ mod means;
 mod moving;
 mod not_come;
 mod oidc;
+mod only_outside;
 mod organization;
 #[cfg(test)]
 mod outside_logins;

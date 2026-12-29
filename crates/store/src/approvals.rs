@@ -523,6 +523,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Result<(), ApprovalFailure>> {
         let rules = self.rules(None).await?.rules;
+        let rules = self.rules_of(&rules, person).await?;
         let found = self.last_session_row(person, session).await?;
         let organization = OrganizationId::from_uuid(self.organization());
         Ok(match found {

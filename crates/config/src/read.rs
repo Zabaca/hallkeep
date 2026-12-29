@@ -1088,6 +1088,8 @@ impl<'t> Reader<'t> {
         });
         let change = RulesChange {
             methods,
+            // Only an owner names them, signed in.
+            owners_with_passkey: None,
             second_step: self.flag(&mut part, "second_step").map(|flag| flag.is),
             idle_minutes: self.number(&mut part, "idle_minutes"),
             longest_hours: self.number(&mut part, "longest_hours"),

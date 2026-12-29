@@ -811,7 +811,7 @@ impl Tx<InOrganization> {
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
     /// to sign in with is theirs and shows in nothing but this. `was` are the rules until now: where the ways
     /// to sign in stay as they are, no owner loses one, so none is looked at. An outside login counts for
-    /// nobody, however they came (part 5 of ticket 44 brings one that is the only way).
+    /// nobody, however they came. Where it is to be the only way, whoever says so gets in without it.
     ///
     /// Nor is an owner who joined or came back within [`JOINED_LATELY`]: by the refusal it would show
     /// whether they were here before, and so belong to another organization. Two are all the same. One is
@@ -826,6 +826,14 @@ impl Tx<InOrganization> {
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Self> {
+        let ways = |rules: &Rules| {
+            let named = rules.owners_with_passkey.clone();
+            (rules.methods.clone(), rules.second_step, named)
+        };
+        // What cannot be read shows other ways than those that are stored.
+        let is_as_before = !was.are_unread() && ways(was) == ways(rules);
+        let only_outside = rules.take_only_outside();
+        let is_new = was.are_unread() || !was.take_only_outside();
         let mut maker = None;
         if let Through::Session { person, session } = by.through() {
             maker = Some(person);
@@ -833,19 +841,24 @@ impl Tx<InOrganization> {
             let row = own.session_row(session).await?;
             self = own.in_organization(by.organization()).await?;
             let row = row.ok_or(hallkeep_core::NotAllowed::Permission)?;
-            would_let_in(&row, by.organization(), rules, now)
+            if only_outside && !is_as_before {
+                self.may_take_only_outside(by, Some((person, &row)), rules, is_new, now)
+                    .await?;
+            }
+            let for_them = self.rules_of(rules, person).await?;
+            would_let_in(&row, by.organization(), &for_them, now)
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
             // What they showed of their own may be gone, or be a code by mail where none is sent any more,
             // so an owner is looked at below like the others.
+        } else if only_outside && !is_as_before {
+            self.may_take_only_outside(by, None, rules, is_new, now)
+                .await?;
         }
-        let ways = |rules: &Rules| (rules.methods.clone(), rules.second_step);
-        // What cannot be read shows other ways than those that are stored.
-        if !was.are_unread() && ways(was) == ways(rules) {
+        // Whoever has everybody come through the outside login has a passkey, and has named themselves.
+        if is_as_before || only_outside {
             return Ok(self);
         }
-        // With the other server away nobody would come in, also where there is no owner yet.
-        let only_outside = rules.methods == BTreeSet::from([Method::OutsideLogin]);
-        if !only_outside && self.an_owner_gets_in(maker, rules, now).await? {
+        if self.an_owner_gets_in(maker, rules, now).await? {
             Ok(self)
         } else {
             Err(OrganizationFailure::RulesShutOutOwners.into())
@@ -889,7 +902,9 @@ impl Tx<InOrganization> {
     /// Whether no owner gets in, and if so, whether that is because the rules are broken.
     async fn owners_locked_out(&mut self) -> Result<Option<bool>> {
         let (owners, rules) = (self.owners(None).await?, self.rules(None).await?.rules);
-        if owners.is_empty() || rules.take_only_outside() {
+        // Nobody can say who still gets in by the outside login. Of those who need not come through it, it is known.
+        let is_not_known = rules.take_only_outside() && rules.owners_with_passkey.is_empty();
+        if owners.is_empty() || is_not_known {
             return Ok(None);
         }
         if rules.fault().is_some() {
@@ -906,7 +921,10 @@ impl Tx<InOrganization> {
     /// Whether this person is an owner and has nothing that the rules take, nor has any other owner.
     pub(crate) async fn keeps_out_owner(&mut self, person: PersonId, has: &Has) -> Result<bool> {
         let (owners, rules) = (self.owners(None).await?, self.rules(None).await?.rules);
-        if !owners.contains(&person) || !has.is_kept_out_by(&rules) {
+        let for_them = self.rules_of(&rules, person).await?;
+        // Where owners are named and this one is not, the outside login may be away or not let them in.
+        let is_not_named = for_them.take_only_outside() && !rules.owners_with_passkey.is_empty();
+        if !owners.contains(&person) || !(is_not_named || has.is_kept_out_by(&for_them)) {
             return Ok(false);
         }
         for owner in owners.into_iter().filter(|owner| *owner != person) {
@@ -940,7 +958,7 @@ impl Tx<InOrganization> {
         let said = self.has_said_address(owner).await?;
         has.address &= said;
         has.gets_codes &= said;
-        Ok(has.can_meet(rules))
+        Ok(has.can_meet(&self.rules_of(rules, owner).await?))
     }
 
     /// Whether this member said here that the address the organization has for them is theirs.
@@ -957,7 +975,8 @@ impl Tx<InOrganization> {
     /// Whether someone has what it takes to sign in by these rules, of their own. An outside login is the
     /// organization's.
     pub(crate) async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
-        Ok(self.has_as(person).await?.can_meet(rules))
+        let rules = self.rules_of(rules, person).await?;
+        Ok(self.has_as(person).await?.can_meet(&rules))
     }
 }
 
@@ -1821,8 +1840,8 @@ pub(crate) mod tests {
 
     use hallkeep_core::{
         AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
-        NewKey, NewMeans, NewPasskey, NotAllowed, Proven, Reason, RecoverWith, Sessions,
-        SignedInBy, decide_access, decide_inside,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access,
+        decide_inside,
     };
     use time::Duration;
 
@@ -2246,7 +2265,6 @@ pub(crate) mod tests {
             for (change, first) in [
                 (&password, None),
                 (&code, None),
-                (&methods(&[Method::OutsideLogin]), None),
                 (
                     &passkey,
                     Some(format!("DELETE FROM passkeys WHERE person_id = '{owner}'")),
@@ -2285,67 +2303,6 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
-    }
-
-    /// Refusal R19: nobody has the organization take nothing but its outside login, also an owner who came by it and
-    /// has a passkey. With the other server away nobody would come in.
-    #[tokio::test]
-    async fn an_outside_login_is_never_left_as_the_only_way() {
-        use Method::{OutsideLogin, Passkey};
-        let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        break_rules(&fixture, a, r#"{"methods": ["passkey", "outside_login"]}"#).await;
-        let outside = SignedInBy::OutsideLogin(a.outside);
-        let only_outside = methods(&[OutsideLogin]);
-        let refused = Err(failure(OrganizationFailure::RulesShutOutOwners));
-        for (n, (role, by)) in (0..).zip([
-            (Role::Admin, outside),
-            (Role::Owner, SignedInBy::Passkey),
-            (Role::Owner, outside),
-        ]) {
-            set_roles(&fixture, a, &a.admin, &[role]).await;
-            if role == Role::Admin {
-                set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
-            } else {
-                set_roles(&fixture, a, &a.member, &[]).await;
-            }
-            let person = a.admin.person;
-            let cookie = [80 + n; 32];
-            fixture.database.run("DELETE FROM sessions").await;
-            let session = store.start_session(person, by, cookie, now()).await;
-            let mut session = session.unwrap().unwrap();
-            if by == outside {
-                // It never says that somebody is there just now (R60).
-                let inside = decide_inside(store, person, a.organization, session, now()).await;
-                let inside = inside.unwrap().unwrap();
-                let alone = store.change_rules(&inside, None, &only_outside, now());
-                assert!(alone.await.is_err(), "{role:?}");
-                let passkey = Proven::SignIn(SignedInBy::Passkey);
-                let too = store.step_up(person, session, passkey, [90 + n; 32], now());
-                session = too.await.unwrap().unwrap();
-            }
-            let inside = decide_inside(store, person, a.organization, session, now()).await;
-            let inside = inside.unwrap().unwrap();
-            let changed = store
-                .change_rules(&inside, None, &only_outside, now())
-                .await;
-            if by == outside {
-                assert_eq!(changed, refused, "{role:?}");
-                // Beside something of their own they may.
-                let beside = methods(&[Passkey, OutsideLogin]);
-                let changed = store.change_rules(&inside, None, &beside, now()).await;
-                assert!(changed.is_ok(), "{role:?} {changed:?}");
-            } else {
-                assert!(changed.is_err(), "{role:?} {changed:?}");
-            }
-        }
-        // Nor whoever runs it, where there is no owner whom it would shut out.
-        set_roles(&fixture, a, &a.admin, &[]).await;
-        let operator = Acting::operator(a.organization);
-        let alone = store.change_rules(&operator, None, &only_outside, now());
-        assert_eq!(alone.await, refused);
-        let rules = store.sign_in_rules(&operator).await.unwrap().rules;
-        assert_eq!(rules.methods, BTreeSet::from([Passkey, OutsideLogin]));
     }
 
     /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no
@@ -2892,6 +2849,7 @@ pub(crate) mod tests {
         let unread = failure(OrganizationFailure::RulesUnread);
         assert_eq!(refused, Err(unread));
         let whole = RulesChange {
+            owners_with_passkey: None,
             methods: mend.methods,
             second_step: Some(true),
             idle_minutes: Some(60),

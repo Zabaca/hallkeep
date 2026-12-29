@@ -137,10 +137,14 @@ impl FromRow<'_, PgRow> for Read<MembershipRow> {
         let title = if_name_in(row, "title")?;
         let stored: Option<Value> = row.try_get("rules")?;
         let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
+        let id = MembershipId::from_uuid(row.try_get("id")?);
         let inside: Vec<String> = row.try_get("inside")?;
+        let inside = inside.iter().map(|name| role(name));
+        let inside: Vec<Role> = inside.collect::<Result<_, _>>()?;
+        let is_owner = inside.contains(&Role::Owner);
         let groups: Vec<String> = row.try_get("groups")?;
         Ok(Self(MembershipRow {
-            id: MembershipId::from_uuid(row.try_get("id")?),
+            id,
             organization,
             ended_at: row.try_get("ended_at")?,
             shown: name
@@ -149,12 +153,9 @@ impl FromRow<'_, PgRow> for Read<MembershipRow> {
                 .map(|((name, title), stored)| OrganizationRow {
                     name,
                     title,
-                    rules: rules(organization, &stored),
+                    rules: rules(organization, &stored).for_member(id, is_owner),
                 }),
-            inside: inside
-                .iter()
-                .map(|name| role(name))
-                .collect::<Result<_, _>>()?,
+            inside,
             groups: groups.into_iter().collect(),
             access: row.try_get("access")?,
         }))
@@ -213,21 +214,26 @@ impl Tx<AsPerson> {
         Ok(rows.into_iter().map(|Read(row)| row).collect())
     }
 
-    /// The organizations the person belongs to now, with their rules.
+    /// The organizations the person belongs to now, with their rules as they hold for them.
     pub(crate) async fn belongs_to(&mut self) -> Result<Vec<RulesRow>> {
-        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
-            "SELECT o.id, o.rules FROM organizations o
+        let rows: Vec<(Uuid, Value, Uuid, bool)> = sqlx::query_as(
+            "SELECT o.id, o.rules, m.id, EXISTS (SELECT FROM membership_roles h
+                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
+                    AND r.app_id IS NULL AND r.key = 'owner')
+            FROM organizations o
             JOIN memberships m ON m.organization_id = o.id
             WHERE m.person_id = $1 AND m.ended_at IS NULL",
         )
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        let read = |(id, stored)| {
+        let read = |(id, stored, member, is_owner)| {
             let organization = OrganizationId::from_uuid(id);
+            let rules = rules(organization, &stored);
             RulesRow {
                 organization,
-                rules: rules(organization, &stored),
+                rules: rules.for_member(MembershipId::from_uuid(member), is_owner),
             }
         };
         Ok(rows.into_iter().map(read).collect())

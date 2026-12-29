@@ -431,13 +431,23 @@ Said again and more closely than under "What an admin sets", from the code as it
 6. **A name counts while they are an owner here,** looked at with each decision. Whoever loses the role or leaves is as everybody else at that moment, and with the role given back the name counts again.
 7. **The last of them stays.** An owner's role or membership is not taken where no other owner is left who gets in by these rules, which asks of each owner by the rules that hold for them. One's own last passkey can still go, as today where a person has another way in, and whoever runs Hallkeep is told of an organization that no owner gets into.
 8. **When that server is away:** a named owner comes in with the passkey, and can let everybody have other ways again, with one change of the rules or by turning the login off. That is an admin's word, as it is for every rule. An agent's request to go back waits for a yes, also where agents need none.
-9. **When nobody named is left all the same,** the link made at the machine adds a passkey to the rules, as today.
+9. **When nobody named is left all the same,** the link made at the machine for another owner adds a passkey to the rules, and takes the names out.
 10. **Whatever else is added to the methods, or the last login turned off, takes the names out** in the same change, and the log says so.
 11. **Where it is kept:** with the rules, as the ids of memberships, and written only where there are any. A version of Hallkeep from before does not know the word and lets nobody in there, which is what it does with every rule that it cannot read. No migration: 0063 stays empty.
-12. **Hallkeep's own second step after it.** The rule "a second step" then holds for whoever comes by an outside login as well: the digits, or a passkey of theirs, which is two things by itself. Where it is off, that server's word is enough. So there is no switch "I trust its second step" beside it. Whoever has neither gets a passkey by the way of 2b-3: a link to their address.
+12. **Hallkeep's own second step after it.** The rule "a second step" then holds for whoever comes by an outside login as well: the digits, or a passkey of theirs, which is two things by itself. Where it is off, that server's word is enough. So there is no switch "I trust its second step" beside it. Whoever has neither gets a passkey by the way of 2b-3: a link to their address. **This comes with its page, and until then a login and a second step go on refusing each other:** whoever came by an outside login alone is told nothing of what they have, since whoever runs that server may be the one who reads it. So the page has to offer the digits, a passkey and the way to one to everybody alike.
 13. **Not in it:** `auth_time`, another answer for each of two logins, naming a group in place of owners.
 
 **Decided against:** naming an owner who has only a password (that is what the rule is there to end); taking every owner without names (whoever makes somebody an owner would open a way past the login without a word).
+
+## Result of part 5, the rule and the names
+
+Built 2026-12-29, on 2b-3, in `core`, the store and the API. Points 1 to 11 of the paper hold, but for the page of point 1: the console has none yet, and shows the rule as it did. No migration.
+
+- `PATCH /rules` takes `owners_with_passkey` beside `methods` with `outside_login` alone. Two refusals: `only_outside_by_owner` and `only_outside_not_ready`, which says which of the conditions is missing.
+- What the rules are for one person is said in one place, `Rules::for_member`. The store asks it wherever a person is judged: opening an app or the console, one's own page, a yes, and whether an owner is left.
+- `POST /rules/touches` counts who comes by a login as able to get in where the rules take nothing else. An owner who is named is counted as everybody else, or trying other names would tell who has a passkey.
+
+**Not there yet:** the page (1), the second step after it (12), and who was signed in by means of their own when the rule came is not told beforehand by name.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 

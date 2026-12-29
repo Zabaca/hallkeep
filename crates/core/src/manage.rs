@@ -393,6 +393,19 @@ impl Setter<'_> {
         });
     }
 
+    /// By their ids, as whoever reads it can look them up. A name would have to be taken out with the person.
+    pub fn members(
+        &mut self,
+        field: &str,
+        now: &mut BTreeSet<MembershipId>,
+        becomes: &Option<BTreeSet<MembershipId>>,
+    ) {
+        self.set(field, now, becomes.as_ref(), |members| {
+            let members: Vec<_> = members.iter().map(|id| id.as_uuid().to_string()).collect();
+            members.join(", ")
+        });
+    }
+
     pub fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
         self.set(field, now, becomes.as_ref(), |list| list.join(" "));
     }

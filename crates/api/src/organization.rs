@@ -1,14 +1,16 @@
 //! The organization's settings and rules, roles inside Hallkeep and in its apps, who can open what,
 //! and opening an app to another organization (ticket 14).
 
+use std::collections::BTreeSet;
+
 use axum::http::Method;
 use hallkeep_core::{
     AN_OWNER_CAN_SAY_SO, AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange,
     EndedOrganization, GetIn, Given, GroupId, KeyLowered, MOST_APP_ROLES, Made, Member,
     MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
-    Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served,
-    Settings, SettingsChange, Thing, Touches,
+    OfferId, OnlyOutside, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
+    Page, Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow,
+    Served, Settings, SettingsChange, Thing, Touches,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -20,6 +22,7 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
+use crate::groups::PEOPLE;
 use crate::outside_logins::WITHOUT_A_SECOND_STEP;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
@@ -497,8 +500,13 @@ impl From<Way> for WayShown {
 /// What people have to prove before the organization lets them in.
 #[derive(Serialize, ToSchema)]
 pub struct SignInRules {
-    /// Any one of these will do.
+    /// Any one of these will do. With `outside_login` alone, everybody has to come through the
+    /// organization's outside login.
     methods: Vec<WayShown>,
+    /// The ids of the owners who come in with a passkey as well, where `methods` is `outside_login` alone:
+    /// its server can be away. Whoever is no owner any more comes in as everybody else.
+    #[schema(example = json!([]))]
+    owners_with_passkey: Vec<Uuid>,
     /// Whether a second step is asked for after a password, a code or an outside login.
     #[schema(example = true)]
     second_step: bool,
@@ -540,6 +548,7 @@ impl SignInRules {
         }
         Self {
             methods: rules.methods.into_iter().map(WayShown::from).collect(),
+            owners_with_passkey: ids(&rules.owners_with_passkey),
             second_step: rules.second_step,
             idle_minutes: rules.idle_minutes,
             longest_hours: rules.longest_hours,
@@ -548,6 +557,10 @@ impl SignInRules {
             set_by_file,
         }
     }
+}
+
+fn ids(members: &BTreeSet<MembershipId>) -> Vec<Uuid> {
+    members.iter().map(|id| id.as_uuid()).collect()
 }
 
 /// Whom a change of the sign-in rules would touch.
@@ -642,6 +655,11 @@ pub struct RulesToChange {
     /// All of them: those that are left out no longer count.
     #[schema(min_items = 1, max_items = 4, nullable = false)]
     methods: Option<Vec<WayShown>>,
+    /// The ids of the owners who may come in with a passkey as well, all of them. It goes with `outside_login`
+    /// alone, which only an owner sets who is signed in: they name themselves, have a passkey and came by that
+    /// login within the last 15 minutes. With any other method nobody is named.
+    #[schema(max_items = 100, nullable = false)]
+    owners_with_passkey: Option<Vec<Uuid>>,
     #[schema(nullable = false)]
     second_step: Option<bool>,
     /// A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
@@ -1048,6 +1066,46 @@ fn switch(value: &Value) -> Read<bool> {
     }
 }
 
+/// How many owners can be named at once.
+const MOST_NAMED: usize = 100;
+
+/// Why not everybody has to come through the outside login. It says of no other owner what they have.
+fn only_outside(why: OnlyOutside) -> Problem {
+    let about_names = |detail: String, fix: &str| {
+        let code = Code::OnlyOutsideNotReady;
+        Fault::new("owners_with_passkey", code, detail, fix).as_problem()
+    };
+    match why {
+        OnlyOutside::ByOwner => Problem::new(
+            Code::OnlyOutsideByOwner,
+            "Whoever has everybody come through the outside login has to get in without it, and shows that themselves. So an owner does it, signed in, and no key, file or command. Nothing was changed.",
+            "Ask an owner to do it, or leave another method beside \"outside_login\".",
+        ),
+        OnlyOutside::NameYourself => about_names(
+            "When the other server is away, only the owners who are named here get in, and you are not among them. Nothing was changed.".to_owned(),
+            "Add your own id, from \"GET /api/v1/organizations/{organization}/people\", or leave another method beside \"outside_login\".",
+        ),
+        OnlyOutside::NoOwner(id) => about_names(
+            format!("{} is no owner here, and only owners can be named. Nothing was changed.", id.as_uuid()),
+            "Leave this one out, or make them an owner first.",
+        ),
+        OnlyOutside::NotTheRule => about_names(
+            "Owners are named only where the rules take nothing but an outside login. With any other method they come in by that. Nothing was changed.".to_owned(),
+            "Leave \"owners_with_passkey\" out, or send \"methods\" with \"outside_login\" alone.",
+        ),
+        OnlyOutside::NoPasskey => Problem::new(
+            Code::OnlyOutsideNotReady,
+            "You have no passkey, so you would not get in either when the other server is away. Nothing was changed.",
+            "Set up a passkey on your page of ways to sign in, and send this again.",
+        ),
+        OnlyOutside::ComeByItFirst => Problem::new(
+            Code::OnlyOutsideNotReady,
+            "You did not sign in by the outside login within the last 15 minutes, so nobody knows whether it lets you in. Nothing was changed.",
+            "Sign in by its button, and send this again.",
+        ),
+    }
+}
+
 fn nothing_more(query: Fields) -> Result<(), Problem> {
     query.done(Some(()))
 }
@@ -1108,6 +1166,12 @@ fn rules_change<S>(call: &mut Call<S>) -> Result<RulesChange, Problem> {
         methods: body.may("methods", |value| {
             let ways = each(value, WAYS.len(), "Name each way once.", way)?;
             Ok(ways.into_iter().collect())
+        }),
+        owners_with_passkey: body.may("owners_with_passkey", |value| {
+            let owners = each(value, MOST_NAMED, "Name fewer owners.", |value| {
+                an_id(value, MembershipId::from_uuid, PEOPLE)
+            })?;
+            Ok(owners.into_iter().collect())
         }),
         second_step: body.may("second_step", flag),
         idle_minutes: body.may("idle_minutes", |value| count(value, 0, 44640, "minutes")),
@@ -1532,6 +1596,7 @@ impl From<OrganizationFailure> for Problem {
                     "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count: it is not theirs, and with its server away nobody would come in, so leave another method beside it. {AN_OWNER_CAN_SAY_SO} Then send this again."
                 ),
             ),
+            OrganizationFailure::OnlyOutside(why) => only_outside(why),
             OrganizationFailure::SecondStepWithOutside => Self::new(
                 Code::OutsideLoginSecondStep,
                 "People sign in by an outside login, and nobody is asked for a second step who comes by it. So these rules would promise what does not hold. Nothing was changed.",

@@ -1027,7 +1027,7 @@ mod tests {
             unread in weighted(0.1, Just(())),
         ) -> Rules {
             let unread = unread.is_some();
-            Rules { methods, second_step, idle_minutes, longest_hours, unread }
+            Rules { methods, second_step, idle_minutes, longest_hours, unread, ..Rules::default() }
         }
     }
 

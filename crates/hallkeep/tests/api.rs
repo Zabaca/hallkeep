@@ -1327,6 +1327,83 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
     assert_eq!(taken, expected);
 }
 
+/// Refusal R19: what an owner reads and sends to have everybody come through the outside login. What one of them has to
+/// sign in with is told to nobody.
+#[tokio::test]
+async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there() {
+    let api = Api::start().await;
+    let (a, store) = (&api.fixture.a, &api.fixture.store);
+    api.can_be_turned_on(&a.outside.id.to_string()).await;
+    let on = "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml;
+        UPDATE organizations SET rules = '{\"methods\": [\"outside_login\", \"passkey\"], \"second_step\": false}'";
+    api.fixture.database.run(on).await;
+    let path = "/api/v1/organizations/org-a/rules";
+    let (me, other) = (
+        a.admin.membership.to_string(),
+        a.member.membership.to_string(),
+    );
+    let sets = async |by: &As, owners: Value| {
+        let body = json!({ "methods": ["outside_login"], "owners_with_passkey": owners });
+        let asked = Asked {
+            path: path.to_owned(),
+            body: Some(body),
+            version: None,
+        };
+        api.ask(&Method::PATCH, &asked, by).await
+    };
+    let owner = api.console(a.admin.person).await;
+    for (by, owners, status, code) in [
+        (
+            &api.admin(a).await,
+            json!([me]),
+            403,
+            "only_outside_by_owner",
+        ),
+        (&owner, json!([]), 409, "only_outside_not_ready"),
+        (&owner, json!([me, other]), 409, "only_outside_not_ready"),
+        (&owner, json!(["Robin"]), 422, "request_wrong"),
+        // They did not come by it.
+        (&owner, json!([me]), 409, "only_outside_not_ready"),
+    ] {
+        let said = sets(by, owners).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (status, code),
+            "{}",
+            said.text
+        );
+    }
+    // Now they do, and show a passkey beside it.
+    let login = api
+        .fixture
+        .database
+        .outside_login_now(a.organization, a.outside.id)
+        .await;
+    let hash = || {
+        *RandomToken::new(TokenKind::Session)
+            .unwrap()
+            .hash()
+            .as_bytes()
+    };
+    let (now, person) = (OffsetDateTime::now_utc(), a.admin.person);
+    let session = store.start_session(person, SignedInBy::OutsideLogin(login), hash(), now);
+    let session = session.await.unwrap().unwrap();
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let passkey = hallkeep_core::Proven::SignIn(SignedInBy::Passkey);
+    let session = store.step_up(person, session, passkey, *token.hash().as_bytes(), now);
+    session.await.unwrap().unwrap();
+    let owner = As::Console(token.expose().to_owned(), Some(ISSUER));
+    let is = sets(&owner, json!([me])).await.good();
+    assert_eq!(is["methods"], json!(["outside_login"]), "{is}");
+    assert_eq!(is["owners_with_passkey"], json!([me]), "{is}");
+    // The page of the member who has a passkey leads to the login from then on, and the owner's does not.
+    let member = api.console(a.member.person).await;
+    let refused = api.get("/api/v1/organizations/org-a", &member).await;
+    assert!(refused.status >= 400, "{}", refused.text);
+    let named = api.console(a.admin.person).await;
+    api.get("/api/v1/organizations/org-a", &named).await.good();
+}
+
 /// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
 /// asks a person for nothing before it has said so either.
 #[tokio::test]
@@ -3962,8 +4039,8 @@ async fn sign_in_rules_that_shut_people_out_are_refused_with_the_way_to_do_it() 
         (
             &agent,
             json!({ "methods": ["outside_login"] }),
-            409,
-            "rules_shut_out_owners",
+            403,
+            "only_outside_by_owner",
             Value::Null,
         ),
         (

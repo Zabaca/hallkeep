@@ -342,6 +342,7 @@ impl Tx<InOrganization> {
     async fn is_let_in_by(&mut self, person: PersonId, session: SessionId) -> Result<bool> {
         let organization = OrganizationId::from_uuid(self.organization());
         let rules = self.rules(None).await?.rules;
+        let rules = self.rules_of(&rules, person).await?;
         let row = self.last_session_row(person, session).await?;
         let now = OffsetDateTime::now_utc();
         Ok(row.is_some_and(|row| would_let_in(&row, organization, &rules, now).is_ok()))

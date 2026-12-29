@@ -148,6 +148,18 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("To sign in, people can use {}.", methods(to));
             return (now, Some(methods(from)));
         }
+        // Their ids say nothing to whoever reads this, and the page of the rules has the names.
+        "owners_with_passkey" => {
+            let named = |ids: &str| ids.split(", ").filter(|id| !id.is_empty()).count();
+            let now = match named(to) {
+                0 => "No owner is named any more who comes in with a passkey where nobody else does.".to_owned(),
+                1 => "Where everybody else has to come through the outside login, 1 owner comes in with a passkey as well.".to_owned(),
+                many => format!(
+                    "Where everybody else has to come through the outside login, {many} owners come in with a passkey as well."
+                ),
+            };
+            return (now, Some(named(from).to_string()));
+        }
         "rules" => return alone("The rules before could not be read."),
         // Which ways people have is another setting, so neither sentence names one that may be off.
         "second_step" if on => {
