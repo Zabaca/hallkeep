@@ -468,7 +468,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 49] = [
+const SIDES: [(&str, Side); 50] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -485,6 +485,8 @@ const SIDES: [(&str, Side); 49] = [
     ("apps_that_worked", Side::Again),
     ("asked_access", Side::Stay),
     ("auth_codes", Side::Stay),
+    // It is opened to the customers of another app by hand.
+    ("customer_logins", Side::Again),
     // The organizations stay, and so does how many letters they have together.
     ("customers_by_sign_up", Side::Stay),
     ("departure_apps", Side::Stay),

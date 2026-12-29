@@ -440,3 +440,6 @@ pub(crate) fn called(login: OutsideLogin, server: KnownServer) -> Named<OutsideL
         name: server.name().to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests;

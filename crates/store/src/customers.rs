@@ -1756,6 +1756,7 @@ pub(crate) mod tests {
             person: PersonId::new(),
             means: None,
             shown,
+            account: None,
         };
         store.sign_up(&signs(app, to, who), now()).await.unwrap()
     }
@@ -2581,6 +2582,7 @@ pub(crate) mod tests {
                     person: PersonId::new(),
                     means: None,
                     shown: shown(&store, app, &address).await,
+                    account: None,
                 };
                 let new = signs(app, &SignsUpTo::Customer(id), who);
                 store.sign_up(&new, now()).await

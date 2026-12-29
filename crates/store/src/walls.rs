@@ -46,6 +46,7 @@ audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
 customer_letters  | siud |      |      |      |
+customer_logins   | sid  | s    |      |      |
 customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
 departure_ticks   | sid  |      |      |      |
@@ -125,6 +126,7 @@ sign_ups          | siud |      |      |      | find_app s
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
+taken_accounts    |      | siu  | siu  |      | find_person s
 told_addresses    |      | si   | s    |      | find_person s
 told_to_read      | sd   |      |      |      | upkeep s
 tries             |      |      |      |      | tries siud
