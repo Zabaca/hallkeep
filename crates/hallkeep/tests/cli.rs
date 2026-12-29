@@ -487,3 +487,32 @@ async fn an_installation_does_not_start_at_another_address() {
     let (_, said) = serve_and_stop(serve.envs(settings));
     assert_eq!(said.trim(), "Hallkeep has stopped.");
 }
+
+/// The server is another program, and its log has nothing of what a command at the machine ran into.
+#[tokio::test]
+async fn a_fault_in_a_command_at_the_machine_is_told_with_what_was_logged_of_it() {
+    let database = TestDatabase::create().await;
+    let mut migrates = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    let migrates = migrates
+        .arg("migrate")
+        .env("HALLKEEP_DATABASE_URL", database.url());
+    assert!(migrates.status().unwrap().success());
+    database
+        .run("ALTER TABLE organization_ends RENAME COLUMN taken_back_at TO gone")
+        .await;
+    let ended = |more: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+        command.arg("end-organization").args(more);
+        let out = command
+            .env("HALLKEEP_DATABASE_URL", database.url())
+            .output();
+        String::from_utf8(out.unwrap().stderr).unwrap()
+    };
+    let said = ended(&[]);
+    let (error, log) = said.split_once("\nThe log:\n").expect(&said);
+    assert!(error.contains("[database_refused]"), "{said}");
+    assert!(log.contains("state=\"42703\"") && log.contains("at=crates/store/src/"));
+    let said: serde_json::Value = serde_json::from_str(&ended(&["--json"])).unwrap();
+    assert_eq!(said["code"], "database_refused");
+    assert!(said["log"][0].as_str().unwrap().contains("42703"), "{said}");
+}

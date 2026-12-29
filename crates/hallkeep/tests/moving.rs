@@ -180,6 +180,9 @@ impl Move {
         for file in ["groups.toml", "app-wiki.toml"] {
             let file = folder.join(file).display().to_string();
             let planned = self.types_elsewhere(&key, &["plan", &file]);
+            if planned.contains("There is nothing to change") {
+                continue;
+            }
             let plan = planned.trim().rsplit(' ').next().unwrap();
             self.types_elsewhere(&key, &["apply", plan]);
         }
@@ -1269,6 +1272,45 @@ impl Move {
         self.brings(&id, "");
         id
     }
+}
+
+/// Whoever opened an app before their id was kept is somebody new to it. Removed, applied again from its file and with
+/// the ids kept anew, it knows them again, and nothing stumbles over what is left of the one that was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_is_removed_and_applied_again_knows_people_as_they_were() {
+    let mut there = Move::of([person(1, "Kim Aziz"), person(2, "Robin Lee")].to_vec()).await;
+    let id = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    there.brings(&id, &format!("--into {}", folder.display()));
+    there.applies(&folder).await;
+    let opened = "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        SELECT m.organization_id, m.id, a.id, now(), 'wiki', 'Wiki' FROM memberships m, apps a
+        WHERE m.address = 'person1@example.com' AND a.name = 'wiki'";
+    there.server.database.run(opened).await;
+    let wiki = there.brings(&id, "")["apps"][0].clone();
+    assert_eq!(
+        names(&wiki["not_kept"]),
+        [("Kim Aziz", "app_opened_already")]
+    );
+    let key = there.key().await;
+    let (exit, _, app) = there.checks(&key, "wiki");
+    assert_eq!(
+        (exit, &app["told_already"]),
+        (11, &json!(["person1@example.com"]))
+    );
+
+    let gone = there.tries_elsewhere(&key, &["app", "remove", "wiki", "--for-good"]);
+    assert_eq!(gone.0, 0, "{gone:?}");
+    let left = "SELECT count(*) FROM app_person_ids i WHERE NOT EXISTS (SELECT FROM apps a WHERE a.id = i.app_id)";
+    assert_eq!(there.value(left).await, "1");
+    there.applies(&folder).await;
+    let wiki = there.brings(&id, "")["apps"][0].clone();
+    assert_eq!((&wiki["kept"], &wiki["of"]), (&json!(2), &json!(2)));
+    let (exit, said, _) = there.checks(&key, "wiki");
+    assert_eq!(exit, 0, "{said}");
+    // So is the next page made.
+    there.asks();
 }
 
 /// Refusal: an id that is kept and is somebody else's there by now is told of by the page, by the command and by

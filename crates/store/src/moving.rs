@@ -284,7 +284,7 @@ impl Store {
         .await
     }
 
-    /// Every id that is kept here, at every app.
+    /// Every id that is kept here, at every app that is here.
     pub async fn ids_kept(&self, of: OrganizationId) -> Result<Vec<KeptId>> {
         self.in_organization(of, |mut tx| async move {
             let organization = tx.organization();
@@ -309,7 +309,8 @@ impl Store {
             let members: HashMap<Uuid, _> = members
                 .map(|(person, name, address, is_here)| (person, (name, address, is_here)))
                 .collect();
-            let kept: Vec<(String, Uuid, String, bool)> = sqlx::query_as(
+            // An app that was removed has no name any more, and its ids are there for some time yet.
+            let kept: Vec<(Option<String>, Uuid, String, bool)> = sqlx::query_as(
                 "SELECT (SELECT a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = i.app_id),
                     i.person_id, i.called, i.told_at IS NOT NULL
                 FROM app_person_ids i WHERE i.organization_id = $1",
@@ -317,18 +318,18 @@ impl Store {
             .bind(organization)
             .fetch_all(tx.connection())
             .await?;
-            let kept = kept.into_iter().map(|(app, person, called, told)| {
+            let kept = kept.into_iter().filter_map(|(app, person, called, told)| {
                 let member = members.get(&person).cloned();
                 let (name, address, is_here) = member.unwrap_or_default();
-                KeptId {
-                    app,
+                Some(KeptId {
+                    app: app?,
                     id_there: there.get(&person).cloned(),
                     name,
                     address,
                     called,
                     is_here,
                     told,
-                }
+                })
             });
             let kept = kept.collect();
             Ok((tx, kept))

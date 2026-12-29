@@ -16,6 +16,7 @@ mod bodies;
 mod config;
 mod connections;
 mod ending;
+mod faults;
 mod forgetting;
 mod hosts;
 mod jobs;
@@ -219,6 +220,9 @@ fn main() -> ExitCode {
         Ok(arguments) => arguments,
         Err(error) => return not_understood(&error),
     };
+    // The server writes its log itself.
+    let is_server = matches!(arguments.command, Command::Serve(_));
+    let faults = (!is_server).then(faults::Faults::listen);
     let done = match Runtime::new() {
         Ok(runtime) => {
             let done = runtime.block_on(run(arguments.command));
@@ -231,7 +235,10 @@ fn main() -> ExitCode {
             Err(failed(said, false))
         }
     };
-    end(done)
+    end(done.map_err(|(said, exit)| match faults {
+        Some(faults) if !exit.is_answer() => (faults.after(said), exit),
+        _ => (said, exit),
+    }))
 }
 
 async fn run(command: Command) -> Result<String, (String, Exit)> {
