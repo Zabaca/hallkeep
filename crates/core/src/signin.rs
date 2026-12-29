@@ -91,6 +91,8 @@ pub struct HomeApp {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomePlace {
+    pub id: OrganizationId,
+    /// Its title.
     pub organization: String,
     /// The highest they hold there.
     pub role: Role,

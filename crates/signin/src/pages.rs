@@ -813,6 +813,7 @@ mod tests {
 
     fn page(apps: usize, places: &[(&str, Role)]) -> AppsPage {
         let place = |(organization, role): &(&str, Role)| HomePlace {
+            id: hallkeep_core::OrganizationId::new(),
             organization: (*organization).to_owned(),
             role: *role,
         };

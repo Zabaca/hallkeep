@@ -7,9 +7,10 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AsWhoTheyAre, Decision, Home, JustShown, Mention, Missing, Next, OrganizationId,
-    OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session, SetUp, Show,
-    SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each, recovered_lately,
+    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Missing, Next,
+    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, Session,
+    SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
+    recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
@@ -381,10 +382,6 @@ pub async fn no_access<S: Storage>(
         return yes_page(&app, &here, &session, wanted, &onward).await;
     }
     let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
-    let ask = ask.flatten().map(|ask| Ask {
-        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
-        ..ask
-    });
     // One visit has one number and one entry, however often this page is loaded, as it is after they asked. It
     // is the same whatever the reason: another one would tell them that the reason has changed.
     let reference = reference_of(&format!("{id} {}", person.as_uuid()));
@@ -397,6 +394,15 @@ pub async fn no_access<S: Storage>(
         .home(&session)
         .await
         .map_err(Problem::stored::<S>)?;
+    // Asking goes to those whom they belong to, or to the one that the app named alone. Where that is nobody, the
+    // page of an app that takes people has no button for it.
+    let is_asked = |place: &HomePlace| asked.named().is_none_or(|named| named == place.id);
+    let reaches_nobody = takes_people.is_some() && !home.places.iter().any(is_asked);
+    let ask = ask.flatten().map(|ask| Ask {
+        is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
+        may: ask.may && !reaches_nobody,
+        ..ask
+    });
     // Where an address is what is missing, that is said already.
     let is_next = matches!(&why, NoAccess::Next(next, _) if *next != Next::SetUp(SetUp::Address));
     let mut to_show = home.to_show.into_iter();
