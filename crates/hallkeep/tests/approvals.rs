@@ -3465,6 +3465,11 @@ async fn a_date_of_an_owner_takes_an_owners_yes() {
         .await;
     let path = asked.page();
     let mut admin = place.signed_in(place.a.admin.person).await;
+    let says = asked.body["approval"]["says"].to_string();
+    assert!(
+        says.contains("is an owner here and can see this date"),
+        "{says}"
+    );
     // An admin reads what waits, and has no way to say yes.
     let page = admin.get(&path).await;
     assert_eq!(page.status, 200, "{}", page.body);

@@ -19,10 +19,10 @@ use crate::saml_keys::these;
 use crate::settings;
 
 /// Who had set the date that a change is about.
-fn which_was_set(by: &Maker) -> String {
+fn which_was_set(by: &Maker, named: fn(&str) -> String) -> String {
     match by {
-        Maker::Person(one) => format!("which {} set", quoted(&one.name)),
-        Maker::Agent(one) => format!("which the agent {} set", quoted(&one.name)),
+        Maker::Person(one) => format!("which {} set", named(&one.name)),
+        Maker::Agent(one) => format!("which the agent {} set", named(&one.name)),
         Maker::Operator => "which was set at the machine".to_owned(),
     }
 }
@@ -107,15 +107,19 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         } => {
             let on = day_and_time(*at);
             let instead = was.as_ref().map_or_else(String::new, |was| {
-                format!(", instead of {}", day_and_time(was.at))
+                let set = which_was_set(&was.by, short);
+                format!(", instead of {}, {set}", day_and_time(was.at))
             });
             format!("End the membership of {} on {on}{instead}", member(one))
         }
         Event::LeaveDateTakenBack {
-            member: one, at, ..
+            member: one,
+            at,
+            set_by,
+            ..
         } => {
-            let on = day_and_time(*at);
-            format!("Let {} stay, who was to leave on {on}", member(one))
+            let (on, set) = (day_and_time(*at), which_was_set(set_by, short));
+            format!("Let {} stay, who was to leave on {on}, {set}", member(one))
         }
         Event::KeyMade { agent, .. } => format!("Give the agent {} a key", short(&agent.name)),
         Event::InvitationMade { address, .. } if risk == Risk::HandsLink => {
@@ -943,7 +947,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             was,
         } => {
             let instead = was.as_ref().map_or_else(String::new, |was| {
-                let set = which_was_set(&was.by);
+                let set = which_was_set(&was.by, quoted);
                 format!(", instead of {}, {set}", day_and_time(was.at))
             });
             let sees = seen_by(member, roles);
@@ -959,7 +963,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Take back the date on which {} was to leave, {}, {}. They stay.",
             person(member),
             day_and_time(*at),
-            which_was_set(set_by)
+            which_was_set(set_by, quoted)
         ),
         Event::GroupAdded { group } => format!("Add the group {}.", of(group)),
         Event::GroupRemoved { group } => {

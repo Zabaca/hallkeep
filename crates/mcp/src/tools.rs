@@ -1872,20 +1872,12 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
         }
         let ask = Ask::put(["people", id, "leaving"], json!({ "at": on }));
         let Answer { said, warning } = change(asks, ask).await?;
-        let mut answer = json!({
+        let answer = json!({
             "done": true,
             "person": person(&whom),
             "leaves_on": own(text(&said, "/at")),
             "until_then": "Nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
         });
-        // Whoever has a role here reads people and the log, so also their own date.
-        if items(&whom, "/roles").any(|role| text(role, "") != "member") {
-            put(
-                &mut answer,
-                "they_can_see_it",
-                "They have a role here, so they can read this date.".into(),
-            );
-        }
         return Ok(warned(answer, warning));
     }
     if sent.stays {
