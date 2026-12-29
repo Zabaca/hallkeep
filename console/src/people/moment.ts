@@ -12,6 +12,12 @@ export const moment = (at: string, now: Date = new Date()): string => {
   return words.on(day, clock);
 };
 
+/** A day alone, to stand inside a sentence: "today", "on 3 June". */
+export const onDay = (at: string, now: Date = new Date()): string => {
+  const day = dayName(new Date(at), now);
+  return day === time.today ? words.thisDay : words.onDay(day);
+};
+
 /** The same, after "until": "3 June at 09:00". */
 export const until = (at: string, now: Date = new Date()): string => {
   const said = moment(at, now);

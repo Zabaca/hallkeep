@@ -130,6 +130,22 @@ impl Drop for Server {
 }
 
 impl Server {
+    /// Whoever is signed in anywhere comes by an outside login besides, just now, and the rules take that too.
+    pub async fn comes_by_an_outside_login(&self) {
+        let organization = "SELECT id FROM organizations";
+        let organization = self.database.value(organization).await;
+        self.database
+            .outside_login(organization.parse().unwrap())
+            .await;
+        let came = r#"UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
+                    outside_login_id, outside_edition)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),
+                    o.login_id, o.edition
+                FROM sessions s, outside_editions o WHERE s.revoked_at IS NULL"#;
+        self.database.run(came).await;
+    }
+
     pub async fn start() -> Self {
         Self::start_with(None).await
     }
@@ -239,11 +255,11 @@ impl Server {
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
-    pub fn start_again(&mut self) {
+    pub fn start_again(&mut self) -> String {
         for _ in 0..10 {
             let said = self.try_to_start();
             if said.contains("Hallkeep has started.") {
-                return;
+                return said;
             }
             let late = ["unavailable", "connection_failed", "interrupted"];
             let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
@@ -517,6 +533,10 @@ impl Browser {
         self.send_json(reqwest::Method::POST, path, body).await
     }
 
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
     pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
         self.send_json(reqwest::Method::PATCH, path, body).await
     }
@@ -524,10 +544,6 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Page {
         self.send_json(reqwest::Method::DELETE, path, &json!({}))
             .await
-    }
-
-    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
-        self.send_json(reqwest::Method::PUT, path, body).await
     }
 
     /// As a page of ours sends a file.

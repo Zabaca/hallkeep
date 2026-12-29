@@ -3,11 +3,13 @@
 # it wrong counts, or read its plan or its settings. CI does so on the next major version, which may choose
 # other ways.
 #
-#   HALLKEEP_TEST_DATABASE_URL=postgres://... scripts/test-plans
+#   HALLKEEP_TEST_POSTGRES=19.0 scripts/test-plans     in a throwaway container (scripts/test-postgres), or on the
+#                                                      server at HALLKEEP_TEST_DATABASE_URL when that is set
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-: "${HALLKEEP_TEST_DATABASE_URL:?is the server to run them on}"
+HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+export HALLKEEP_TEST_DATABASE_URL
 
 fail() {
   echo "scripts/test-plans: $*" >&2

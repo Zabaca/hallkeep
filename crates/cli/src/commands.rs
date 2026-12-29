@@ -1,5 +1,6 @@
 //! What can be typed after `hallkeep` to talk to a running Hallkeep.
 
+use crate::customers::CustomerCommand;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -338,6 +339,11 @@ pub enum AppCommand {
         /// The organization's id, from "hallkeep app opened-to"
         #[arg(long, value_name = "ID")]
         to: String,
+    },
+    /// The organizations that were made for an app, as its customers.
+    Customers {
+        #[command(subcommand)]
+        command: CustomerCommand,
     },
     /// List the apps of other organizations that are open to this one.
     FromOthers,

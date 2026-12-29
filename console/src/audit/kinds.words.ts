@@ -61,6 +61,19 @@ export const kinds: Record<string, Kind> = {
     "membership that ended",
     "memberships that ended",
   ),
+  leave_date_set: sought(
+    "A date of leaving was set",
+    "dates of leaving",
+    "date of leaving that was set",
+    "dates of leaving that were set",
+  ),
+  leave_date_taken_back: sought(
+    "A date of leaving was taken back",
+    "dates taken back",
+    "date of leaving that was taken back",
+    "dates of leaving that were taken back",
+  ),
+  leave_date_held: told("A membership did not end on its date", "only owner"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",
@@ -185,6 +198,7 @@ export const kinds: Record<string, Kind> = {
   sign_up_turned_on: told("People were let sign up to an app"),
   sign_up_changed: told("Who can sign up to an app was changed"),
   sign_up_turned_off: told("Signing up to an app was stopped"),
+  customer_changed: told("An app's id for a customer was changed"),
   front_check_added: told("A front check was added"),
   front_check_changed: told("A front check was changed"),
   front_check_ended: told("A front check was ended"),
@@ -208,7 +222,7 @@ export const kinds: Record<string, Kind> = {
   saml_id_shared: told("An app can be taken for another", "same id address account"),
   look_changed: told(
     "The look of sign-in pages was changed",
-    "colour link help terms privacy picture logo",
+    "colour link help terms privacy picture logo line text",
   ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(
@@ -219,8 +233,21 @@ export const kinds: Record<string, Kind> = {
     "An app was told to delete an account",
     "provisioning scim left removed",
   ),
+  account_stays: told("Someone's account in an app was left as it is", "provisioning scim closed"),
   outside_login_added: told("An outside login was added", "google github openid"),
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),
   outside_login_removed: told("An outside login was removed", "google github openid"),
+  outside_login_connected: told(
+    "Someone connected an account elsewhere",
+    "google github openid sign in",
+  ),
+  outside_login_disconnected: told(
+    "Someone took an account elsewhere off",
+    "google github openid sign in",
+  ),
+  outside_login_failed: told(
+    "An outside login let nobody in",
+    "google github openid could not sign in",
+  ),
 };

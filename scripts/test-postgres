@@ -3,9 +3,11 @@
 # Every worktree on the machine shares it. It keeps its data in memory and nothing in it matters:
 #
 #   docker rm -f hallkeep-test-postgres-18.7
+#
+# HALLKEEP_TEST_POSTGRES=19.0 has it be another version, in a container of its own.
 set -euo pipefail
 
-version=18.7
+version="${HALLKEEP_TEST_POSTGRES:-18.7}"
 container="hallkeep-test-postgres-$version"
 
 fail() {

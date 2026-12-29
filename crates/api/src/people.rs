@@ -2,7 +2,9 @@
 //! that has the same person knows them by another one (ADR 0002).
 
 use axum::http::Method;
-use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Sorted, Thing};
+use hallkeep_core::{
+    GroupId, Member, MemberFilter, MembershipId, Permission, RecoveryUnderWay, Sorted, Thing,
+};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -12,6 +14,7 @@ use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{text, wrong};
+use crate::leave_dates::LeaveDateShown;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name, search};
 use crate::rules;
@@ -108,6 +111,9 @@ pub struct Person {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
+    /// The date on which they are to leave. Null for almost everybody.
+    #[schema(required = true)]
+    leaving: Option<LeaveDateShown>,
     /// The last change of the name or the address, and who made it. Null while they are as they were when
     /// the person first joined. For whoever left and came back it says who invited them back. An address says who somebody is only as far as you trust whoever wrote it.
     #[schema(required = true)]
@@ -141,6 +147,16 @@ pub struct RecoveryShown {
     until: OffsetDateTime,
 }
 
+impl From<RecoveryUnderWay> for RecoveryShown {
+    fn from(recovery: RecoveryUnderWay) -> Self {
+        Self {
+            started_at: recovery.started_at,
+            by: recovery.by.into(),
+            until: recovery.until,
+        }
+    }
+}
+
 /// When what somebody is called or shown with was changed last, and by whom.
 #[derive(Serialize, ToSchema)]
 pub struct PersonLastChanged {
@@ -167,6 +183,7 @@ impl From<Member> for Person {
                 .collect(),
             joined_at: member.created_at,
             ended_at: member.ended_at,
+            leaving: member.leaving.map(LeaveDateShown::from),
             changed: member.changed.map(|changed| PersonLastChanged {
                 at: changed.at,
                 by: changed.by.into(),
@@ -224,11 +241,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let version = person.version;
     let shown = PersonToShow {
         person: person.into(),
-        recovery: known.recovery.map(|recovery| RecoveryShown {
-            started_at: recovery.started_at,
-            by: recovery.by.into(),
-            until: recovery.until,
-        }),
+        recovery: known.recovery.map(RecoveryShown::from),
     };
     Ok(Answer::of(&shown).at_version(version))
 }
