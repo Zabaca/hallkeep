@@ -159,6 +159,8 @@ async fn somebody_new_shows_an_address_and_is_a_plain_member() {
     assert!(page.body.contains(&format!("{at}/new\"")), "{}", page.body);
     let page = all.asks(&browser, &format!("{at}/new"), None).await;
     assert!(page.body.contains(&format!("value=\"{ADDRESS}\"")));
+    let thrown_away = sends(&all, &browser, &at, "kim@thrown-away.example").await;
+    assert_eq!(thrown_away.status, 422, "{}", thrown_away.body);
     // Without digits, and with digits that were not typed.
     let page = all.asks(&browser, &format!("{at}/join"), None).await;
     assert_eq!(page.status, 410, "{}", page.body);
@@ -466,6 +468,9 @@ async fn an_invitation_that_is_over_brings_nobody_in() {
     assert_eq!(connected(&all).await, "");
     // One to another organization brings nobody in here, by this one's login.
     let theirs = Acting::operator(all.fixture.b.organization);
+    let takes_it =
+        "UPDATE organizations SET rules = '{\"methods\": [\"passkey\", \"outside_login\"]}'";
+    change(&all, takes_it).await;
     let link = invited_by(&all, &theirs, "invited-2@example.com", true).await;
     let browser = stranger();
     let out = format!("{link}/by/{}", all.login.id);

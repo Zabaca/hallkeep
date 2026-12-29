@@ -522,6 +522,59 @@ pub(crate) mod tests {
         }
     }
 
+    /// Refusal R60: a link counts while it works, digits beside it for the address that it was made for, and the address
+    /// is marked as shown only when a letter has shown it.
+    #[tokio::test]
+    async fn a_link_counts_for_its_address_while_it_works() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let login = open(&fixture, &fixture.a).await;
+        let over = Err(StaysOut::LinkOver);
+        for (n, (works, by_mail, shows_address, expected, is_shown)) in [
+            (false, true, None, over, false),
+            (
+                true,
+                false,
+                Some("another@example.com"),
+                Err(StaysOut::NotShown),
+                false,
+            ),
+            (true, false, None, Ok(()), false),
+            (true, true, None, Ok(()), true),
+            (true, false, Some("Invited-4@example.com"), Ok(()), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let link = [100 + u8::try_from(n).unwrap(); 32];
+            let hex = link.map(|byte| format!("{byte:02x}")).concat();
+            let address = format!("invited-{n}@example.com");
+            let invite = format!(
+                "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, by_mail, letter_id,
+                    expires_at)
+                VALUES (gen_random_uuid(), '{}', '{address}', '{}', decode('{hex}', 'hex'), {by_mail},
+                    gen_random_uuid(), now() + interval '{} days')",
+                fixture.a.organization,
+                fixture.a.roles.member,
+                if works { 1 } else { -1 },
+            );
+            fixture.database.run(invite).await;
+            let unknown = came(store, login).await;
+            let shown = match shows_address {
+                Some(address) => Some(shows(&fixture, &unknown, address).await),
+                None => None,
+            };
+            let by = JoinsBy::Link { link, shown };
+            let done = joins(store, &unknown, &format!("kims-{n}"), by).await;
+            assert_eq!(done, Ok(expected), "{n}");
+            let is = format!(
+                "SELECT count(*) FROM person_emails WHERE address = '{address}' AND verified_at IS NOT NULL"
+            );
+            let is = fixture.database.value(is).await;
+            assert_eq!(is, u8::from(is_shown).to_string(), "{n}");
+        }
+    }
+
     /// Refusal R60: digits are right for the account that they were asked for with, and are never kept without one.
     #[tokio::test]
     async fn digits_belong_to_one_account() {
