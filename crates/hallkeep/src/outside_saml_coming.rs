@@ -13,7 +13,8 @@ use time::{Duration, OffsetDateTime};
 use tokio::task::JoinSet;
 
 use crate::outside_coming::{
-    connects, location, noted, on, press, session_of, stranger, unknown, way, who,
+    comes as comes_by_openid, connects, location, noted, on, press, session_of, stranger, unknown,
+    way, who,
 };
 use crate::outside_new::{invited, joins};
 use crate::outside_saml_try::{ELSEWHERE, OVER, Saml, Says, form, key};
@@ -444,4 +445,37 @@ async fn nobody_comes_in_by_saml_to_an_organization_that_has_ended() {
     assert_eq!(saml.refused(late).await, "over");
     let page = all.asks(&browser, &way(saml.login.id), None).await;
     assert_eq!(page.status, 404, "{}", page.body);
+}
+
+/// During an update a newer version adds a column while this one runs, and what a connection has prepared then has to
+/// fit still. Else whoever comes back by an outside login, of either way, reads that Hallkeep failed.
+#[tokio::test]
+async fn whoever_comes_back_while_a_column_is_added_is_not_turned_away() {
+    let saml = start().await;
+    let all = &saml.all;
+    on(all, all.login.id).await;
+    let browser = stranger();
+    let comes = async || {
+        let by_openid = comes_by_openid(all, &browser, "one", "robin@example.com").await;
+        let by_saml = comes(&saml, &browser).await;
+        // Why an answer was refused is read of what was begun as well.
+        let asked = leaves(&saml, &browser).await;
+        let to = saml
+            .refusal(form(&saml.says(&asked).signed(&key(all))))
+            .await;
+        let told = all.asks(&browser, &to, None).await;
+        assert!(told.status >= 500 || told.body.contains("is set up wrong"));
+        [by_openid, by_saml, told].map(|page| page.status)
+    };
+    let mut before = comes().await;
+    // Until each connection of the pool has prepared them.
+    for _ in 0..5 {
+        before = comes().await;
+    }
+    assert!(before.iter().all(|status| *status < 500), "{before:?}");
+    let later = "ALTER TABLE outside_begun ADD COLUMN later text";
+    all.fixture.database.run(later.to_owned()).await;
+    for _ in 0..6 {
+        assert_eq!(comes().await, before);
+    }
 }
