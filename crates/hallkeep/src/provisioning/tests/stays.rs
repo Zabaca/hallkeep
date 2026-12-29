@@ -1411,139 +1411,78 @@ async fn what_an_app_was_told_outlasts_what_is_shown_and_the_log() {
     }
 }
 
-/// What another organization's app at the same place knows of whom both have.
-#[derive(Clone, Copy, Debug)]
-enum Knows {
-    Nobody,
-    /// Kim, who leaves, by the same id, which is this one.
-    OnlyKim(&'static str),
-    /// Robin, who works at both, by this id. Here it is the first one.
-    Robin(&'static str, &'static str),
-    /// Kim by another id.
-    KimByAnother,
-}
-
 impl World {
-    /// Gives the id that Kim's account has after that.
-    async fn is_known_there(&self, peer: &StandIn, kims: String, knows: Knows) -> String {
-        let Fixture { a, b, .. } = &self.fixture;
-        let has_id = async |was: &str, is: &str| {
-            peer.alter(was, json!({ "id": is })).await;
-            self.run(&format!(
-                "SET session_replication_role = replica;
-                UPDATE app_accounts SET account_id = '{is}', made_id = '{is}' WHERE account_id = '{was}'"
-            ))
-            .await;
-        };
-        let knows_as = async |member: MembershipId, id: &str, address: &str| {
-            self.run(&format!(
-                "SET session_replication_role = replica;
-                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id, known_as)
-                    VALUES ('{}', '{}', '{member}', '{id}', ARRAY['{address}'])",
-                b.organization, b.app
-            ))
-            .await;
-        };
-        let robins = "member-a@example.com";
-        match knows {
-            Knows::Nobody => {}
-            Knows::OnlyKim(id) => {
-                has_id(&kims, id).await;
-                knows_as(b.shared.membership, id, KIM).await;
-                return id.to_owned();
-            }
-            Knows::KimByAnother => knows_as(b.shared.membership, "U99AAAAAAAA", KIM).await,
-            Knows::Robin(here, there) => {
-                let was = id_of(peer, robins).await;
-                has_id(&was, here).await;
-                let there_too = MembershipId::new();
-                self.run(&format!(
-                    "SET session_replication_role = replica;
-                    INSERT INTO memberships (id, organization_id, person_id, name, address)
-                        VALUES ('{there_too}', '{}', '{}', 'member', '{robins}')",
-                    b.organization,
-                    a.member.person.as_uuid()
-                ))
-                .await;
-                knows_as(there_too, there, robins).await;
-            }
-        }
-        kims
+    /// Another organization has an app of its own at the same place, by which Kim has an account there too, with this id.
+    async fn has_the_same_place(&self, id: &str) {
+        self.is_open_elsewhere(Through::AnotherApp).await;
+        self.has_it_elsewhere(Through::AnotherApp).await;
+        let b = &self.fixture.b;
+        self.run(&format!(
+            "SET session_replication_role = replica;
+            UPDATE provisioning SET agreed_at = now();
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id, known_as)
+                VALUES ('{}', '{}', '{}', '{id}', ARRAY['{KIM}'])",
+            b.organization, b.app, b.shared.membership
+        ))
+        .await;
     }
 }
 
-/// Refusal R40. An app can have one address for all its customers. Whether another organization's app at the same address has
-/// the same accounts is said by somebody else whom both know. Then the account stays. Where it is another customer's, it is
-/// closed as any other. Where nobody can tell, it neither stays without a word nor is closed by itself: a person is asked,
-/// who can have it turned off, and it is deleted by nobody.
+/// Refusal R40. An app can have one address for all its customers, and then the token says whose accounts are meant. Whether
+/// somebody outside the organization uses the same ones is not looked for, so what another one is connected to changes
+/// nothing. Of whoever loses the app a person is asked, who can have the account turned off, and nobody deletes it.
+/// Once somebody has said that the workspace is the organization's alone, it is closed as the app closes accounts, but one
+/// that was turned off by a yes before that is not deleted.
 #[tokio::test]
-async fn whether_an_app_elsewhere_has_the_same_accounts_is_said_by_somebody_else() {
-    let same = "U07QK3ZP9XA";
-    for (knows, is_agreed, used) in [
-        (Knows::Robin(same, same), true, Some(StillUsed::Yes)),
-        (Knows::Robin(same, "U88BBBBBBBB"), true, Some(StillUsed::No)),
-        (
-            Knows::Robin(same, "U88BBBBBBBB"),
-            false,
-            Some(StillUsed::No),
-        ),
-        (Knows::KimByAnother, true, Some(StillUsed::No)),
-        // Nobody has agreed to it there, so whoever connected it is alone in saying so.
-        (Knows::Robin(same, same), false, None),
-        (Knows::Nobody, true, None),
-        (Knows::OnlyKim(same), true, None),
-        // Anybody's at another customer.
-        (Knows::Robin("10000000002", "10000000002"), true, None),
-        (
-            Knows::Robin("member-a@example.com", "member-a@example.com"),
-            true,
-            None,
-        ),
-    ] {
-        for (closing, quirks) in [(Closes::Deactivate, KEEPS_NO_ID), (Closes::Delete, STRICT)] {
-            let what = format!("{knows:?} {is_agreed} {closing:?}");
+async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspace_is() {
+    for (closing, quirks) in [(Closes::Deactivate, KEEPS_NO_ID), (Closes::Delete, STRICT)] {
+        for (is_there_too, is_agreed_first) in [(false, true), (true, true), (true, false)] {
+            let what = format!("{closing:?} {is_there_too} {is_agreed_first}");
             let (peer, world, id) = all_have_one(quirks, closing).await;
-            world.is_open_elsewhere(Through::AnotherApp).await;
-            world.has_it_elsewhere(Through::AnotherApp).await;
-            if is_agreed {
-                world.run("UPDATE provisioning SET agreed_at = now()").await;
+            world.said_whose(false).await;
+            if is_there_too {
+                world.has_the_same_place(&id).await;
             }
-            let id = world.is_known_there(&peer, id, knows).await;
             let writes = peer.writes();
             world.kim_leaves(false).await;
-            world.hours(&peer).await;
+            for _ in 0..2 {
+                world.hours(&peer).await;
+                world.is_a_day_later().await;
+                world.is_night(&peer).await;
+            }
+            assert_eq!(peer.writes(), writes, "{what}");
+            assert!(is_open(&peer, &id).await, "{what}");
+            assert!(!world.log_of_stays().await.contains("shared"), "{what}");
             let asked = world.asked().await;
-            let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
-            let Some(used) = used else {
-                assert_eq!(peer.writes(), writes, "{what}");
-                assert!(is_open(&peer, &id).await, "{what}");
-                assert_eq!(asked.len(), 1, "{what}");
-                assert_eq!(asked[0].used, Some(StillUsed::PerhapsElsewhere), "{what}");
-                assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
-                assert!(!world.log_of_stays().await.contains("shared"), "{what}");
-                let preview = world.reads(&peer).await;
-                let lines = world.lines(preview).await;
-                let of_kim = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
-                let line = lines.iter().find(of_kim).unwrap();
-                let is = (line.kind, line.used);
-                assert_eq!(is, (Kind::Asks, StillUsed::PerhapsElsewhere), "{what}");
+            assert_eq!(asked.len(), 1, "{what}");
+            assert_eq!(asked[0].used, Some(StillUsed::Perhaps), "{what}");
+            assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
+            let preview = world.reads(&peer).await;
+            let lines = world.lines(preview).await;
+            let of_kim = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
+            let line = lines.iter().find(of_kim).unwrap();
+            let is = (line.kind, line.used);
+            assert_eq!(is, (Kind::Asks, StillUsed::Perhaps), "{what}");
+
+            if is_agreed_first {
                 world.yes_to(&[&asked[0]]).await.unwrap();
-                for _ in 0..2 {
-                    world.hours(&peer).await;
-                    world.is_a_day_later().await;
-                }
+                world.hours(&peer).await;
                 assert!(!is_open(&peer, &id).await, "{what}");
-                assert!(
-                    peer.all().await.iter().any(|one| one["id"] == id.as_str()),
-                    "{what}"
-                );
-                assert_eq!(world.waits().await, [], "{what}");
-                continue;
-            };
-            assert_eq!(asked, [], "{what}");
-            let stays = used == StillUsed::Yes;
-            assert_eq!(is_open(&peer, &id).await, stays, "{what}");
-            assert_eq!(is_there, stays || closing == Closes::Deactivate, "{what}");
+            }
+            world.said_whose(true).await;
+            for _ in 0..2 {
+                world.is_a_day_later().await;
+                world.is_night(&peer).await;
+                world.hours(&peer).await;
+            }
+            let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
+            assert_eq!(
+                is_there,
+                is_agreed_first || closing == Closes::Deactivate,
+                "{what}"
+            );
+            assert!(!is_there || !is_open(&peer, &id).await, "{what}");
+            assert_eq!(world.waits().await, [], "{what}");
         }
     }
 }

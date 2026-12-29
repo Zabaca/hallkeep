@@ -309,12 +309,15 @@ fn same_server(why: sqlx::Error) -> Error {
     }
 }
 
-fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
-    let unknown = || Error::Refused {
+fn unknown() -> Error {
+    Error::Refused {
         state: "decode".to_owned(),
-    };
-    let issuer: Option<String> = row.try_get("issuer")?;
-    let kind = match (row.try_get("kind")?, issuer) {
+    }
+}
+
+/// Which server it is, by the two columns that say so.
+pub(crate) fn kind(row: &PgRow) -> Result<OutsideKind> {
+    Ok(match (row.try_get("kind")?, row.try_get("issuer")?) {
         ("open_id", Some(issuer)) => OutsideKind::OpenId { issuer },
         ("google", None) => OutsideKind::Google,
         ("github", None) => OutsideKind::GitHub,
@@ -327,7 +330,11 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
             name_in: row.try_get("name_in")?,
         }),
         _ => return Err(unknown()),
-    };
+    })
+}
+
+fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
+    let kind = kind(row)?;
     let (claim, is): (Option<String>, Option<String>) =
         (row.try_get("only_claim")?, row.try_get("only_is")?);
     let Called(title) = row.try_get("title")?;

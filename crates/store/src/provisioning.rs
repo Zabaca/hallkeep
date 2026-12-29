@@ -390,7 +390,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn own_connection(&mut self, app: AppId) -> Result<Option<OwnConnection>> {
         let row = sqlx::query(
             "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
-                c.place, a.needs_full_name
+                c.place, c.own_workspace, a.needs_full_name
             FROM provisioning c
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -406,6 +406,7 @@ impl Tx<InOrganization> {
                 state: state(row)?,
                 needs_full_name: row.try_get("needs_full_name")?,
                 place: row.try_get("place")?,
+                own_workspace: row.try_get("own_workspace")?,
             })
         };
         row.as_ref().map(read).transpose()
@@ -528,7 +529,8 @@ impl Tx<InOrganization> {
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
     /// whatever stopped it can have been put right by another address, token or way. With another token it can be
     /// another app at the same address. When an account is known it is looked for there first, and otherwise nothing can
-    /// tell, so it takes another yes.
+    /// tell, so it takes another yes. Whose the workspace there is was said of the one token; at another
+    /// place this is a new row, where nobody has said it.
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -543,6 +545,7 @@ impl Tx<InOrganization> {
             ON CONFLICT (organization_id, app_id) DO UPDATE SET address = excluded.address,
                 token = excluded.token, ways = excluded.ways, closing = excluded.closing,
                 puts_right = excluded.puts_right,
+                own_workspace = c.own_workspace AND c.token = excluded.token,
                 agreed_at = CASE WHEN c.address = excluded.address
                     AND (c.token = excluded.token AND c.stopped IS DISTINCT FROM 'new_token'
                         OR EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
@@ -650,6 +653,7 @@ mod tests {
             state: State::On,
             needs_full_name: false,
             place: Uuid::nil(),
+            own_workspace: true,
         }
     }
 

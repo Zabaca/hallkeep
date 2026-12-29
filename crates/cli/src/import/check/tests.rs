@@ -128,7 +128,11 @@ fn known(who: &[(i64, &str)]) -> Again {
         let id = format!("id of person{number}@example.com");
         (id, (*is).to_owned())
     });
-    BTreeMap::from([(wiki(), Ok(known.collect()))])
+    let known = Known {
+        people: known.collect(),
+        ..Known::default()
+    };
+    BTreeMap::from([(wiki(), Ok(known))])
 }
 
 fn asked(there: &(Moving, TheySay), here: &Here, again: &Again) -> (Value, String) {
@@ -218,6 +222,29 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
     assert_eq!(answer["apps"][0]["switch"], "no");
 }
 
+/// Until when no id is kept is said beside those who lack one, and nowhere else.
+#[test]
+fn an_app_that_was_open_to_others_has_a_time_before_which_none_is_kept() {
+    let (there, ours) = (there(), here(&[1, 2, 3, 4], &[1, 2]));
+    let until = json!("2027-01-11T09:30:00Z");
+    let words =
+        "None is kept before 2027-01-11 09:30 UTC: the app was open to another organization";
+    for (is, is_said) in [
+        ("none_kept", true),
+        ("told_already", false),
+        ("same", false),
+    ] {
+        let mut again = known(&[(1, "same"), (2, is)]);
+        let known = again.get_mut(&wiki()).unwrap().as_mut().unwrap();
+        known.no_ids_until = until.clone();
+        let (answer, said) = asked(&there, &ours, &again);
+        assert_eq!(answer["apps"][0]["no_ids_until"], until);
+        assert_eq!(said.contains(words), is_said, "{is}: {said}");
+    }
+    let (_, said) = asked(&there, &ours, &known(&[(1, "same"), (2, "none_kept")]));
+    assert!(!said.contains("None is kept before"), "{said}");
+}
+
 /// Refusal: a yes is never about somebody whom nobody looked at. They are counted, and named.
 #[test]
 fn a_yes_says_of_how_many_it_is_not() {
@@ -291,14 +318,14 @@ fn whoever_may_be_known_to_it_and_is_not_found_there_is_no_yes() {
         (7, "only_here"),
     ];
     let mut again = known(&answers);
-    let all = again.remove(&wiki()).unwrap().unwrap();
+    let all = again.remove(&wiki()).unwrap().unwrap().people;
     let mut all = judged(all, &There::of(&there.0), &ours);
     let is = |all: &BTreeMap<_, _>| {
-        asked(
-            &there,
-            &ours,
-            &BTreeMap::from([(wiki(), Ok(Clone::clone(all)))]),
-        )
+        let known = Known {
+            people: all.clone(),
+            ..Known::default()
+        };
+        asked(&there, &ours, &BTreeMap::from([(wiki(), Ok(known))]))
     };
     let (answer, said) = is(&all);
     let app = &answer["apps"][0];

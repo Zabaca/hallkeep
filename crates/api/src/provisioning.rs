@@ -1171,14 +1171,15 @@ impl WaitingShown {
         let answer = one.answer.filter(|_| !one.takes_no_yes());
         let first = one
             .used
-            .and_then(whose_it_can_be)
+            .and_then(whose_it_is)
             .or_else(|| one.comes_after.then(asked_of_another));
+        let last = one.used.and_then(if_nothing_else);
         let names = one.others.iter().chain(&one.had_by).chain([&one.member]);
         let step = one.waits.and_then(|kept| told.waits(&kept));
         let step = step.map(|step| StepShown::of(step, names, answer.is_some()));
         Self {
             step: step.map(|step| StepShown {
-                why: first.or(step.why),
+                why: first.or(step.why).or(last),
                 ..step
             }),
             person: person(one.member),
@@ -1251,18 +1252,23 @@ async fn agree_to_accounts<S: Storage>(mut call: Call<S>) -> Result<Answer, Prob
 }
 
 /// What comes before all other reasons to look at an account.
-fn whose_it_can_be(used: StillUsed) -> Option<Note> {
+fn whose_it_is(used: StillUsed) -> Option<Note> {
     match used {
-        StillUsed::No => None,
+        StillUsed::No | StillUsed::Perhaps => None,
         StillUsed::Unsure => Some(can_be_somebody_elses()),
-        StillUsed::PerhapsElsewhere => Some(can_be_used_elsewhere()),
         StillUsed::Yes => Some(is_somebody_elses()),
     }
 }
 
+/// What is said where there is no other reason: it is so of whoever loses an app, for as long as nobody has said whose the
+/// workspace there is.
+fn if_nothing_else(used: StillUsed) -> Option<Note> {
+    (used == StillUsed::Perhaps).then(may_still_be_used)
+}
+
 impl LineShown {
     fn of(line: ShownLine, told: &dyn AppSetup) -> Self {
-        let used = whose_it_can_be(line.used);
+        let first = whose_it_is(line.used);
         Self {
             address: line.address,
             kind: line.kind.into(),
@@ -1271,8 +1277,9 @@ impl LineShown {
                 .and_then(|kept| told.step(&kept))
                 .map(|step| StepShown::of(step, line.member.iter().chain(&line.others), true))
                 .map(|step| StepShown {
-                    why: used
+                    why: first
                         .or(step.why)
+                        .or_else(|| if_nothing_else(line.used))
                         .or_else(|| (line.kind == Kind::Asks).then(may_have_been_made)),
                     ..step
                 }),
@@ -1357,10 +1364,10 @@ fn can_be_somebody_elses() -> Note {
 }
 
 /// The same where it is their own.
-fn can_be_used_elsewhere() -> Note {
+fn may_still_be_used() -> Note {
     Note::new(
-        "can_be_used_elsewhere",
-        "Hallkeep cannot see whether this account is used by somebody else.",
+        "may_still_be_used",
+        "Hallkeep cannot see whether this account is still used.",
         "Look in the app whether anybody still works with it. Hallkeep turns it off only when a person has said so, which can be undone, and does not delete it. If you cannot tell, have it turned off.",
     )
 }

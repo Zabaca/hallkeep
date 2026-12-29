@@ -191,7 +191,10 @@ fn waits_of(kept: Option<&str>) -> Option<Waits> {
 fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
     let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
-        || deletes(step) && before.is_some_and(Waits::is_for_a_person);
+        || deletes(step)
+            && before.is_some_and(|before| {
+                before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
+            });
     waits && !leaving::is_said(step, said)
 }
 
@@ -1096,7 +1099,7 @@ impl<S: Sends> AsRead<'_, S> {
             let may = match self.accounts.still_used(touched).await? {
                 StillUsed::No => true,
                 // Turned off by a yes, or given to them by one.
-                StillUsed::Unsure | StillUsed::PerhapsElsewhere => {
+                StillUsed::Perhaps | StillUsed::Unsure => {
                     method != Method::Delete && self.deletes.is_none_or(|(_, is_agreed)| is_agreed)
                 }
                 StillUsed::Yes => false,

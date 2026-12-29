@@ -14,7 +14,7 @@ use super::{IDS, many, not_read, some, with};
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, joined, text};
+use crate::shown::{flag, items, joined, text, time};
 
 /// What Hallkeep has. People are named by their addresses in small letters, as they are compared.
 #[derive(Default)]
@@ -45,7 +45,14 @@ impl Here {
 
 /// How each app would know those of whom Hallkeep was asked, by their ids here, or why nothing can be asked of it.
 /// There is no reason for one that is a mere link, or that is connected in a way that is not here.
-type Again = BTreeMap<TheirApp, Result<BTreeMap<String, String>, Option<WhyNoIds>>>;
+type Again = BTreeMap<TheirApp, Result<Known, Option<WhyNoIds>>>;
+
+/// Of each what the server says, and until when it keeps no id for the app, if it says that.
+#[derive(Default)]
+struct Known {
+    people: BTreeMap<String, String>,
+    no_ids_until: Value,
+}
 
 struct GroupHere {
     name: String,
@@ -133,6 +140,7 @@ async fn known_again(
             open_here.filter(|id| !is_asked.contains(*id) && !named_otherwise.contains(*id));
         asked.extend(others.map(|id| json!({ "person": id })));
         let mut known = BTreeMap::new();
+        let mut no_ids_until = Value::Null;
         for some in asked.chunks(AT_ONCE) {
             let path = ["apps", name, "people", "known-again"];
             let ask = Ask::post(&path, json!({ "people": some }));
@@ -140,10 +148,16 @@ async fn known_again(
             let answer = answer.await?;
             let each = items(&answer, "/people").iter();
             known.extend(each.map(|one| (text(one, "/person"), text(one, "/known"))));
+            no_ids_until = answer.get("no_ids_until").cloned().unwrap_or_default();
         }
         let named_otherwise = named_otherwise.into_iter();
         known.extend(named_otherwise.map(|id| (id, NAMED_OTHERWISE.to_owned())));
-        again.insert(id.clone(), Ok(judged(known, &there, here)));
+        let people = judged(known, &there, here);
+        let known = Known {
+            people,
+            no_ids_until,
+        };
+        again.insert(id.clone(), Ok(known));
     }
     Ok(again)
 }
@@ -368,7 +382,7 @@ fn compared(
                 "not_counted": not_counted, "switch": "no", "known_again": 0, "somebody_else": [], "another": [],
                 "none_kept": [], "told_already": [], "named_otherwise": [], "not_found_there": [],
                 "not_looked_at": [], "not_known_why": null,
-                "other_organizations": 0,
+                "other_organizations": 0, "no_ids_until": null,
             }));
             continue;
         };
@@ -385,11 +399,13 @@ fn compared(
         not_compared.extend(shared_among(&can.union(&could).cloned().collect()));
         same &= only_here.is_empty() && only_there.is_empty() && not_yet.is_empty();
         let both: BTreeSet<_> = can.intersection(&could).collect();
+        let nobody = Known::default();
         let (known, why) = match again.get(id) {
-            Some(Ok(known)) => (known.clone(), None),
-            Some(Err(why)) => (BTreeMap::new(), Some(*why)),
-            None => (BTreeMap::new(), Some(Some(WhyNoIds::Fails))),
+            Some(Ok(known)) => (known, None),
+            Some(Err(why)) => (&nobody, Some(*why)),
+            None => (&nobody, Some(Some(WhyNoIds::Fails))),
         };
+        let (known, no_ids_until) = (known.people.clone(), &known.no_ids_until);
         let named = |is: &str| {
             let who = known.iter().filter(|(_, known)| *known == is);
             who.filter_map(|(id, _)| address(id)).collect::<Vec<_>>()
@@ -437,6 +453,7 @@ fn compared(
             "not_looked_at": not_looked_at,
             "not_known_why": why,
             "other_organizations": here.others.get(name),
+            "no_ids_until": no_ids_until,
             "only_here": only_here,
             "only_there": only_there,
             "not_members_yet": not_yet,
@@ -819,6 +836,12 @@ fn whether_to_switch(app: &Value) -> String {
         let who = names(app, at);
         if !who.is_empty() {
             said.push_str(&format!("\n    {told}: {}\n      {fix}", some(&who)));
+            let until = time(app, "/no_ids_until");
+            if at == "/none_kept" && !until.is_empty() {
+                said.push_str(&format!(
+                    "\n      None is kept before {until}: the app was open to another organization a short while ago."
+                ));
+            }
         }
     }
     said.push_str(&format!("\n    It would know {again} again."));
