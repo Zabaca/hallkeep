@@ -1233,10 +1233,16 @@ fn without_what_is_new(text: &str) -> String {
         let digits = word.strip_suffix('Z');
         digits.is_some_and(|all| !all.is_empty() && all.bytes().all(|c| c.is_ascii_digit()))
     };
+    // The short name of a customer, `customer-6a1d2b3c4d5e`: the end of its id, which can have no digit.
+    let is_customer = |word: &str| {
+        let end = word.strip_prefix("customer-");
+        end.is_some_and(|end| end.len() == 12 && end.bytes().all(|c| c.is_ascii_hexdigit()))
+    };
     let is_new = |word: &str| {
         let digits = word.bytes().filter(u8::is_ascii_digit).count();
         let bare = word.trim_end_matches(|c| !in_a_word(c));
-        digits > 2 || word.len() > 40 || is_reference(bare) || ends_a_time(bare)
+        let is_made = is_reference(bare) || ends_a_time(bare) || is_customer(bare);
+        digits > 2 || word.len() > 40 || is_made
     };
     let words = text.split_inclusive(|c| !in_a_word(c));
     words
@@ -1252,6 +1258,15 @@ fn a_time_is_new_however_short_its_end_is() {
         let text =
             format!("\"joined\": \"2026-12-28T09:37:12{end}Z\", \"kept\": 12, \"by\": \"Zed\"");
         let left = "\"joined\": \"#, \"kept\": 12, \"by\": \"Zed\"";
+        assert_eq!(without_what_is_new(&text), left);
+    }
+}
+
+#[test]
+fn the_name_of_a_new_customer_is_new_also_without_a_digit() {
+    for name in ["customer-6a1d2b3c4d5e", "customer-ebfebdecfdab"] {
+        let text = format!("\"name\": \"{name}\", \"title\": \"customer-facing\"");
+        let left = "\"name\": \"#, \"title\": \"customer-facing\"";
         assert_eq!(without_what_is_new(&text), left);
     }
 }
