@@ -800,7 +800,7 @@ impl Tx<InOrganization> {
         Ok(now)
     }
 
-    async fn save_rules(&mut self, rules: &Rules) -> Result<()> {
+    pub(crate) async fn save_rules(&mut self, rules: &Rules) -> Result<()> {
         sqlx::query("UPDATE organizations SET rules = $2, version = version + 1 WHERE id = $1")
             .bind(self.organization())
             .bind(Json(rules))
@@ -853,6 +853,21 @@ impl Tx<InOrganization> {
         if !was.are_unread() && ways(was) == ways(rules) {
             return Ok(self);
         }
+        if self.an_owner_gets_in(maker, rules, now).await? {
+            Ok(self)
+        } else {
+            Err(OrganizationFailure::RulesShutOutOwners.into())
+        }
+    }
+
+    /// Whether an owner who counts gets in by these rules, with means of their own, or there is no owner at all.
+    /// See [`Self::leaves_someone_in`].
+    pub(crate) async fn an_owner_gets_in(
+        &mut self,
+        maker: Option<PersonId>,
+        rules: &Rules,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
         let begun = sqlx::query_scalar("SELECT created_at FROM organizations WHERE id = $1")
             .bind(self.organization())
             .fetch_one(self.connection())
@@ -872,15 +887,11 @@ impl Tx<InOrganization> {
                 self.is_counted_in(*owner, rules).await?
             };
             if gets_in {
-                return Ok(self);
+                return Ok(true);
             }
         }
         // Without any owner there is none to shut out.
-        if owners.is_empty() {
-            Ok(self)
-        } else {
-            Err(OrganizationFailure::RulesShutOutOwners.into())
-        }
+        Ok(owners.is_empty())
     }
 
     /// Whether no owner gets in, and if so, whether that is because the rules are broken.

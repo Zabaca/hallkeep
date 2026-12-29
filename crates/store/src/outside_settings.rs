@@ -2,10 +2,10 @@
 //! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
 use hallkeep_core::{
-    Acting, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Made, Named,
-    NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
+    Acting, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS, Made,
+    Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, SealedOutsideSecret, WAITING_OF_A_PERSON,
+    Permission, SealedOutsideSecret, WAITING_OF_A_PERSON, WhoCameBy,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -135,6 +135,17 @@ impl OutsideLogins for Store {
         self.take_away(by, NEEDS, |mut tx, _| async move {
             let was = tx.outside_login(login).await?;
             expected(version, was.version)?;
+            if was.on {
+                return Err(OutsideLoginFailure::IsOn.into());
+            }
+            // With it would go by what they are found again (part 4 removes one that was used).
+            let let_in = tx
+                .who_came_by(login, OffsetDateTime::now_utc())
+                .await?
+                .counts;
+            if let_in.people > 0 || let_in.agents > 0 {
+                return Err(OutsideLoginFailure::WasUsed.into());
+            }
             sqlx::query("DELETE FROM outside_logins WHERE organization_id = $1 AND id = $2")
                 .bind(tx.organization())
                 .bind(login.as_uuid())
@@ -145,10 +156,29 @@ impl OutsideLogins for Store {
                 set_up: (&was).into(),
             };
             tx.record(by.actor(), &event).await?;
-            // It was never on, so nobody came in by it.
+            // Nobody comes in by it.
             Ok((tx, (), Ended::no_access()))
         })
         .await
+    }
+
+    async fn turn_off_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        end: &[AgentId],
+        now: OffsetDateTime,
+    ) -> Result<OutsideLoginSettings> {
+        self.turn_off(by, login, end, now).await
+    }
+
+    async fn who_came_by(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        now: OffsetDateTime,
+    ) -> Result<WhoCameBy> {
+        self.let_in(by, login, now).await
     }
 
     async fn outside_login_to_try(
@@ -227,7 +257,7 @@ macro_rules! select {
     ($rest:literal) => {
         concat!(
             "SELECT l.id, l.kind, l.issuer, l.client_id, l.only_claim, l.only_is, l.lets_in,
-                l.title::text, l.tried_at, l.version, l.created_at,
+                l.title::text, l.disabled_at IS NULL AS is_on, l.tried_at, l.version, l.created_at,
                 EXISTS (SELECT FROM outside_secrets s
                     WHERE s.organization_id = l.organization_id AND s.login_id = l.id) AS has_secret
             FROM outside_logins l WHERE l.organization_id = $1 ",
@@ -237,7 +267,7 @@ macro_rules! select {
 }
 use select;
 
-fn named(login: &OutsideLoginSettings) -> Named<OutsideLoginId> {
+pub(crate) fn named(login: &OutsideLoginSettings) -> Named<OutsideLoginId> {
     Named {
         id: login.id,
         name: login.title.clone(),
@@ -266,6 +296,7 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
         has_secret: row.try_get("has_secret")?,
         only: claim.zip(is).map(|(claim, is)| OnlyIf { claim, is }),
         lets_in: LetsIn::from_name(row.try_get("lets_in")?).ok_or_else(unknown)?,
+        on: row.try_get("is_on")?,
         tried_at: row.try_get("tried_at")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,
@@ -273,7 +304,10 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
 }
 
 impl Tx<InOrganization> {
-    async fn outside_login(&mut self, login: OutsideLoginId) -> Result<OutsideLoginSettings> {
+    pub(crate) async fn outside_login(
+        &mut self,
+        login: OutsideLoginId,
+    ) -> Result<OutsideLoginSettings> {
         let row = sqlx::query(select!("AND l.id = $2"))
             .bind(self.organization())
             .bind(login.as_uuid())
@@ -355,6 +389,12 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("outside_login_tried", done).await;
     // One that is there also when none could be made.
     let there = walk.side.outside.id;
+    let done = store.turn_off_outside_login(by, there, &[], now).await;
+    walk.did("turn_off", done).await;
+    walk.fixture
+        .database
+        .run("DELETE FROM outside_people")
+        .await;
     let done = store.remove_outside_login(by, there, None).await;
     walk.did("remove_outside_login", done).await;
 }

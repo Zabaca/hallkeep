@@ -1,14 +1,15 @@
 //! What waits for a person's word, in sentences that someone understands who never heard of keys and
 //! roles. What others wrote stands in quotes.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder, InvitedBy,
-    Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, Risk, Role,
-    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others,
-    day_and_time, saml_place,
+    Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
+    InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
+    OutsideLetIn, Permission, Risk, Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder,
+    SamlNameHeld, SamlSetUp, by_others, day_and_time, saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -130,6 +131,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Invite {} as {}", short(address), a(*role))
         }
         Event::SignInRulesChanged { .. } => "Change how everyone signs in".to_owned(),
+        Event::OutsideLoginTurnedOff { login, .. } => {
+            format!("Turn off the outside login {}", short(&login.name))
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -296,6 +300,55 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
     }
 }
 
+/// What an outside login let in, for whoever turns it off. Of nobody by name (ticket 24).
+fn it_let_in(let_in: &OutsideLetIn) -> Vec<String> {
+    let people = |people, one: &str, many: &str| match people {
+        1 => format!("1 {one}"),
+        _ => format!("{people} {many}"),
+    };
+    if let_in.people == 0 && let_in.agents == 0 {
+        return vec!["Nobody here is connected to it.".to_owned()];
+    }
+    let mut says = Vec::new();
+    for (count, one, many) in [
+        (
+            let_in.people,
+            "person here is connected to it.",
+            "people here are connected to it.",
+        ),
+        (
+            let_in.no_way,
+            "of them has nothing else that gets them in, and needs a recovery.",
+            "of them have nothing else that gets them in, and need a recovery.",
+        ),
+        (
+            let_in.sets_up,
+            "of them has to set something up first, such as a second step.",
+            "of them have to set something up first, such as a second step.",
+        ),
+        (
+            let_in.joined_lately,
+            "of them joined in the last seven days, and what else they have is not told.",
+            "of them joined in the last seven days, and what else they have is not told.",
+        ),
+        (
+            let_in.address_not_said,
+            "of them has not said yet that their address is theirs, and what else they have is not told.",
+            "of them have not said yet that their addresses are theirs, and what else they have is not told.",
+        ),
+        (
+            let_in.agents,
+            "agent has a key that was made by somebody who had come in by it, and goes on.",
+            "agents have a key that was made by somebody who had come in by it, and go on.",
+        ),
+    ] {
+        if count > 0 {
+            says.push(people(count, one, many));
+        }
+    }
+    says
+}
+
 /// What a new app with SAML is set up as, beside what is said with its id. Each setting is named, so that
 /// whoever says yes has read all that the yes makes.
 fn set_up_as(set_up: &SamlSetUp) -> String {
@@ -377,6 +430,30 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
         says.push("It needs a first and a last name of each person.".to_owned());
     }
     says.join(" ")
+}
+
+/// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
+/// ask for it (`let-in`).
+pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
+    let has_counts = |event: &Event| {
+        matches!(
+            event,
+            Event::OutsideLoginTurnedOff {
+                let_in: Some(_),
+                ..
+            }
+        )
+    };
+    if by.may(Permission::ChangeOrganization) || !asked.events.iter().any(has_counts) {
+        return Cow::Borrowed(asked);
+    }
+    let mut asked = asked.clone();
+    for event in &mut asked.events {
+        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
+            *let_in = None;
+        }
+    }
+    Cow::Owned(asked)
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -1276,6 +1353,22 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Change what everyone here needs to sign in. {}",
             settings::say(changes)
         ),
+        Event::OutsideLoginTurnedOff {
+            login,
+            set_up,
+            let_in,
+        } => {
+            let whole = format!(
+                "Turn off the outside login {}, which leads to {}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            );
+            let let_in = let_in.as_ref().map_or_else(
+                || vec!["How many come in by it is told to an admin.".to_owned()],
+                it_let_in,
+            );
+            [vec![whole], let_in].concat().join(" ")
+        }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
         }
@@ -2396,6 +2489,55 @@ mod tests {
             assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
             assert_eq!(will(&event, &[]), words);
         }
+    }
+
+    /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
+    #[test]
+    fn turning_off_an_outside_login_says_whom_it_shuts_out() {
+        let off = |let_in| {
+            Event::OutsideLoginTurnedOff {
+            login: Named {
+                id: hallkeep_core::OutsideLoginId::new(),
+                name: "Work".to_owned(),
+            },
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "open_id", "issuer": "https://login.northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            let_in: Some(let_in),
+        }
+        };
+        let begins = "Turn off the outside login \"Work\", which leads to \"https://login.northwind.example\". Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
+        let nobody = off(OutsideLetIn::default());
+        assert_eq!(
+            will(&nobody, &[]),
+            format!("{begins} Nobody here is connected to it.")
+        );
+        let some = off(OutsideLetIn {
+            people: 12,
+            joined_lately: 1,
+            address_not_said: 2,
+            sets_up: 1,
+            no_way: 3,
+            agents: 1,
+        });
+        assert_eq!(
+            will(&some, &[]),
+            format!(
+                "{begins} 12 people here are connected to it. 3 of them have nothing else that gets them in, and need a recovery. 1 of them has to set something up first, such as a second step. 1 of them joined in the last seven days, and what else they have is not told. 2 of them have not said yet that their addresses are theirs, and what else they have is not told. 1 agent has a key that was made by somebody who had come in by it, and goes on."
+            )
+        );
+        let mut asked = asked(vec![
+            some,
+            Event::SignInRulesChanged {
+                changes: Vec::new(),
+            },
+        ]);
+        asked.risks = [Risk::ChangesSignInRules].into();
+        assert_eq!(
+            title(&asked),
+            "Turn off the outside login \"Work\", and 1 more thing"
+        );
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

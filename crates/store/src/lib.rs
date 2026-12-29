@@ -55,6 +55,7 @@ mod organization;
 mod outside_logins;
 mod outside_people;
 mod outside_settings;
+mod outside_switch;
 mod people;
 mod plans;
 mod previews;
