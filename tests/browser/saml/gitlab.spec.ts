@@ -8,6 +8,7 @@ import {
   add,
   changesCertificate,
   give,
+  goesOverByItself,
   isTurnedOffAndOn,
   leaveApp,
   login,
@@ -207,6 +208,28 @@ test("joining by address gives an account to whoever has the address next", asyn
   expect(await api(admin, `/users/${before.id}/block`, {})).toBe(true);
   await opens(kim);
   await expect(kim.page.getByText("Your account has been blocked")).toBeVisible();
+});
+
+test("it goes over to another certificate by itself, with both and with one", async () => {
+  test.setTimeout(30 * 60_000);
+  const tells = async (certificate: string) => {
+    writeSettings(certificate, false);
+    await reads();
+  };
+  await goesOverByItself("gitlab", () => tells(eachCertificate()), async () => void (await getsIn(owner)));
+
+  // It has room for one, so nobody gets in from here on until Hallkeep is told that it has the new one.
+  await tells(oneCertificate());
+  hk("saml", "new-key");
+  hk("saml", "sign-with", login().keys.find((one) => one.state === "next")?.id ?? "", "--apps-stay");
+  await getsIn(owner);
+  await tells(oneCertificate());
+  await opens(owner);
+  // Why, it says in other words than with several certificates. That it was the key is seen next.
+  await expect(owner.page.getByText("Could not authenticate you from")).toBeVisible();
+  hk("saml", "sign-with", login().keys.find((one) => one.state === "active")?.id ?? "", "--app", "gitlab");
+  await getsIn(owner);
+  hk("saml", "end-key", login().keys.find((one) => one.state === "former")?.id ?? "");
 });
 
 test("the certificate is changed, with both in between", async () => {

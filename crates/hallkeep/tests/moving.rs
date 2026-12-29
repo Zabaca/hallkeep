@@ -821,15 +821,13 @@ async fn no_app_is_told_a_name_from_before_of_whoever_stays_behind_by_now() {
         all[1]["is_active"] = json!(false);
         all.remove(2);
     }
-    let named = [
-        ("Is Disabled", "gone_there"),
-        ("Is Gone", "gone_there"),
-        ("Writes Address", "came_with_another_login"),
-    ];
+    let gone = [("Is Disabled", "gone_there"), ("Is Gone", "gone_there")];
+    let named = [("Writes Address", "came_with_another_login")];
     let ids = "SELECT string_agg(k.name_there || ' ' || i.called, ', ')
         FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
     let done = there.brings(&first, "");
     assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(names(&done["gone_there"]), gone);
     assert_eq!(there.value(ids).await, "login4 hash-4");
     let (second, path) = there.asks();
     let page = there.owner.0.get(&path).await.body;
@@ -843,12 +841,21 @@ async fn no_app_is_told_a_name_from_before_of_whoever_stays_behind_by_now() {
     there.says_yes(&path).await;
     let done = there.brings(&second, "");
     assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(names(&done["gone_there"]), gone);
     assert_eq!(there.value(ids).await, "login4 hash-4");
     let (_, said) = there.types(&format!("--move {second}"));
+    // Whoever is gone has no other name there, and is not said to.
+    let (_, after) = said.split_once("Have another sign-in name").unwrap();
+    let (other, gone) = after
+        .split_once("Are here, and are disabled in authentik or gone from it:")
+        .unwrap();
     assert!(
-        said.contains("They came with the sign-in name login3"),
+        other.contains("Writes Address") && !other.contains("Is Gone"),
         "{said}"
     );
+    for says in ["name login2", "Is Disabled", "name login3", "Is Gone"] {
+        assert!(gone.contains(says), "{says}: {said}");
+    }
 }
 
 /// Refusal R41: a page of another version is not shown, and a yes to it brings nobody, though nothing of it was
@@ -1443,9 +1450,9 @@ async fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
         ("Ann Same", "came_with_another_login"),
         ("Kim Aziz", "came_with_another_login"),
         ("Lee Hart", "came_with_another_login"),
-        ("Max Roth", "gone_there"),
     ];
     assert_eq!(names(&done["other_sign_in_name"]), others);
+    assert_eq!(names(&done["gone_there"]), [("Max Roth", "gone_there")]);
     assert_eq!(done["apps"][0]["kept"], done["apps"][0]["of"]);
     assert_eq!(done["apps"][0]["told_another_sign_in_name"], 4);
     let kept = "SELECT string_agg(name_there, ' ' ORDER BY id_there) FROM known_elsewhere";
@@ -1455,7 +1462,7 @@ async fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
         "They came with the sign-in name login1, and have login3 there by now.",
         "They came with the sign-in name login2, and have lee.hart there by now. That is not as the owner read it",
         "Until then, do not switch an app that is told one.",
-        "4 people have another one here than there, as said above. Where the one here is not their own, do not switch this app",
+        "4 people are here with one that is not what they sign in with there, as said above. Where it is not their own, do not switch this app",
     ] {
         assert!(said.contains(says), "{says}: {said}");
     }
@@ -1523,6 +1530,81 @@ async fn whoever_wrote_their_sign_in_name_is_named_as_known() {
         }
         assert!(!said.contains("it knows"), "{said}");
     }
+}
+
+/// Refusal R41: somebody wrote the sign-in name of the boss themselves, and an admin there put it right, as the command
+/// says. Of the name that they were given then nobody says that they wrote it: it would look like the wrong one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_was_put_right_there_is_not_said_to_be_their_own_writing() {
+    let mut kim = person(1, "Kim Aziz");
+    kim["is_told_by_login"] = json!(true);
+    kim["date_joined"] = json!("2026-06-02T10:00:00Z");
+    kim["username"] = json!("robin.boss");
+    kim["wrote_login"] = json!("robin.boss");
+    let mut there = Move::of(vec![kim]).await;
+    let known = "wrote this sign-in name themselves";
+    let (_, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(page.contains(known), "{page}");
+    there.whole().await;
+    there.people.lock().unwrap()[0]["username"] = json!("kim.aziz");
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(!page.contains(known), "{page}");
+    there.says_yes(&path).await;
+    let done = there.brings(&id, "");
+    assert_eq!(done["sign_in_names_put_right"], 1);
+    assert_eq!(done["wrote_sign_in_name_themselves"], json!([]));
+}
+
+/// Refusal R41: whoever is here is named as having written their sign-in name also when this run left them out, and
+/// whoever is not here is not. Of how many nobody can say it is said as well, with where they are named.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_was_left_out_and_is_here_is_named_as_having_written_theirs() {
+    let all = ["Kim Aziz", "Lee Hart", "Max Roth"].iter().zip(1..);
+    let all = all.map(|(name, number)| {
+        let mut one = person(number, name);
+        one["is_told_by_login"] = json!(true);
+        // Max was there before the log begins.
+        if number < 3 {
+            one["date_joined"] = json!("2026-06-02T10:00:00Z");
+            one["wrote_login"] = json!(format!("login{number}"));
+        }
+        one
+    });
+    let mut there = Move::of(all.collect()).await;
+    let people = there.people.clone();
+    let set = |at: usize, key: &str, to: &str| people.lock().unwrap()[at][key] = json!(to);
+    let id = there.agreed().await;
+    set(1, "name", "Lee Hart Since");
+    let done = there.brings(&id, "");
+    let left_out = |done: &Value, name| {
+        assert_eq!(names(&done["not_brought"]), [(name, "changed_there")]);
+    };
+    let wrote = |done: &Value| {
+        let wrote = &done["wrote_sign_in_name_themselves"];
+        assert_eq!(names(wrote), [("Kim Aziz", "wrote_sign_in_name")]);
+        assert_eq!(done["may_have_written_sign_in_name"], 1);
+    };
+    left_out(&done, "Lee Hart");
+    wrote(&done);
+
+    // Lee is as before, but only in the page: they never came. Kim did, and is left out by now.
+    set(0, "name", "Kim Aziz Since");
+    let done = there.brings(&id, "");
+    assert_eq!(
+        names(&done["not_brought"]),
+        [("Kim Aziz", "changed_there"), ("Lee Hart", "changed_there")]
+    );
+    let named = &done["wrote_sign_in_name_themselves"];
+    assert_eq!(names(named), [("Kim Aziz Since", "wrote_sign_in_name")]);
+
+    let (_, said) = there.types(&format!("--move {id}"));
+    let says = "Of 1 person nobody can say whether they wrote the sign-in name themselves that they have in authentik. The page that the owner read names them.";
+    assert!(said.contains(says), "{said}");
+    let (_, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(page.contains("may have written that themselves"), "{page}");
 }
 
 /// Once ids are kept, a later page on which nothing can be read of the app does not make the command say that there

@@ -436,10 +436,12 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
             (None, false) => "kept",
             other => panic!("{other:?}"),
         };
-        // Only of what the log says it is said that they did.
-        let is_known = signed_up || wrote.login == ByLog::Changed;
-        assert_eq!(list.changed.wrote_logins.contains(&one), is_known);
-        (kept, list.changed.logins.contains(&one))
+        // Only of the one that they have now, by the log, it is said that they did.
+        let is_known = list.changed.wrote_logins.contains(&one);
+        assert_eq!(is_known, wrote.has_login_they_wrote);
+        let may_have = list.changed.logins.contains(&one);
+        assert!(may_have || !signed_up && !is_known);
+        (kept, may_have)
     };
     let wrote = |known_by, by_code, wrote| kept(known_by, by_code, wrote, false);
     // Whoever signed themselves up on a page that has no upn did not write the one they have.
@@ -471,6 +473,11 @@ fn an_id_that_somebody_wrote_is_not_kept_though_nobody_can_write_it_any_more() {
         // An id that is made of something else stays, and what they sign in as is named for the apps that are told it.
         assert_eq!(wrote(KnownBy::Login, false, any), ("kept", false));
         assert_eq!(wrote(KnownBy::Upn, false, login), ("kept", told));
+        let theirs = Wrote {
+            has_login_they_wrote: by_log == ByLog::Changed,
+            ..login
+        };
+        assert_eq!(wrote(KnownBy::Upn, false, theirs), ("kept", told));
         assert_eq!(wrote(KnownBy::Hashed, false, login), ("kept", told));
         // An owner says of each address that it is theirs, so it is kept. Whoever wrote it is named at the app too.
         let address = Wrote {

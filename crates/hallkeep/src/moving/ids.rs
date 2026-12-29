@@ -27,7 +27,7 @@ pub struct Ids<'a> {
     pub by: (MoveId, [u8; 32]),
     pub agreed: &'a MoveList,
     pub now: &'a MoveList,
-    /// So many are here with another sign-in name than the one there.
+    /// So many are here with a sign-in name that is not what they sign in with there. Some are gone from there.
     pub other_logins: usize,
     /// So many have one there that they wrote themselves.
     pub wrote_logins: usize,
@@ -349,8 +349,8 @@ impl AtApp<'_> {
         }
         if self.other_logins > 0 {
             said += &format!(
-                "\nIt is also told a sign-in name, and {} another one here than there, as said above. Where the one here is not their own, do not switch this app: with another person's they could find that person's things.",
-                many(self.other_logins, "person has", "people have")
+                "\nIt is also told a sign-in name, and {} here with one that is not what they sign in with there, as said above. Where it is not their own, do not switch this app: with another person's they could find that person's things.",
+                many(self.other_logins, "person is", "people are")
             );
         }
         if !wrong.is_empty() {

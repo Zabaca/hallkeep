@@ -6,6 +6,8 @@
 
 mod support;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{AppId, Mention};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -15,6 +17,10 @@ const LOOK: &str = "/api/v1/organizations/northwind-dental/look";
 const HELP: &str = "https://help.example.com/sign-in";
 const TERMS: &str = "https://example.com/terms?v=2#people";
 const PRIVACY: &str = "https://example.com/privacy";
+/// 240 by 72, with a note in the file.
+const NOTED: &str = "iVBORw0KGgoAAAANSUhEUgAAAPAAAABIAQMAAADyAurJAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAADUExURRp/ZFSz2wQAAAAYdEVYdGNvbW1lbnQAbWFkZS1hdC10aGUtZGVza0iDNugAAAAZSURBVEjHY2AYBaNgFIyCUTAKRsEoGBoAAAi4AAG7G+6bAAAAAElFTkSuQmCC";
+/// 100 by 40, another one.
+const PALE: &str = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAQMAAAAyts0AAAAAA1BMVEX09PDY2jBzAAAAD0lEQVQoz2NgGAWjgHgAAAIwAAEse+c0AAAAAElFTkSuQmCC";
 
 async fn app(owner: &mut Browser, name: &str) -> Mention<AppId> {
     let short = name.to_lowercase();
@@ -211,10 +217,15 @@ async fn an_invitation_and_my_apps_look_as_their_organization() {
         assert!(!answer.contains(part), "{part}: {answer}");
     }
 
+    // With a picture too, which the page of apps does not show, and neither does signing out fail.
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(PALE)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
     let page = owner.get("/apps").await;
-    assert_eq!(page.status, 200);
+    assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
     assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+    assert_eq!(owner.get("/sign-out").await.status, 200);
 }
 
 /// A page that decides about Hallkeep itself, and a page that says that something is wrong, is never
@@ -313,6 +324,14 @@ async fn a_page_of_an_app_whose_organization_has_ended_takes_no_others_look() {
         "sam@example.com",
     ];
     run(&server.database, &create);
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(NOTED)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let picture = said.json()["shown"]["picture"]["address"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(fetch(&server, &picture).await.0, 200);
     server
         .database
         .run(
@@ -327,13 +346,15 @@ async fn a_page_of_an_app_whose_organization_has_ended_takes_no_others_look() {
         &server.database,
         &["end-organization", "northwind-dental", "--yes"],
     );
+    // Nor is its picture given out any more, to whoever has its address.
+    assert_eq!(fetch(&server, &picture).await.0, 404);
     // With one left, a sign-in for no app looks as that one.
     let page = browser.get("/sign-in").await;
     assert!(page.body.contains("southwind.example.net"), "{}", page.body);
     let page = browser.get(&format!("/sign-in?request={id}")).await;
     assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("Wiki"), "{}", page.body);
-    for theirs in ["southwind.example.net", "990000"] {
+    for theirs in ["southwind.example.net", "990000", "/look/"] {
         assert!(!page.body.contains(theirs), "{}", page.body);
     }
 }
@@ -390,6 +411,292 @@ async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
     assert_eq!(status, 200, "{said}");
     let page = guest.get("/sign-in").await;
     assert!(!page.body.contains("example.com/terms"), "{}", page.body);
+}
+
+fn file(of: &str) -> Vec<u8> {
+    STANDARD.decode(of).unwrap()
+}
+
+/// As anybody fetches it, without a cookie: the status, the headers that matter, and the bytes.
+async fn fetch(server: &Server, address: &str) -> (u16, [String; 4], Vec<u8>) {
+    let answer = reqwest::get(format!("{}{address}", server.base))
+        .await
+        .unwrap();
+    let status = answer.status().as_u16();
+    let headers = [
+        "content-type",
+        "content-security-policy",
+        "cache-control",
+        "cross-origin-resource-policy",
+    ]
+    .map(|name| {
+        let value = answer.headers().get(name);
+        value.map_or_else(String::new, |value| value.to_str().unwrap().to_owned())
+    });
+    (status, headers, answer.bytes().await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn a_picture_is_on_the_question_side_and_is_given_out_drawn_anew() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(NOTED)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let shown = said.json()["shown"]["picture"].clone();
+    let address = shown["address"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (&shown["width"], &shown["height"]),
+        (&json!(240), &json!(72))
+    );
+    // In JSON too, and for a dark screen.
+    let said = owner
+        .put(&format!("{own}-dark"), &json!({ "picture": PALE }))
+        .await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let dark = said.json()["shown"]["picture_dark"]["address"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki)).await;
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    let (question, answer) = halves(&page);
+    let light = format!(
+        "<img class=\"look-picture\" src=\"{address}\" width=\"240\" height=\"72\" alt=\"\">"
+    );
+    assert!(question.contains(&light), "{question}");
+    let source = format!("<source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark}\"");
+    assert!(question.contains(&source), "{question}");
+    assert!(
+        !answer.contains("<img") && !answer.contains("/look/"),
+        "{answer}"
+    );
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("img-src 'self';"), "{policy}");
+
+    // Given to anybody who knows both, as a picture that no browser runs, without what the file said.
+    let (status, headers, png) = fetch(&server, &address).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers,
+        [
+            "image/png",
+            "default-src 'none'; sandbox",
+            "public, max-age=86400",
+            "same-origin"
+        ]
+    );
+    assert!(png.starts_with(b"\x89PNG"));
+    assert!(!png.windows(16).any(|some| some == b"made-at-the-desk"));
+    // Where there is nothing, nobody learns whether there is such an organization.
+    let parts: Vec<_> = address.split('/').collect();
+    let (organization, name) = (parts[3], parts[4]);
+    let nobody = "01890a5d-ac96-774b-bcce-b302099a8057";
+    let none = format!("{}.png", "0".repeat(64));
+    let mut said = Vec::new();
+    for address in [
+        format!("/look/picture/{organization}/{none}"),
+        format!("/look/picture/{nobody}/{name}"),
+        format!("/look/picture/{nobody}/{none}"),
+        format!("/look/picture/northwind-dental/{name}"),
+        format!(
+            "/look/picture/{organization}/{}",
+            name.trim_end_matches(".png")
+        ),
+        // A name with a quote in it gets no further than a name that nothing has.
+        format!("/look/picture/{organization}/{}%27.png", "0".repeat(63)),
+    ] {
+        let (status, headers, body) = fetch(&server, &address).await;
+        assert_eq!(status, 404, "{address}");
+        // Each says its own number, and nothing else differs.
+        let body = String::from_utf8(body).unwrap();
+        said.push((headers, body.len()));
+    }
+    said.dedup();
+    assert_eq!(said.len(), 1, "{said:?}");
+
+    // Once no look names it, it is gone.
+    let gone = owner.delete(&own).await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert_eq!(fetch(&server, &address).await.0, 404);
+    let page = browser.get("/sign-in").await;
+    assert!(
+        page.body.contains("class=\"look-picture dark-only\""),
+        "{}",
+        page.body
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let own = format!("{LOOK}/picture");
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".to_vec();
+    let mut cut = file(NOTED);
+    cut.truncate(60);
+    let mut huge = file(NOTED);
+    huge.resize(513 * 1024, 0);
+    let mut wide = file(NOTED);
+    // The width in the header, far over what is taken.
+    wide[16..20].copy_from_slice(&40_000_u32.to_be_bytes());
+    for (kind, sent, code) in [
+        ("image/svg+xml", svg.clone(), "content_type_wrong"),
+        ("text/html", file(NOTED), "content_type_wrong"),
+        (
+            "multipart/form-data; boundary=x",
+            file(NOTED),
+            "content_type_wrong",
+        ),
+        ("image/png", svg.clone(), "picture_refused"),
+        (
+            "image/jpeg",
+            b"GIF89a\x01\0\x01\0".to_vec(),
+            "picture_refused",
+        ),
+        ("image/png", cut, "picture_refused"),
+        ("image/png", wide, "picture_refused"),
+        // A file is held to the size of a picture before anything is made of it.
+        ("image/png", huge, "body_too_long"),
+        ("image/png", vec![0; 800 * 1024], "body_too_long"),
+    ] {
+        // The limits of a file are said to one that is over them, and what a photo may be with them.
+        let over = sent.len() > 512 * 1024;
+        let said = owner.put_file(&own, kind, sent).await;
+        assert!((400..500).contains(&said.status), "{kind}: {}", said.body);
+        assert_eq!(said.json()["code"], code, "{kind}: {}", said.body);
+        let to_do = said.json()["fix"].as_str().unwrap().to_owned();
+        assert_eq!(to_do.contains("1024"), over, "{kind}: {}", said.body);
+        assert_eq!(to_do.contains("300 by 400"), over, "{kind}: {}", said.body);
+    }
+    let said = owner.put(&own, &json!({ "picture": "not base64!" })).await;
+    assert_eq!(said.json()["field"], "picture", "{}", said.body);
+    let is = owner.get(LOOK).await;
+    assert_eq!(is.json()["set"]["picture"], Value::Null, "{}", is.body);
+
+    // Another site cannot send one, and neither can somebody who is not signed in.
+    let request = reqwest::Client::new()
+        .put(format!("{}{own}", server.base))
+        .header("content-type", "image/png")
+        .body(file(NOTED));
+    assert_eq!(request.send().await.unwrap().status().as_u16(), 401);
+
+    // Each file is read and drawn anew, so there are only so many in an hour.
+    let mut last = None;
+    for _ in 0..31 {
+        let said = owner.put_file(&own, "image/png", svg.clone()).await;
+        last = Some(said);
+    }
+    let last = last.unwrap();
+    assert_eq!(last.status, 429, "{}", last.body);
+    assert!(last.header("retry-after").parse::<u32>().unwrap() > 0);
+}
+
+/// A picture on the page where people sign in can say anything, so a person sees it and says yes.
+#[tokio::test]
+async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let own = format!("{LOOK}/picture");
+    let first = owner.put_file(&own, "image/png", file(PALE)).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    let key = json!({ "agent": "helper-agent", "role": "admin", "expires_in_days": 5 });
+    let keys = "/api/v1/organizations/northwind-dental/keys";
+    let made = owner.post(keys, &key).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = made.json()["secret"].as_str().unwrap().to_owned();
+    let answer = reqwest::Client::new()
+        .put(format!("{}{own}", server.base))
+        .bearer_auth(&key)
+        .header("content-type", "image/png")
+        .body(file(NOTED))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status().as_u16(), 202);
+    let said = answer.json::<Value>().await.unwrap();
+    // Neither the answer to the agent nor what it reads afterwards carries the file, as it was sent or
+    // as it is kept.
+    let carries = |text: &str| text.contains("iVBORw0KGgo") || text.contains("made-at-the-desk");
+    assert!(!carries(&said.to_string()), "{said}");
+    let waits = said["approval"]["id"].as_str().unwrap();
+    let of = "/api/v1/organizations/northwind-dental";
+    for path in [format!("{of}/approvals/{waits}"), format!("{of}/approvals")] {
+        let read = reqwest::Client::new()
+            .get(format!("{}{path}", server.base))
+            .bearer_auth(&key);
+        let read = read.send().await.unwrap().text().await.unwrap();
+        assert!(read.contains(waits) && !carries(&read), "{path}: {read}");
+    }
+    assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    let guest = server.browser().get("/sign-in").await;
+    assert!(guest.body.contains("width=\"100\""), "{}", guest.body);
+
+    let path = said["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(support::ISSUER).unwrap().to_owned();
+    let page = owner.get(&path).await;
+    assert!(
+        page.body.contains("The picture that would be shown"),
+        "{}",
+        page.body
+    );
+    // The page holds the picture in itself, so that nobody is asked about one that did not come.
+    assert!(
+        page.body
+            .contains("src=\"data:image/png;base64,iVBORw0KGgo"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("src=\"/look/picture/"), "{}", page.body);
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("img-src 'self' data:;"), "{policy}");
+    // Who is not signed in sees neither the change nor its picture.
+    let strangers = server.browser().get(&path).await;
+    assert!(!strangers.body.contains("base64"), "{}", strangers.body);
+
+    // A picture that cannot be drawn is not there to see, and there is no yes to it.
+    let kept = "SELECT request FROM approvals";
+    server
+        .database
+        .run(format!(
+            "CREATE TABLE kept AS {kept}; UPDATE approvals SET request = '\\x00'"
+        ))
+        .await;
+    let blind = owner.get(&path).await;
+    assert!(
+        blind.body.contains("you cannot say yes to it yet"),
+        "{}",
+        blind.body
+    );
+    assert!(!blind.body.contains("value=\"yes\""), "{}", blind.body);
+    assert!(!blind.body.contains("base64"), "{}", blind.body);
+    assert!(blind.body.contains("value=\"no\""), "{}", blind.body);
+    server
+        .database
+        .run("UPDATE approvals SET request = kept.request FROM kept; DROP TABLE kept")
+        .await;
+    let page = owner.get(&path).await;
+
+    let yes = format!(
+        "form={}&seen={}&answer=yes",
+        page.form_token(),
+        field(&page.body, "seen")
+    );
+    let done = owner.submit(&path, yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    let guest = server.browser().get("/sign-in").await;
+    assert!(guest.body.contains("width=\"240\""), "{}", guest.body);
+    let log = owner
+        .get("/api/v1/organizations/northwind-dental/audit-log")
+        .await;
+    assert!(log.body.contains("look_changed"), "{}", log.body);
+    assert!(!carries(&log.body), "{}", log.body);
+    // Once it is answered, what waited is not given out any more.
+    let gone = owner.get(&path).await;
+    assert!(!gone.body.contains("base64"), "{}", gone.body);
 }
 
 /// What an agent asks for an app waits as what it asks for the organization does.

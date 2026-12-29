@@ -29,6 +29,7 @@ mod called;
 mod changes;
 mod codes;
 mod customers;
+mod deletions;
 mod departures;
 mod ending;
 mod error;
@@ -176,6 +177,8 @@ struct Pages {
     apps_shown: Together<hallkeep_core::AppId, hallkeep_core::OfApp>,
     /// The look of the only organization.
     only_look: Together<(), hallkeep_core::Look>,
+    /// The pictures of looks, by their organizations and hashes.
+    pictures: Together<(Uuid, String), Arc<[u8]>>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
     /// By their links.

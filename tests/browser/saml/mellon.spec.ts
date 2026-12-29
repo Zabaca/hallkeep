@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { answers, appUrl, browserSettings, compose, hk, inside, invite, keptOut, type Person, tries } from "../apps/common.ts";
-import { add, allowed, changesCertificate, give, inTheApp, isTurnedOffAndOn, leaveApp, openFromMyApps, start } from "./common.ts";
+import { add, allowed, changesCertificate, give, goesOverByItself, inTheApp, isTurnedOffAndOn, leaveApp, openFromMyApps, start } from "./common.ts";
 
 test.describe.configure({ mode: "serial" });
 test.use({ ...browserSettings, screenshot: "only-on-failure" });
@@ -72,12 +72,18 @@ test("a second app with the same id is another account, with people of its own",
   await keptOut(owner.page);
 });
 
+const fetches = () => {
+  inside("app", "/fetch");
+  inside("app", "apache2ctl", "graceful");
+};
+
+test("it goes over to another certificate by itself, and reads both while it stays", async () => {
+  await goesOverByItself("one", fetches, async () => void (await getsIn(owner)), ["two"]);
+});
+
 test("the certificate is changed, with both in between", async () => {
   await changesCertificate(
-    () => {
-      inside("app", "/fetch");
-      inside("app", "apache2ctl", "graceful");
-    },
+    fetches,
     async () => void (await getsIn(owner)),
     async () => {
       await leaveApp(owner);
