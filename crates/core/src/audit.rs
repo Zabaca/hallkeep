@@ -10,8 +10,8 @@ use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
     MembershipId, Mention, MoveId, OrganizationId, PlanId, PreviewId, Proven, Reason, Role,
-    SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp, SignInRefusal,
-    SignedInBy,
+    SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp,
+    SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -583,6 +583,12 @@ pub enum Event {
         /// The member is among them when they get back what they were called.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         was: Vec<SamlIdHolder>,
+        /// Who of them had it at another account of the service.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        there: Vec<SamlNameHeld>,
+        /// Those have it there still.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
         changes: Vec<Change>,
     },
 
@@ -1794,6 +1800,8 @@ mod tests {
                     app: app.clone(),
                     member: member.clone(),
                     was: Vec::new(),
+                    there: Vec::new(),
+                    kept: false,
                     changes: called.clone(),
                 },
                 json!({
@@ -1806,11 +1814,17 @@ mod tests {
                     app: app.clone(),
                     member: member.clone(),
                     was: vec![kim()],
+                    there: vec![SamlNameHeld {
+                        app: app.clone(),
+                        person: member.clone(),
+                    }],
+                    kept: true,
                     changes: called,
                 },
                 json!({
                     "kind": "saml_person_id_changed", "app": wiki, "member": robin,
                     "was": [{ "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" }],
+                    "there": [{ "app": wiki, "person": robin }], "kept": true,
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),

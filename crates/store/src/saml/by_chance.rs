@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_core::{
     Acting, AppId, ApprovalFailure, ApprovalId, Approvals, Asked, Event, Failure, MembershipId,
     PersonId, Ref, SamlAccount, SamlAddress, SamlApps, SamlAttribute, SamlChange, SamlConnection,
-    SamlFailure, SamlNameFrom, SamlOpened, SamlOpening, SamlSource, Yes, decide_access,
+    SamlFailure, SamlNameFrom, SamlNameThere, SamlOpened, SamlOpening, SamlSource, Yes,
+    decide_access,
 };
 
 use super::tests::{
@@ -47,7 +48,13 @@ impl Chance {
 enum Work {
     Add(SamlConnection, bool),
     Change(AppId, SamlChange),
-    Give(AppId, MembershipId, Option<String>, Vec<MembershipId>),
+    Give(
+        AppId,
+        MembershipId,
+        Option<String>,
+        Vec<MembershipId>,
+        Option<SamlNameThere>,
+    ),
 }
 
 /// The server that an address is at.
@@ -83,7 +90,7 @@ struct Word {
     name: String,
     to: PersonId,
     had: BTreeSet<PersonId>,
-    /// The apps that a person had said to be other accounts, so it was not said of those.
+    /// The apps where whoever had it keeps it, so it was not said of those.
     apart: BTreeSet<AppId>,
 }
 
@@ -138,10 +145,6 @@ impl Real {
                 .iter()
                 .all(|one| !mine.contains(workspace(one)))
         })
-    }
-
-    fn are_apart(&self, one: AppId, other: AppId) -> bool {
-        self.apart.contains(&(one, other)) || self.apart.contains(&(other, one))
     }
 
     /// The app is set up so from now on. `read` is what a person was shown, if one had to be asked, and who
@@ -207,11 +210,16 @@ impl Real {
         was.attributes = attributes;
     }
 
-    fn is_given(&mut self, app: AppId, name: &str, to: PersonId, had: BTreeSet<PersonId>) {
+    fn is_given(
+        &mut self,
+        app: AppId,
+        name: &str,
+        to: PersonId,
+        had: BTreeSet<PersonId>,
+        apart: BTreeSet<AppId>,
+    ) {
         let id = self.apps[&app].id.clone();
         self.knows_from.insert((id, app));
-        let apart = self.was.keys().map(|(_, other)| *other);
-        let apart = apart.filter(|other| self.are_apart(app, *other)).collect();
         self.words.push(Word {
             at: self.step,
             app_id: self.apps[&app].id.clone(),
@@ -287,6 +295,8 @@ struct World {
     robot: Acting,
     waits: Vec<Waiting>,
     names: usize,
+    /// Where whoever has the name that is given now keeps it.
+    kept_at: BTreeSet<AppId>,
     seen: Seen,
     log: Vec<String>,
 }
@@ -321,6 +331,7 @@ impl World {
             real: Real::default(),
             waits: Vec::new(),
             names: 0,
+            kept_at: BTreeSet::new(),
             seen: Seen::default(),
             log: vec![format!("seed {seed}")],
         }
@@ -400,7 +411,7 @@ impl World {
         let whom = *self.chance.of(&whom);
         let name = (*self.chance.of(&NAMES)).to_owned();
         let name = self.chance.percent(85).then_some(name);
-        Some(Work::Give(app, whom, name, Vec::new()))
+        Some(Work::Give(app, whom, name, Vec::new(), None))
     }
 
     fn person_of(&self, one: MembershipId) -> PersonId {
@@ -428,9 +439,10 @@ impl World {
                 let changed = store.change_saml_app(by, &one, None, change).await;
                 changed.map(|_| *app)
             }
-            Work::Give(app, whom, name, was) => {
+            Work::Give(app, whom, name, was, there) => {
                 let app_ref = Ref::Id(*app);
-                let set = store.set_saml_person_id(by, &app_ref, *whom, name.as_deref(), was);
+                let set =
+                    store.set_saml_person_id(by, &app_ref, *whom, name.as_deref(), was, *there);
                 set.await.map(|()| *app)
             }
         }
@@ -454,24 +466,31 @@ impl World {
                 self.real
                     .is_set_up(*app, becomes, change.another_account, by);
             }
-            Work::Give(app, whom, name, was) => {
+            Work::Give(app, whom, name, was, there) => {
                 let Some(name) = name else { return };
-                let had = match by {
+                let (had, kept) = match by {
                     // Only this can say whom an agent named with a yes.
                     By::WithYes(events) => events
                         .iter()
                         .find_map(|event| match event {
-                            Event::SamlPersonIdChanged { was, .. } => Some(was),
+                            Event::SamlPersonIdChanged {
+                                was, there, kept, ..
+                            } => {
+                                let was = was.iter().map(|one| one.id).collect();
+                                let at = there.iter().filter(|_| *kept).map(|one| one.app.id);
+                                Some((was, at.collect()))
+                            }
                             _ => None,
                         })
-                        .map(|was| was.iter().map(|one| one.id).collect())
                         .unwrap_or_default(),
-                    By::Person => was.clone(),
-                    By::AgentAlone => Vec::new(),
+                    By::Person => (was.clone(), self.kept_at.clone()),
+                    By::AgentAlone => (Vec::new(), BTreeSet::new()),
                 };
+                assert!(there.is_some() || kept.is_empty());
                 self.seen.took_over += usize::from(!had.is_empty());
                 let had = had.iter().map(|one| self.person_of(*one)).collect();
-                self.real.is_given(*app, name, self.person_of(*whom), had);
+                self.real
+                    .is_given(*app, name, self.person_of(*whom), had, kept);
             }
         }
     }
@@ -514,12 +533,19 @@ impl World {
                 Work::Give(..) => {}
             }
         }
+        self.kept_at.clear();
         let mut done = self.tries(&by, None, &work).await;
         if let Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) = &done
             && self.chance.percent(85)
         {
-            if let Work::Give(.., was) = &mut work {
+            if let Work::Give(.., was, there) = &mut work {
                 *was = who.was.iter().map(|one| one.id).collect();
+                if !who.there.is_empty() {
+                    *there = Some(*self.chance.of(&SamlNameThere::ALL));
+                }
+                let kept = who.there.iter().map(|one| one.app.id);
+                let is_kept = *there == Some(SamlNameThere::Kept);
+                self.kept_at = kept.filter(|_| is_kept).collect();
             }
             done = self.tries(&by, None, &work).await;
         }

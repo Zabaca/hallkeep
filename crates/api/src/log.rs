@@ -1069,7 +1069,12 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 32c
         Event::SamlPersonIdChanged {
-            app, member, was, ..
+            app,
+            member,
+            was,
+            there,
+            kept,
+            ..
         } => {
             let others = was.iter().filter(|was| was.id != member.id);
             let others: Vec<_> = others.map(|was| was.name.as_str()).collect();
@@ -1080,8 +1085,13 @@ pub fn did(event: &Event) -> String {
             } else {
                 format!(", to who {} was there", others.join(" and then "))
             };
+            let there = there.iter().filter(|_| *kept).map(|held| {
+                let (who, at) = (&held.person.name, &held.app.title);
+                format!(", and {who} is called the same in the app {at}")
+            });
+            let there: String = there.collect();
             format!(
-                "changed who {} is in the app {}{was}",
+                "changed who {} is in the app {}{was}{there}",
                 member.name, app.title
             )
         }

@@ -1,95 +1,163 @@
 //! What each app was told that somebody is called (ticket 32d). It takes whoever is called so for that person
 //! ever after, so nobody comes under a name that was somebody else's before a person has said so.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use hallkeep_core::{AppId, MembershipId, SamlFailure, SamlIdHolder};
+use hallkeep_core::{
+    AppId, MembershipId, Named, SamlFailure, SamlIdHolder, SamlNameHeld, SamlNameThere,
+};
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::called::name_in;
 use crate::error::Result;
+use crate::manage::{each, mention};
+use crate::plans::broken;
 use crate::scope::{InOrganization, Tx};
+
+use super::place::Near;
 
 /// Whose a name is at an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NameOf {
     Theirs,
     Another,
-    /// Nobody was called so yet, or only this person at another app with the same id.
+    /// Nobody was called so yet, or only this person at another app of the same place.
     Nobody,
 }
 
-/// The rows `n` of whoever has or had the name $3 at the app $2 of the organization $1, or at another that ever
-/// had the id that it has now. What that one was told under the id counts here too, since the two can be one and
-/// the same: added again, or put in its place while the first is still there. Only a person can say that they
-/// are not. Then what this one was told before still counts for the other.
+/// The rows `n` of whoever has or had the name $4, where `a.at` is the place in the lists $2 and $3 of the app and
+/// the id that it was told under.
 ///
-/// The hash is made before the names are looked at, which `OFFSET 0` holds Postgres to. Behind the walls Postgres reads the index only for a
-/// comparison that has no function of ours in it.
+/// The hash is made before the names are looked at, which `OFFSET 0` holds Postgres to. Behind the walls Postgres
+/// reads the index only for a comparison that has no function of ours in it.
 macro_rules! names_of {
     () => {
-        " FROM (SELECT k.app_id, k.entity_id, saml_name(k.app_id, k.entity_id, $3) AS name
-                FROM saml_connections c JOIN saml_app_ids k
-                    ON k.organization_id = $1 AND k.entity_id = c.entity_id
-                WHERE c.organization_id = $1 AND c.app_id = $2 OFFSET 0) AS a
-            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.app_id AND n.name = a.name
-                AND NOT EXISTS (SELECT FROM saml_other_accounts o
-                    WHERE o.organization_id = $1 AND o.entity_id = a.entity_id
-                        AND ((o.app_id = $2 AND o.other_app_id = a.app_id)
-                            OR (o.app_id = a.app_id AND o.other_app_id = $2 AND o.since <= n.since))) "
+        " FROM (SELECT k.at, k.app_id, saml_name(k.app_id, k.entity_id, $4) AS name
+                FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS k (app_id, entity_id, at)
+                OFFSET 0) AS a
+            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.app_id AND n.name = a.name "
     };
 }
 
-/// A turn that counts at an app.
-struct Turn {
-    app: Uuid,
+/// By what a turn names the turns of another row: the app where that has the same id, which is what the first
+/// version wrote, and otherwise the row's own hash, since one app can have rows under several ids.
+macro_rules! key_of_names {
+    () => {
+        "encode(substring(n.name::bytea FROM 1 FOR 16), 'hex')::uuid"
+    };
+}
+pub(super) use key_of_names;
+
+/// A turn of a name in one place.
+pub(super) struct Turn {
+    pub at: Arc<Near>,
+    key: Uuid,
     turn: i32,
-    is_theirs: bool,
-    /// The turns of other apps that it was given over, each up to this one.
+    pub person: Uuid,
+    /// The turns of other rows that it was given over, each up to this one. Those that it was given beside, since a
+    /// person said that both have the name, are less than nothing.
     over: Vec<(Uuid, i32)>,
 }
 
 impl Turn {
+    pub fn read(row: &PgRow, near: &[Arc<Near>]) -> Result<Self> {
+        let at: i64 = row.try_get("at")?;
+        let at = usize::try_from(at - 1).ok().and_then(|at| near.get(at));
+        let apps: Vec<Uuid> = row.try_get("over_apps")?;
+        let last: Vec<i32> = row.try_get("over_turns")?;
+        Ok(Self {
+            at: at.cloned().ok_or_else(|| broken("a name at no app"))?,
+            key: row.try_get("key")?,
+            turn: row.try_get("turn")?,
+            person: row.try_get("person_id")?,
+            over: apps.into_iter().zip(last).collect(),
+        })
+    }
+
+    /// What this one says of the other's row.
+    fn says_of(&self, other: &Self) -> impl Iterator<Item = i32> {
+        let of = other.key_for(&self.at.id);
+        let of = self.over.iter().filter(move |(key, _)| *key == of);
+        of.map(|(_, turn)| *turn)
+    }
+
+    /// By what a row with this id names the one that this turn is at.
+    fn key_for(&self, id: &str) -> Uuid {
+        if self.at.id == id {
+            self.at.app
+        } else {
+            self.key
+        }
+    }
+
     /// Whether the name went on to somebody by this one, who has it since.
     fn is_after(&self, other: &Self) -> bool {
-        let is_over = |(app, turn): &(Uuid, i32)| *app == other.app && *turn >= other.turn;
-        (self.app == other.app && self.turn > other.turn) || self.over.iter().any(is_over)
+        (self.at == other.at && self.turn > other.turn)
+            || self.says_of(other).any(|turn| turn >= other.turn)
+    }
+
+    /// Whether a person said of the two that both have the name, each at an account of its own.
+    fn is_beside(&self, other: &Self) -> bool {
+        let says = |one: &Self, of: &Self| one.says_of(of).any(|turn| -turn >= of.turn);
+        says(self, other) || says(other, self)
+    }
+}
+
+/// Those after which the name went on to nobody. More than one is left when two were not one place until each had
+/// somebody of the name, or when both have it.
+pub(super) fn last_of(turns: &[Turn]) -> Vec<&Turn> {
+    let is_last = |one: &&Turn| !turns.iter().any(|other| other.is_after(one));
+    turns.iter().filter(is_last).collect()
+}
+
+/// A name in the place of an app.
+pub(super) struct NameThere {
+    whose: NameOf,
+    /// What the app calls itself, by which the others are named.
+    own_id: String,
+    turns: Vec<Turn>,
+}
+
+impl NameThere {
+    /// The rows of other accounts where somebody else has it.
+    fn held_there(&self, person: Uuid) -> Vec<&Turn> {
+        let mut last = last_of(&self.turns);
+        last.retain(|one| one.person != person && one.at.is_apart() && one.at.is_there);
+        last
     }
 }
 
 impl Tx<InOrganization> {
-    /// Whose name this is at the app, and the last turn that each app had which counts there, with its own.
+    /// Whose this name is at the app, and all turns that count there.
     pub(super) async fn saml_name_of(
         &mut self,
         app: AppId,
         name: &str,
         person: Uuid,
-    ) -> Result<(NameOf, HashMap<Uuid, i32>)> {
+    ) -> Result<NameThere> {
+        let near = self.near(app).await?;
         let rows = sqlx::query(concat!(
-            "SELECT n.app_id, n.turn, n.person_id = $4 AS is_theirs, n.over_apps, n.over_turns",
+            "SELECT a.at, n.turn, n.person_id, n.over_apps, n.over_turns, ",
+            key_of_names!(),
+            " AS key",
             names_of!()
         ))
         .bind(self.organization())
-        .bind(app.as_uuid())
+        .bind(each(&near, |one| one.app))
+        .bind(each(&near, |one| one.id.clone()))
         .bind(name)
-        .bind(person)
         .fetch_all(self.connection())
         .await?;
-        let mut turns = Vec::new();
-        for row in rows {
-            let apps: Vec<Uuid> = row.try_get("over_apps")?;
-            let last: Vec<i32> = row.try_get("over_turns")?;
-            turns.push(Turn {
-                app: row.try_get("app_id")?,
-                turn: row.try_get("turn")?,
-                is_theirs: row.try_get("is_theirs")?,
-                over: apps.into_iter().zip(last).collect(),
-            });
-        }
-        // More than one is left when two were two accounts until each had somebody of the name. Nobody has said
-        // yet which of them it is.
-        let is_last = |one: &&Turn| !turns.iter().any(|other| other.is_after(one));
-        let last: Vec<_> = turns.iter().filter(is_last).collect();
+        let turns = rows.iter().map(|row| Turn::read(row, &near));
+        let turns = turns.collect::<Result<Vec<_>>>()?;
+        let last = last_of(&turns);
+        let mine = last
+            .iter()
+            .find(|one| one.at.is_own && one.person == person);
+        let mut others = last.iter().filter(|one| one.person != person);
         let is_anothers = if turns.is_empty() {
             // The app can know the organization's people from before Hallkeep, by the address that they have
             // here, or had when they left.
@@ -103,7 +171,8 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await?
         } else {
-            last.iter().any(|one| !one.is_theirs)
+            // Two people have it only where a person said so of both, and as long as the two are two accounts.
+            others.any(|one| !one.at.is_apart() || !mine.is_some_and(|mine| mine.is_beside(one)))
         };
         // What the app called somebody before it came here is theirs for good, whoever was told of since.
         let is_kept: bool = sqlx::query_scalar(
@@ -118,17 +187,17 @@ impl Tx<InOrganization> {
         .await?;
         let whose = if is_anothers || is_kept {
             NameOf::Another
-        } else if last.iter().any(|one| one.app == app.as_uuid()) {
+        } else if mine.is_some() {
             NameOf::Theirs
         } else {
             NameOf::Nobody
         };
-        let mut lasts = HashMap::new();
-        for one in &turns {
-            let last = lasts.entry(one.app).or_insert(one.turn);
-            *last = one.turn.max(*last);
-        }
-        Ok((whose, lasts))
+        let own = near.iter().find(|one| one.is_own);
+        Ok(NameThere {
+            whose,
+            own_id: own.map(|one| one.id.clone()).unwrap_or_default(),
+            turns,
+        })
     }
 
     /// Until this transaction ends, nobody else gets this name in the organization, at whichever app. Whoever
@@ -145,17 +214,32 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// The next turn is this person's, over those of other apps that are in `lasts`. Whoever calls this holds
-    /// the name, and has read the turns since.
+    /// The next turn is this person's, over those of all other rows, or beside where others are that keep it.
+    /// Whoever calls this holds the name, and has read the turns since.
     async fn add_saml_name(
         &mut self,
         app: AppId,
         name: &str,
         person: Uuid,
-        mut lasts: HashMap<Uuid, i32>,
+        there: &NameThere,
+        keep: &[&Turn],
     ) -> Result<()> {
-        let own = lasts.remove(&app.as_uuid()).unwrap_or_default();
-        let (apps, turns): (Vec<_>, Vec<_>) = lasts.into_iter().unzip();
+        let mut own = 0;
+        let mut lasts: BTreeMap<Uuid, i32> = BTreeMap::new();
+        for one in &there.turns {
+            if one.at.is_own {
+                own = own.max(one.turn);
+                continue;
+            }
+            let last = lasts.entry(one.key_for(&there.own_id)).or_default();
+            let turn = one.turn.max(last.abs());
+            *last = if keep.iter().any(|kept| kept.at == one.at) {
+                -turn
+            } else {
+                turn
+            };
+        }
+        let (over, turns): (Vec<_>, Vec<_>) = lasts.into_iter().unzip();
         sqlx::query(
             "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id,
                 over_apps, over_turns)
@@ -167,7 +251,7 @@ impl Tx<InOrganization> {
         .bind(name)
         .bind(own + 1)
         .bind(person)
-        .bind(apps)
+        .bind(over)
         .bind(turns)
         .execute(self.connection())
         .await?;
@@ -183,29 +267,32 @@ impl Tx<InOrganization> {
         name: &str,
         person: Uuid,
     ) -> Result<(Vec<SamlIdHolder>, bool)> {
+        let near = self.near(app).await?;
         let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM (
                 SELECT person_id, max(turn) AS turn, max(since) AS since
                 FROM (SELECT n.person_id, n.turn, n.since",
             names_of!(),
             "UNION ALL SELECT person_id, 0, NULL FROM memberships
-                    WHERE organization_id = $1 AND person_id <> $4
-                        AND address_key = saml_fold($3)
+                    WHERE organization_id = $1 AND person_id <> $5
+                        AND address_key = saml_fold($4)
                 UNION ALL SELECT person_id, 0, NULL FROM app_person_ids
-                    WHERE organization_id = $1 AND app_id = $2 AND person_id <> $4
-                        AND folded = saml_fold($3)
+                    WHERE organization_id = $1 AND app_id = $6 AND person_id <> $5
+                        AND folded = saml_fold($4)
                 UNION ALL SELECT s.person_id, 0, NULL FROM subjects s
                     JOIN memberships b ON b.organization_id = $1 AND b.person_id = s.person_id
-                    WHERE s.organization_id = $1 AND s.person_id <> $4
-                        AND s.subject::text = saml_fold($3)) AS found
+                    WHERE s.organization_id = $1 AND s.person_id <> $5
+                        AND s.subject::text = saml_fold($4)) AS found
                 GROUP BY person_id) AS h
             LEFT JOIN memberships m ON m.organization_id = $1 AND m.person_id = h.person_id
             ORDER BY h.since NULLS FIRST, h.turn, m.id"
         ))
         .bind(self.organization())
-        .bind(app.as_uuid())
+        .bind(each(&near, |one| one.app))
+        .bind(each(&near, |one| one.id.clone()))
         .bind(name)
         .bind(person)
+        .bind(app.as_uuid())
         .fetch_all(self.connection())
         .await?;
         let (mut here, mut elsewhere) = (Vec::new(), false);
@@ -225,13 +312,17 @@ impl Tx<InOrganization> {
 
     /// The name is this member's from now on. Gives everybody whose it was, if whoever does this has to know
     /// that. They do not where it is what the member is called anyway, or was until this moment.
+    ///
+    /// Where somebody else has it at another account of the service, `there` says whether they keep it. Without that
+    /// nothing is settled, and whoever does this is told of them.
     pub(super) async fn take_saml_name(
         &mut self,
         app: AppId,
         name: &str,
         member: MembershipId,
         until_now: Option<&str>,
-    ) -> Result<Vec<SamlIdHolder>> {
+        there: Option<SamlNameThere>,
+    ) -> Result<NameGiven> {
         let (person, is_own): (Uuid, bool) = sqlx::query_as(
             "SELECT m.person_id, m.address_key = saml_fold($3)
                 OR coalesce(saml_fold($4) = saml_fold($3), false)
@@ -249,23 +340,64 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         self.hold_saml_name(name).await?;
-        let (whose, lasts) = self.saml_name_of(app, name, person).await?;
-        if whose == NameOf::Theirs && is_own {
-            return Ok(Vec::new());
+        let is = self.saml_name_of(app, name, person).await?;
+        if is.whose == NameOf::Theirs && is_own && there.is_none() {
+            return Ok(NameGiven::default());
         }
         let (had, elsewhere) = self.who_had_saml_name(app, name, person).await?;
         if elsewhere {
             return Err(SamlFailure::PersonIdElsewhere.into());
         }
-        if whose == NameOf::Theirs {
-            return Ok(had);
+        let held = is.held_there(person);
+        let taken = NameGiven {
+            had,
+            there: self.who_holds(&held).await?,
+        };
+        let keep = match there {
+            None if !held.is_empty() => return Ok(taken),
+            Some(SamlNameThere::Kept) => held.clone(),
+            _ => Vec::new(),
+        };
+        // Whoever has it already, and nobody loses it.
+        if is.whose == NameOf::Theirs && keep.len() == held.len() {
+            return Ok(taken);
         }
-        self.add_saml_name(app, name, person, lasts).await?;
-        Ok(had)
+        self.add_saml_name(app, name, person, &is, &keep).await?;
+        Ok(taken)
+    }
+
+    /// These people here, each with the app where they have the name.
+    async fn who_holds(&mut self, held: &[&Turn]) -> Result<Vec<SamlNameHeld>> {
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            "SELECT m.id, m.name::text, a.id AS app_id, a.name::text AS app_name, a.title::text AS app_title
+            FROM (SELECT DISTINCT app_id, person_id
+                FROM unnest($2::uuid[], $3::uuid[]) AS h (app_id, person_id)) AS h
+            JOIN apps a ON a.organization_id = $1 AND a.id = h.app_id
+            JOIN memberships m ON m.organization_id = $1 AND m.person_id = h.person_id
+            ORDER BY a.id, m.id",
+        )
+        .bind(self.organization())
+        .bind(each(held, |one| one.at.app))
+        .bind(each(held, |one| one.person))
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| {
+            Ok(SamlNameHeld {
+                app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
+                person: Named {
+                    id: MembershipId::from_uuid(row.try_get("id")?),
+                    name: name_in(row, "name")?,
+                },
+            })
+        };
+        rows.iter().map(read).collect()
     }
 
     /// Whether the name that nobody had is this person's now. Of two at once, the second waits here, also when
-    /// they come to two apps with one id.
+    /// they come to two apps of one place.
     pub(super) async fn begin_saml_name(
         &mut self,
         app: AppId,
@@ -273,16 +405,34 @@ impl Tx<InOrganization> {
         person: Uuid,
     ) -> Result<bool> {
         self.hold_saml_name(name).await?;
-        let (whose, lasts) = self.saml_name_of(app, name, person).await?;
-        if whose == NameOf::Nobody {
-            self.add_saml_name(app, name, person, lasts).await?;
+        let is = self.saml_name_of(app, name, person).await?;
+        if is.whose == NameOf::Nobody {
+            self.add_saml_name(app, name, person, &is, &[]).await?;
         }
-        Ok(whose != NameOf::Another)
+        Ok(is.whose != NameOf::Another)
+    }
+
+    /// The same, for whoever only asks.
+    pub(super) async fn whose_saml_name(
+        &mut self,
+        app: AppId,
+        name: &str,
+        person: Uuid,
+    ) -> Result<NameOf> {
+        Ok(self.saml_name_of(app, name, person).await?.whose)
     }
 }
 
+/// What came of giving a name to somebody.
+#[derive(Default)]
+pub(super) struct NameGiven {
+    pub had: Vec<SamlIdHolder>,
+    /// Who has it at another account of the service, as it was until now.
+    pub there: Vec<SamlNameHeld>,
+}
+
 #[cfg(test)]
-pub(super) use tests::told;
+pub(super) use tests::{remember, told};
 
 #[cfg(test)]
 mod tests {
@@ -307,7 +457,8 @@ mod tests {
         remember(fixture, side, side.app, name, turn, who).await;
     }
 
-    async fn remember(
+    /// The same at another app.
+    pub async fn remember(
         fixture: &Fixture,
         side: &Side,
         app: AppId,
@@ -438,7 +589,7 @@ mod tests {
         let robin = name(opened(store, a.app, &b.member).await);
         let shout = robin.to_uppercase();
         let set = async |by: &Acting, id: &str, was: &[_]| {
-            let set = store.set_saml_person_id(by, &app, member, Some(id), was);
+            let set = store.set_saml_person_id(by, &app, member, Some(id), was, None);
             set.await
         };
         for was in [&[][..], &[b.member.membership], &[member]] {
@@ -463,7 +614,7 @@ mod tests {
         fixture.database.run(remove).await;
         let again = add(store, &by, &new("notes", connection(notes, answers))).await;
         let again = Ref::Id(again.unwrap().app.id);
-        let set_again = store.set_saml_person_id(&by, &again, member, Some("Robin"), &[]);
+        let set_again = store.set_saml_person_id(&by, &again, member, Some("Robin"), &[], None);
         assert_eq!(set_again.await, elsewhere);
 
         // That somebody elsewhere merely has an address is nothing that anybody learns here.
@@ -507,7 +658,7 @@ mod tests {
 
         // Taking it from them first is nothing that anybody could do, so it is asked instead.
         let set = async |id: Option<&str>, was: &[_]| {
-            let set = store.set_saml_person_id(&by, &app, new.membership, id, was);
+            let set = store.set_saml_person_id(&by, &app, new.membership, id, was, None);
             set.await
         };
         assert_eq!(whose(set(Some(&address), &[]).await), [had]);
@@ -539,7 +690,7 @@ mod tests {
         let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
         let (one, two, three) = (&a.member, &a.shared, &a.admin);
         let set = async |by: &Acting, who: &Member, id, was: &[_]| {
-            let set = store.set_saml_person_id(by, &app, who.membership, id, was);
+            let set = store.set_saml_person_id(by, &app, who.membership, id, was, None);
             set.await
         };
         set(&by, one, Some("boss"), &[]).await.unwrap();
@@ -694,7 +845,7 @@ mod tests {
                 let member = a.member.membership;
                 let set = fixture
                     .store
-                    .set_saml_person_id(&by, &app, member, Some(&id), &[]);
+                    .set_saml_person_id(&by, &app, member, Some(&id), &[], None);
                 set.await
             };
             let comes = other.open_by_saml(one, BEGUN_HERE, now());
@@ -744,11 +895,13 @@ mod tests {
         fixture.database.run(fill).await;
         let scope = InOrganization::from(a.organization);
         let mut tx = fixture.store.begin(scope).await.unwrap();
+        let near = tx.near(a.app).await.unwrap();
         let sql = concat!("EXPLAIN (ANALYZE) SELECT n.turn", names_of!());
         let plan = sqlx::query_scalar::<_, String>(AssertSqlSafe(sql));
         let plan = plan
             .bind(tx.organization())
-            .bind(a.app.as_uuid())
+            .bind(each(&near, |one| one.app))
+            .bind(each(&near, |one| one.id.clone()))
             .bind("person 7")
             .fetch_all(tx.connection());
         let plan = plan.await.unwrap().join("\n");
@@ -771,7 +924,7 @@ mod tests {
         };
         let set = async |app: AppId, who, was: &[_]| {
             let app = Ref::Id(app);
-            let set = store.set_saml_person_id(&by, &app, who, Some("boss"), was);
+            let set = store.set_saml_person_id(&by, &app, who, Some("boss"), was, None);
             set.await
         };
         let first = add(store, &by, &notes("one")).await.unwrap().app.id;
@@ -815,7 +968,9 @@ mod tests {
         };
         let moved = called(id("https://elsewhere.example.com")).await;
         set(moved, me, &[]).await.unwrap();
-        let taken = store.set_saml_person_id(&by, &again, me, None, &[]).await;
+        let taken = store
+            .set_saml_person_id(&by, &again, me, None, &[], None)
+            .await;
         taken.unwrap();
         let back = called(id("https://notes.example.com")).await;
         assert_eq!(whose(set(back, me, &[]).await), [sam, me]);
@@ -835,7 +990,7 @@ mod tests {
         name(opened(store, a.app, &a.member).await);
         let member = a.member.membership;
         let set = async |id| {
-            let set = store.set_saml_person_id(&by, &app, member, id, &[]);
+            let set = store.set_saml_person_id(&by, &app, member, id, &[], None);
             set.await.unwrap();
         };
         set(Some("boss")).await;
@@ -869,12 +1024,15 @@ mod tests {
         other.another_account = true;
         let second = Ref::Id(add(store, &by, &other).await.unwrap().app.id);
         let set = async |app: &Ref<AppId>, who, was: &[_]| {
-            let set = store.set_saml_person_id(&by, app, who, Some("boss"), was);
+            let set = store.set_saml_person_id(&by, app, who, Some("boss"), was, None);
             set.await
         };
         // Each has a boss of its own while they are two accounts.
         set(&app, sam, &[]).await.unwrap();
-        set(&second, me, &[]).await.unwrap();
+        let kept = Some(SamlNameThere::Kept);
+        let was = [sam];
+        let boss = store.set_saml_person_id(&by, &second, me, Some("boss"), &was, kept);
+        boss.await.unwrap();
         assert_eq!(name(opened(store, a.app, &a.member).await), "boss");
 
         // That was said of the address which the second one had.

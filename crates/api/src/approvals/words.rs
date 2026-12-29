@@ -7,7 +7,7 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -715,6 +715,22 @@ pub fn whose_it_was(
     }
 }
 
+/// Of an id that somebody has at another account of the service too.
+pub fn who_has_it_there(
+    id: &str,
+    there: &[SamlNameHeld],
+    called: impl Fn(&Named<MembershipId>) -> String,
+) -> String {
+    let one = |held: &SamlNameHeld| {
+        let (who, app) = (called(&held.person), quoted(&held.app.title));
+        format!("{who} is also called {id} at {app}, which has the same id.")
+    };
+    there.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// What it can come to that two people have one name at two apps with one id.
+pub const ONE_ACCOUNT: &str = "If both are one account, both would be the same person there.";
+
 /// Where a day is not enough to tell one from another.
 fn minute(at: OffsetDateTime) -> String {
     let at = at.to_offset(UtcOffset::UTC);
@@ -1186,6 +1202,8 @@ fn will(event: &Event, known: &[Known]) -> String {
             app,
             member,
             was,
+            there,
+            kept,
             changes,
         } => {
             let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
@@ -1214,7 +1232,17 @@ fn will(event: &Event, known: &[Known]) -> String {
                     format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
                 } else {
                     let to = quoted(&change.to);
-                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}")
+                    let there = if there.is_empty() {
+                        String::new()
+                    } else {
+                        let have = who_has_it_there(&to, there, called);
+                        if *kept {
+                            format!(" {have} They keep it there. {ONE_ACCOUNT}")
+                        } else {
+                            format!(" {have} They have it there no more.")
+                        }
+                    };
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}{there}")
                 }
             });
             each.collect::<Vec<_>>().join(" ")
@@ -1717,6 +1745,8 @@ mod tests {
             app: app("Wiki"),
             member: robin(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![hallkeep_core::SamlPersonId::change(
                 from.map(str::to_owned),
                 to,
@@ -1780,6 +1810,31 @@ mod tests {
         ] {
             assert_eq!(told, format!("{takes} {words}"));
         }
+
+        // Who has it at another account is told with what becomes of it there.
+        let there = |keeps| {
+            let mut event = called(None, Some("boss"));
+            if let Event::SamlPersonIdChanged { there, kept, .. } = &mut event {
+                *kept = keeps;
+                there.push(SamlNameHeld {
+                    app: app("Wiki 2"),
+                    person: Named {
+                        id: MembershipId::new(),
+                        name: "Kim Park".to_owned(),
+                    },
+                });
+            }
+            will(&event, &[])
+        };
+        let have = "\"Kim Park\" is also called \"boss\" at \"Wiki 2\", which has the same id.";
+        assert_eq!(
+            there(true),
+            format!("{takes} {have} They keep it there. {ONE_ACCOUNT}")
+        );
+        assert_eq!(
+            there(false),
+            format!("{takes} {have} They have it there no more.")
+        );
 
         let old = "https://wiki.example.com/old";
         let before =

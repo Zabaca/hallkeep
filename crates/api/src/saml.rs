@@ -6,8 +6,8 @@ use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
     SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
     SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
-    SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource, SamlUnfit,
-    Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
+    SamlNameThere, SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource,
+    SamlUnfit, Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::words::whose_it_was;
+use crate::approvals::words::{ONE_ACCOUNT, who_has_it_there, whose_it_was};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, object, text, wrong};
@@ -78,7 +78,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<PersonIdShown>(),
             set_person_id,
         )
-        .more("Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\".")
+        .more("Whoever has an id opens there what belongs to it. So one that was somebody else's is given only when everybody who had it is named in \"was\". Where somebody has it at another account of the service, \"at_other_accounts\" says whether they keep it.")
         .takes::<PersonIdToSet>(),
         Route::inside(
             Method::DELETE,
@@ -1080,6 +1080,11 @@ pub struct PersonIdToSet {
     /// Everybody who had the id before, by their ids here. An answer that refuses it for this names them.
     #[schema(max_items = 100, nullable = false)]
     was: Option<Vec<Uuid>>,
+    /// What becomes of the id where somebody else has it at another account of the service, which is an app here with
+    /// the same id: `kept`, and both have it, each at their own, or `given_up`, and they have it there no more. An
+    /// answer that refuses it for this names them. If the two are one account, two who keep it are one person there.
+    #[schema(nullable = false, pattern = "^(kept|given_up)$")]
+    at_other_accounts: Option<String>,
 }
 
 fn a_person(value: &Value) -> Read<MembershipId> {
@@ -1111,6 +1116,9 @@ async fn set_person_id<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let was = body.may("was", |value| {
         each(value, MOST, "Give an id that fewer had.", a_person)
     });
+    let there = body.may("at_other_accounts", |value| {
+        word(value, &SamlNameThere::ALL, SamlNameThere::as_str)
+    });
     let (person, id) = body.done(person.zip(id))?;
     if !call.saml.is_person_id(&id) {
         return Err(SamlFailure::PersonIdUnfit.into());
@@ -1119,7 +1127,7 @@ async fn set_person_id<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let shown = who(&call, person).await?;
     let set = call
         .storage
-        .set_saml_person_id(&call.by, &wanted, person, Some(&id), &was);
+        .set_saml_person_id(&call.by, &wanted, person, Some(&id), &was, there);
     set.await.map_err(failed)?;
     Ok(Answer::of(&PersonIdShown {
         person: shown,
@@ -1133,7 +1141,7 @@ async fn end_person_id<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let shown = who(&call, person).await?;
     let ended = call
         .storage
-        .set_saml_person_id(&call.by, &wanted, person, None, &[]);
+        .set_saml_person_id(&call.by, &wanted, person, None, &[], None);
     ended.await.map_err(failed)?;
     Ok(Answer::of(&shown))
 }
@@ -1165,20 +1173,24 @@ impl From<SamlFailure> for Problem {
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",
                 "\"hallkeep saml people\" lists who has an id of their own at this app. Take it from them first if it is not theirs. If nobody has it there, it is somebody's address: they are called so where they have no id of their own.",
             ),
-            SamlFailure::PersonIdWas(one) => Self::new(
-                Code::SamlPersonIdWasTaken,
-                whose_it_was(&quoted(&one.app.title), one.member, &one.was, |was| {
-                    quoted(&was.name)
-                }),
-                format!(
-                    "Make sure that this is what you want. Then send it again with everybody who had it in `was`: {}.",
-                    one.was
-                        .iter()
-                        .map(|was| was.id.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ),
+            SamlFailure::PersonIdWas(one) => {
+                let was = one.was.iter().map(|was| was.id.to_string());
+                let was = was.collect::<Vec<_>>().join(", ");
+                let mut whose =
+                    whose_it_was(&quoted(&one.app.title), one.member, &one.was, |was| {
+                        quoted(&was.name)
+                    });
+                let mut again = format!(
+                    "Make sure that this is what you want. Then send it again with everybody who had it in `was`: {was}."
+                );
+                if !one.there.is_empty() {
+                    let there =
+                        who_has_it_there(&quoted(&one.id), &one.there, |who| quoted(&who.name));
+                    whose = format!("{whose} {there} {ONE_ACCOUNT}");
+                    again.push_str(" Say with it what becomes of the id there: `at_other_accounts` is `kept` when both are to have it, each at their own account, and `given_up` when it is to be theirs no more.");
+                }
+                Self::new(Code::SamlPersonIdWasTaken, whose, again)
+            }
             SamlFailure::PersonIdElsewhere => Self::new(
                 Code::SamlPersonIdElsewhere,
                 "This id is in use at this app by somebody whom you cannot see, so it cannot be given to anybody here. Whoever has it is that person to the app.",

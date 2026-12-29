@@ -529,8 +529,11 @@ impl Event {
                 names.push(person(member));
                 names.extend(had_by.iter().chain(beside).map(person));
             }
-            Self::SamlPersonIdChanged { member, was, .. } => {
+            Self::SamlPersonIdChanged {
+                member, was, there, ..
+            } => {
                 names.push(person(member));
+                names.extend(there.iter().map(|one| app(&one.app)));
                 let was = was.iter().filter(|was| was.id != member.id);
                 names.extend(
                     was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
@@ -1735,6 +1738,8 @@ mod tests {
             app: app(),
             member: member(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![change("saml.person_id", from, to)],
         };
         let kept = "audit_kept_days";
@@ -2010,6 +2015,8 @@ mod tests {
             app: app.clone(),
             member: who_is(),
             was: Vec::new(),
+            there: Vec::new(),
+            kept: false,
             changes: vec![change("saml.person_id", "", "robin")],
         };
         assert_eq!(given(0, false).risk_of(&called), who);

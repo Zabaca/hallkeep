@@ -686,8 +686,40 @@ pub struct SamlIdWas {
     pub app: Mention<AppId>,
     /// Who is to have it.
     pub member: MembershipId,
+    pub id: String,
     /// Everybody who had it, the last one last. The same person can be among them.
     pub was: Vec<SamlIdHolder>,
+    /// Who of them has it at another account of the service, so that whoever gives it has to say what becomes of
+    /// that.
+    pub there: Vec<SamlNameHeld>,
+}
+
+/// Somebody who has a name at another app with the same id, of which a person said that it is another account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlNameHeld {
+    pub app: Mention<AppId>,
+    pub person: Named<MembershipId>,
+}
+
+/// What becomes of the name that they have there. Nothing is taken for it that was not said: if both apps are one
+/// account after all, two people of one name are one person there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamlNameThere {
+    /// Both have it, each at their own.
+    Kept,
+    /// They are no more called so there.
+    GivenUp,
+}
+
+impl SamlNameThere {
+    pub const ALL: [Self; 2] = [Self::Kept, Self::GivenUp];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Kept => "kept",
+            Self::GivenUp => "given_up",
+        }
+    }
 }
 
 impl SamlPersonId {
@@ -711,7 +743,8 @@ pub enum SamlFailure {
     AddressTaken,
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
-    /// Others were called so at the app before, and whoever asks did not say that they know who.
+    /// Others were called so at the app before, or are at another account of the service, and whoever asks did not say
+    /// that they know who, or what becomes of it there.
     PersonIdWas(Box<SamlIdWas>),
     /// The app was told this of somebody of another organization, whom nobody here can see. More is not said,
     /// to nobody, and nothing that is said back changes it. Whoever runs the app is told by it who signs in,
@@ -853,7 +886,8 @@ pub trait SamlApps: Storage {
 
     /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
     /// `saml-sign-in` finds fit. When others were called so there before, whoever asks has to name all of them
-    /// in `was`, also when one of them is the same person: whoever has it opens there what was theirs.
+    /// in `was`, also when one of them is the same person: whoever has it opens there what was theirs. When somebody
+    /// has it at another account of the service, `there` says whether they keep it.
     fn set_saml_person_id(
         &self,
         by: &Acting,
@@ -861,6 +895,7 @@ pub trait SamlApps: Storage {
         member: MembershipId,
         id: Option<&str>,
         was: &[MembershipId],
+        there: Option<SamlNameThere>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down that somebody could not open the app, since what it is told of them is longer than one takes.

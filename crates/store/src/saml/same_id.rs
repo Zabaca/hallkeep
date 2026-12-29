@@ -5,9 +5,8 @@
 use std::collections::HashSet;
 
 use hallkeep_core::{
-    Acting, AppId, MembershipId, NotAllowed, OrganizationId, Role, SamlAccount, SamlApp,
-    SamlAppBefore, SamlAppNow, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove,
-    SamlNaming, saml_place, saml_server,
+    Acting, AppId, NotAllowed, OrganizationId, SamlAccount, SamlApp, SamlAppBefore, SamlAppNow,
+    SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove, SamlNaming, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -282,23 +281,27 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// With an address that the app does not have, nothing holds any more that was said of two accounts. Gives
-    /// the other ones of which it was.
+    /// With an address that the app does not have, nothing holds any more that was said of two accounts, and with
+    /// another id nothing that was said while it had that one before. Gives the other ones of which it was.
     pub(super) async fn end_other_accounts(
         &mut self,
         app: AppId,
+        id: &str,
         addresses: &[String],
     ) -> Result<Vec<AppId>> {
         let ended: Vec<Uuid> = sqlx::query_scalar(
             "DELETE FROM saml_other_accounts WHERE organization_id = $1
                 AND (app_id = $2 OR other_app_id = $2)
-                AND EXISTS (SELECT FROM unnest($3::text[]) AS new WHERE new <> ALL (ARRAY(
+                AND (EXISTS (SELECT FROM unnest($3::text[]) AS new WHERE new <> ALL (ARRAY(
                     SELECT address FROM saml_addresses WHERE organization_id = $1 AND app_id = $2)))
+                OR (entity_id = $4 AND NOT EXISTS (SELECT FROM saml_connections
+                    WHERE organization_id = $1 AND app_id = $2 AND entity_id = $4)))
             RETURNING CASE WHEN app_id = $2 THEN other_app_id ELSE app_id END",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(addresses)
+        .bind(id)
         .fetch_all(self.connection())
         .await?;
         Ok(each(&ended, |one| AppId::from_uuid(*one)))
@@ -334,21 +337,20 @@ impl Tx<InOrganization> {
     /// two that get one id together either can say that it is another account, so that is said first, and then
     /// told once: at the later one.
     ///
-    /// Whoever does it reaches everybody whose names count no more with this.
+    /// Whoever does it reaches everybody of a name that two people have with this.
     pub(crate) async fn tell_shared_ids(
         &mut self,
         by: &Acting,
         own: &Judged,
-        mut all: Vec<SamlShares>,
+        all: Vec<SamlShares>,
     ) -> Result<()> {
         if all.len() > 1 {
-            for one in all.iter_mut().filter(|one| one.another_account) {
-                let said = self.say_another_account(one.app.id).await?;
-                one.apart.extend(said);
+            for one in all.iter().filter(|one| one.another_account) {
+                self.say_another_account(one.app.id).await?;
             }
         }
         for one in &all {
-            let takes = self.role_to_set_aside(one).await?;
+            let takes = self.role_to_meet(one).await?;
             if !own.reaches(takes) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
@@ -362,62 +364,6 @@ impl Tx<InOrganization> {
             self.tell_shared_id(by, one, &later).await?;
         }
         Ok(())
-    }
-
-    /// The highest role of whoever was known to one of these and is nobody there with this change: another account
-    /// under the same id, as that was said just now; the app itself, when it gets another id; and one with another
-    /// id, at an address that the app gets, however it is written. An app knows whoever it was told of, under whatever id it had then, as
-    /// [`Tx::known_by_name`] has it, and here those who have left are among them. Nobody here reaches somebody who
-    /// never belonged here, so for them it is an owner's.
-    ///
-    /// So it is where two are said to be two accounts and take answers in one place, whether anybody is known there
-    /// yet or not.
-    async fn role_to_set_aside(&mut self, shares: &SamlShares) -> Result<Role> {
-        let is = &shares.is;
-        let gets_id = shares.had_id() != Some(&*is.id);
-        let had = shares.had.as_ref();
-        let places = |of: &SamlConnection| -> HashSet<_> {
-            let each = of.addresses.iter();
-            each.map(|one| saml_place(&one.address)).collect()
-        };
-        let all = places(is);
-        let mut gets = all.clone();
-        if let Some(had) = had.filter(|_| !gets_id) {
-            let had = places(had);
-            gets.retain(|one| !had.contains(one));
-        }
-        // Whoever comes to that one later is known there alone, and nobody would be asked about them then.
-        let others = self.where_those_are(&shares.apart).await?;
-        if others.iter().any(|one| all.contains(&saml_place(one))) {
-            return Ok(Role::Owner);
-        }
-        let mut there = Vec::new();
-        if !gets.is_empty() {
-            there = self.saml_addresses_ever().await?;
-            there.retain(|one| gets.contains(&saml_place(one)));
-        }
-        let known: Vec<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT DISTINCT m.id FROM saml_app_ids k
-            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = k.app_id
-                AND n.entity_id = k.entity_id
-            LEFT JOIN memberships m ON m.organization_id = $1 AND m.person_id = n.person_id
-            WHERE k.organization_id = $1 AND (k.app_id = ANY ($4) OR k.entity_id <> $3
-                AND ((k.app_id = $2 AND $5) OR k.addresses && $6))",
-        )
-        .bind(self.organization())
-        .bind(shares.app.id.as_uuid())
-        .bind(&is.id)
-        .bind(each(&shares.apart, |one| one.as_uuid()))
-        .bind(gets_id)
-        .bind(there)
-        .fetch_all(self.connection())
-        .await?;
-        if known.contains(&None) {
-            return Ok(Role::Owner);
-        }
-        let known: Vec<_> = known.into_iter().flatten().collect();
-        self.highest_of(&each(&known, |one| MembershipId::from_uuid(*one)))
-            .await
     }
 
     /// Those that have or had its id, or that are or were at a server where it is, with another id. Of what the
@@ -472,31 +418,13 @@ impl Tx<InOrganization> {
     /// The addresses that apps have or had at a server where one of these is.
     async fn at_the_same_server(&mut self, addresses: &[String]) -> Result<Vec<String>> {
         let servers: Vec<_> = addresses.iter().map(|one| saml_server(one)).collect();
-        let mut all = self.saml_addresses_ever().await?;
-        all.retain(|one| servers.contains(&saml_server(one)));
-        Ok(all)
-    }
-
-    /// Where these take answers now.
-    async fn where_those_are(&mut self, apps: &[AppId]) -> Result<Vec<String>> {
-        let all = sqlx::query_scalar(
-            "SELECT address FROM saml_addresses WHERE organization_id = $1 AND app_id = ANY ($2)",
-        )
-        .bind(self.organization())
-        .bind(each(apps, |app| app.as_uuid()))
-        .fetch_all(self.connection())
-        .await?;
-        Ok(all)
-    }
-
-    /// Where any app of the organization takes or took answers.
-    async fn saml_addresses_ever(&mut self) -> Result<Vec<String>> {
-        let all = sqlx::query_scalar(
+        let mut all: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT unnest(addresses) FROM saml_app_ids WHERE organization_id = $1",
         )
         .bind(self.organization())
         .fetch_all(self.connection())
         .await?;
+        all.retain(|one| servers.contains(&saml_server(one)));
         Ok(all)
     }
 }
@@ -540,14 +468,15 @@ mod tests {
     use hallkeep_core::{
         AppChange, Approvals, Asked, Decision, Event, Failure, GrantFilter, Holder, Management,
         MembershipId, NotAllowed, Organizations, Page, Permission, Plans, Ref, Risk, Role,
-        SamlAddress, SamlApp, SamlApps, SamlChange, SamlFailure, SamlNameFrom, SamlNamingChange,
-        SamlOpened, SamlSource, Thing, Yes, decide_access,
+        SamlAddress, SamlApp, SamlApps, SamlChange, SamlFailure, SamlNameFrom, SamlNameThere,
+        SamlNamingChange, SamlOpened, SamlSource, Thing, Yes, decide_access,
     };
     use sqlx::{AssertSqlSafe, Connection, Executor};
     use std::time::Duration;
     use tokio::sync::Barrier;
 
-    use super::super::in_a_plan::moves;
+    use super::super::in_a_plan::{moves, moves_app};
+    use super::super::names::{NameOf, remember};
     use super::super::tests::{
         ANSWERS, BEGUN_HERE, add, admin, agent_of_owners, connection, filled, granted, is_owner,
         new, now, opened, shown, waits,
@@ -633,7 +562,7 @@ mod tests {
         let to = Holder::Person(member);
         let given = store.grant(&by, &app, &to, None, None, now()).await;
         given.unwrap();
-        let set = store.set_saml_person_id(&by, &app, member, Some("boss"), &[]);
+        let set = store.set_saml_person_id(&by, &app, member, Some("boss"), &[], None);
         set.await.unwrap();
         notes
     }
@@ -690,7 +619,9 @@ mod tests {
                     GotAnotherId => {
                         // Its id is fixed until nobody has one of their own there.
                         let (by, who) = (admin(&fixture, a).await, a.member.membership);
-                        let taken = store.set_saml_person_id(&by, &app, who, None, &[]).await;
+                        let taken = store
+                            .set_saml_person_id(&by, &app, who, None, &[], None)
+                            .await;
                         taken.unwrap();
                         let other = with_id("https://other.example.com");
                         // It knows somebody by this one, so an agent waits here already.
@@ -745,7 +676,7 @@ mod tests {
             let again = Ref::Id(again.unwrap().app.id);
             let (had, robin) = (a.member.membership, a.admin.membership);
             let set = async |was: &[MembershipId]| {
-                let set = store.set_saml_person_id(&robot, &again, robin, Some("boss"), was);
+                let set = store.set_saml_person_id(&robot, &again, robin, Some("boss"), was, None);
                 set.await
             };
             assert_eq!(whose(set(&[]).await), [had]);
@@ -792,7 +723,7 @@ mod tests {
         let (sam, me) = (a.member.membership, a.admin.membership);
         let boss = async |by: &Acting, app: AppId, who, was: &[MembershipId]| {
             let app = Ref::Id(app);
-            let set = store.set_saml_person_id(by, &app, who, Some("boss"), was);
+            let set = store.set_saml_person_id(by, &app, who, Some("boss"), was, None);
             set.await
         };
 
@@ -816,7 +747,13 @@ mod tests {
             seen: asked.seen,
         });
         let second = add(&allowed, &robot, &second).await.unwrap().app.id;
-        boss(&robot, second, me, &[]).await.unwrap();
+        let kept = async |app: AppId, who, was: &[MembershipId]| {
+            let (app, kept) = (Ref::Id(app), Some(SamlNameThere::Kept));
+            let set = store.set_saml_person_id(&by, &app, who, Some("boss"), was, kept);
+            set.await
+        };
+        assert_eq!(whose(boss(&robot, second, me, &[sam]).await), [sam]);
+        kept(second, me, &[sam]).await.unwrap();
         // Nor does the first one hear of it: whoever is the boss there still is.
         boss(&robot, first.id, sam, &[]).await.unwrap();
 
@@ -825,9 +762,9 @@ mod tests {
         let third = add(store, &by, &third).await.unwrap().app.id;
         assert_eq!(whose(boss(&by, third, me, &[]).await), [sam, me]);
         let (at_second, at_third) = (Ref::Id(second), Ref::Id(third));
-        let ann = store.set_saml_person_id(&by, &at_third, sam, Some("ann"), &[]);
+        let ann = store.set_saml_person_id(&by, &at_third, sam, Some("ann"), &[], None);
         ann.await.unwrap();
-        let ann = store.set_saml_person_id(&by, &at_second, me, Some("ann"), &[]);
+        let ann = store.set_saml_person_id(&by, &at_second, me, Some("ann"), &[], None);
         assert_eq!(whose(ann.await), [sam]);
 
         // It can be said later too, once.
@@ -849,7 +786,9 @@ mod tests {
             assert_eq!(said.unwrap().version, before + 1);
         }
         assert_eq!(fixture.database.value(count.to_owned()).await, "3");
-        boss(&robot, third, a.shared.membership, &[]).await.unwrap();
+        let another = a.shared.membership;
+        assert_eq!(whose(boss(&by, third, another, &[]).await), [sam, me]);
+        kept(third, another, &[sam, me]).await.unwrap();
     }
 
     /// The two have a boss each, as two accounts of which a person said so.
@@ -860,8 +799,9 @@ mod tests {
         let mut second = new("second", connection(ID, "https://notes.example.com/second"));
         second.another_account = true;
         let second = Ref::Id(add(store, &by, &second).await.unwrap().app.id);
-        let me = a.admin.membership;
-        let set = store.set_saml_person_id(&by, &second, me, Some("boss"), &[]);
+        let (me, sam) = (a.admin.membership, [a.member.membership]);
+        let kept = Some(SamlNameThere::Kept);
+        let set = store.set_saml_person_id(&by, &second, me, Some("boss"), &sam, kept);
         set.await.unwrap();
         [first, second]
     }
@@ -878,18 +818,18 @@ mod tests {
         let was = second.connection;
         let second = Ref::Id(second.app.id);
         let (sam, me) = (a.member.membership, a.admin.membership);
-        let set = async |app, who| {
-            let set = store.set_saml_person_id(&by, app, who, Some("boss"), &[]);
+        let set = async |was: &[MembershipId], there| {
+            let set = store.set_saml_person_id(&by, &second, me, Some("boss"), was, there);
             set.await
         };
-        assert_eq!(whose(set(&second, me).await), [sam]);
+        assert_eq!(whose(set(&[], None).await), [sam]);
         let apart = SamlChange {
             another_account: true,
             ..SamlChange::default()
         };
         let said = store.change_saml_app(&by, &second, None, &apart).await;
         assert_eq!(said.unwrap().connection, was);
-        set(&second, me).await.unwrap();
+        set(&[sam], Some(SamlNameThere::Kept)).await.unwrap();
         let to = Holder::Person(me);
         let given = store.grant(&by, &second, &to, None, None, now()).await;
         given.unwrap();
@@ -950,7 +890,7 @@ mod tests {
             // A word for one of them settles it, at both.
             let (sam, me) = (a.member.membership, a.admin.membership);
             let boss = async |app, was: &[MembershipId]| {
-                let set = store.set_saml_person_id(&by, app, sam, Some("boss"), was);
+                let set = store.set_saml_person_id(&by, app, sam, Some("boss"), was, None);
                 set.await
             };
             assert_eq!(whose(boss(&two[0], &[]).await), [sam, me]);
@@ -998,7 +938,8 @@ mod tests {
         let sams = "SELECT address FROM memberships WHERE id = ";
         let sams = format!("{sams}'{}'", a.member.membership);
         let sams = fixture.database.value(&sams).await;
-        let set = store.set_saml_person_id(&by, &second, a.member.membership, Some(&sams), &[]);
+        let set =
+            store.set_saml_person_id(&by, &second, a.member.membership, Some(&sams), &[], None);
         set.await.unwrap();
         assert_eq!(does(&first, &[ASIDE]).await, word(2));
 
@@ -1023,7 +964,9 @@ mod tests {
         assert_eq!(does(&first, &[ASIDE]).await, word(1));
 
         let aside = answers_at(ASIDE);
-        let moved = store.change_saml_app(&by, &first, None, &aside).await;
+        // Nothing says what somebody was who left like this, so they count as an owner.
+        let runs_it = Acting::operator(a.organization);
+        let moved = store.change_saml_app(&runs_it, &first, None, &aside).await;
         moved.unwrap();
         assert_eq!(
             does(&first, &["https://notes.example.com/more"]).await,
@@ -1048,6 +991,8 @@ mod tests {
         for who in ["a stranger", "one of both", "one who left here"] {
             let fixture = shown().await;
             let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            // Of whoever comes from elsewhere nobody can say that they share no name, so an owner moves it.
+            is_owner(&fixture, &a.admin).await;
             let by = admin(&fixture, a).await;
             let (first, at_first) = (a.app, Ref::Id(a.app));
             let same = with_id(ID);
@@ -1103,10 +1048,13 @@ mod tests {
             let SamlOpened::Opened(called) = called else {
                 panic!("{who}: {called:?}");
             };
-            // Their address was somebody else's, who came to the second by it.
+            // Their address was somebody else's, who came to the second by it, and a person said of both that they
+            // have it.
             let was = format!(
-                "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
-                VALUES ('{}', '{second}', '{ID}', saml_name('{second}', '{ID}', '{}'), 1, '{}')",
+                "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id,
+                    over_apps, over_turns)
+                VALUES ('{}', '{second}', '{ID}', saml_name('{second}', '{ID}', '{}'), 1, '{}',
+                    ARRAY['{first}'::uuid], '{{-1}}')",
                 a.organization,
                 called.name,
                 a.member.person.as_uuid(),
@@ -1164,7 +1112,8 @@ mod tests {
         let second = new("second", connection(ID, "https://notes.example.com/second"));
         let second = Ref::Id(add(store, &by, &second).await.unwrap().app.id);
         let set = async |app, who, name: &str, was: &[MembershipId]| {
-            let set = store.set_saml_person_id(&by, app, who, Some(name), was);
+            let kept = (!was.is_empty()).then_some(SamlNameThere::Kept);
+            let set = store.set_saml_person_id(&by, app, who, Some(name), was, kept);
             set.await
         };
         // The first is moved, and only then said to be another account.
@@ -1176,10 +1125,11 @@ mod tests {
         moved.unwrap();
         assert_eq!(whose(set(&second, me, "boss", &[]).await), [sam]);
         set(&second, me, "boss", &[sam]).await.unwrap();
-        // What it is told since does not count there, and nor does the word that was given there count here.
+        // So does what it is told since, and what was given there counts here.
         set(&first, sam, "chief", &[]).await.unwrap();
-        set(&second, me, "chief", &[]).await.unwrap();
-        assert_eq!(whose(set(&first, sam, "boss", &[]).await), [sam]);
+        assert_eq!(whose(set(&second, me, "chief", &[]).await), [sam]);
+        set(&second, me, "chief", &[sam]).await.unwrap();
+        assert_eq!(whose(set(&first, sam, "boss", &[]).await), [sam, me]);
     }
 
     /// Whoever is on their way in while the id changes is known to the app that they were read for.
@@ -1634,255 +1584,507 @@ mod tests {
         waits(store.change_saml_app(&robot, &own, None, &moved).await);
     }
 
-    /// Notes, where an owner is the boss, and who else is one: the admin is none.
-    async fn notes_of_an_owner(fixture: &Fixture, leaves: bool) -> (Acting, Acting, AppId) {
+    const SECOND: &str = "https://notes.example.com/second";
+    const OTHER: &str = "https://other.example.com";
+
+    fn above<T>() -> Result<T> {
+        Err(NotAllowed::AboveOwnRole.into())
+    }
+
+    fn apart() -> SamlChange {
+        SamlChange {
+            another_account: true,
+            ..SamlChange::default()
+        }
+    }
+
+    /// The member and somebody beside them are owners, and the admin is none. Gives how each of the last two does it.
+    async fn an_admin_and_an_owner(fixture: &Fixture) -> (Acting, Acting) {
         let (store, a) = (&fixture.store, &fixture.a);
-        let first = notes(fixture).await.app.id;
         for who in [&a.member, &a.shared] {
             is_owner(fixture, who).await;
         }
-        if leaves {
-            let by = Acting::operator(a.organization);
-            let left = end_membership(store, &by, a.member.membership).await;
-            left.unwrap();
-        }
         let owner = inside(store, a, &a.shared).await;
-        (admin(fixture, a).await, owner, first)
+        (admin(fixture, a).await, owner)
     }
 
-    /// Whatever sets the names of before aside, by somebody who does not reach an owner.
+    async fn has_access(fixture: &Fixture, app: &Ref<AppId>, who: &Member) {
+        let by = Acting::operator(fixture.a.organization);
+        let to = Holder::Person(who.membership);
+        let given = fixture.store.grant(&by, app, &to, None, None, now()).await;
+        given.unwrap();
+    }
+
+    async fn is_boss(
+        fixture: &Fixture,
+        by: &Acting,
+        app: &Ref<AppId>,
+        who: &Member,
+        was: &[&Member],
+        there: Option<SamlNameThere>,
+    ) -> Result<()> {
+        let was: Vec<_> = was.iter().map(|one| one.membership).collect();
+        let (store, who) = (&fixture.store, who.membership);
+        let set = store.set_saml_person_id(by, app, who, Some("boss"), &was, there);
+        set.await
+    }
+
+    /// As what they come, if they come.
+    async fn comes_as(fixture: &Fixture, app: &Ref<AppId>, who: &Member) -> Option<String> {
+        match opened_by(fixture, app, who).await {
+            SamlOpened::Opened(sign_in) => Some(sign_in.name),
+            SamlOpened::AnothersName => None,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// How a second app is there beside the first, before anybody is known at either.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Aside {
-        MadeAgain,
-        Beside,
-        SaidLater,
-        SaidAsItMoves,
-        AnotherId,
-        AnotherIdOnceMore,
-        BesideOneThatHadAnotherId,
-        MadeAgainWithAnotherId,
-        MovedThere,
+    enum Beside {
+        /// With its id, and it says or the first one says that it is another account, at this address.
+        Says(&'static str),
+        FirstSays(&'static str),
+        /// With another id at this address.
+        OtherId(&'static str),
+        /// It had its id and address before, and has the id again.
+        CameBack,
+        /// It is another account elsewhere, and the first one is gone.
+        FirstGone,
     }
 
-    /// Refusal R44. What an app was told of an owner is set aside only by an owner, whichever way that is.
+    async fn beside(fixture: &Fixture, by: &Acting, how: Beside) -> [Ref<AppId>; 2] {
+        let (store, a) = (&fixture.store, &fixture.a);
+        let change = async |app: &Ref<AppId>, change: SamlChange| {
+            let changed = store.change_saml_app(by, app, None, &change).await;
+            changed.unwrap();
+        };
+        let adds = async |name: &str, is: SamlConnection, says| {
+            let mut new = new(name, is);
+            new.another_account = says;
+            Ref::Id(add(store, by, &new).await.unwrap().app.id)
+        };
+        let two = if how == Beside::CameBack {
+            let second = adds("second", connection(ID, ANSWERS), false).await;
+            change(&second, with_id(OTHER)).await;
+            let first = adds("first", connection(ID, ANSWERS), true).await;
+            [first, second]
+        } else {
+            let first = adds("first", connection(ID, ANSWERS), false).await;
+            let (is, says) = match how {
+                Beside::Says(at) => (connection(ID, at), true),
+                Beside::FirstSays(at) => (connection(ID, at), false),
+                Beside::OtherId(at) => (connection(OTHER, at), false),
+                Beside::CameBack | Beside::FirstGone => (connection(ID, SECOND), true),
+            };
+            let second = adds("second", is, says).await;
+            if matches!(how, Beside::FirstSays(_)) {
+                change(&first, apart()).await;
+            }
+            [first, second]
+        };
+        has_access(fixture, &two[0], &a.member).await;
+        has_access(fixture, &two[1], &a.admin).await;
+        two
+    }
+
+    /// Refusal R44. Two apps are one place by their id or by their address, however that is written and whatever was
+    /// said of the two, and there nobody gets the name of somebody whom they do not reach.
     #[tokio::test]
-    async fn who_was_known_is_set_aside_by_a_role_that_reaches_them() {
-        const SECOND: &str = "https://notes.example.com/second";
-        const OTHER: &str = "https://other.example.com";
-        let above = Error::from(NotAllowed::AboveOwnRole);
-        for leaves in [false, true] {
-            for how in [
-                Aside::MadeAgain,
-                Aside::Beside,
-                Aside::SaidLater,
-                Aside::SaidAsItMoves,
-                Aside::AnotherId,
-                Aside::AnotherIdOnceMore,
-                Aside::BesideOneThatHadAnotherId,
-                Aside::MadeAgainWithAnotherId,
-                Aside::MovedThere,
-            ] {
-                let fixture = shown().await;
-                let store = &fixture.store;
-                let (by, owner, first) = notes_of_an_owner(&fixture, leaves).await;
-                let apart = SamlChange {
-                    another_account: true,
-                    ..SamlChange::default()
-                };
-                // What anybody may do who manages apps, and then what they may not.
-                if matches!(how, Aside::MadeAgain | Aside::MadeAgainWithAnotherId) {
-                    remove(store, &fixture.a, first).await;
-                }
-                let beside = match how {
-                    Aside::SaidLater | Aside::SaidAsItMoves => Some(connection(ID, SECOND)),
-                    Aside::MovedThere => Some(connection(OTHER, "https://other.example.com/saml")),
-                    _ => None,
-                };
-                let mut second = first;
-                if let Some(beside) = beside {
-                    let beside = add(store, &by, &new("second", beside)).await;
-                    second = beside.unwrap().app.id;
-                }
-                if matches!(how, Aside::MovedThere) {
-                    remove(store, &fixture.a, first).await;
-                }
-                let is_once_more = matches!(
-                    how,
-                    Aside::AnotherIdOnceMore | Aside::BesideOneThatHadAnotherId
+    async fn a_name_of_somebody_else_in_one_place_takes_a_role_that_reaches_them() {
+        use SamlNameThere::{GivenUp, Kept};
+        for how in [
+            Beside::Says(SECOND),
+            Beside::Says("https://notes.example.com/saml?x=1"),
+            Beside::Says("https://notes.example.com/saml/"),
+            Beside::Says("https://NOTES.example.com:443/./s%61ML"),
+            Beside::FirstSays(SECOND),
+            Beside::FirstSays("https://notes.example.com/saml/"),
+            Beside::OtherId(ANSWERS),
+            Beside::OtherId("https://notes.example.com/saml/"),
+            Beside::CameBack,
+            Beside::FirstGone,
+        ] {
+            let fixture = shown().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let (by, owner) = an_admin_and_an_owner(&fixture).await;
+            let [first, second] = beside(&fixture, &by, how).await;
+            let boss = is_boss(&fixture, &owner, &first, &a.member, &[], None).await;
+            boss.unwrap();
+            let is_gone = matches!(how, Beside::CameBack | Beside::FirstGone);
+            if let Ref::Id(first) = first
+                && is_gone
+            {
+                remove(store, a, first).await;
+            }
+            if how == Beside::FirstGone {
+                // Whoever has left was an owner still.
+                let runs_it = Acting::operator(a.organization);
+                let left = end_membership(store, &runs_it, a.member.membership).await;
+                left.unwrap();
+            }
+            if how == Beside::CameBack {
+                let back = store
+                    .change_saml_app(&by, &second, None, &with_id(ID))
+                    .await;
+                back.unwrap();
+            }
+
+            for there in [None, Some(Kept), Some(GivenUp)] {
+                let taken = is_boss(&fixture, &by, &second, &a.admin, &[&a.member], there).await;
+                assert_eq!(taken, above(), "{how:?} {there:?}");
+            }
+            assert_ne!(
+                comes_as(&fixture, &second, &a.admin).await.as_deref(),
+                Some("boss"),
+                "{how:?}"
+            );
+            if !is_gone {
+                assert_eq!(
+                    comes_as(&fixture, &first, &a.member).await.as_deref(),
+                    Some("boss"),
+                    "{how:?}"
                 );
-                if is_once_more || how == Aside::AnotherId {
-                    // Nothing is said of anybody by hand, or its id were fixed.
-                    let none = "DELETE FROM saml_person_ids";
-                    fixture.database.run(none).await;
-                }
-                if is_once_more {
-                    // It knows them still, though nobody came since.
-                    let moved = SamlChange {
-                        id: Some(OTHER.to_owned()),
-                        ..answers_at("https://other.example.com/saml")
-                    };
-                    let app = Ref::Id(first);
-                    let moved = store.change_saml_app(&owner, &app, None, &moved).await;
-                    moved.unwrap();
-                }
-                let sets_aside = async |by: &Acting| {
-                    let app = Ref::Id(second);
-                    let changes = async |change: SamlChange| {
-                        let done = store.change_saml_app(by, &app, None, &change).await;
-                        done.map(drop)
-                    };
-                    let adds = async |is: SamlConnection, another_account| {
-                        let mut again = new("again", is);
-                        again.another_account = another_account;
-                        add(store, by, &again).await.map(drop)
-                    };
-                    match how {
-                        Aside::MadeAgain => adds(connection(ID, ANSWERS), true).await,
-                        Aside::Beside => adds(connection(ID, SECOND), true).await,
-                        Aside::SaidLater => changes(apart.clone()).await,
-                        Aside::SaidAsItMoves => {
-                            let moves = answers_at("https://notes.example.com/new");
-                            changes(SamlChange {
-                                another_account: true,
-                                ..moves
-                            })
-                            .await
-                        }
-                        Aside::AnotherId => changes(with_id(OTHER)).await,
-                        Aside::AnotherIdOnceMore => {
-                            changes(with_id("https://third.example.com")).await
-                        }
-                        Aside::BesideOneThatHadAnotherId => {
-                            adds(connection(OTHER, SECOND), true).await
-                        }
-                        Aside::MadeAgainWithAnotherId => {
-                            adds(connection(OTHER, ANSWERS), false).await
-                        }
-                        Aside::MovedThere => changes(answers_at(ANSWERS)).await,
-                    }
-                };
-                let did = sets_aside(&by).await;
-                assert_eq!(did, Err(above.clone()), "{how:?}, left {leaves}");
-                let did = sets_aside(&owner).await;
-                assert_eq!(did, Ok(()), "{how:?}, left {leaves}");
+            }
+
+            // Whoever reaches them settles it. At one address it is one person's, whatever is said.
+            let may_be_two = matches!(how, Beside::Says(SECOND) | Beside::FirstSays(SECOND));
+            let asked = is_boss(&fixture, &owner, &second, &a.admin, &[&a.member], None).await;
+            if may_be_two {
+                assert_eq!(whose(asked), [a.member.membership], "{how:?}");
+                let was = [&a.member];
+                let kept = is_boss(&fixture, &owner, &second, &a.admin, &was, Some(Kept)).await;
+                kept.unwrap();
+            } else {
+                asked.unwrap();
+            }
+            assert_eq!(
+                comes_as(&fixture, &second, &a.admin).await.as_deref(),
+                Some("boss"),
+                "{how:?}"
+            );
+            if !is_gone {
+                let still = comes_as(&fixture, &first, &a.member).await;
+                assert_eq!(still.is_some(), may_be_two, "{how:?}");
             }
         }
     }
 
-    /// Refusal R44. An address is the one that it is, however it is written.
+    /// Refusal R44. The other way round: whoever comes later, by themselves, makes no second person of the name. They
+    /// are told of nobody, and whoever reaches both says whose it is.
     #[tokio::test]
-    async fn an_address_that_is_written_otherwise_is_the_same_place() {
-        let fixture = shown().await;
-        let store = &fixture.store;
-        let (by, owner, _) = notes_of_an_owner(&fixture, false).await;
-        let other = |to: &str| new("other", connection("https://other.example.com", to));
-        for to in [
-            "https://notes.example.com/saml/",
-            "https://notes.example.com/saml?x=1",
-            "https://NOTES.example.com:443/SAML",
-            "https://notes.example.com/s%61ml",
+    async fn whoever_comes_later_to_one_place_waits_for_a_word() {
+        for how in [
+            Beside::Says(SECOND),
+            Beside::Says("https://notes.example.com/saml/"),
+            Beside::OtherId(ANSWERS),
         ] {
-            let added = add(store, &by, &other(to)).await.map(drop);
-            assert_eq!(added, Err(NotAllowed::AboveOwnRole.into()), "{to}");
+            let fixture = shown().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let (by, owner) = an_admin_and_an_owner(&fixture).await;
+            let [first, second] = beside(&fixture, &by, how).await;
+            let address = "SELECT address::text FROM memberships WHERE id = ";
+            let address = format!("{address}'{}'", a.member.membership);
+            let address = fixture.database.value(address).await;
+            let Ref::Id(app) = second else { panic!() };
+            remember(&fixture, a, app, &address, 1, &a.admin).await;
+
+            let late = opened_by(&fixture, &first, &a.member).await;
+            assert_eq!(late, SamlOpened::AnothersName, "{how:?}");
+            let gives = async |by: &Acting, was: &[MembershipId], there| {
+                let who = a.member.membership;
+                let set = store.set_saml_person_id(by, &first, who, Some(&address), was, there);
+                set.await
+            };
+            let had = [a.admin.membership];
+            let given = gives(&by, &had, Some(SamlNameThere::GivenUp)).await;
+            assert_eq!(given, above(), "{how:?}");
+            assert_eq!(whose(gives(&owner, &[], None).await), had, "{how:?}");
+            let given = gives(&owner, &had, Some(SamlNameThere::GivenUp)).await;
+            given.unwrap();
+            let comes = comes_as(&fixture, &first, &a.member).await;
+            assert_eq!(comes.as_ref(), Some(&address), "{how:?}");
+            let last = store.in_organization(a.organization, |mut tx| {
+                let (address, who) = (address.clone(), a.admin.person.as_uuid());
+                async move {
+                    let whose = tx.whose_saml_name(app, &address, who).await?;
+                    Ok((tx, whose))
+                }
+            });
+            assert_eq!(last.await.unwrap(), NameOf::Another, "{how:?}");
         }
-        // Another place at the same server is another app's, and it goes there from its own.
-        let own = other("https://notes.example.com/own");
-        let own = add(store, &by, &own).await.unwrap();
-        let own = Ref::Id(own.app.id);
-        let there = answers_at("https://notes.example.com/saml/");
-        let moved = store.change_saml_app(&by, &own, None, &there).await;
-        assert_eq!(moved.map(drop), Err(NotAllowed::AboveOwnRole.into()));
-        let moved = store.change_saml_app(&owner, &own, None, &there).await;
-        moved.unwrap();
-        // Once it is there, it is no news how that is written.
-        let again = answers_at("https://notes.example.com/saml?x=1");
-        let again = store.change_saml_app(&by, &own, None, &again).await;
-        again.unwrap();
     }
 
-    /// Refusal R44. Whoever comes later to one of two accounts is known to that one alone. So where both take
-    /// answers in one place an owner says that they are two, before anybody is known and whichever says it.
+    /// Refusal R44. Of two accounts each can have somebody of one name, and that is said by whoever gives it, who has
+    /// read who has it there. Nothing is taken for said.
     #[tokio::test]
-    async fn two_accounts_in_one_place_are_two_by_an_owners_word() {
-        const THERE: &str = "https://notes.example.com/saml?x=1";
-        let above = Error::from(NotAllowed::AboveOwnRole);
+    async fn two_people_have_one_name_at_two_accounts_by_a_word_alone() {
+        use SamlNameThere::{GivenUp, Kept};
         let fixture = shown().await;
         let (store, a) = (&fixture.store, &fixture.a);
-        is_owner(&fixture, &a.shared).await;
-        let (by, owner) = (admin(&fixture, a).await, inside(store, a, &a.shared).await);
-        let first = new("first", connection(ID, ANSWERS));
-        let first = Ref::Id(add(store, &by, &first).await.unwrap().app.id);
-        let mut second = new("second", connection(ID, THERE));
-        second.another_account = true;
-        let added = add(store, &by, &second).await.map(drop);
-        assert_eq!(added, Err(above.clone()));
-        // Elsewhere at the server it is none of the first. Neither gets to the other's place from there.
-        second.connection = connection(ID, "https://notes.example.com/elsewhere");
-        let second = Ref::Id(add(store, &by, &second).await.unwrap().app.id);
-        for (app, to) in [
-            (&second, THERE),
-            (&first, "https://notes.example.com/elsewhere/"),
-        ] {
-            let moves = SamlChange {
-                another_account: true,
-                ..answers_at(to)
-            };
-            let moved = store.change_saml_app(&by, app, None, &moves).await;
-            assert_eq!(moved.map(drop), Err(above.clone()), "{to}");
-        }
-        // Without that word it goes there, and is the first one as much as that is.
-        let there = answers_at(THERE);
-        let moved = store.change_saml_app(&by, &second, None, &there).await;
-        moved.unwrap();
-        let apart = SamlChange {
-            another_account: true,
-            ..SamlChange::default()
+        let by = admin(&fixture, a).await;
+        let [first, second] = beside(&fixture, &by, Beside::Says(SECOND)).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let (sam, me) = (&a.member, &a.admin);
+        let gives = async |by: &Acting, app, who, was: &[&Member], there| {
+            is_boss(&fixture, by, app, who, was, there).await
         };
-        for app in [&first, &second] {
-            let said = store.change_saml_app(&by, app, None, &apart).await;
-            assert_eq!(said.map(drop), Err(above.clone()));
+        let come = async || {
+            let sam = comes_as(&fixture, &first, sam).await;
+            (
+                sam.is_some(),
+                comes_as(&fixture, &second, me).await.is_some(),
+            )
+        };
+        gives(&by, &first, sam, &[], None).await.unwrap();
+        for (by, was, there) in [
+            (&by, &[][..], None),
+            (&by, &[sam][..], None),
+            (&by, &[][..], Some(Kept)),
+            (&robot, &[sam][..], None),
+        ] {
+            let refused = gives(by, &second, me, was, there).await;
+            let Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(why)))) = refused
+            else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(why.id, "boss");
+            let there = why
+                .there
+                .iter()
+                .map(|one| (one.app.name.as_str(), one.person.id));
+            assert_eq!(there.collect::<Vec<_>>(), [("first", sam.membership)]);
         }
-        let said = store.change_saml_app(&owner, &second, None, &apart).await;
+        // Whoever is asked for a yes reads the same, and what becomes of it.
+        for there in [Kept, GivenUp] {
+            let asked = waits(gives(&robot, &second, me, &[sam], Some(there)).await);
+            let [
+                Event::SamlPersonIdChanged {
+                    there: held, kept, ..
+                },
+            ] = &asked.events[..]
+            else {
+                panic!("{asked:?}");
+            };
+            assert_eq!((held.len(), *kept), (1, there == Kept));
+        }
+
+        gives(&by, &second, me, &[sam], Some(Kept)).await.unwrap();
+        assert_eq!(come().await, (true, true));
+        // What is so is so for whoever is given it once more too, but not without a word.
+        let other = store.set_saml_person_id(&by, &second, me.membership, None, &[], None);
+        other.await.unwrap();
+        whose(gives(&by, &second, me, &[sam, me], None).await);
+        gives(&by, &second, me, &[sam, me], Some(Kept))
+            .await
+            .unwrap();
+        assert_eq!(come().await, (true, true));
+        // Now it is mine alone, and then Sam's.
+        gives(&by, &second, me, &[sam, me], Some(GivenUp))
+            .await
+            .unwrap();
+        assert_eq!(come().await, (false, true));
+        gives(&by, &first, sam, &[sam, me], Some(GivenUp))
+            .await
+            .unwrap();
+        assert_eq!(come().await, (true, false));
+        gives(&by, &second, me, &[sam, me], Some(Kept))
+            .await
+            .unwrap();
+        assert_eq!(come().await, (true, true));
+
+        // It was said of two accounts, so it is over with them, and is there again only by a word.
+        let moves = answers_at("https://notes.example.com/new");
+        let moved = store.change_saml_app(&by, &second, None, &moves).await;
+        moved.unwrap();
+        assert_eq!(come().await, (false, false));
+        is_owner(&fixture, sam).await;
+        let said = store.change_saml_app(&by, &second, None, &apart()).await;
+        assert_eq!(said.map(drop), above());
+        let runs_it = Acting::operator(a.organization);
+        let said = store
+            .change_saml_app(&runs_it, &second, None, &apart())
+            .await;
         said.unwrap();
+        assert_eq!(come().await, (true, true));
     }
 
-    /// Refusal R44. Nobody here has a role that reaches somebody who belongs to another organization alone, so an
-    /// owner says it.
+    /// How two apps come to be one place that were none, with somebody of one name at each.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Meets {
+        GetsTheId,
+        GetsTheIdAndSaysSo,
+        GetsTheAddress,
+        GetsItWrittenOtherwise,
+        GetsTheAddressOfOneThatIsGone,
+    }
+
+    impl Meets {
+        const ALL: [Self; 5] = [
+            Self::GetsTheId,
+            Self::GetsTheIdAndSaysSo,
+            Self::GetsTheAddress,
+            Self::GetsItWrittenOtherwise,
+            Self::GetsTheAddressOfOneThatIsGone,
+        ];
+
+        fn change(self) -> SamlChange {
+            match self {
+                Self::GetsTheId => with_id(ID),
+                Self::GetsTheIdAndSaysSo => SamlChange {
+                    another_account: true,
+                    ..with_id(ID)
+                },
+                Self::GetsTheAddress | Self::GetsTheAddressOfOneThatIsGone => answers_at(ANSWERS),
+                Self::GetsItWrittenOtherwise => answers_at("https://notes.example.com/SAML/?x"),
+            }
+        }
+    }
+
+    /// Each knows somebody by the address of the member: the first themselves, and the second `other`.
+    async fn two_places(fixture: &Fixture, by: &Acting, other: &Member) -> [Ref<AppId>; 2] {
+        let (store, a) = (&fixture.store, &fixture.a);
+        let first = add(store, by, &new("first", connection(ID, ANSWERS))).await;
+        let second = new(
+            "second",
+            connection(OTHER, "https://other.example.com/saml"),
+        );
+        let second = add(store, by, &second).await;
+        let two = [first, second].map(|one| one.unwrap().app.id);
+        let address = "SELECT address::text FROM memberships WHERE id = ";
+        let address = format!("{address}'{}'", a.member.membership);
+        let address = fixture.database.value(address).await;
+        for (app, who) in two.into_iter().zip([&a.member, other]) {
+            remember(fixture, a, app, &address, 1, who).await;
+        }
+        two.map(Ref::Id)
+    }
+
+    /// Refusal R44. Each of the two waits for a word from then on, so whoever does that reaches both.
     #[tokio::test]
-    async fn who_was_known_from_elsewhere_is_set_aside_by_an_owner() {
+    async fn two_apps_come_to_one_place_by_a_role_that_reaches_who_shares_a_name() {
+        for how in Meets::ALL {
+            for who in ["an admin", "a stranger", "the same"] {
+                let fixture = shown().await;
+                let (store, a) = (&fixture.store, &fixture.a);
+                let (by, owner) = an_admin_and_an_owner(&fixture).await;
+                let other = match who {
+                    "an admin" => &a.admin,
+                    "a stranger" => &fixture.b.member,
+                    _ => &a.member,
+                };
+                let [first, second] = two_places(&fixture, &by, other).await;
+                if let Ref::Id(first) = first
+                    && how == Meets::GetsTheAddressOfOneThatIsGone
+                {
+                    remove(store, a, first).await;
+                }
+                let change = how.change();
+                let done = store.change_saml_app(&by, &second, None, &change).await;
+                if who == "the same" {
+                    done.unwrap();
+                    continue;
+                }
+                assert_eq!(done.map(drop), above(), "{how:?} {who}");
+                let done = store.change_saml_app(&owner, &second, None, &change).await;
+                done.unwrap();
+                // Whoever has the name at the second waits for a word there.
+                let Ref::Id(app) = second else { panic!() };
+                let address = "SELECT address::text FROM memberships WHERE id = ";
+                let address = format!("{address}'{}'", a.member.membership);
+                let address = fixture.database.value(address).await;
+                let now_is = store.in_organization(a.organization, |mut tx| {
+                    let (address, who) = (address.clone(), other.person.as_uuid());
+                    async move {
+                        let whose = tx.whose_saml_name(app, &address, who).await?;
+                        Ok((tx, whose))
+                    }
+                });
+                assert_eq!(now_is.await.unwrap(), NameOf::Another, "{how:?} {who}");
+                // What is so is no news, and other things change.
+                let anyway = SamlChange {
+                    answers_anyway: Some(true),
+                    ..change
+                };
+                let changed = store.change_saml_app(&by, &second, None, &anyway).await;
+                changed.unwrap();
+            }
+        }
+    }
+
+    /// Nobody of a name that was settled is asked about again.
+    #[tokio::test]
+    async fn an_admin_changes_apps_where_no_name_is_two_peoples() {
         let fixture = shown().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let first = notes(&fixture).await.app.id;
-        is_owner(&fixture, &a.shared).await;
-        let (by, owner) = (admin(&fixture, a).await, inside(store, a, &a.shared).await);
-        let known = format!(
-            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
-            VALUES ('{0}', '{first}', '{ID}', saml_name('{first}', '{ID}', 'kim'), 1, '{1}')",
-            a.organization,
-            fixture.b.member.person.as_uuid()
-        );
-        fixture.database.run(known).await;
-        let mut second = new("second", connection(ID, "https://notes.example.com/second"));
+        let (by, owner) = an_admin_and_an_owner(&fixture).await;
+        // As another account, as one that is made again, and at its address: none of these has a name yet.
+        let mut second = new("second", connection(ID, SECOND));
         second.another_account = true;
-        let above = Err(NotAllowed::AboveOwnRole.into());
-        assert_eq!(add(store, &by, &second).await.map(drop), above);
-        add(store, &owner, &second).await.unwrap();
+        let second = Ref::Id(add(store, &by, &second).await.unwrap().app.id);
+        let there = add(store, &by, &new("there", connection(OTHER, ANSWERS))).await;
+        let there = Ref::Id(there.unwrap().app.id);
+        remove(store, a, first).await;
+        let again = add(store, &by, &new("again", connection(ID, ANSWERS))).await;
+        let again = Ref::Id(again.unwrap().app.id);
+        // The boss at the second is somebody else than before by an owner's word, so nobody waits.
+        let (was, given_up) = ([&a.member], Some(SamlNameThere::GivenUp));
+        let boss = is_boss(&fixture, &owner, &second, &a.admin, &was, given_up).await;
+        boss.unwrap();
+        for (app, change) in [
+            (&again, apart()),
+            (&again, answers_at("https://notes.example.com/aside")),
+            (&again, answers_at(ANSWERS)),
+            (&second, answers_at("https://notes.example.com/saml/")),
+            (&there, answers_at("https://other.example.com/saml")),
+            (&there, answers_at(ANSWERS)),
+        ] {
+            let changed = store.change_saml_app(&by, app, None, &change).await;
+            assert_eq!(changed.map(drop), Ok(()), "{change:?}");
+        }
+
+        // One that an owner gave another id knows its people still, and goes back and forth.
+        let alone = new(
+            "alone",
+            connection(
+                "https://alone.example.com",
+                "https://alone.example.com/saml",
+            ),
+        );
+        let alone = Ref::Id(add(store, &by, &alone).await.unwrap().app.id);
+        has_access(&fixture, &alone, &a.member).await;
+        assert!(comes_as(&fixture, &alone, &a.member).await.is_some());
+        let other = with_id("https://new.example.com");
+        store
+            .change_saml_app(&owner, &alone, None, &other)
+            .await
+            .unwrap();
+        for to in [
+            "https://alone.example.com/aside",
+            "https://alone.example.com/saml",
+        ] {
+            let moved = store
+                .change_saml_app(&by, &alone, None, &answers_at(to))
+                .await;
+            moved.unwrap();
+            assert!(comes_as(&fixture, &alone, &a.member).await.is_some());
+        }
     }
 
-    /// Refusals R26 and R44. An agent asks for it with the role that it takes, and nobody without that role says
-    /// yes to it, also when somebody with a higher one came to the app after it was asked.
+    /// Refusals R26 and R44. An agent asks for it with the role that it takes, and nobody without that role says yes to
+    /// it, also when somebody with a higher one had the name after it was asked.
     #[tokio::test]
-    async fn an_agent_asks_an_owner_to_set_aside_who_was_known() {
+    async fn an_agent_asks_an_owner_where_an_owner_shares_a_name() {
         let fixture = shown().await;
         let (store, a) = (&fixture.store, &fixture.a);
-        notes(&fixture).await;
         is_owner(&fixture, &a.shared).await;
+        let by = admin(&fixture, a).await;
+        let [_, second] = two_places(&fixture, &by, &a.admin).await;
         let admins = agent(store, a, "caller", [5; 32]).await.0;
         let owners = agent_of_owners(store, a, "runs-it", [6; 32]).await;
-        let mut second = new("second", connection(ID, "https://notes.example.com/second"));
-        second.another_account = true;
+        let to = answers_at(ANSWERS);
         let asks = async || {
-            let asked = waits(add(store, &owners, &second).await);
+            let asked = waits(store.change_saml_app(&owners, &second, None, &to).await);
             let asks = store.ask(&owners, &to_ask(asked.clone()), now()).await;
             (asks.unwrap().id, asked)
         };
@@ -1892,69 +2094,78 @@ mod tests {
                 by,
                 seen: asked.seen.clone(),
             };
-            add(&store.with_yes(yes), &owners, &second).await.map(drop)
+            let store = store.with_yes(yes);
+            let done = store.change_saml_app(&owners, &second, None, &to).await;
+            done.map(drop)
         };
-        let above = Err(NotAllowed::AboveOwnRole.into());
 
-        // Nobody above an admin was known when it was asked.
         let (approval, asked) = asks().await;
         assert_eq!(asked.needs, Role::Admin);
         is_owner(&fixture, &a.member).await;
         let by = admin(&fixture, a).await;
-        assert_eq!(says_yes(by, approval, &asked).await, above);
+        assert_eq!(says_yes(by, approval, &asked).await, above());
 
-        assert_eq!(add(store, &admins, &second).await.map(drop), above);
+        let alone = store.change_saml_app(&admins, &second, None, &to).await;
+        assert_eq!(alone.map(drop), above());
         let (approval, asked) = asks().await;
         assert_eq!(asked.needs, Role::Owner);
         let by = admin(&fixture, a).await;
-        assert_eq!(says_yes(by, approval, &asked).await, above);
+        assert_eq!(says_yes(by, approval, &asked).await, above());
         let by = inside(store, a, &a.shared).await;
         assert_eq!(says_yes(by, approval, &asked).await, Ok(()));
     }
 
-    /// Nothing is asked of an admin who sets nobody of before aside.
+    /// Refusal R44. Somebody comes to the first under a name in the moment in which the second gets to its place, where
+    /// somebody else has it: they are waited for, and counted.
     #[tokio::test]
-    async fn whoever_sets_nobody_aside_needs_no_higher_role() {
-        let fixture = shown().await;
-        let store = &fixture.store;
-        let (by, owner, first) = notes_of_an_owner(&fixture, false).await;
-        // It counts with the first, so whoever was known still is.
-        let second = new("second", connection(ID, "https://notes.example.com/second"));
-        let second = add(store, &by, &second).await.unwrap().app.id;
-        let (first, second) = (Ref::Id(first), Ref::Id(second));
-        let apart = SamlChange {
-            another_account: true,
-            ..SamlChange::default()
-        };
-        // Whoever comes to the first counts there still, and nobody was told to the second.
-        let said = store.change_saml_app(&by, &first, None, &apart);
-        said.await.unwrap();
-        let said = store.change_saml_app(&owner, &second, None, &apart);
-        said.await.unwrap();
-        // It was said already, and other things change.
-        for change in [
-            apart,
-            SamlChange {
-                answers_anyway: Some(true),
-                ..SamlChange::default()
-            },
-        ] {
-            let changed = store.change_saml_app(&by, &second, None, &change);
-            changed.await.unwrap();
+    async fn whoever_is_on_their_way_in_counts_where_two_apps_meet() {
+        for how in ["change", "a plan"] {
+            let fixture = shown().await;
+            let (store, a) = (&patient(&fixture.store), &fixture.a);
+            let (by, _) = an_admin_and_an_owner(&fixture).await;
+            let [first, second] = two_places(&fixture, &by, &a.admin).await;
+            has_access(&fixture, &first, &a.member).await;
+            let none = format!(
+                "DELETE FROM saml_names WHERE person_id = '{}'",
+                a.member.person.as_uuid()
+            );
+            fixture.database.run(none).await;
+            let Ref::Id(app) = first else { panic!() };
+            let mut wanted = None;
+            if how == "a plan" {
+                wanted = Some(moves_app(store, &by, &second, ANSWERS).await.id);
+            }
+
+            let hold = format!(
+                "SELECT pg_advisory_lock(hashtextextended(concat_ws(' ', 'saml name', '{}',
+                    hallkeep.saml_fold(address::text)), 0)) FROM hallkeep.memberships WHERE id = '{}'",
+                a.organization, a.member.membership
+            );
+            let mut holder = fixture.database.superuser().await;
+            holder.execute(AssertSqlSafe(hold)).await.unwrap();
+            let one = granted(store, app, &a.member).await;
+            let comes = store.open_by_saml(one, BEGUN_HERE, now());
+            let changes = async {
+                fixture.database.until_waiting(1, || false).await;
+                match wanted {
+                    Some(plan) => store.apply_plan(&by, plan, now()).await.map(drop),
+                    None => {
+                        let to = answers_at(ANSWERS);
+                        store
+                            .change_saml_app(&by, &second, None, &to)
+                            .await
+                            .map(drop)
+                    }
+                }
+            };
+            let lets_go = async {
+                fixture.database.until_waiting(2, || false).await;
+                holder.close().await.unwrap();
+            };
+            let (came, changed, ()) = tokio::join!(comes, changes, lets_go);
+            assert!(matches!(came, Ok(SamlOpened::Opened(_))), "{how}: {came:?}");
+            assert_eq!(changed, above(), "{how}");
         }
-        // An address of its own beside them, with an id of its own.
-        let own = connection("https://own.example.com", "https://notes.example.com/own");
-        add(store, &by, &new("own", own)).await.unwrap();
-        // One that an owner put at the address of the first is changed in all else by whoever manages apps.
-        let there = connection("https://there.example.com", ANSWERS);
-        let there = add(store, &owner, &new("there", there)).await.unwrap();
-        let there = Ref::Id(there.app.id);
-        let anyway = SamlChange {
-            answers_anyway: Some(true),
-            ..answers_at(ANSWERS)
-        };
-        let changed = store.change_saml_app(&by, &there, None, &anyway);
-        changed.await.unwrap();
     }
 
     /// What the first app is told of people is still known when it is gone.
