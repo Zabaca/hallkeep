@@ -506,3 +506,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "Of a photo, send one of some 300 by 400" is not true of every photo: of 11, cut to that, five were over 200 KB. "Some 240 by 320" would do by reckoning, not tried | Try it, and change the words; goes away when we make it smaller ourselves | PR 220 |
 | The command says of a look's picture over 512 KB only that limit, not the 1024 pixels nor the size for a photo | Words | PR 220 |
 | A customer that had closed the app before migration 0057 has no maker written down, so its invitations do not say whose it was | Nothing: no such customer is anywhere but in trials | PR 214 |
+| The test `what_a_browser_brings_back_is_written_down_nowhere` was red once under a change that does not touch it: the line that it looks for was missing from the log that it catches. Cause not looked for | Look at how it catches the log when it comes again | PR 221 |
