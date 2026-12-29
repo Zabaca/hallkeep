@@ -7053,6 +7053,11 @@ export interface operations {
                  */
                 search?: string;
                 /**
+                 * @description Only those that call themselves exactly this with SAML (entity id). One that is added beside them counts as the same app, unless "another_account" says that it has people of its own.
+                 * @example https://notes.example.com
+                 */
+                saml_id?: string;
+                /**
                  * @description How many to give, from 1 to 200. Without it, 50.
                  * @example 50
                  */
