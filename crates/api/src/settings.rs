@@ -68,6 +68,19 @@ fn one(change: &Change) -> (String, Option<String>) {
             let before = (!from.is_empty()).then(|| from.to_owned());
             return (format!("The colour is {to}."), before);
         }
+        // What a picture is named says nothing to anybody: the page that asks shows both.
+        part @ ("picture" | "picture_dark") => {
+            let what = match part {
+                "picture" => "The picture",
+                _ => "The picture for dark screens",
+            };
+            let now = match (from.is_empty(), to.is_empty()) {
+                (_, true) => "is shown no more",
+                (true, false) => "is new",
+                (false, false) => "is another one",
+            };
+            return (format!("{what} {now}."), None);
+        }
         part @ ("help_address" | "terms_address" | "privacy_address") => {
             let what = match part {
                 "help_address" => "help",

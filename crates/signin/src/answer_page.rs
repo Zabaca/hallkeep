@@ -19,13 +19,13 @@ const POLICIES: [(&str, HeaderValue); 2] = [
     (
         "https://",
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action https:; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action https:; base-uri 'none'; frame-ancestors 'none'",
         ),
     ),
     (
         "http://",
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action http: https:; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action http: https:; base-uri 'none'; frame-ancestors 'none'",
         ),
     ),
 ];

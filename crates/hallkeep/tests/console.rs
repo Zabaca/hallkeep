@@ -7,7 +7,7 @@
 mod support;
 
 use hallkeep_core::{PendingRequest, Visitor, Waiting};
-use support::{BROWSER, CONSOLE_POLICY, SESSION, Server};
+use support::{BROWSER, POLICY, SESSION, Server};
 use time::OffsetDateTime;
 
 /// Refusal R8 for the console, and that no page of it is ever kept.
@@ -29,7 +29,7 @@ async fn no_page_of_the_console_is_framed_or_kept() {
         let page = browser.get(path).await;
         assert!(page.status < 500, "{path}");
         let policy = page.header("content-security-policy");
-        assert_eq!(policy, CONSOLE_POLICY, "{path}");
+        assert_eq!(policy, POLICY, "{path}");
         assert_eq!(page.header("x-frame-options"), "DENY");
         assert_eq!(page.header("x-content-type-options"), "nosniff");
         assert_eq!(page.header("referrer-policy"), "same-origin");
