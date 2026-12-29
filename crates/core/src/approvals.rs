@@ -318,6 +318,8 @@ impl Event {
             | Self::SignedUp { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            // No agent asks for it: only an owner who is there takes out a name.
+            | Self::NameRemoved { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
@@ -519,6 +521,7 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MembershipEnded { member, .. }
+            | Self::NameRemoved { member }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }

@@ -1526,6 +1526,26 @@ impl From<OrganizationFailure> for Problem {
                 "Only an owner of the organization ends it, signed in, and no key. Nothing was changed.",
                 "Ask an owner of the organization to do it. Whoever runs Hallkeep can too, with \"hallkeep end-organization\".",
             ),
+            OrganizationFailure::NameRemovedByOwner => Self::new(
+                Code::NameRemovedByOwner,
+                "Only an owner of the organization takes out somebody's name, signed in, and no key. Nothing was changed.",
+                "Ask an owner of the organization to do it.",
+            ),
+            OrganizationFailure::NotLeftLongEnough => Self::new(
+                Code::NotLeftLongEnough,
+                "Their name can be taken out once they have been gone 30 days. Nothing was changed.",
+                "End their membership first if they are still here, and ask again 30 days after they left.",
+            ),
+            OrganizationFailure::AccountStillOpen => Self::new(
+                Code::AccountStillOpen,
+                "An account of theirs in an app waits for a person, or is still to be closed, and what is known of them is needed for that. Nothing was changed.",
+                "Look at their report and at the apps with provisioning. Ask again when each account is closed.",
+            ),
+            OrganizationFailure::InvitedAgain => Self::new(
+                Code::InvitedAgain,
+                "An invitation to their address can still be accepted, so they may be coming back. Nothing was changed.",
+                "End the invitation first if they are not.",
+            ),
             OrganizationFailure::EndsAnother => Fault::new(
                 "name",
                 Code::NotItsName,

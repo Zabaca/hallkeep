@@ -91,6 +91,15 @@ pub enum Membership {
         #[arg(long)]
         yes: bool,
     },
+    /// Take the name and address of somebody who left out of all that the organization keeps, for good. Only an
+    /// owner may, 30 days after they left. Without --yes it says what that does, and changes nothing.
+    RemoveName {
+        /// Their id, or their email address
+        person: String,
+        /// You know that this cannot be taken back
+        #[arg(long)]
+        yes: bool,
+    },
     /// Show the report on somebody who left: what ended, whether each app was told, and what is left to do.
     Departure {
         /// Their email address or id
@@ -266,6 +275,32 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             }
             let ask = Ask::delete(&["people", &id]);
             Ok(Said::new(server.ask(ask).await?, departure))
+        }
+        Membership::RemoveName { person, yes } => {
+            let id = person_among(server, person, true).await?;
+            if !yes {
+                let who = server.ask(Ask::get(&["people", &id])).await?;
+                let left = time(&who, "/ended_at");
+                let when = if left.is_empty() {
+                    "still here".to_owned()
+                } else {
+                    format!("gone since {left}")
+                };
+                return Err(Problem::new(
+                    Exit::Usage,
+                    "not_sure",
+                    format!(
+                        "Nothing was changed. {}, {when}, would be \"somebody who left\", with no address, in all that the organization keeps: their membership, the log and the reports. Their name stays where they changed something for others. What apps called them is forgotten. What somebody typed is not looked through. It cannot be taken back.",
+                        text(&who, "/name")
+                    ),
+                    "If that is what you want, say so with --yes.",
+                ));
+            }
+            let ask = Ask::delete(&["people", &id, "name"]);
+            let removed = server.ask(ask).await?;
+            Ok(Said::new(removed, |_| {
+                "Their name and address are taken out, for good.".to_owned()
+            }))
         }
         Membership::Departure {
             person,

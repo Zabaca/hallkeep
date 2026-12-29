@@ -72,6 +72,10 @@ impl Departures for Store {
         .await
     }
 
+    async fn remove_name(&self, by: &Acting, id: MembershipId) -> Result<()> {
+        self.forget(by, id).await
+    }
+
     async fn before_leaving(
         &self,
         by: &Acting,

@@ -216,6 +216,10 @@ pub enum Event {
         member: Named<MembershipId>,
         roles: BTreeSet<Role>,
     },
+    /// The name and the address of somebody who had left were taken out of what the organization keeps.
+    NameRemoved {
+        member: Named<MembershipId>,
+    },
 
     GroupAdded {
         group: Mention<GroupId>,
@@ -930,7 +934,10 @@ impl Event {
             | Self::RecoveryStopped { .. }
             // 41
             | Self::SignUpTurnedOff { .. } => true,
-            Self::SessionStarted { .. }
+
+            // It takes no way in: they left long ago.
+            Self::NameRemoved { .. }
+            | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
             | Self::PasskeyAdded
@@ -1024,6 +1031,7 @@ impl Event {
         "role_given",
         "role_taken",
         "membership_ended",
+        "name_removed",
         "group_added",
         "group_removed",
         "group_member_added",

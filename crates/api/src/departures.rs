@@ -16,6 +16,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::wrong;
 use crate::organization::AccessThrough;
+use crate::people::Person;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes};
 use crate::shown::{ActorShown, RoleShown, Short, Who};
@@ -48,6 +49,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             example: "true",
             takes: Takes::Flag,
         }]),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}/name",
+            "remove_name",
+            "Takes the name and address of somebody who left out of all that the organization keeps, for good.",
+            Permission::ManagePeople,
+            Shape::of::<Person>(),
+            remove_name,
+        )
+        .more("Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say \"somebody who left\" and no address, and what apps called them is forgotten, so an app may take them for somebody new if they come back. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
     ]
 }
 
@@ -408,6 +419,14 @@ async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         &call.by,
         ended.map_err(failed)?,
     )))
+}
+
+async fn remove_name<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let removed = call.storage.remove_name(&call.by, id).await;
+    removed.map_err(failed)?;
+    let person = call.storage.person(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&Person::from(person)))
 }
 
 async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

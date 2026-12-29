@@ -80,7 +80,9 @@ macro_rules! select_members {
         concat!(
             "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.given_name::text, m.family_name::text,
-                m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
+                m.ended_at, CASE WHEN m.ended_at IS NOT NULL AND m.name_removed_at >= m.last_ended_at
+                    THEN m.name_removed_at END AS name_removed_at,
+                m.changed_at, m.changed_by_membership AS made_by_membership,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
                     (SELECT w.name::text FROM memberships w
@@ -128,6 +130,7 @@ fn read(row: &PgRow) -> Result<Member> {
         groups: groups.into_iter().map(group).collect(),
         created_at: row.try_get("created_at")?,
         ended_at: row.try_get("ended_at")?,
+        name_removed_at: row.try_get("name_removed_at")?,
         changed: match row.try_get("changed_at")? {
             Some(at) => Some(MemberChanged {
                 at,

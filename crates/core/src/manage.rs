@@ -105,6 +105,8 @@ pub struct Member {
     pub groups: Vec<Mention<GroupId>>,
     pub created_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    /// When their name and address were taken out, if they left and have not come back since.
+    pub name_removed_at: Option<OffsetDateTime>,
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,

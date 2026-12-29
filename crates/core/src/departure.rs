@@ -200,6 +200,14 @@ pub trait Departures: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Departure, Self::Error>> + Send;
 
+    /// Takes the name and the address of somebody who left 30 days ago or longer out of all that the organization
+    /// keeps, for good. Their ids stay, and their name where they changed something for others.
+    fn remove_name(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// The report on the last time that they left, with what has become of it since.
     fn departure(
         &self,

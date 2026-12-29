@@ -1,0 +1,362 @@
+//! An owner takes out the name and the address of somebody who left long ago, for good (ticket 34). The log
+//! and the reports on those who left are changed by one function of the database (migration 0073), which also
+//! forgets what apps call them. The rest is here: the membership, its invitations and its accounts in apps.
+//!
+//! Text that a person typed, such as a reason, is not looked through.
+
+use hallkeep_core::{
+    Acting, Event, InvitationFilter, InvitationKind, MembershipId, Named, OrganizationFailure,
+    Page, Permission, Role, Through,
+};
+use sqlx::Row;
+use time::OffsetDateTime;
+
+use crate::Store;
+use crate::error::Result;
+
+/// What stands where their name stood, and their address. The function of the database writes the same.
+pub(crate) const SOMEBODY: &str = "somebody who left";
+pub(crate) const NO_ADDRESS: &str = "removed@invalid";
+
+impl Store {
+    pub(crate) async fn forget(&self, by: &Acting, id: MembershipId) -> Result<()> {
+        self.change(by, Permission::ManagePeople, |mut tx, judged| async move {
+            // Only whoever is there in person: no key has this, whatever its role.
+            let in_person = matches!(by.through(), Through::Session { .. } | Through::Machine);
+            if !in_person || judged.role() != Role::Owner {
+                return Err(OrganizationFailure::NameRemovedByOwner.into());
+            }
+            tx.person_here(id).await?;
+            let is = sqlx::query(
+                "SELECT address::text,
+                    ended_at IS NOT NULL AND last_ended_at < now() - interval '30 days' AS is_long_gone,
+                    ended_at IS NOT NULL AND name_removed_at >= last_ended_at AS is_done
+                FROM memberships WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            if is.try_get::<Option<bool>, _>("is_done")? == Some(true) {
+                return Ok((tx, ()));
+            }
+            if is.try_get::<Option<bool>, _>("is_long_gone")? != Some(true) {
+                return Err(OrganizationFailure::NotLeftLongEnough.into());
+            }
+            // Closing an account goes by what is known of them: it is not closed while anything is still to be
+            // done, or a person has to say yes first.
+            let is_open: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM app_accounts k
+                        WHERE k.organization_id = $1 AND k.membership_id = $2
+                            AND (k.waits IS NOT NULL OR k.unsure_since IS NOT NULL
+                                OR (k.account_id IS NOT NULL OR k.known_as <> '{}')
+                                    AND (k.seen ->> 'should' IS DISTINCT FROM 'have_none'
+                                        OR (k.seen ->> 'wanted')::bigint IS DISTINCT FROM k.wanted)))
+                    OR EXISTS (SELECT FROM jobs WHERE organization_id = $1 AND membership_id = $2
+                        AND done_at IS NULL AND kind IN ('close_account', 'settle_account'))",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            if is_open {
+                return Err(OrganizationFailure::AccountStillOpen.into());
+            }
+            let address: String = is.try_get("address")?;
+            let open = InvitationFilter {
+                state: Some(InvitationKind::Open),
+                address: Some(address.clone()),
+            };
+            let first = Page {
+                after: None,
+                limit: 1,
+            };
+            let now = OffsetDateTime::now_utc();
+            if !tx.invitations(&open, &first, now).await?.items.is_empty() {
+                return Err(OrganizationFailure::InvitedAgain.into());
+            }
+            // The log, the reports, and what apps call them, which is often their name or their address. It reads
+            // the address, so it comes before the membership loses it.
+            sqlx::query("SELECT forget_in_the_log($1, $2)")
+                .bind(tx.organization())
+                .bind(id.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            // The app's own id of the account stays, so that it is nobody else's here.
+            sqlx::query(
+                "UPDATE app_accounts SET known_as = '{}', other_id = NULL, seen = CASE WHEN seen IS NOT NULL
+                    THEN jsonb_build_object('should', seen -> 'should', 'wanted', seen -> 'wanted') END
+                WHERE organization_id = $1 AND membership_id = $2",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            sqlx::query(
+                "UPDATE invitations SET address = $4, name = $3
+                WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")",
+            )
+            .bind(tx.organization())
+            .bind(&address)
+            .bind(SOMEBODY)
+            .bind(NO_ADDRESS)
+            .execute(tx.connection())
+            .await?;
+            sqlx::query(
+                "UPDATE memberships SET name = $3, address = $4, given_name = NULL, family_name = NULL,
+                    external_id = NULL, name_removed_at = clock_timestamp(), version = version + 1
+                WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .bind(SOMEBODY)
+            .bind(NO_ADDRESS)
+            .execute(tx.connection())
+            .await?;
+            let member = Named {
+                id,
+                name: SOMEBODY.to_owned(),
+            };
+            tx.record(by.actor(), &Event::NameRemoved { member }).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        Acting, Departures, Invitations, Management, MemberChange, MembershipId,
+        OrganizationFailure,
+    };
+    use sqlx::AssertSqlSafe;
+    use time::OffsetDateTime;
+
+    use super::*;
+    use crate::error::Error;
+    use crate::manage::tests::{agent, inside};
+    use crate::testing::{Fixture, Side};
+
+    const NAMES: [&str; 2] = ["Zyx Quill", "Zyx Vexley"];
+    const ADDRESSES: [&str; 2] = ["zyx.quill@example.com", "zyx.vexley@example.com"];
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn operator(side: &Side) -> Acting {
+        Acting::operator(side.organization)
+    }
+
+    fn refused(failure: OrganizationFailure) -> Result<()> {
+        Err(failure.into())
+    }
+
+    /// As if this many days had passed since they left.
+    async fn gone_for(fixture: &Fixture, id: MembershipId, days: u32) {
+        let sql = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() - interval '{days} days',
+                last_ended_at = now() - interval '{days} days' WHERE id = '{id}';
+            UPDATE audit_log SET at = at - interval '{days} days' WHERE details -> 'member' ->> 'id' = '{id}';
+            UPDATE departures SET at = at - interval '{days} days' WHERE membership_id = '{id}'"
+        );
+        fixture.database.run(sql).await;
+    }
+
+    async fn renamed(fixture: &Fixture, id: MembershipId, to: usize) {
+        let change = MemberChange {
+            name: Some(NAMES[to].to_owned()),
+            address: Some(ADDRESSES[to].to_owned()),
+            ..MemberChange::default()
+        };
+        let by = operator(&fixture.a);
+        let changed = fixture.store.change_person(&by, id, None, &change).await;
+        changed.unwrap();
+    }
+
+    /// Every row of the organization that still says what they were called, as text.
+    async fn still_say(fixture: &Fixture) -> Vec<String> {
+        let tables =
+            "SELECT string_agg(table_name, ' ' ORDER BY table_name) FROM information_schema.columns
+            WHERE table_schema = 'hallkeep' AND column_name = 'organization_id'";
+        let tables = fixture.database.value(tables).await;
+        let mut found = Vec::new();
+        for table in tables.split(' ') {
+            for word in NAMES.iter().chain(&ADDRESSES) {
+                let sql = format!(
+                    "SELECT coalesce(string_agg(r::text, chr(10)), '') FROM hallkeep.{table} r
+                    WHERE organization_id = '{}' AND strpos(lower(r::text), lower('{word}')) > 0",
+                    fixture.a.organization
+                );
+                let rows = fixture.database.value(&sql).await;
+                found.extend(rows.lines().map(|row| format!("{table}: {row}")));
+            }
+        }
+        found
+    }
+
+    /// What the walls let the program's own role do with this statement.
+    async fn as_the_program(fixture: &Fixture, sql: String) -> Result<()> {
+        let organization = fixture.a.organization;
+        fixture
+            .store
+            .in_organization(organization, |mut tx| {
+                let sql = sql.clone();
+                async move {
+                    sqlx::raw_sql(AssertSqlSafe(sql))
+                        .execute(tx.connection())
+                        .await?;
+                    Ok((tx, ()))
+                }
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn nothing_that_the_organization_keeps_says_what_they_were_called_but_where_they_did_for_others()
+     {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (who, by) = (a.member.membership, operator(a));
+        renamed(&fixture, who, 0).await;
+        renamed(&fixture, who, 1).await;
+        // Their own page, something that they did for another, and an invitation to them before they were here.
+        let written = format!(
+            "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, actor_name, person_id, details)
+            VALUES
+                (gen_random_uuid(), '{org}', now() - interval '1 hour', 'passkey_added', 'person', '{who}',
+                    '{name}', '{person}', '{{}}'),
+                (gen_random_uuid(), '{org}', now() - interval '1 hour', 'group_member_added', 'person', '{who}',
+                    '{name}', NULL, '{{\"member\": {{\"id\": \"{other}\", \"name\": \"Robin\"}}}}'),
+                (gen_random_uuid(), '{org}', now() - interval '40 days', 'invitation_made', 'operator', NULL,
+                    NULL, NULL, '{{\"address\": \"{address}\", \"role\": \"member\"}}');
+            SET session_replication_role = replica;
+            UPDATE known_elsewhere SET id_there = '{address}', name_there = '{name}' WHERE membership_id = '{who}'",
+            org = a.organization,
+            person = a.member.person.as_uuid(),
+            other = a.admin.membership,
+            name = NAMES[1],
+            address = ADDRESSES[0],
+        );
+        fixture.database.run(written).await;
+        store.end_membership(&by, who, now()).await.unwrap();
+        gone_for(&fixture, who, 31).await;
+        // The account that the fixture has for them is closed by hand, say, and its connection removed.
+        fixture
+            .database
+            .run("DELETE FROM app_accounts; DELETE FROM jobs")
+            .await;
+        assert!(still_say(&fixture).await.len() > 5);
+
+        store.remove_name(&by, who).await.unwrap();
+        let left = still_say(&fixture).await;
+        // What they did for others says their name, and that alone.
+        let kept: Vec<_> = left
+            .iter()
+            .filter(|row| !row.contains("group_member_added"))
+            .collect();
+        assert_eq!(kept, Vec::<&String>::new(), "{left:#?}");
+        assert_eq!(left.len(), 1, "{left:#?}");
+        let person = store.person(&by, who).await.unwrap();
+        assert_eq!(
+            (person.name.as_str(), person.address.as_str()),
+            (SOMEBODY, NO_ADDRESS)
+        );
+        assert!(person.name_removed_at.is_some());
+        // The log says once that it was done. A second time changes nothing.
+        store.remove_name(&by, who).await.unwrap();
+        let said = "SELECT count(*) FROM audit_log WHERE kind = 'name_removed'";
+        assert_eq!(fixture.database.value(said).await, "1");
+    }
+
+    #[tokio::test]
+    async fn only_an_owner_takes_out_a_name_and_only_of_somebody_long_gone() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (who, by) = (a.member.membership, operator(a));
+        let here = store.remove_name(&by, who).await;
+        assert_eq!(
+            here,
+            Err(Error::from(OrganizationFailure::NotLeftLongEnough))
+        );
+        store.end_membership(&by, who, now()).await.unwrap();
+        gone_for(&fixture, who, 29).await;
+        let soon = store.remove_name(&by, who).await;
+        assert_eq!(
+            soon,
+            Err(Error::from(OrganizationFailure::NotLeftLongEnough))
+        );
+        gone_for(&fixture, who, 31).await;
+        let admin = inside(store, a, &a.admin).await;
+        let (key, _) = agent(store, a, "ops", [1; 32]).await;
+        for one in [&admin, &key] {
+            let said = store.remove_name(one, who).await;
+            assert_eq!(said, refused(OrganizationFailure::NameRemovedByOwner));
+        }
+        let other = operator(&fixture.b);
+        assert!(store.remove_name(&other, who).await.is_err());
+
+        // An account that was never closed, one that is to be closed now, and an invitation that can be
+        // accepted.
+        let open = store.remove_name(&by, who).await;
+        assert_eq!(open, refused(OrganizationFailure::AccountStillOpen));
+        fixture.database.run("DELETE FROM app_accounts").await;
+        let job = format!(
+            "INSERT INTO jobs (id, organization_id, kind, key, membership_id)
+            VALUES (gen_random_uuid(), '{}', 'close_account', 'x', '{who}')",
+            a.organization
+        );
+        fixture.database.run(job).await;
+        let open = store.remove_name(&by, who).await;
+        assert_eq!(open, refused(OrganizationFailure::AccountStillOpen));
+        fixture.database.run("DELETE FROM jobs").await;
+        let before = still_say(&fixture).await;
+        let invited = format!(
+            "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at)
+            SELECT gen_random_uuid(), organization_id, address, '{role}', decode(repeat('ab', 32), 'hex'),
+                now() + interval '1 day'
+            FROM memberships WHERE id = '{who}'",
+            role = a.roles.member.as_uuid()
+        );
+        fixture.database.run(invited).await;
+        let again = store.remove_name(&by, who).await;
+        assert_eq!(again, refused(OrganizationFailure::InvitedAgain));
+        assert_eq!(still_say(&fixture).await, before);
+        fixture.database.run("DELETE FROM invitations").await;
+        store.remove_name(&by, who).await.unwrap();
+    }
+
+    /// The log and the reports are changed by nothing else.
+    #[tokio::test]
+    async fn the_log_is_not_changed_by_anything_else() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let who = a.member.membership;
+        store
+            .end_membership(&operator(a), a.shared.membership, now())
+            .await
+            .unwrap();
+        for table in [
+            "audit_log SET actor_name = 'x'",
+            "departures SET report = '{}'",
+        ] {
+            let sql =
+                format!("SELECT set_config('hallkeep.system', 'forgetting', true); UPDATE {table}");
+            assert!(as_the_program(&fixture, sql).await.is_err(), "{table}");
+            // Nor by whoever owns the table, but for the names.
+            let owner = format!("UPDATE {table}");
+            let mut db = fixture.database.superuser().await;
+            let done = sqlx::raw_sql(AssertSqlSafe(owner)).execute(&mut db).await;
+            assert!(done.is_err(), "{table}");
+        }
+        for (organization, member) in [(a.organization, who), (fixture.b.organization, who)] {
+            let sql = format!("SELECT forget_in_the_log('{organization}', '{member}')");
+            assert!(
+                as_the_program(&fixture, sql).await.is_err(),
+                "{organization}"
+            );
+        }
+    }
+}
