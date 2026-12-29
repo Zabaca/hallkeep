@@ -53,7 +53,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Method::GET,
             "/people/{person}/name",
             "get_name_kept",
-            "Lists the apps that go on knowing a person by their name or address once these are taken out.",
+            "Lists what stays of a person's name or address in each app once these are taken out.",
             Permission::ReadAuditLog,
             Shape::of::<NameKeptShown>(),
             name_kept,
@@ -68,7 +68,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Person>(),
             remove_name,
         )
-        .more("Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, so that nobody new with the same name comes into their account there: \"GET\" lists the apps. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
+        .more("Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, so that nobody new with the same name comes into their account there: \"GET\" lists it, app by app. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
     ]
 }
 
@@ -76,10 +76,24 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 #[derive(Serialize, ToSchema)]
 #[schema(as = NameKept)]
 pub struct NameKeptShown {
-    apps: Vec<Short>,
+    apps: Vec<KeptByAppShown>,
+    /// What they were called at the server that they were moved from, which is kept as well. Null where they
+    /// were not moved.
+    #[schema(required = true, example = "robin")]
+    elsewhere: Option<String>,
+}
+
+/// What stays of what one app calls somebody.
+#[derive(Serialize, ToSchema)]
+#[schema(as = KeptByApp)]
+pub struct KeptByAppShown {
+    app: Short,
+    /// What can be read. Empty where Hallkeep keeps only a print of a name, which cannot be read back.
+    #[schema(example = json!(["robin@example.com"]))]
+    names: Vec<String>,
+    /// Somebody gave them an id there, which whoever may change the app can take away once the account is gone.
     #[schema(example = false)]
-    /// The server that they were moved from called them something, which is kept as well.
-    elsewhere: bool,
+    given_id: bool,
 }
 
 async fn name_kept<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -87,8 +101,14 @@ async fn name_kept<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let kept = call.storage.name_kept(&call.by, id).await.map_err(failed)?;
     let apps = kept.apps.into_iter();
     Ok(Answer::of(&NameKeptShown {
-        apps: apps.map(|app| Short::of(app, AppId::as_uuid)).collect(),
-        elsewhere: kept.is_from_elsewhere,
+        apps: apps
+            .map(|one| KeptByAppShown {
+                app: Short::of(one.app, AppId::as_uuid),
+                names: one.names,
+                given_id: one.has_given_id,
+            })
+            .collect(),
+        elsewhere: kept.elsewhere,
     }))
 }
 

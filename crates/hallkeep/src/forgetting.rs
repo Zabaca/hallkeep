@@ -32,7 +32,7 @@ pub async fn remove_name(
             member.name,
             member.address,
             organization.title,
-            stays_with(&kept)
+            stays_with(member.id, &kept)
         ));
     }
     store.remove_name(&by, member.id).await.map_err(coded)?;
@@ -42,17 +42,42 @@ pub async fn remove_name(
     Ok("Their name and address are taken out, for good.".to_owned())
 }
 
-fn stays_with(kept: &NameKept) -> String {
-    let mut who: Vec<&str> = kept.apps.iter().map(|app| app.title.as_str()).collect();
-    if kept.is_from_elsewhere {
-        who.push("the server that they were moved from");
+fn stays_with(person: MembershipId, kept: &NameKept) -> String {
+    let mut lines: Vec<String> = kept
+        .apps
+        .iter()
+        .map(|one| {
+            let title = &one.app.title;
+            if one.names.is_empty() {
+                return format!(
+                    "\n  {title} was told a name of theirs, of which Hallkeep keeps only a print."
+                );
+            }
+            let take = if one.has_given_id {
+                format!(
+                    " Once their account there is gone: hallkeep saml take-id {} --person {}",
+                    one.app.name,
+                    person.as_uuid()
+                )
+            } else {
+                String::new()
+            };
+            format!("\n  {title} knows them as {}.{take}", one.names.join(", "))
+        })
+        .collect();
+    if let Some(name) = &kept.elsewhere {
+        lines.push(format!(
+            "\n  The server that they were moved from knew them as {name}."
+        ));
     }
-    if who.is_empty() {
-        return "An app that they used may keep their name by itself.".to_owned();
+    let own =
+        "Ids that say nothing of a person stay as well, and an app may keep their name by itself.";
+    if lines.is_empty() {
+        return own.to_owned();
     }
     format!(
-        "What these call them stays, so that nobody new with the same name comes into their account: {}. An app may also keep their name by itself.",
-        who.join(", ")
+        "This stays, or somebody new with such a name would come into their account there:{}\n{own}",
+        lines.concat()
     )
 }
 

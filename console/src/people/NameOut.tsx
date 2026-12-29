@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useRead } from "../api/read.ts";
@@ -61,6 +61,12 @@ const Taken = ({ at }: { at: string }) => {
   );
 };
 
+const Line = ({ children }: { children: ReactNode }) => (
+  <li className="outcome">
+    <p>{children}</p>
+  </li>
+);
+
 /** All that it does is said before the yes, and which apps go on knowing them. */
 const Question = ({ person, no }: { person: Person; no: () => void }) => {
   const api = useApi();
@@ -80,22 +86,32 @@ const Question = ({ person, no }: { person: Person; no: () => void }) => {
       </h2>
       <Loaded of={kept.load} what={words.reading}>
         {({ apps, elsewhere }) => {
-          const names = [...apps.map((app) => app.title), ...(elsewhere ? [words.elsewhere] : [])];
-          const lines = [
-            words.says(organization.title),
-            words.kept,
-            ...(names.length === 0 ? [] : [words.apps(shared.list(names), names.length === 1)]),
-            words.own,
-            words.typed,
-          ];
+          const stays = apps.length > 0 || elsewhere !== null;
           return (
             <>
               <Lines label={words.title}>
-                {lines.map((line) => (
-                  <li key={line} className="outcome">
-                    <p>{line}</p>
+                <Line>{words.says(organization.title)}</Line>
+                <Line>{words.kept}</Line>
+                {apps.map(({ app, names, given_id }) => (
+                  <li key={app.id} className="outcome">
+                    <p>
+                      {names.length === 0
+                        ? words.print(app.title)
+                        : words.knows(app.title, shared.list(names))}
+                    </p>
+                    {given_id && (
+                      <p className="soft">
+                        {words.take(app.title)}{" "}
+                        <code>{`hallkeep saml take-id ${app.name} --person ${person.id}`}</code>
+                      </p>
+                    )}
                   </li>
                 ))}
+                {elsewhere !== null && <Line>{words.elsewhere(elsewhere)}</Line>}
+                {stays && <Line>{words.stays}</Line>}
+                <Line>{words.ids}</Line>
+                <Line>{words.own}</Line>
+                <Line>{words.typed}</Line>
               </Lines>
               <p>
                 <b>{words.forGood}</b>

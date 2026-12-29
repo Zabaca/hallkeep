@@ -219,6 +219,8 @@ pub enum Event {
     /// The name and the address of somebody who had left were taken out of what the organization keeps.
     NameRemoved {
         member: Named<MembershipId>,
+        /// What apps call them stayed. Which names those are is not said.
+        stays: bool,
     },
 
     GroupAdded {
@@ -1425,8 +1427,9 @@ mod tests {
             (
                 Event::NameRemoved {
                     member: member.clone(),
+                    stays: true,
                 },
-                json!({ "kind": "name_removed", "member": robin }),
+                json!({ "kind": "name_removed", "member": robin, "stays": true }),
             ),
             (
                 Event::GroupAdded {

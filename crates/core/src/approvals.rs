@@ -521,7 +521,7 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MembershipEnded { member, .. }
-            | Self::NameRemoved { member }
+            | Self::NameRemoved { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }

@@ -184,9 +184,19 @@ pub enum Reported {
 /// Who knows somebody by what they were called, also once their name is taken out of the organization.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameKept {
-    pub apps: Vec<Mention<AppId>>,
-    /// The server that they were moved from called them something, which is kept as well.
-    pub is_from_elsewhere: bool,
+    pub apps: Vec<KeptByApp>,
+    /// What they were called at the server that they were moved from, which is kept as well.
+    pub elsewhere: Option<String>,
+}
+
+/// What stays of what one app calls somebody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptByApp {
+    pub app: Mention<AppId>,
+    /// What can be read. Empty where only a print of a name is kept.
+    pub names: Vec<String>,
+    /// Somebody gave them an id there, which whoever may change the app can take away again.
+    pub has_given_id: bool,
 }
 
 /// Ending a membership, and what is told of it. The report is for whoever may read the audit log, and so for

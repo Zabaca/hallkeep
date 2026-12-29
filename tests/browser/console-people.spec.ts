@@ -952,7 +952,8 @@ test("an owner takes out the name of somebody who left long ago, and reads what 
   await page.reload();
   await beside(page).getByRole("button", { name: "Take out the name of Ana Duarte" }).click();
   await expect(beside(page)).toContainText("This cannot be taken back.");
-  await expect(beside(page)).toContainText("Kept by the server that they were moved from");
+  await expect(beside(page)).toContainText("The server that they were moved from knew them as ana.");
+  await expect(beside(page)).toContainText("somebody new with such a name would come into their account");
   await shown(page, "name-out-question");
 
   await beside(page).getByRole("button", { name: "Yes, take out the name of Ana Duarte" }).click();

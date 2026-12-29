@@ -1409,7 +1409,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Lists the apps that go on knowing a person by their name or address once these are taken out.
+         * Lists what stays of a person's name or address in each app once these are taken out.
          * @description Read it before "DELETE", which keeps what apps call them, so that nobody new with the same name comes into their account there. Needs the permission `read_audit_log`.
          */
         get: operations["get_name_kept"];
@@ -1417,7 +1417,7 @@ export interface paths {
         post?: never;
         /**
          * Takes the name and address of somebody who left out of all that the organization keeps, for good.
-         * @description Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say "somebody who left", with "removed@invalid" where their address was. What apps call them stays, so that nobody new with the same name comes into their account there: "GET" lists the apps. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back. Needs the permission `manage_people`.
+         * @description Only an owner who is there may, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, its invitations, the log and the reports then say "somebody who left", with "removed@invalid" where their address was. What apps call them stays, so that nobody new with the same name comes into their account there: "GET" lists it, app by app. Their ids stay, and their name stays where they changed something for others, as an admin or a helper, until the log lets it go. What somebody typed, such as a reason, is not looked through. Accounts that apps keep by themselves are not reached. It cannot be taken back. Needs the permission `manage_people`.
          */
         delete: operations["remove_name"];
         options?: never;
@@ -3641,6 +3641,22 @@ export interface components {
          * @enum {string}
          */
         InvitationState: "open" | "suspended" | "accepted" | "ended" | "expired";
+        /** @description What stays of what one app calls somebody. */
+        KeptByApp: {
+            app: components["schemas"]["Short"];
+            /**
+             * @description Somebody gave them an id there, which whoever may change the app can take away once the account is gone.
+             * @example false
+             */
+            given_id: boolean;
+            /**
+             * @description What can be read. Empty where Hallkeep keeps only a print of a name, which cannot be read back.
+             * @example [
+             *       "robin@example.com"
+             *     ]
+             */
+            names: string[];
+        };
         /** @description A key, without the secret itself. */
         Key: {
             agent: components["schemas"]["Who"];
@@ -4063,12 +4079,13 @@ export interface components {
         };
         /** @description Who goes on knowing somebody by what they were called. */
         NameKept: {
-            apps: components["schemas"]["Short"][];
+            apps: components["schemas"]["KeptByApp"][];
             /**
-             * @description The server that they were moved from called them something, which is kept as well.
-             * @example false
+             * @description What they were called at the server that they were moved from, which is kept as well. Null where they
+             *     were not moved.
+             * @example robin
              */
-            elsewhere: boolean;
+            elsewhere: string | null;
         };
         /** @description An app that a plan added. */
         NewAppShown: {
@@ -17668,12 +17685,18 @@ export interface operations {
                      * @example {
                      *       "apps": [
                      *         {
-                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *           "name": "staff",
-                     *           "title": "Staff"
+                     *           "app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "staff",
+                     *             "title": "Staff"
+                     *           },
+                     *           "given_id": false,
+                     *           "names": [
+                     *             "robin@example.com"
+                     *           ]
                      *         }
                      *       ],
-                     *       "elsewhere": false
+                     *       "elsewhere": "robin"
                      *     }
                      */
                     "application/json": components["schemas"]["NameKept"];

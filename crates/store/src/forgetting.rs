@@ -2,14 +2,15 @@
 //! and the reports on those who left are changed by one function of the database (migration 0073). The rest
 //! is here: the membership and its invitations.
 //!
-//! What apps call them stays (`saml_person_ids`, `app_person_ids`, `known_elsewhere`, `app_accounts`), else
-//! somebody new with the same name would come into their account there.
+//! What apps call them stays (`saml_person_ids`, `app_person_ids`, `known_elsewhere`, `app_accounts`, and the
+//! prints of `saml_names`), else somebody new with the same name would come into their account there. So no
+//! name being left is promised nowhere.
 //!
 //! Text that a person typed, such as a reason, is not looked through.
 
 use hallkeep_core::{
-    Acting, AppId, Event, InvitationFilter, InvitationKind, MembershipId, Mention, NameKept, Named,
-    OrganizationFailure, Page, Permission, Role, Through,
+    Acting, AppId, Event, InvitationFilter, InvitationKind, KeptByApp, MembershipId, Mention,
+    NameKept, Named, OrganizationFailure, Page, Permission, Role, Through,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -17,52 +18,92 @@ use time::OffsetDateTime;
 use crate::Store;
 use crate::called::name_in;
 use crate::error::Result;
+use crate::scope::{InOrganization, Tx};
 
 /// What stands where their name stood, and their address. The function of the database writes the same.
 pub(crate) const SOMEBODY: &str = "somebody who left";
 pub(crate) const NO_ADDRESS: &str = "removed@invalid";
+
+impl Tx<InOrganization> {
+    /// What stays of what they were called once their name is taken out. Ids that were made at random, or are
+    /// a number, say nothing of a person and are not named.
+    async fn kept_of(&mut self, id: MembershipId) -> Result<NameKept> {
+        // With each app, what it calls them: `NULL` where only a print of a name is kept.
+        let rows = sqlx::query(
+            "SELECT a.id, a.name::text AS name, a.title::text AS title, k.called, k.is_given
+            FROM apps a
+            JOIN memberships m ON m.organization_id = $1 AND m.id = $2
+            JOIN LATERAL (
+                SELECT unnest(c.known_as || ARRAY[c.other_id, c.account_id]::text[]) AS called,
+                    false AS is_given
+                FROM app_accounts c
+                WHERE c.organization_id = $1 AND c.app_id = a.id AND c.membership_id = $2
+                UNION ALL SELECT called, true FROM saml_person_ids
+                    WHERE organization_id = $1 AND app_id = a.id AND membership_id = $2
+                UNION ALL SELECT called, false FROM app_person_ids
+                    WHERE organization_id = $1 AND app_id = a.id AND person_id = m.person_id
+                UNION ALL (SELECT NULL, false FROM saml_names
+                    WHERE organization_id = $1 AND app_id = a.id AND person_id = m.person_id LIMIT 1)
+            ) k ON true
+            WHERE a.organization_id = $1
+            ORDER BY a.title, a.id, k.called",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let mut apps: Vec<KeptByApp> = Vec::new();
+        for row in &rows {
+            let called: Option<String> = row.try_get("called")?;
+            // Nothing is in the account that the row would name.
+            let is_print = called.is_none() && !row.try_get::<bool, _>("is_given")?;
+            let called = called.filter(|one| !says_nothing(one));
+            if called.is_none() && !is_print {
+                continue;
+            }
+            let app = AppId::from_uuid(row.try_get("id")?);
+            if apps.last().is_none_or(|one| one.app.id != app) {
+                apps.push(KeptByApp {
+                    app: Mention {
+                        id: app,
+                        name: row.try_get("name")?,
+                        title: name_in(row, "title")?,
+                    },
+                    names: Vec::new(),
+                    has_given_id: false,
+                });
+            }
+            if let (Some(one), Some(called)) = (apps.last_mut(), called) {
+                one.has_given_id |= row.try_get::<bool, _>("is_given")?;
+                if !one.names.contains(&called) {
+                    one.names.push(called);
+                }
+            }
+        }
+        let elsewhere: Option<String> = sqlx::query_scalar(
+            "SELECT name_there FROM known_elsewhere WHERE organization_id = $1 AND membership_id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(NameKept { apps, elsewhere })
+    }
+}
+
+/// Whether an id was made at random, or is a number.
+fn says_nothing(id: &str) -> bool {
+    uuid::Uuid::try_parse(id).is_ok()
+        || id.bytes().all(|byte| byte.is_ascii_digit())
+        || (id.len() >= 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
 
 impl Store {
     /// Who goes on knowing them by what they were called, once their name is taken out.
     pub(crate) async fn keeps_names_of(&self, by: &Acting, id: MembershipId) -> Result<NameKept> {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_here(id).await?;
-            let apps = sqlx::query(
-                "SELECT a.id, a.name::text, a.title::text AS title FROM apps a
-                WHERE a.organization_id = $1 AND a.id IN (
-                    SELECT app_id FROM saml_person_ids WHERE organization_id = $1 AND membership_id = $2
-                    UNION SELECT i.app_id FROM app_person_ids i
-                        JOIN memberships m ON m.organization_id = $1 AND m.id = $2 AND m.person_id = i.person_id
-                        WHERE i.organization_id = $1
-                    UNION SELECT app_id FROM app_accounts WHERE organization_id = $1 AND membership_id = $2
-                        AND (account_id IS NOT NULL OR known_as <> '{}'))
-                ORDER BY a.title, a.id",
-            )
-            .bind(tx.organization())
-            .bind(id.as_uuid())
-            .fetch_all(tx.connection())
-            .await?;
-            let apps = apps
-                .iter()
-                .map(|row| {
-                    Ok(Mention {
-                        id: AppId::from_uuid(row.try_get("id")?),
-                        name: row.try_get("name")?,
-                        title: name_in(row, "title")?,
-                    })
-                })
-                .collect::<sqlx::Result<_>>()?;
-            let is_from_elsewhere = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM known_elsewhere WHERE organization_id = $1 AND membership_id = $2)",
-            )
-            .bind(tx.organization())
-            .bind(id.as_uuid())
-            .fetch_one(tx.connection())
-            .await?;
-            let kept = NameKept {
-                apps,
-                is_from_elsewhere,
-            };
+            let kept = tx.kept_of(id).await?;
             Ok((tx, kept))
         })
         .await
@@ -159,7 +200,10 @@ impl Store {
                 id,
                 name: SOMEBODY.to_owned(),
             };
-            tx.record(by.actor(), &Event::NameRemoved { member }).await?;
+            let kept = tx.kept_of(id).await?;
+            let stays = !kept.apps.is_empty() || kept.elsewhere.is_some();
+            tx.record(by.actor(), &Event::NameRemoved { member, stays })
+                .await?;
             Ok((tx, ()))
         })
         .await
@@ -354,9 +398,16 @@ mod tests {
         let called = what_apps_call_them(&fixture).await;
         assert!(called.iter().any(|rows| rows.contains(NAMES[1])));
         let kept = store.name_kept(&by, who).await.unwrap();
-        assert!(kept.is_from_elsewhere);
-        let titles: Vec<_> = kept.apps.iter().map(|app| app.title.clone()).collect();
-        assert_eq!(titles, ["Wiki"]);
+        assert_eq!(kept.elsewhere.as_deref(), Some(NAMES[1]));
+        let [wiki] = &kept.apps[..] else {
+            panic!("{kept:?}")
+        };
+        assert_eq!(wiki.app.title, "Wiki");
+        assert!(
+            wiki.names.iter().any(|name| name == "called before"),
+            "{wiki:?}"
+        );
+        assert!(wiki.has_given_id);
 
         store.remove_name(&by, who).await.unwrap();
         assert_eq!(what_apps_call_them(&fixture).await, called);
@@ -377,8 +428,28 @@ mod tests {
         assert!(person.name_removed_at.is_some());
         // The log says once that it was done. A second time changes nothing.
         store.remove_name(&by, who).await.unwrap();
-        let said = "SELECT count(*) FROM audit_log WHERE kind = 'name_removed'";
-        assert_eq!(fixture.database.value(said).await, "1");
+        // It says that names stayed, and not what they are.
+        let said =
+            "SELECT string_agg(details::text, ';') FROM audit_log WHERE kind = 'name_removed'";
+        let said = fixture.database.value(said).await;
+        assert!(
+            said.contains("\"stays\": true") && !said.contains("Zyx"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn ids_that_were_made_at_random_say_nothing_of_a_person() {
+        for id in [
+            "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "1204",
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        ] {
+            assert!(says_nothing(id), "{id}");
+        }
+        for id in ["robin", "robin@example.com", "cafe", "before 0193e0a2"] {
+            assert!(!says_nothing(id), "{id}");
+        }
     }
 
     #[tokio::test]

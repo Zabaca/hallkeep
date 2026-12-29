@@ -1046,8 +1046,13 @@ pub fn did(event: &Event) -> String {
         Event::MembershipEnded { member, .. } => {
             format!("ended the membership of {}", member.name)
         }
-        Event::NameRemoved { member } => {
-            format!("took out the name and address of {}", member.name)
+        Event::NameRemoved { member, stays } => {
+            let stays = if *stays {
+                ", and what apps call them stays"
+            } else {
+                ""
+            };
+            format!("took out the name and address of {}{stays}", member.name)
         }
         Event::GroupAdded { group } => format!("added the group {}", group.title),
         Event::GroupRemoved { group } => {

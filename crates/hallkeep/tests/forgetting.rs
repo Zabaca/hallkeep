@@ -73,6 +73,20 @@ async fn an_owner_takes_out_a_name_and_so_does_whoever_runs_it_and_no_key() {
     );
     gone_for(&server, &zyx, 31).await;
     gone_for(&server, &wim, 31).await;
+    // An app knows Wim by what somebody gave it, and by an id that says nothing of anybody.
+    let app = json!({
+        "name": "wiki", "title": "Wiki",
+        "oidc": { "redirect_addresses": ["https://wiki.example.com/callback"] },
+    });
+    let app = owner.post(&format!("{HERE}/apps"), &app).await;
+    assert_eq!(app.status, 201, "{}", app.body);
+    let knows = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT m.organization_id, a.id, m.person_id, 'wim.vexley' FROM memberships m
+            JOIN apps a ON a.organization_id = m.organization_id WHERE m.id = '{wim}'"
+    );
+    server.database.run(knows).await;
     let refused = agent.delete(&name).await;
     assert_eq!(
         (refused.status, refused.code().as_str()),
@@ -82,7 +96,7 @@ async fn an_owner_takes_out_a_name_and_so_does_whoever_runs_it_and_no_key() {
     // Nothing of an app knows them.
     let kept = owner.get(&name).await;
     assert_eq!(kept.status, 200, "{}", kept.body);
-    assert_eq!(kept.json(), json!({ "apps": [], "elsewhere": false }));
+    assert_eq!(kept.json(), json!({ "apps": [], "elsewhere": null }));
 
     let removed = owner.delete(&name).await;
     assert_eq!(removed.status, 200, "{}", removed.body);
@@ -110,9 +124,18 @@ async fn an_owner_takes_out_a_name_and_so_does_whoever_runs_it_and_no_key() {
     assert!(!good && told.contains("Nothing was changed"), "{told}");
     assert!(told.contains("Wim Vexley") && told.contains("[not_sure]"));
     assert!(told.contains("may keep their name by itself"), "{told}");
+    assert!(told.contains("Wiki knows them as wim.vexley."), "{told}");
+    let kept = owner.get(&format!("{HERE}/people/{wim}/name")).await.json();
+    assert_eq!(kept["apps"][0]["app"]["name"], "wiki", "{kept}");
+    assert_eq!(kept["apps"][0]["names"], json!(["wim.vexley"]), "{kept}");
+    assert_eq!(kept["apps"][0]["given_id"], false, "{kept}");
     let (good, told) = command(&["--yes", "--json"]);
     assert!(good, "{told}");
     let told: Value = serde_json::from_str(&told).unwrap();
     assert_eq!(told["id"], wim.as_str());
-    assert!(!said(&mut owner, &wim).await.contains("Wim Vexley"));
+    let all = said(&mut owner, &wim).await;
+    assert!(!all.contains("Wim Vexley"), "{all}");
+    // The log says that what apps call them stays, and not what that is.
+    assert!(all.contains("and what apps call them stays"), "{all}");
+    assert!(!all.contains("wim.vexley"), "{all}");
 }
