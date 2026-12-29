@@ -62,7 +62,9 @@ async function at(organization: string, rest: string[], request: Request): Promi
   if (!session.hasRole("editor")) return mayNot(paths.notes);
 
   if (does === "POST notes") {
-    const typed = String((await request.formData()).get("text") ?? "");
+    const sent = await request.formData().catch(() => null);
+    if (!sent) return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
+    const typed = String(sent.get("text") ?? "");
     const by = { sub: session.person.sub, name: session.person.name ?? "Somebody" };
     const wrong = notes.add(here, by, typed);
     return wrong ? shown({ wrong, typed }) : go(paths.notes);
@@ -133,6 +135,7 @@ export async function app(request: Request): Promise<Response> {
 
 if (import.meta.main) {
   const { hostname, port } = new URL(url);
-  Bun.serve({ hostname, port, fetch: app });
+  // Without `development: false`, Bun shows whoever asks the words of an error and lines of the source.
+  Bun.serve({ hostname, port, fetch: app, development: false });
   console.log(`Notes is listening at ${url}`);
 }

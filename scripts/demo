@@ -216,12 +216,15 @@ until_so Postgres docker exec "$database_container" \
   psql --host 127.0.0.1 --username postgres --dbname hallkeep --command "SELECT 1"
 
 "$program" key-ring new "$here/key-ring" >/dev/null
+# In a process group of its own: Ctrl-C there is for what the terminal runs, such as examples/app/try.
+set -m
 env HALLKEEP_DATABASE_URL="$(database)" \
   HALLKEEP_KEY_RING_FILE="$here/key-ring" \
   HALLKEEP_LISTEN="127.0.0.1:$hallkeep_port" \
   HALLKEEP_PUBLIC_ADDRESS="$address" \
   HALLKEEP_OUTGOING_NETWORKS=127.0.0.0/8 \
   nohup "$program" serve >"$here/printed.log" 2>"$here/hallkeep.log" </dev/null &
+set +m
 began "$!" >"$here/began"
 echo "$!" >"$here/pid"
 until_so Hallkeep grep -q "/setup/" "$here/printed.log"
