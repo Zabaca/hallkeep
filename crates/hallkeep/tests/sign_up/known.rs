@@ -12,6 +12,8 @@ use crate::{KIM, NOT_OPEN, OPS, Place, THERE};
 const ROBIN: &str = "robin@example.com";
 const JOIN: &str = "/sign-up/as-i-am/join";
 const ELSE: &str = "You cannot sign up with this address";
+/// Before the names of all that they belong to.
+const WHOM: &str = "asks the admins of ";
 
 /// The last line of every page on the way to the app.
 const LINE: &str = "It is for <bdi>Notes</bdi>, an app of <bdi>Northwind Dental</bdi>.</p>";
@@ -106,6 +108,7 @@ impl Place {
         // One button leads on, and asking an admin is there beside it.
         assert_eq!(page.body.matches("class=\"b yes\"").count(), 1);
         assert!(page.body.contains("Ask for access"), "{}", page.body);
+        assert!(!page.body.contains(WHOM), "{}", page.body);
         to
     }
 
@@ -406,7 +409,7 @@ async fn whoever_has_several_addresses_says_which_and_whoever_has_none_shows_one
 
 /// That the first page says what is so, with asking as the way on, and that all of signing up leads there: a page
 /// that was open already as well.
-async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str) {
+async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str, whom: &str) {
     let no_access = to.replace("/sign-up?", "/no-access?");
     let pressed = press(&mut place.owner, open, |_| true).await;
     let again = place.owner.get(to).await;
@@ -418,9 +421,23 @@ async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str) {
     for other in ["Sign up to Notes", "You can sign up", "/sign-up?"] {
         assert!(!page.body.contains(other), "{other}: {}", page.body);
     }
+    // All that they belong to, and not whether the app is open there.
+    let whom = format!("{WHOM}{whom}. They see it if they can open Notes to you.");
+    assert!(page.body.contains(&whom), "{}", page.body);
     let asks = "<button class=\"b yes\">Ask for access</button>";
     assert!(page.body.contains(asks), "{}", page.body);
     assert_eq!(page.body.matches("class=\"b yes\"").count(), 1);
+    // Once they have asked there is no such button to speak of.
+    let mut asked = place.owner.clone();
+    let fields = sent_by(&page, "/no-access/ask");
+    let on = send(&mut asked, "/no-access/ask", &fields).await;
+    assert_eq!(on.status, 303, "{}", on.body);
+    let page = asked.get(&no_access).await;
+    assert!(page.body.contains("You asked for"), "{}", page.body);
+    assert!(!page.body.contains(WHOM), "{}", page.body);
+    place
+        .run("DELETE FROM access_requests; DELETE FROM asked_access")
+        .await;
 }
 
 #[tokio::test]
@@ -449,7 +466,14 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
         )
         .await;
     let belongs = "You belong to Customers of Notes, and Notes is not open to you there.";
-    leads_to_asking(&mut place, &to, &page, belongs).await;
+    leads_to_asking(
+        &mut place,
+        &to,
+        &page,
+        belongs,
+        "Customers of Notes and Lakeside Bakery",
+    )
+    .await;
 
     place
         .run(
@@ -459,7 +483,7 @@ async fn whoever_belongs_there_or_was_ended_there_reads_so() {
         )
         .await;
     let was = "You cannot sign up to Notes by yourself any more. An admin of Customers of Notes can invite you.";
-    leads_to_asking(&mut place, &to, &page, was).await;
+    leads_to_asking(&mut place, &to, &page, was, "Lakeside Bakery").await;
     assert_eq!(place.value(THERE).await, "robin@example.com false");
 }
 
@@ -501,10 +525,13 @@ async fn whoever_has_a_place_where_the_app_is_from_reads_who_opens_it() {
         WHERE o.name = 'northwind-dental'";
     let ended = "SET session_replication_role = replica;
         UPDATE memberships SET ended_at = now() WHERE id = md5('there')::uuid";
-    for change in [joins, ended] {
+    for (change, whom) in [
+        (joins, "Lakeside Bakery and Northwind Dental"),
+        (ended, "Lakeside Bakery"),
+    ] {
         place.run(change).await;
-        let word = "Notes is from Northwind Dental. Whoever belongs or belonged there gets it from its admins alone.";
-        leads_to_asking(&mut place, &to, &page, word).await;
+        let word = "You cannot sign up to Notes by yourself, since it is from Northwind Dental. Whoever belongs or belonged there needs the word of an admin.";
+        leads_to_asking(&mut place, &to, &page, word, whom).await;
         // The button of the app.
         let mut robin = place.owner.clone();
         let own = place.asks_to_sign_up(&mut robin, "create").await.onward();
@@ -568,20 +595,28 @@ async fn whoever_has_no_sign_in_of_their_own_reads_the_same_whoever_they_are() {
     ] {
         assert!(page.contains(says), "{says}: {page}");
     }
+    assert!(!page.contains(WHOM), "{page}");
     assert!(
         at.contains("/sign-in?") && at.ends_with("&then=sign-up"),
         "{at}"
     );
     // The same person by a way of their own.
     let mut robin = place.owner.clone();
-    let own = place.opens_notes(&mut robin).await;
-    let own = robin.get(&own).await;
+    let own_at = place.opens_notes(&mut robin).await;
+    let own = robin.get(&own_at).await;
     assert!(
         own.body
             .contains("An admin of Customers of Notes can invite you."),
         "{}",
         own.body
     );
+    // Where nobody signs up, no names are said to either.
+    place.takes_people(false).await;
+    for (browser, at) in [(&mut there, &no_access), (&mut robin, &own_at)] {
+        let page = browser.get(at).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert!(!page.body.contains(WHOM), "{}", page.body);
+    }
 }
 
 /// As on every page on the way to an app: the last line says what it is for, before anybody types anything.
@@ -817,6 +852,15 @@ async fn an_app_that_names_an_organization_has_people_sign_up_into_that_one_or_n
         "{}",
         page.body
     );
+    // Asking goes to the one that the app named, and so no other is said.
+    place
+        .run("SET session_replication_role = replica; DELETE FROM access")
+        .await;
+    let page = robin.get(&to.replace("/sign-up?", "/no-access?")).await;
+    let belongs = "You belong to Customers of Notes, and Notes is not open to you there.";
+    assert!(page.body.contains(belongs), "{}", page.body);
+    assert!(page.body.contains("Ask for access"), "{}", page.body);
+    assert!(!page.body.contains(WHOM), "{}", page.body);
     place.owner = robin;
 }
 

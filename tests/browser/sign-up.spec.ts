@@ -150,7 +150,7 @@ test("somebody signed in signs up as who they are, from the page that turned the
   // One who belongs to where the app is from has no such way.
   await hallkeep.database`DELETE FROM access`;
   await page.goto(app.address);
-  await expect(page.getByText("Whoever belongs or belonged there gets it")).toBeVisible();
+  await expect(page.getByText("Whoever belongs or belonged there needs the word")).toBeVisible();
   await looksRight(page, "by-its-owner");
   await expect(page.getByRole("link", { name: "Sign up to Wiki" })).toHaveCount(0);
   await everybodyFromElsewhere(hallkeep);
