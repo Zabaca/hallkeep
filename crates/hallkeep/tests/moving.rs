@@ -1281,3 +1281,34 @@ async fn whoever_gets_no_id_by_the_page_is_named_when_the_others_do() {
         "{said}"
     );
 }
+
+/// Once ids are kept, a later page on which nothing can be read of the app does not make the command say that there
+/// are none.
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_that_are_kept_are_not_said_to_be_missing_when_the_app_cannot_be_read() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz"), person(2, "Robin Lee")]).await;
+    there.whole().await;
+    // authentik fails by now when it is asked what the app is told.
+    for one in there.people.lock().unwrap().as_array_mut().unwrap() {
+        one["is_not_told"] = json!(true);
+    }
+    let (id, path) = there.asks();
+    there.says_yes(&path).await;
+    let (exit, said) = there.types(&format!("--move {id}"));
+    assert_eq!(exit, 0, "{said}");
+    let (_, json) = there.types(&format!("--move {id} --json"));
+    let json: Value = serde_json::from_str(&json).unwrap();
+    let wiki = &json["apps"][0];
+    assert_eq!(
+        (&wiki["kept"], &wiki["of"]),
+        (&json!(2), &json!(2)),
+        "{wiki:#}"
+    );
+    assert_eq!(
+        there.value("SELECT count(*) FROM app_person_ids").await,
+        "2"
+    );
+    for untrue in ["no ids are kept", "takes everybody"] {
+        assert!(!said.contains(untrue), "{untrue}: {said}");
+    }
+}

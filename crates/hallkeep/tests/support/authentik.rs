@@ -97,6 +97,9 @@ pub async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
                 if who["is_told_by_login"] == true {
                     told["preferred_username"] = who["username"].clone();
                 }
+                if who["is_not_told"] == true {
+                    told = json!({});
+                }
                 json!({ "preview": told })
             }
             "authenticators/admin/all" => {
