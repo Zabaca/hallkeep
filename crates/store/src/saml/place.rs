@@ -288,9 +288,12 @@ impl Tx<InOrganization> {
         for one in &meet {
             waits.insert(one.own);
             // What the app knew under another id is nothing to one that only has the same id now.
-            if one.own_at.id == one.other_at.id
-                || !one.own_at.places.is_disjoint(&one.other_at.places)
-            {
+            let (id, at) = if one.own_at.app == own.app.as_uuid() {
+                (&one.own_at.id, &one.own_at.places)
+            } else {
+                (&own.id, &places)
+            };
+            if *id == one.other_at.id || !at.is_disjoint(&one.other_at.places) {
                 waits.insert(one.other);
             }
         }
@@ -419,7 +422,13 @@ impl Tx<InOrganization> {
         let mut meet = Vec::new();
         for (_, turns) in &names {
             let last = last_of(turns);
-            for own in last.iter().filter(|one| one.at.app == app.as_uuid()) {
+            // The name can have gone on, from the app's own turn to one of another app that was in its place before.
+            let is_at_app = |one: &Turn| one.at.app == app.as_uuid();
+            if !turns.iter().any(is_at_app) {
+                continue;
+            }
+            let is_own = |one: &Turn| is_at_app(one) || one.at.how == How::One && !is_news(&one.at);
+            for own in last.iter().filter(|one| is_own(one)) {
                 let news = last.iter().filter(|one| is_news(&one.at));
                 for other in news.filter(|one| one.person != own.person) {
                     meet.push(Meet {

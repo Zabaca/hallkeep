@@ -2454,4 +2454,46 @@ mod tests {
         let opens = opened(store, a.app, &a.member).await;
         assert!(matches!(opens, SamlOpened::Opened(_)));
     }
+
+    /// Two apps are one place, and one of them gets to where somebody else has the name. The one of the name can have
+    /// opened the other of the two last.
+    #[tokio::test]
+    async fn whoever_is_known_at_the_sister_of_an_app_that_moves_waits_too() {
+        for known_at_both in [false, true] {
+            let fixture = shown().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let (by, owner) = an_admin_and_an_owner(&fixture).await;
+            let adds = async |name: &str, id: &str, at: &str| {
+                let added = add(store, &by, &new(name, connection(id, at))).await;
+                Ref::Id(added.unwrap().app.id)
+            };
+            let notes = adds("notes-1", ID, ANSWERS).await;
+            let sister = adds("notes-2", ID, "https://notes.example.com/other").await;
+            let handbook = "https://handbook.example.com";
+            let there = adds("handbook", handbook, "https://handbook.example.com/saml").await;
+            let known = [(&notes, &a.admin), (&sister, &a.admin), (&there, &a.member)];
+            for (app, who) in known {
+                if app == &sister && !known_at_both {
+                    continue;
+                }
+                has_access(&fixture, app, who).await;
+                let over: &[&Member] = if app == &sister { &[who] } else { &[] };
+                is_boss(&fixture, &owner, app, who, over, None)
+                    .await
+                    .unwrap();
+                assert!(comes_as(&fixture, app, who).await.is_some());
+            }
+
+            let to = answers_at("https://handbook.example.com/saml/");
+            let does = store.saml_would(&by, &notes, &to).await.unwrap().moves;
+            assert_eq!(does.people, 2, "known at both: {known_at_both}");
+            // One of the two is an owner.
+            let by_admin = store.change_saml_app(&by, &notes, None, &to).await;
+            assert!(by_admin.is_err(), "known at both: {known_at_both}");
+            let by_owner = store.change_saml_app(&owner, &notes, None, &to).await;
+            by_owner.unwrap();
+            assert!(comes_as(&fixture, &notes, &a.admin).await.is_none());
+            assert!(comes_as(&fixture, &there, &a.member).await.is_none());
+        }
+    }
 }
