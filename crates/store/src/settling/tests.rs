@@ -1474,13 +1474,13 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
             },
             true,
         ),
-        // The same place, written otherwise.
+        // Also the same place, written otherwise: nobody compares here whether it is.
         (
             ConnectionChange {
                 address: to("https://APP.example.com:443/scim/v2/"),
                 ..ConnectionChange::default()
             },
-            true,
+            false,
         ),
         (
             ConnectionChange {
@@ -1516,6 +1516,16 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
             changed.await.unwrap();
         }
         assert!(!setup.is_said_whose().await, "{change:?}");
+    }
+    // A version of the program that knows nothing of it saves these too.
+    for change in [
+        "token = 'another'",
+        "address = 'https://app.example.com/v3'",
+    ] {
+        setup.said_whose(true).await;
+        let older = format!("UPDATE provisioning SET {change}");
+        setup.fixture.database.run(older).await;
+        assert!(!setup.is_said_whose().await, "{change}");
     }
     setup.said_whose(true).await;
     let store = setup.store();

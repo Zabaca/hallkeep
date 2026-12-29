@@ -626,8 +626,8 @@ impl Tx<InOrganization> {
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
     /// whatever stopped it can have been put right by another address, token or way. With another token it can be
     /// another app at the same address. When an account is known it is looked for there first, and otherwise nothing can
-    /// tell, so it takes another yes. Whose the workspace there is was said of the one token; at another
-    /// place this is a new row, where nobody has said it.
+    /// tell, so it takes another yes. Whose the workspace there is was said of the one address and the
+    /// one token, which the database sees to (0087).
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -642,7 +642,6 @@ impl Tx<InOrganization> {
             ON CONFLICT (organization_id, app_id) DO UPDATE SET address = excluded.address,
                 token = excluded.token, ways = excluded.ways, closing = excluded.closing,
                 puts_right = excluded.puts_right,
-                own_workspace = c.own_workspace AND c.token = excluded.token,
                 agreed_at = CASE WHEN c.address = excluded.address
                     AND (c.token = excluded.token AND c.stopped IS DISTINCT FROM 'new_token'
                         OR EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
