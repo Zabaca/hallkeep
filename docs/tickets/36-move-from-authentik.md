@@ -618,6 +618,23 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 **First round of the readers** (hk-r13-1 on whether it says yes wrongly, hk-r12-1 on who learns what). Mended as above: whoever was not found there did not hold a yes up (Kim has another name there, and with it another sign-in name and another address); the sign-in name was taken to be the one they sign in with, whatever a mapping makes of it; "it is told the same", which was so of the id and the sign-in name only; an answer told who opened the app through another organization; a key for other apps got answers about this one; and a look over all apps ended with 11 for those that are not here yet.
 
+## 36e-2, the apps there and back: three of ten
+
+`scripts/try-app --move APP` runs an authentik beside a Hallkeep and the app, all in containers of their own, and goes by the guide alone: two people sign in through authentik and one leaves something, an owner says yes, the ids are kept, `check` says yes, the three settings are changed, both sign in here with the password and the digits that they had there, and then all of it back. Each time what was left has to be there for the one and not for the other, and the app's accounts have to be the same ones. What is said of an app is in `tests/browser/apps/move/APP.ts`, the way in `move.spec.ts`. By hand, 5 to 7 minutes for each, and 3 GB of memory more than without `--move`.
+
+| App | authentik told it | There and back |
+|---|---|---|
+| Grafana 13.4.1 | a hash, as when nobody chose otherwise | Yes, by the settings alone |
+| Paperless-ngx 3.6.3 | the address | Yes, by the settings alone; `provider_id` has to stay |
+| Vaultwarden 1.38.0 | a hash | Yes, once its own link to the old issuer is changed. It was seen to refuse before that, both ways |
+
+- *Vaultwarden does not need its database touched,* as the paper had thought. Its admin page takes the link away, person by person, and it links them anew by the address. The database was tried on the way there, the admin page on the way back.
+- *That it is the ids that do it* was tried once by hand: with other ids kept, Grafana refuses ("User sync failed") and Paperless-ngx offers to make a new account.
+- *`check` said yes for Vaultwarden, and it let nobody in.* It compares what the app is told, and no app can be asked what it keeps. So the yes names the guide's table by now, "What each app needs".
+- Not tried: somebody who says "Not now" when they are asked whether their address is theirs, groups that give rights in the app, and an authentik 2026.8.
+
+Left: forgejo, gitea, gitlab, home-assistant, immich, nextcloud and portainer. Then somebody who has only the guide.
+
 ## 36d-2c, the name: built
 
 2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.
