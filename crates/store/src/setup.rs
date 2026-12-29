@@ -293,6 +293,7 @@ impl Store {
             memory: Arc::default(),
             pages: Arc::default(),
             letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,
+            sign_up_letters: hallkeep_core::SIGN_UP_LETTERS,
             #[cfg(any(test, feature = "testing"))]
             begun: Arc::default(),
         }
@@ -1518,6 +1519,32 @@ mod tests {
         }
         assert!(found[0].contains("removal_removes"));
         assert_eq!(found[0], found[1]);
+    }
+
+    /// The customers that were made before 0057 know from it whose they are.
+    #[tokio::test]
+    async fn a_customer_from_before_knows_whose_it_is_from_the_start() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(57, &url).await;
+        let rows = "SET search_path = hallkeep;
+            SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title)
+                VALUES (md5('maker')::uuid, 'maker', 'Maker'), (md5('one')::uuid, 'one', 'One'),
+                    (md5('other')::uuid, 'other', 'Other');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES (md5('app')::uuid, md5('maker')::uuid, md5('issuer')::uuid, 'app', 'App');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id,
+                    owner_title, served_name, served_title, made_for_app)
+                VALUES (md5('maker')::uuid, md5('app')::uuid, md5('one')::uuid, 'Maker', 'one', 'One', true),
+                    (md5('maker')::uuid, md5('app')::uuid, md5('other')::uuid, 'Maker', 'other', 'Other', false)";
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let known = "SELECT string_agg(concat_ws(' ', name,
+                customer_of_organization = md5('maker')::uuid, customer_of_app = md5('app')::uuid),
+                ', ' ORDER BY name) FROM hallkeep.organizations";
+        assert_eq!(database.value(known).await, "maker, one t t, other");
     }
 
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.

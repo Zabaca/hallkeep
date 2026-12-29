@@ -168,7 +168,7 @@ SAML apps come after 32e, by the ids that 32c keeps.
 |---|---|
 | `look ADDRESS` | The report, in words or as JSON: what has to be settled there first, each app with how many can open it there and here, the flows, how people will sign in at best, and the rest with what to do. It needs no Hallkeep |
 | `look --into FOLDER --organization NAME` | The files too: `groups.toml` and an `app-NAME.toml` each, into a new folder that only its owner can open. `--let-past FLOW` says yes to a flow |
-| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON is true only when nothing differs and everybody could be compared. The exit code is 0 either way, as with a plan |
+| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON is true only when nothing differs and everybody could be compared. Since 36e-1 it says whether to switch each app, and ends with 11 where that is no yes |
 
 **Decided here**
 
@@ -583,6 +583,41 @@ After it: the whole suite, the page in the browser, and "Done when" against 2026
 
 **What it does not show:** no real app was switched. That an app finds somebody's things by the same `sub` is taken from what authentik tells it, and the app here is one of ours. The ten apps of `scripts/try-app` have still to be tried with an id from elsewhere before the guide names them.
 
+## 36e-1, `check` says whether to switch an app: built
+
+2026-12-29 (branch `36e-check`, no migration). `POST /apps/{app}/people/known-again` (`crates/api/src/known_again.rs`) takes for each person what authentik tells the app today, and says one thing of each. It changes nothing and takes the right to manage the app, in the organization that the app is of. `hallkeep import authentik check` asks it for everybody who can open the app there and is a member here.
+
+| Of a person | Means | What the command says to do |
+|---|---|---|
+| `same` | The app is told the same id from here, and the same sign-in name if it is told one | |
+| `none_kept` | None is kept, and nobody saw them open the app through this organization | A new page, which says of whom it can be put right. Until then nobody opens the app from here |
+| `another` | The same, and another one is kept | The same |
+| `told_already` | The app was told of them through this organization, and not that | Join the two in the app, or leave it with authentik |
+| `somebody_else` | They came as somebody else than has their address there now | Give each the address here that they have there |
+| `from_there`, `only_here` | Nothing was sent of them, since nobody there has their address alone and can open the app. The first came from there | See below |
+
+With one of the four that are not `same` it says "Do not switch this app". The same where a mapping there tells the app another sign-in name than the one that somebody signs in with (`named_otherwise`): Hallkeep never tells that one, so no page puts it right.
+
+**Whoever can open the app here and was not found there** holds it up when they came from there, or when authentik knows their address: it says "Do not switch this app yet", with their names. Whoever only joined here does not hold it up.
+
+With nobody who was looked at and can open it in both, or where nobody can be asked (a proxy, SAML, a link, authentik fails), it says that it is not known. A yes says how many it is about, and names whoever can open the app here or there and was not looked at.
+
+**Decided here**
+
+- *`somebody_else` is a fifth answer, which the paper did not have.* People are found by their address. Lee has Kim's old address by now, and with it the id by which an app that goes by addresses knew Kim. Held against Kim here, it was the same, and the first version said yes. So the command also sends who has the address there, by authentik's own id of them, and the server compares it with who came. A new page does not mend this, and the right address does.
+- *It ends with 11, which is new,* and not with 6: 6 is an error on standard error. This is an answer, on standard output, as with 9. 0 means a yes of every app, so also where it is not known it ends with 11. *An app that is not here yet* ends with 11 when it is named, and a look over all of them passes over it: before an app is here nobody asks whether to switch it, and the look names it. Other differences, such as who can open the app, do not change the code: they are named as before.
+- *A yes with people who were not looked at still ends with 0,* when they only joined here or are no members here. With another rule no app of a company that hires would ever be ready. The number and the names are in the answer (`not_looked_at`).
+- *What somebody did through another organization is in no answer about them.* An organization would learn from it which of its members belongs to that one. So `told_already` rests on what this organization has seen itself, and neither on the sign-ins of the others nor on `told_at`, which both would set. It costs something: whoever opened the app only through another one can be known to it by another id, and is said to be the same. In its place the command says beside its answer, for everybody alike and also beside a yes, that the app is open to others too, that this cannot be seen from here, and to ask them or look in the app. Where the app was open to another one and is closed to it since, the command does not say so: it sees only to whom it is open now.
+- *Where authentik does not say whether an app is told sign-in names,* they are compared as if it were.
+- *A key that is good for other apps alone* gets no answer about this one (`other_apps`).
+- *`ids_kept` and `new_to_it` are gone from the JSON,* since they said that an id is kept and not which. `check` needs a key that may manage apps now, where one that may read was enough.
+
+**Tried** against a real authentik 2026.11 with 200 people: of the ten apps with ids that are kept, `check` says of four that they can be switched. Of six it does not know, since nobody can open them here yet, as the page announced. No app was switched: that is 36e-2.
+
+**What it does not see:** what the app itself has. The guide says to compare three ids in it. Whoever opened the app only through another organization, as above. And it compares the id and the sign-in name alone, and says so: an app that finds people by their address is told none until they have said that it is theirs.
+
+**First round of the readers** (hk-r13-1 on whether it says yes wrongly, hk-r12-1 on who learns what). Mended as above: whoever was not found there did not hold a yes up (Kim has another name there, and with it another sign-in name and another address); the sign-in name was taken to be the one they sign in with, whatever a mapping makes of it; "it is told the same", which was so of the id and the sign-in name only; an answer told who opened the app through another organization; a key for other apps got answers about this one; and a look over all apps ended with 11 for those that are not here yet.
+
 ## 36d-2c, the name: built
 
 2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.
@@ -626,7 +661,7 @@ And two more:
 
 **Second round (hk-r12-1, on ff2c766f).** Main is joined up to 73f8f9fb.
 
-- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of a name that they saved and still have. Of whoever wrote another one before, the page says that they may have.
+- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of the name that they have today, and only when they signed up with it, or had another right before and nobody else changed them in between: a page that is saved for the language has the name in it as well, also one that an admin gave. Of all others the page says that they may have.
 - *The command now says of how many nobody can tell* whether they wrote theirs, and which page names them. `--json` has `may_have_written_sign_in_name`, a number.
 - *Whoever is disabled in authentik or gone from it* stood under "Have another sign-in name there by now". They have a heading of their own, and `gone_there` in `--json`. At each app they still count in `told_another_sign_in_name`: it is told a name that cannot be looked up there any more.
 - *Whom the command names as having written theirs* is held by a test now: whoever is here, also when this run left them out, and nobody who is not here.
@@ -687,3 +722,67 @@ With 850 it is more than the 600 that were guessed. The name comes first, since 
 
 - *Putting a name right by the next yes, without a button,* is what I would do. The other way is a button for each person, which 200 names make a day's work.
 - *The ids go with the person,* which differs from what was written before ("only with the app"): then the app had to go and come again. As no app was told, nothing is lost by it.
+
+## 36d-3, who has not come: built
+
+2026-12-28, on top of 36d-2c (branch `36d-3`, migration 0070). As on the paper below, but for this:
+
+- *The routes are `/not-come`, `/not-come/counts` and `/not-come/letters`,* and not `GET /people?not_come=true`: each line has more than the list of people has, and what it costs is paid only by who asks for it. `needs_letter` gives those who get in by a letter alone, or the others.
+- *The letters count toward the daily limit.* The paper said that a recovery does not count today. That is wrong: a recovery that was started has always counted for whoever is invited after it, but no recovery is held up by it. These are. The page says before the press how many can still go today, and what happens with the rest.
+- *"Has come" is whoever signed in anywhere in this Hallkeep since the move.* They go off the list, and get no letter, without a word on where. A test has somebody who belongs to two organizations.
+- *Each letter is judged as it is pressed and once more as it goes out.* Whoever came, left or got a role since they were marked gets none, and is named with why. So is whoever has one on its way, or got five today.
+- *Two people who press at once, at two copies of the program, send no more than one could:* a change holds the organization, and the second sees the letters of the first.
+- *No agent sends them,* whatever its role, and it does not wait for a yes either: `for_people`, with what it can do for one person.
+- *The day on which a password ends* is read behind a wall of its own (0070), by the organization alone whose move made the person, and only while they have not come. Never the hash. A password that is past its day and still there is an owner's. It is not in the list as one that counts, because that would say of the other owners what only owners may know; owners read it above the list.
+- *Whoever comes for the first time and had nothing here* is no longer asked what should happen with how they signed in before, on the page of the link. The letter that follows says "You can sign in now" and not "You are back in". Whoever came with a password is still asked, since that is from before.
+
+**Measured** in the store, in a build for tests on a loaded machine, with 10,000 people who have not come: the numbers 0.07 to 0.11 s, a page of 100 of the list 0.08 to 0.34 s, 100 letters written down 1.7 s.
+
+**Not done:** the list cannot be searched in the console, only by the API. The page loads 100 of each kind at a time.
+
+**First round of the readers** (hk-r11-1 and hk-r10b-2, on c0baa974)
+
+- *The page claimed that a letter had arrived,* also when the program knew that it could not send it, and what it told an admin to do sent nothing. It says now that one was written, that nobody here sees whether it came, and to stop it and send another. A test does just that. It does not say "could not be sent": the program tries only where an address was shown, so that would tell whether one was (R43).
+- *After the first hundred* the next ones come by "Show the next 100", and the sending says so when nobody is left to mark. Before the press it says that these letters are not there for invitations that day.
+- *Whether there was something before is judged once more as the new way in is kept,* under the lock of the person. Where there is something by then, nothing is kept, the link works on, and the page asks.
+- *A page from before somebody came* says that there is a question by now and has the way to it. Its script stopped without a word before.
+- **Not built as asked: that somebody is disabled is not said.** The reader wanted it in the list, for several and for one. An organization is not told that somebody is disabled in the whole installation: `core/src/access.rs` says so of who can open an app, and a test there holds it. This would have been the one place that tells. So the answers are the same for everybody, and a test compares them. They say that such a person gets no letter, that this is not told here, and that whoever runs Hallkeep knows. If it is to be told, that rule is to be changed first, for every place.
+
+## 36e and 36d-4, before any code
+
+Written 2026-12-29. Read in the code that is there; nothing was run.
+
+**What is left of 36 is the switch.** People, groups, access, passwords, digits and ids come over, and a test has 200 people and 14 apps of a real authentik. But no real app was switched yet.
+
+**36e-1, `check APP` says whether to switch.** For each person who can open the app, the command sends what authentik tells it of them today, the id and the sign-in name. It hears one of four things back: the same is kept, another one is kept, none is kept, or the app was told already. Any difference that would make a second app account ends in "Do not switch this app", with the names, what to do, and an exit code other than 0, since the guide has it right before the step. (Today `check` always ends with 0.) The route takes the right to manage the app, in the organization that the app is of. It gives out no id, and whoever guesses learns only what the app would tell them. About 500 lines, no migration, two readers: who learns what, and whether it ever says yes wrongly.
+
+**36e-2, the ten apps of `scripts/try-app`, there and back.** For each: somebody signs in through authentik and leaves something in the app; the switch goes by the guide alone; they find it again and the app has as many app accounts as before; then back. The guide gets a table of what each app needs. Of Vaultwarden we know that it refuses them until its own table is changed; of the other nine nothing. An app that cannot be switched without touching its database is named as that, and is no failure of 36. One builder, and then somebody who has only the guide. About 400 lines, nearly all tests.
+
+**36d-4, brought and turned off, after both.** Whoever is locked or disabled there comes with their ids and does not get in until an admin says so. It needs a mark on the membership, which every place that asks who gets in has to read: sign-in, apps, recovery, keys, the letters of 36d-3. An organization sees its own mark, unlike `people.disabled_at`. 600 lines, a migration, two readers. **Without it nobody is lost:** they stay behind, are named, and a later run brings them with their ids for as long as authentik is there. So 36 can be done without it, and it is worth building when somebody has to turn authentik off with people still locked in it.
+
+**Apps with SAML stay out of 36.** The reading leaves them behind (`Why::Saml`), and no id of theirs is kept (`WhyNoIds::Saml`). 32 has what they would need by now, so it is a ticket of its own. The guide says it before anybody begins.
+
+**For the lead:** the exit code of `check APP`, whether 36 is done without 36d-4, and SAML as its own ticket. Built so if nothing is said: other than 0, yes, and yes.
+
+## 36d-3, before any code
+
+Written 2026-12-28 on top of 36d-2c. Read in the code that is there; nothing was run.
+
+**What it does.** An admin sees who was brought and has not come, and writes to those who need a letter.
+
+- **The list.** "Has not come yet" becomes a choice in the list of people, beside those who left. It has whoever a move made, who belongs here and never signed in (`known_elsewhere.came_at`). Each line says how they can come: with their password from there until a day, or only by a letter, and whether one is under way. The API has the same (`GET /people?not_come=true`), so an agent that may read can say it too.
+- **The console's home** has one line with the number and the way there, from 30 days before the first password ends. That is day 60 with the usual 90. "Day 60" itself would come too late for whoever set 45 days. Whoever comes by letter alone counts from day 60 after they were brought.
+- **Letters to several.** Whoever may start a recovery marks people in that list, 100 at most at once, and one press sends each the letter that they could be sent one by one today. Those without a password that still counts are marked first. Whoever has a role inside Hallkeep cannot be marked, since a letter alone brings none of them in for days. Each letter is judged by itself and has its own entry in the log, and the answer names whoever got none, with the reason. Nobody is written to unasked.
+- **Owners whose password stays past its days,** as the page of a move names them (`owners_who_wait`), stand over the list with what ends that: another owner signs in, or says that their address is theirs. Only owners see it, since it says that no other owner counts yet.
+
+**What it needs of 36d-2c: nothing in the database.** `came_at`, the end of a password and the letter of seven days are on main since 31. Taking people back is not built, so the list has no button for it and says that whoever was brought by mistake is ended as anybody else. If it is built one day, this list is its place.
+
+**What it needs beside that**
+
+- **A small migration.** The day on which a password ends stands behind the walls of the person, and no organization can read it. A policy shows it to the organization whose move made them, for as long as they have not come. It never shows the hash, and nothing at all once they came: from then on their password is theirs. The first refusals to test are these two, and that another organization to which they belong reads nothing.
+- **The daily limit for letters.** A recovery does not count toward it today, because nobody is to wait who cannot get in. These would count: nobody waits at the door for them, and without it an admin's stolen session could write to a whole company at once.
+- An agent asks for a yes for each recovery today. Letters to several are for people alone, in the console, in the first version.
+
+**Size:** about 850 lines without tests: the store 200, the API 200, the console 400, words and the guide 50. Two readers, for the letters and the walls. The guess before was 800.
+
+**For the lead:** the number of the migration, and whether these letters count toward the daily limit (built so if nothing is said).

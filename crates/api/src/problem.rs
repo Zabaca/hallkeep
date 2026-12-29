@@ -145,6 +145,12 @@ codes! {
 
     // 14
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
+    // 42
+    CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
+    TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
+    TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    TheirIdWasAnothers "their_id_was_anothers" CONFLICT "The app called another customer by this id before",
+    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -490,6 +496,12 @@ impl Problem {
             ),
             // 24
             Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
+            // 42
+            Thing::Customer => (
+                Code::CustomerNotFound,
+                "customer of the app",
+                "apps/{app}/customers",
+            ),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -502,7 +514,8 @@ impl Problem {
             | Thing::Approval
             | Thing::SignIn
             | Thing::AccessRequest
-            | Thing::Entry => "id",
+            | Thing::Entry
+            | Thing::Customer => "id",
         };
         Self::new(
             code,
@@ -695,6 +708,35 @@ impl From<Failure> for Problem {
                 "Choose another name, or change the one that is there.",
             )
             .as_problem(),
+            Failure::TheirIdTaken => Fault::new(
+                "their_id",
+                Code::TheirIdTaken,
+                "Another customer of this app has this their_id already. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers?their_id=...\" shows which one. Give another, or take it from that one first.",
+            )
+            .as_problem(),
+            Failure::TheirIdIsAnother => Fault::new(
+                "in_place_of",
+                Code::TheirIdIsAnother,
+                "The app calls this customer something else than \"in_place_of\" says. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
+            )
+            .as_problem(),
+            Failure::TheirIdWasAnothers(had) => {
+                let whose = crate::approvals::words::whose(&had, |title| format!("\"{title}\""));
+                Fault::new(
+                    "had_by",
+                    Code::TheirIdWasAnothers,
+                    format!("The app called {whose} by this \"their_id\" before, and would find under it what it keeps of them. Nothing was changed."),
+                    format!("If it is this customer's from now on, send the same again with \"had_by\": \"{}\".", had.customer),
+                )
+                .as_problem()
+            }
+            Failure::CustomerAppOff => Self::new(
+                Code::CustomerAppOff,
+                "The app is turned off, so nobody could open it. Nothing was changed.",
+                "An admin of the app's organization turns it on, with \"enabled\": true.",
+            ),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
                 "The person is in the group already. Nothing was changed.",

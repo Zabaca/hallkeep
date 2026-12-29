@@ -89,6 +89,7 @@ mod tests {
             keys: tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet)).1,
             ring: Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()),
             sends_mail: false,
+            domains: Arc::default(),
             hashing: Hashing::new(),
             new_passkeys: NewPasskeys::default(),
         };

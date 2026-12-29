@@ -546,3 +546,54 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         );
     }
 }
+
+/// Refusal R40. An account that can be somebody else's, who had the address before, is turned off by a yes and not
+/// deleted. Our id for the person says that it is theirs.
+#[tokio::test]
+async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
+    let fixture = Fixture::create().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let (app, robin, kim) = (a.app, &a.member, &b.shared);
+    let was_kims = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{0}', '{app}', '{1}');
+        INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{0}', '{1}', '{2}', '{app}', told_address('{app}', 'robin@example.com'));
+        DELETE FROM person_emails WHERE person_id = '{3}';
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{3}', 'robin@example.com', now())",
+        b.organization,
+        kim.membership,
+        kim.person.as_uuid(),
+        robin.person.as_uuid()
+    );
+    fixture.database.run(was_kims).await;
+    let by = Acting::operator(a.organization);
+    let is_ours = robin.membership.to_string();
+    for (how, external_id, may) in [
+        ("delete", None, false),
+        ("delete", Some("another"), false),
+        ("deactivate", None, true),
+        ("delete", Some(is_ours.as_str()), true),
+    ] {
+        let account = json!({
+            "id": "7", "name": null, "external_id": external_id, "user_name": "robin", "addresses": ["robin@example.com"],
+        });
+        let close = json!({ "account": account, "by": "known", "strange": [], "how": how });
+        let waits = json!({ "step": { "close": close } });
+        let asked = waits_with(&fixture, a, &waits).await;
+        assert_eq!(asked.is_still_used, !may, "{waits}");
+        let whom = [(robin.membership, asked.read)];
+        let said = fixture
+            .store
+            .agree_to_accounts(&by, &Ref::Id(app), &whom, now())
+            .await;
+        let refused = ProvisioningFailure::StillUsed(vec![robin.membership]);
+        let wanted = if may { Ok(()) } else { Err(refused.into()) };
+        assert_eq!(said, wanted, "{waits}");
+    }
+}

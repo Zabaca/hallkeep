@@ -394,6 +394,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
                 *value = json!(id);
             }
         }
+        let people = fields.get_mut("people").and_then(Value::as_array_mut);
+        for one in people.into_iter().flatten() {
+            if let Some(person) = one.get_mut("person") {
+                *person = json!(ids["person"]);
+            }
+        }
         // Taken by the fixture itself.
         if route.id == "add_group" {
             fields["name"] = json!("sales");
@@ -601,6 +607,8 @@ async fn no_route_reaches_another_organization() {
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if route.id == "end_organization" {
             assert_eq!(said.problem(), "ended_by_owner", "{place}");
+        } else if route.id == "write_to_not_come" && !console {
+            assert_eq!(said.problem(), "for_people", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -659,9 +667,11 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             letter: None,
             handed: false,
         },
+        their_id: None,
+        had_by: None,
     };
     let owner = Acting::operator(a.organization);
-    store.make_customer(&owner, &new, now).await.unwrap();
+    store.make_customer(&owner, &new, None, now).await.unwrap();
     let ids = api.ids(a).await;
     let customer = new.id.to_string();
     let short_name = format!("SELECT name FROM organizations WHERE id = '{customer}'");
@@ -1273,7 +1283,10 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
 fn whatever_can_be_changed_has_a_version_and_a_change_can_be_tied_to_it() {
     let all = table::<Store>();
     let mut changes = 0;
-    for change in all.iter().filter(|route| route.method == Method::PATCH) {
+    // It says which id it takes the place of, so that of two at once the second takes nothing of the first.
+    let versioned = |route: &&Route<Store>| route.id != "change_customer";
+    let changing = all.iter().filter(|route| route.method == Method::PATCH);
+    for change in changing.filter(versioned) {
         changes += 1;
         assert!(change.versioned && change.tells_version, "{}", change.id);
         let mut same = all.iter().filter(|route| route.path == change.path);
@@ -1563,9 +1576,10 @@ async fn the_description_is_true() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" | "set_leave_date" | "take_back_leave_date" => {
-                &api.console(a.admin.person).await
-            }
+            "let_people_sign_up"
+            | "write_to_not_come"
+            | "set_leave_date"
+            | "take_back_leave_date" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -3481,7 +3495,9 @@ async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
 #[tokio::test]
 async fn before_setup_the_api_says_so() {
     let api = Api::start().await;
-    api.fixture.database.run("TRUNCATE issuers CASCADE").await;
+    // Also the log, which nothing empties while its rules hold.
+    let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+    api.fixture.database.run(empties).await;
     let said = api.get("/api/v1/me", &As::Nobody).await;
     assert_eq!((said.status, said.problem().as_str()), (503, "not_set_up"));
 }

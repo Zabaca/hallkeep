@@ -46,8 +46,8 @@ pub enum Step {
         state: PasskeyRegistration,
         link: [u8; 32],
         person: Uuid,
-        /// Whether what they had goes on working, as they chose.
-        keeps_old: bool,
+        /// Whether what they had goes on working, as they chose. None when there was nothing to ask about.
+        keeps_old: Option<bool>,
     },
     Add {
         state: PasskeyRegistration,
@@ -81,8 +81,11 @@ pub enum Step {
         person: Uuid,
         name: String,
         parts: NameParts,
-        /// Of someone who signs in here already, as are those that stay with them.
+        /// Of someone who signs in here already, as are the next two: whether an invitation is open to them, and what
+        /// stays with them.
         address: String,
+        #[serde(default)]
+        is_invited: bool,
         keeps: Keeps,
     },
 }

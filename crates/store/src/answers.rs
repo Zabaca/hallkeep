@@ -4,7 +4,8 @@
 //! account does by it what was read, or asks anew.
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, ProvisioningFailure, Read, State, Waiting, YesTo,
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, ProvisioningFailure, Read, State,
+    StillUsed, Waiting, YesTo,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref,
@@ -180,8 +181,9 @@ fn question(row: &PgRow) -> Result<Question> {
 }
 
 impl Tx<InOrganization> {
-    /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
-    /// theirs, so of `own` it is asked only when they are to have none.
+    /// Whether somebody still uses the account that this question is about, so that no yes counts. Those who can open the app
+    /// here get what is theirs, so of `own` it is asked only when they are to have none. Where it cannot be told whose it
+    /// was before, it can be turned off by a yes, and not deleted.
     async fn asks_of_one_still_used(
         self,
         app: AppId,
@@ -193,10 +195,25 @@ impl Tx<InOrganization> {
         let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
         let members: Vec<_> = others.chain(is_out.then_some(own)).collect();
         let account = row.try_get::<Option<Json<Account>>, _>("account")?;
-        let addresses = account.map(|Json(one)| one.addresses.into_iter().chain([one.user_name]));
-        let addresses: Vec<_> = addresses.into_iter().flatten().collect();
-        self.still_used_by_others(app, own, &members, &addresses)
-            .await
+        let account = account.map(|Json(one)| one);
+        let names = account.iter().flat_map(|one| one.addresses.iter());
+        let names = names.chain(account.iter().map(|one| &one.user_name));
+        let addresses: Vec<_> = names.cloned().collect();
+        let id = account.as_ref().and_then(|one| one.external_id.as_deref());
+        let account = AccountThere {
+            id: account.as_ref().map(|one| one.id.as_str()),
+            has_id_of_ours: id.is_some_and(|id| Uuid::try_parse(id) == Ok(own.as_uuid())),
+            addresses: &addresses,
+        };
+        let (tx, is) = self
+            .still_used_by_others(app, own, &members, &account)
+            .await?;
+        let is_so = match is {
+            StillUsed::No => false,
+            StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
+            StillUsed::Yes => true,
+        };
+        Ok((tx, is_so))
     }
 }
 
@@ -204,6 +221,7 @@ impl Tx<InOrganization> {
 struct Account {
     id: String,
     name: Option<String>,
+    external_id: Option<String>,
     #[serde(default)]
     user_name: String,
     #[serde(default)]
@@ -217,6 +235,7 @@ fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
         name,
         user_name,
         addresses,
+        ..
     }) = row.try_get("account")?;
     Ok(AccountShown {
         member,

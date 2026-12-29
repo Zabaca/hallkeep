@@ -717,6 +717,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("preview_accounts", "It only looks."),
     ("check_saml_change", "It only looks."),
+    ("are_known_again", "It only looks."),
     (
         "set_saml_person_id",
         "Whose something at an app is, is said by somebody who knows, for one person at a time.",
@@ -756,6 +757,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("stop_sign_up", "As for letting them."),
     (
+        "make_customer",
+        "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
+    ),
+    (
+        "change_customer",
+        "As for making one: it is the app that keeps what it calls them.",
+    ),
+    (
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",
     ),
@@ -773,6 +782,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "start_recovery",
         "It sends somebody a letter once, and what they do with it is theirs.",
+    ),
+    (
+        "write_to_not_come",
+        "It sends several people a letter once, as for one.",
     ),
     (
         "stop_recovery",

@@ -3,9 +3,10 @@
 -- and when the log of their sign-ins is gone. So it is kept apart from the log, until the organization that they came
 -- through is removed for good, or the app is.
 --
--- By what an address is found. It is no secret, as with a name by SAML (0044): it keeps the addresses themselves out of
--- the table, which somebody may have taken out since, and does not show that two apps know the same one. `address` is
--- as `core` compares it.
+-- By what an address is found. It is no secret, as with a name by SAML (0044), and holds up nobody who has a copy of the
+-- database: the app is known, so they try addresses until one fits, half a million at once. It keeps an address that
+-- somebody has taken out since from being read here at a glance, and does not show that two apps know the same one. It is
+-- there until the organization is removed for good. `address` is as `core` compares it.
 CREATE FUNCTION told_address(app uuid, address text) RETURNS sha256
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     RETURN pg_catalog.sha256(uuid_send(app) || convert_to(address, 'UTF8'));
@@ -47,6 +48,10 @@ CREATE POLICY removal_reads ON told_addresses FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
 CREATE POLICY removal_removes ON told_addresses FOR DELETE
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+
+-- The account that Hallkeep had the app make for them, by the app's own id. What the app was told of somebody who had
+-- their address before says nothing of that one.
+ALTER TABLE app_accounts ADD COLUMN made_id text COLLATE "C";
 
 -- When they opened it last says nothing any more of what the app was told.
 DROP POLICY still_has ON last_opened;

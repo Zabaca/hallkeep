@@ -30,6 +30,15 @@ pub enum Exit {
     Waits = 9,
     /// Nothing was done, because something would go that nobody can make again.
     ForGood = 10,
+    /// Nothing is wrong with the command, and what it was asked about is not to be done yet.
+    NotYet = 11,
+}
+
+impl Exit {
+    /// Whether what is said is an answer, which goes to standard output, and no error.
+    pub const fn is_answer(self) -> bool {
+        matches!(self, Self::Waits | Self::NotYet)
+    }
 }
 
 pub const EXIT_CODES: &str = "\
@@ -45,10 +54,11 @@ Exit codes:
   8  Nothing was done. Try the same again later.
   9  A person has to allow it first. Nothing was done yet, and nothing is to be sent again.
   10 Nothing was done, because something would go that nobody can make again. The message says what.
+  11 The answer is not a yes: \"hallkeep import authentik check\" says not to switch an app, or does not know.
 
 With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
-something was done all the same, \"done\" in it says what. With 9 the object is on standard output, because it
-is no error.";
+something was done all the same, \"done\" in it says what. With 9 and 11 the object is on standard output,
+because it is no error.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -218,6 +228,18 @@ impl Problem {
         self
     }
 
+    /// The whole answer of a command that is asked whether to do something, when it is not a yes.
+    pub(crate) fn not_yet(answer: Value, words: String) -> Self {
+        Self {
+            exit: Exit::NotYet,
+            code: "not_yet".to_owned(),
+            said: answer,
+            sent: None,
+            by_flags: false,
+            below: Some(words),
+        }
+    }
+
     /// The server keeps the change until a person allows it. It is no error, and whoever asked still has to
     /// learn that it was not done.
     pub(crate) fn waits(mut said: Value) -> Self {
@@ -286,6 +308,9 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.exit == Exit::Waits {
             return self.told(f);
+        }
+        if let (Exit::NotYet, Some(words)) = (self.exit, &self.below) {
+            return f.write_str(words);
         }
         let faults = self.said.get("faults").and_then(Value::as_array);
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
@@ -501,6 +526,12 @@ pub(crate) fn with_commands(text: &str) -> String {
     });
     let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
     let text = text.replace("in `was`", "with --was");
+    let text = ["kept", "given_up"].iter().fold(text, |text, what| {
+        text.replace(
+            &format!("\"at_other_accounts\": \"{what}\""),
+            &format!("--at-other-accounts {what}"),
+        )
+    });
     let text = text.replace(
         "the same request with \"apps_stay\": true",
         "the same command with --apps-stay",
@@ -585,12 +616,17 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
+        ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["apps", app]) => format!("hallkeep app show {app}"),
+        ("GET", ["apps", app, "customers"]) => format!("hallkeep app customers list {app}"),
+        ("GET", ["apps", app, asked]) if asked.starts_with("customers?their_id=") => {
+            format!("hallkeep app customers list {app} --their-id TEXT")
+        }
         ("GET", [asked]) if asked.starts_with("explanation?") => {
             let (_, asked) = asked.split_once('?')?;
             match asked.split_once('&') {
@@ -752,6 +788,14 @@ mod tests {
                 "Send it again with everybody who had it with --was: 7.",
             ),
             (
+                "Say it: \"at_other_accounts\": \"kept\" when both have it, and \"at_other_accounts\": \"given_up\" when not.",
+                "Say it: --at-other-accounts kept when both have it, and --at-other-accounts given_up when not.",
+            ),
+            (
+                "Say whose it is: \"POST /api/v1/organizations/northwind/apps/notes/saml/people\" gives it to one.",
+                "Say whose it is: \"hallkeep saml give-id notes\" gives it to one.",
+            ),
+            (
                 "If it posts its requests, change \"saml.checks_requests\" to false.",
                 "If it posts its requests, change \"--checks-requests\" to false.",
             ),
@@ -775,6 +819,10 @@ mod tests {
             (
                 "Give it \"saml.id\": \"a b\" in \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
                 "Give it \"saml.id\": \"a b\" in \"hallkeep app change wiki\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/apps/wiki/customers?their_id=...\" shows which one.",
+                "\"hallkeep app customers list wiki --their-id TEXT\" shows which one.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (

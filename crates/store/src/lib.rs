@@ -48,6 +48,7 @@ mod mail;
 mod manage;
 mod means;
 mod moving;
+mod not_come;
 mod oidc;
 mod organization;
 #[cfg(test)]
@@ -143,6 +144,8 @@ pub struct Store {
     pages: Arc<Pages>,
     /// How many letters each organization may send in a day through the installation's mail server.
     letters_a_day: i64,
+    /// How many letters to people who sign up one app can have without an answer: [`Try::limits_with`].
+    sign_up_letters: u32,
     /// How many transactions were begun.
     #[cfg(any(test, feature = "testing"))]
     begun: Arc<AtomicU32>,
@@ -245,6 +248,14 @@ impl Store {
     pub fn with_letters_a_day(&self, letters_a_day: i64) -> Self {
         Self {
             letters_a_day,
+            ..self.clone()
+        }
+    }
+
+    /// The same, with as many letters to people who sign up as whoever runs it says.
+    pub fn with_sign_up_letters(&self, sign_up_letters: u32) -> Self {
+        Self {
+            sign_up_letters,
             ..self.clone()
         }
     }
