@@ -9,9 +9,10 @@ cd "$(dirname "$0")/.."
   cd packages/js
   bun install --frozen-lockfile --silent
   bun run --silent typecheck
-  bun test test
+  # Built before its tests: one of them runs the package as an app does that installed it.
   rm -rf dist test/app/made
   bun run --silent build
+  bun test test
   bun build test/app/worker.js --outfile test/app/made/worker.js --format esm --target browser >/dev/null
   bun build test/app/page.tsx --outfile test/app/made/page.js --target browser --production >/dev/null
 )

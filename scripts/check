@@ -46,6 +46,7 @@ part_source() {
   step cargo test --quiet --locked --workspace --doc
   step scripts/test-touched
   step scripts/test-mutants-night
+  step scripts/test-fuzz-night
   has_bun
   step scripts/test-api-types
   step bun --cwd=conformance test

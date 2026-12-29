@@ -393,6 +393,8 @@ async fn an_old_request_is_said_with_its_time() {
 }
 
 const SOUTH: &str = "00000000-0000-7000-8000-0000000000b0";
+/// Whom they are there. Organizations are listed by this, so it comes after the one of today that they are here.
+const IN_THE_SOUTH: &str = "f0000000-0000-7000-8000-0000000000b1";
 
 impl World {
     /// Another organization that the app is open to, where they are called something else and have access.
@@ -404,7 +406,7 @@ impl World {
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), id, 'robin@south.example.com', now() FROM people WHERE name = 'Robin Vega';
             INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-                SELECT gen_random_uuid(), '{SOUTH}', id, 'Robin of the South', 'robin@south.example.com', true
+                SELECT '{IN_THE_SOUTH}', '{SOUTH}', id, 'Robin of the South', 'robin@south.example.com', true
                 FROM people WHERE name = 'Robin Vega';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
                 SELECT organization_id, id, '{SOUTH}' FROM apps;

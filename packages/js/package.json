@@ -47,9 +47,12 @@
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
+    "@types/express": "5.0.6",
     "@types/node": "24",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "express": "5.3.0",
+    "express4": "npm:express@4.22.3",
     "miniflare": "5.20261217.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
