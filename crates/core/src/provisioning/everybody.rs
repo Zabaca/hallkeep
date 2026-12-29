@@ -31,7 +31,8 @@ impl From<MembershipId> for Who {
 /// Where [`Everybody`] is read. Only the `store` crate implements this.
 pub trait EverybodyStorage: Storage {
     /// Each member of the organization and each open invitation, whether or not they have the app, and whoever
-    /// has left for as long as an account in it is known as theirs, or was when it was connected before. All of it is from one moment.
+    /// has left for as long as an account in it is known as theirs, or was when it was connected before. All of it
+    /// is from one moment.
     fn everybody_rows(
         &self,
         owner: OrganizationId,

@@ -252,7 +252,7 @@ impl Provisioning for Store {
             let id = is.id.as_deref();
             tx.hold_accounts(app, is.member, id).await?;
             let had = tx.take_account(app, is.member, id).await?;
-            tx.forget_who_had(app, id, Some(is.member)).await?;
+            tx.forget_who_had(app, id).await?;
             sqlx::query(
                 "INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, account_id,
                     known_as, other_id, wanted, seen, seen_at)

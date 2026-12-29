@@ -444,3 +444,23 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known:** somebody with a turned-off account beside other open ones is asked about the others, and the one that was turned off is then never deleted. A preview's `delete_at_once` does not say that some of them may wait because of the limit; 33g has to. Where an app's list says less than the account, a yes to the preview deletes nothing and it is asked about again; a yes by name deletes it.
 
 **Tried:** 42 guards were taken out one at a time, and each made a test fail.
+
+## Result of 33d-stays
+
+**There is:** an App account that its person still uses stays, and whose an account was is kept for as long as there is the app. Migration 0074.
+
+**Decided here** (1 to 4 with the lead)
+
+- **Somebody still uses an account** when they have the app without the organization that has it: through another one, a customer of the app included, by themselves or by a group. An app that is only open to an organization where they belong is none that they have. It is asked in the person's own scope, and nothing is written of it but the yes or no (ADR 0002).
+- **It is asked right before each request,** with whatever else has to be as it was: closing, deleting, giving the account away. While it is so, nothing is sent about them, and what they had as a member is no longer told to the app. No yes deletes the account or gives it away (`account_stays`, 409), and none that was said before is carried out. What can be done all the same is done in the app itself.
+- **One sentence for all:** "leaves the account of X in the app Y as it is, because they still have this app". It is in the log once, and names no organization and no way. A preview shows such an account as `stays`. Nobody is asked about it: what they waited with is kept and not shown, and a yes in it is a question again.
+- **Asked again once a day,** by the hourly look at who can open the app, and only for the accounts that stay. The daily look at the app is not used for that, since it hangs on the app's list. Once they have lost the app everywhere, the account goes on as it would have, with the limit on deletions and its yes. The log then says that it was closed, and no reason.
+- **Whose an account was, outlives the connection.** When the app is connected to another place or no longer connected, the ids go into `accounts_once_known`, without a name or an address. They count as a sign of whose an account is, so a yes that gives it to another names whoever had it, and takes a role that reaches them. It is forgotten when a person has said whose it is now, when the account is gone, and with the app, which is one more thing that goes for good with it.
+- **An id of ours in an account counts in every app,** also in one that is said to keep none.
+- **Only a list says that an account is somebody's** and the account itself does not: its number is kept, so that it is looked at by itself, and a person is asked.
+
+**Known:** an app at another place can give the same id to another account, and then somebody is asked once too often. Whoever removes the app here and adds it anew begins with nothing known. An organization that has ended does not count as one through which somebody has the app, though it can be brought back for 30 days.
+
+**For 33f:** the report on whoever leaves says the one sentence of an account that stays, the same for a customer and for another organization.
+
+**Tried:** 37 guards were taken out one at a time. 34 made a test fail. That a membership has ended, and whose access it is, the walls of the person's scope hold as well. In which round somebody is asked is no more than a choice.
