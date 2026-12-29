@@ -121,6 +121,13 @@ pub struct Judged(Role);
 /// behind the changes of whoever is to be kept out, and the apps are told.
 pub struct TakingAway(Judged);
 
+impl TakingAway {
+    /// The role that whoever takes it had when they were judged, in the transaction that holds the organization.
+    pub(crate) fn role(&self) -> Role {
+        self.0.role()
+    }
+}
+
 /// The same for a plan, which takes something away or does not. It was said which when it was made.
 pub(crate) enum ByPlan {
     Changing(Judged),

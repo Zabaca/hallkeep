@@ -643,21 +643,11 @@ impl Tx<InOrganization> {
         Ok(answer)
     }
 
-    /// The same for a list of ids. It is asked inside a savepoint: when the question fails, the way back fails
-    /// too, and the savepoint takes both back.
-    pub(crate) async fn ids_as(
-        &mut self,
-        id: PersonId,
-        question: QueryScalar<'_, Postgres, Uuid, PgArguments>,
-    ) -> Result<Vec<Uuid>> {
+    /// The statements that lead into the scope of a person and back, for whoever sends them along with others.
+    pub(crate) fn there_and_back(&self, id: PersonId) -> (String, String) {
         let there: Settings = AsPerson(id).into();
         let back: Settings = self.scope.into();
-        self.inner.execute(AssertSqlSafe(there.sql())).await?;
-        let found = question.fetch_all(&mut *self.inner).await;
-        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
-        let found = found?;
-        returned?;
-        Ok(found)
+        (there.sql(), back.sql())
     }
 }
 

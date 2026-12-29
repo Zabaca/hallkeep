@@ -1302,67 +1302,88 @@ impl Tx<InOrganization> {
         people: &[Uuid],
         apps: &[Uuid],
     ) -> Result<HashMap<(Uuid, Uuid), Vec<Given>>> {
-        let sql = [
-            "SELECT g.*, r.key::text AS role FROM (
-                SELECT a.membership_id AS person, a.app_id, a.id, a.role_id, NULL::uuid AS group_id,
-                    NULL AS group_name, NULL AS group_title
-                FROM access a WHERE a.organization_id = $1 AND a.membership_id = ANY ($2)
-                    AND a.app_id = ANY ($3)
-                UNION ALL
-                ",
-            // The same either way: from the person to their groups, or from what the apps were given to.
-            // For many people the first reads all the groups of each. The OFFSETs keep the order in which
-            // it is written, and the ORDER BY leaves one index for the group, once a caller has said to
-            // follow them.
-            if people.len() == 1 {
-                "SELECT i.membership_id, a.app_id, a.id, a.role_id, h.id, h.name::text, h.title::text
-                FROM group_members i
-                JOIN access a ON a.organization_id = $1 AND a.group_id = i.group_id
-                    AND a.app_id = ANY ($3)
-                JOIN groups h ON h.organization_id = $1 AND h.id = i.group_id
-                WHERE i.organization_id = $1 AND i.membership_id = ANY ($2)"
-            } else {
-                "SELECT i.membership_id, a.app_id, a.id, a.role_id, a.group_id, a.name, a.title
-                FROM (SELECT a.app_id, a.id, a.role_id, a.group_id, h.name, h.title
-                    FROM access a CROSS JOIN LATERAL (SELECT name::text, title::text FROM groups
-                        WHERE organization_id = $1 AND id = a.group_id OFFSET 0) h
-                    WHERE a.organization_id = $1 AND a.app_id = ANY ($3) AND a.membership_id IS NULL
-                    OFFSET 0) a
-                CROSS JOIN LATERAL (SELECT membership_id FROM group_members
-                    WHERE organization_id = $1 AND group_id = ANY (ARRAY[a.group_id])
-                        AND membership_id = ANY ($2)
-                    ORDER BY group_id, membership_id OFFSET 0) i"
-            },
-            "
-            ) g LEFT JOIN roles r ON r.id = g.role_id ORDER BY g.id",
-        ]
-        .concat();
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let sql = grants_sql("$2", "$3", people.len() == 1);
+        let rows: Vec<GrantRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
             .bind(people)
             .bind(apps)
             .fetch_all(self.connection())
             .await?;
-        let mut grants: HashMap<_, Vec<Given>> = HashMap::new();
-        for row in &rows {
-            let group: Option<Uuid> = row.try_get("group_id")?;
-            let group = match group {
-                Some(_) => Some(mention(
-                    row,
-                    ["group_id", "group_name", "group_title"],
-                    GroupId::from_uuid,
-                )?),
-                None => None,
-            };
-            let to = (row.try_get("person")?, row.try_get("app_id")?);
-            grants.entry(to).or_default().push(Given {
-                id: AccessId::from_uuid(row.try_get("id")?),
-                group,
-                role: row.try_get("role")?,
-            });
-        }
-        Ok(grants)
+        Ok(given(rows))
     }
+}
+
+/// One thing that was given of an app to a person, as [`grants_sql`] reads it.
+#[derive(sqlx::FromRow, serde::Deserialize)]
+pub(crate) struct GrantRow {
+    person: Uuid,
+    app_id: Uuid,
+    id: Uuid,
+    group_id: Option<Uuid>,
+    group_name: Option<String>,
+    group_title: Option<crate::called::Called>,
+    role: Option<String>,
+}
+
+/// By who and which app.
+pub(crate) fn given(rows: Vec<GrantRow>) -> HashMap<(Uuid, Uuid), Vec<Given>> {
+    let mut grants: HashMap<_, Vec<Given>> = HashMap::new();
+    for row in rows {
+        let group = row.group_id.map(|id| Mention {
+            id: GroupId::from_uuid(id),
+            name: row.group_name.unwrap_or_default(),
+            title: row.group_title.map(|title| title.0).unwrap_or_default(),
+        });
+        grants
+            .entry((row.person, row.app_id))
+            .or_default()
+            .push(Given {
+                id: AccessId::from_uuid(row.id),
+                group,
+                role: row.role,
+            });
+    }
+    grants
+}
+
+/// What was given of the apps `apps` to the `people`, both array expressions, of the organization `$1`.
+pub(crate) fn grants_sql(people: &str, apps: &str, is_one: bool) -> String {
+    // The same either way: from the person to their groups, or from what the apps were given to. For many
+    // people the first reads all the groups of each. The OFFSETs keep the order in which it is written, and
+    // the ORDER BY leaves one index for the group, once a caller has said to follow them.
+    let through_groups = if is_one {
+        format!(
+            "SELECT i.membership_id, a.app_id, a.id, a.role_id, h.id, h.name::text, h.title::text
+            FROM group_members i
+            JOIN access a ON a.organization_id = $1 AND a.group_id = i.group_id
+                AND a.app_id = ANY ({apps})
+            JOIN groups h ON h.organization_id = $1 AND h.id = i.group_id
+            WHERE i.organization_id = $1 AND i.membership_id = ANY ({people})"
+        )
+    } else {
+        format!(
+            "SELECT i.membership_id, a.app_id, a.id, a.role_id, a.group_id, a.name, a.title
+            FROM (SELECT a.app_id, a.id, a.role_id, a.group_id, h.name, h.title
+                FROM access a CROSS JOIN LATERAL (SELECT name::text, title::text FROM groups
+                    WHERE organization_id = $1 AND id = a.group_id OFFSET 0) h
+                WHERE a.organization_id = $1 AND a.app_id = ANY ({apps}) AND a.membership_id IS NULL
+                OFFSET 0) a
+            CROSS JOIN LATERAL (SELECT membership_id FROM group_members
+                WHERE organization_id = $1 AND group_id = ANY (ARRAY[a.group_id])
+                    AND membership_id = ANY ({people})
+                ORDER BY group_id, membership_id OFFSET 0) i"
+        )
+    };
+    format!(
+        "SELECT g.*, r.key::text AS role FROM (
+            SELECT a.membership_id AS person, a.app_id, a.id, a.role_id, NULL::uuid AS group_id,
+                NULL AS group_name, NULL AS group_title
+            FROM access a WHERE a.organization_id = $1 AND a.membership_id = ANY ({people})
+                AND a.app_id = ANY ({apps})
+            UNION ALL
+            {through_groups}
+        ) g LEFT JOIN roles r ON r.id = g.role_id ORDER BY g.id"
+    )
 }
 
 /// Apps that are open to other organizations, from the side that owns them.
