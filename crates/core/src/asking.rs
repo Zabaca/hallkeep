@@ -182,7 +182,7 @@ pub struct Asker {
     /// Whether somebody else who belongs here now has a name that reads the same: capitals, marks on letters,
     /// letters of another alphabet that are drawn alike and what nobody sees make no other one of it.
     pub name_is_shared: bool,
-    /// They signed up from outside by themselves, and nobody has let them into any app here.
+    /// They came by themselves, and nobody has let them into any app here.
     pub is_stranger: bool,
 }
 

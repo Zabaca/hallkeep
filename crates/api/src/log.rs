@@ -13,8 +13,8 @@ use hallkeep_core::{
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
     PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount,
-    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
-    host_in,
+    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp, day_and_time,
+    decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -201,6 +201,27 @@ pub struct DateBefore {
     by: ActorShown,
 }
 
+/// Which line of a report on somebody who left was ticked, by its id alone.
+#[derive(ToSchema)]
+#[schema(as = TickedLine)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct TickedLineShown {
+    /// `app`, `key`, `invitation` or `file`.
+    #[schema(example = "app")]
+    kind: String,
+    #[schema(nullable = false)]
+    app: Option<Uuid>,
+    /// The key that was to be made anew.
+    #[schema(nullable = false)]
+    key: Option<Uuid>,
+    /// The invitation that was to be sent again.
+    #[schema(nullable = false)]
+    invitation: Option<Uuid>,
+    /// The configuration file that named them.
+    #[schema(nullable = false)]
+    file: Option<String>,
+}
+
 /// What the entry is about, with the names of that time. Which of these are there depends on the kind.
 #[derive(ToSchema)]
 #[schema(as = AuditDetails)]
@@ -221,9 +242,12 @@ pub struct Details {
     /// Whether whoever signs up waits for a yes. Not there when they did not.
     #[schema(nullable = false)]
     waits: Option<bool>,
-    /// The organization that was made for the app, of which the app's own id changed.
+    /// The organization that was made for the app, of which the app's own id changed, or to which its key invited.
     #[schema(nullable = false)]
     customer: Option<Short>,
+    /// In a customer's log, the app whose key did it.
+    #[schema(nullable = false)]
+    by_app: Option<Short>,
     /// The app's own id for that customer. Left out when it has none any more.
     #[schema(nullable = false)]
     their_id: Option<String>,
@@ -338,6 +362,10 @@ pub struct Details {
     plan: Option<Uuid>,
     #[schema(nullable = false)]
     file: Option<String>,
+    // 34a
+    /// Which line of a report on somebody who left was ticked, or lost its tick.
+    #[schema(nullable = false)]
+    line: Option<TickedLineShown>,
     // 17
     /// The address by which a program is known that a person let in as an agent.
     #[schema(nullable = false, example = "https://agent.example.com/client.json")]
@@ -769,6 +797,16 @@ fn account(address: Option<&str>) -> String {
     address.map_or_else(String::new, |address| format!(" ({address})"))
 }
 
+/// What kind of line of a report on somebody who left it is. The entry has its id and no name.
+fn ticked(line: &TickedLine) -> String {
+    match line {
+        TickedLine::App { .. } => "the line of an app".to_owned(),
+        TickedLine::Key { .. } => "the line of an agent's key".to_owned(),
+        TickedLine::Invitation { .. } => "the line of an invitation".to_owned(),
+        TickedLine::File { file } => format!("the line of the file {file}"),
+    }
+}
+
 fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
     match event {
         Some(event) => format!("{who} {}.", did(event)),
@@ -837,6 +875,14 @@ fn with(role: &Option<String>) -> String {
     role.map_or_else(String::new, |role| format!(" with the role {role}"))
 }
 
+/// In a customer's log, that the app's key did it, which is no agent of that organization.
+fn asked_by(by_app: &Option<Mention<AppId>>) -> String {
+    let by_app = by_app.as_ref();
+    by_app.map_or_else(String::new, |app| {
+        format!(", by the key of the app {}", app.title)
+    })
+}
+
 /// What an agent asked for, with whom or what it is about.
 fn asked_for(what: &str, about: &Gravest) -> String {
     let Gravest {
@@ -891,7 +937,7 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("lets_in_stranger", member, _, app) => {
             let who = member.unwrap_or("somebody");
             let to = app.unwrap_or_else(|| "an app".to_owned());
-            Some(format!("let {who} into {to}, who signed up from outside"))
+            Some(format!("let {who} into {to}, who came by themselves"))
         }
         ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
         ("loses_for_good", _, _, Some(app)) => {
@@ -1145,6 +1191,9 @@ pub fn did(event: &Event) -> String {
         }
         // Whoever did it is who joined.
         Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
+        Event::JoinedByOutsideLogin { login, .. } => {
+            format!("came by the outside login {} and joined", login.name)
+        }
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
         }
@@ -1187,6 +1236,16 @@ pub fn did(event: &Event) -> String {
             member.name,
             day_and_time(*at)
         ),
+        Event::DepartureTicked { member, line } => format!(
+            "ticked {} as done on the report on {}",
+            ticked(line),
+            member.name
+        ),
+        Event::DepartureUnticked { member, line } => format!(
+            "took back the tick at {} on the report on {}",
+            ticked(line),
+            member.name
+        ),
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {
                 ", and what apps call them stays"
@@ -1226,20 +1285,28 @@ pub fn did(event: &Event) -> String {
                 app(one)
             )
         }
-        Event::AccessGiven { app: one, to, role } => {
-            format!("gave {} access to {}{}", holder(to), app(one), with(role))
+        Event::AccessGiven {
+            app: one,
+            to,
+            role,
+            by_app,
+        } => {
+            let gave = format!("gave {} access to {}{}", holder(to), app(one), with(role));
+            format!("{gave}{}", asked_by(by_app))
         }
         Event::AccessTaken {
             app: one,
             from,
             role,
+            by_app,
         } => {
-            format!(
+            let took = format!(
                 "took access to {}{} from {}",
                 app(one),
                 with(role),
                 holder(from)
-            )
+            );
+            format!("{took}{}", asked_by(by_app))
         }
         Event::AgentAdded {
             agent,
@@ -1594,8 +1661,14 @@ pub fn did(event: &Event) -> String {
         Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
-        Event::InvitationMade { address, role, .. } => {
-            format!("invited {address} with the role {}", role.as_str())
+        Event::InvitationMade {
+            address,
+            role,
+            by_app,
+            ..
+        } => {
+            let role = role.as_str();
+            format!("invited {address} with the role {role}{}", asked_by(by_app))
         }
         Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
         // Whoever did it is who joined.
@@ -1682,6 +1755,19 @@ pub fn did(event: &Event) -> String {
         Event::SignUpTurnedOff { app: one } => {
             format!("let nobody new sign up to {}", app(one))
         }
+        Event::CustomerMakingTurnedOn { app: one } => format!(
+            "let the app's own key make customers of {} without asking anybody",
+            app(one)
+        ),
+        Event::CustomerMakingTurnedOff { app: one } => format!(
+            "had the app's own key ask a person again before it makes a customer of {}",
+            app(one)
+        ),
+        Event::CustomerInvited { app: one, customer } => format!(
+            "invited somebody to the customer {} of {}",
+            customer.title,
+            app(one)
+        ),
         Event::CustomerChanged {
             app: one,
             customer,
@@ -2355,6 +2441,7 @@ mod tests {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
                     role: None,
+                    by_app: None,
                 },
                 "ops gave the group Staff access to the app Wiki.",
             ),
@@ -2363,6 +2450,7 @@ mod tests {
                     app: app.clone(),
                     from: Holder::Group(group),
                     role: Some("editor".to_owned()),
+                    by_app: None,
                 },
                 "ops took access to the app Wiki with the role editor from the group Staff.",
             ),

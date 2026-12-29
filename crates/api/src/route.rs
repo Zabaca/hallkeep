@@ -20,8 +20,9 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Acting, Actor, ByName, DrawsPreview, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing,
-    Words, json_takes, without_marks,
+    Acting, ActingForApp, Actor, AppId, ByName, DrawsPreview, ForCustomer, NotForCustomer, Once,
+    OrganizationId, Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
+    let_in_at_customer, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use hallkeep_look::picture;
@@ -61,6 +62,12 @@ enum Does<S> {
     /// Says who is calling. The one route without a permission.
     Me,
     Inside(Permission, Box<dyn Fn(Call<S>) -> Answering + Send + Sync>),
+    /// What an app's own key does at a customer of it (ticket 42). It needs each of these, and nobody else
+    /// calls it, a person neither. Nothing of it waits for a person's word.
+    AtCustomer(
+        &'static [ForCustomer],
+        Box<dyn Fn(Call<S>) -> Answering + Send + Sync>,
+    ),
 }
 
 /// A route as it is declared.
@@ -96,6 +103,8 @@ pub struct Route<S> {
     pub tells_version: bool,
     /// Whether the answer is one of these on each line.
     pub in_lines: bool,
+    /// Whether it answers with no body.
+    pub answers_nothing: bool,
     does: Does<S>,
 }
 
@@ -153,6 +162,25 @@ impl<S: Storage> Route<S> {
         Self::new(method, path, id, summary, answers, Does::Inside(needs, run))
     }
 
+    /// A route at a customer of an app, for that app's key. `path` begins after
+    /// `/organizations/{organization}`, which is the app's own, and has `{app}` and `{customer}`.
+    pub fn at_customer<F>(
+        method: Method,
+        path: &'static str,
+        id: &'static str,
+        summary: &'static str,
+        needs: &'static [ForCustomer],
+        answers: Shape,
+        run: fn(Call<S>) -> F,
+    ) -> Self
+    where
+        F: Future<Output = Result<Answer, Problem>> + Send + 'static,
+    {
+        let run = Box::new(move |call| -> Answering { Box::pin(run(call)) });
+        let does = Does::AtCustomer(needs, run);
+        Self::new(method, path, id, summary, answers, does)
+    }
+
     pub fn me(id: &'static str, summary: &'static str, answers: Shape) -> Self {
         Self::new(Method::GET, "/me", id, summary, answers, Does::Me)
     }
@@ -183,6 +211,7 @@ impl<S: Storage> Route<S> {
             needs_version: false,
             tells_version: false,
             in_lines: false,
+            answers_nothing: false,
             does,
         }
     }
@@ -270,10 +299,12 @@ impl<S: Storage> Route<S> {
         }
     }
 
-    /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
-    /// judged by what it does. A file is only planned at a desk.
-    pub fn can_wait(&self) -> bool {
-        self.method != Method::GET && !self.at_a_desk && !self.for_people
+    /// It answers with no body, when it went well.
+    pub fn answers_nothing(self) -> Self {
+        Self {
+            answers_nothing: true,
+            ..self
+        }
     }
 
     /// What only a person does. The handler turns agents away.
@@ -284,10 +315,29 @@ impl<S: Storage> Route<S> {
         }
     }
 
-    /// The permission it needs. None only for `/me`.
+    /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
+    /// judged by what it does. A file is only planned at a desk. An app's server, at its customers, waits
+    /// for nobody.
+    pub fn can_wait(&self) -> bool {
+        self.method != Method::GET
+            && !self.at_a_desk
+            && !self.for_people
+            && self.for_customer().is_none()
+    }
+
+    /// What it does at a customer. None for every route that knows nothing of customers.
+    pub fn for_customer(&self) -> Option<&'static [ForCustomer]> {
+        match self.does {
+            Does::AtCustomer(needs, _) => Some(needs),
+            Does::Me | Does::Inside(..) => None,
+        }
+    }
+
+    /// The permission it needs of a role in the organization that the address names. None for `/me`, and for
+    /// what [`Route::for_customer`] says of.
     pub fn needs(&self) -> Option<Permission> {
         match self.does {
-            Does::Me => None,
+            Does::Me | Does::AtCustomer(..) => None,
             Does::Inside(needs, _) => Some(needs),
         }
     }
@@ -296,7 +346,9 @@ impl<S: Storage> Route<S> {
     pub fn whole_path(&self) -> String {
         match self.does {
             Does::Me => format!("/api/v1{}", self.path),
-            Does::Inside(..) => format!("/api/v1/organizations/{{organization}}{}", self.path),
+            Does::Inside(..) | Does::AtCustomer(..) => {
+                format!("/api/v1/organizations/{{organization}}{}", self.path)
+            }
         }
     }
 
@@ -353,7 +405,8 @@ impl<S: Storage> Route<S> {
         let now = OffsetDateTime::now_utc();
         let issuer = app.issuer().await?;
         let caller = caller::find(app, &issuer, &parts, now).await?;
-        let (needs, run) = match &self.does {
+        let organization = names.get("organization").map_or("", String::as_str);
+        let (by, run, at_customer) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
                 let body = parsed(&parts, &whole(body, self.longest).await?)?;
@@ -362,13 +415,23 @@ impl<S: Storage> Route<S> {
                 self.version(&parts)?;
                 return me::me(&app.storage, caller, now).await;
             }
-            Does::Inside(needs, run) => (*needs, run),
+            Does::Inside(needs, run) => {
+                let by = Caller::inside(caller, &app.storage, organization, now).await?;
+                if !by.may(*needs) {
+                    return Err(Problem::not_permitted(by.role(), *needs));
+                }
+                (by, run, None)
+            }
+            Does::AtCustomer(needs, run) => {
+                // Said before anything of the organization or the customer is looked at.
+                if matches!(caller, Caller::Person(_)) {
+                    return Err(Problem::from(NotForCustomer::NotOfApp));
+                }
+                let by = Caller::inside(caller, &app.storage, organization, now).await?;
+                let at = at_customer(&app.storage, &by, names, needs).await?;
+                (by, run, Some(at))
+            }
         };
-        let organization = names.get("organization").map_or("", String::as_str);
-        let by = Caller::inside(caller, &app.storage, organization, now).await?;
-        if !by.may(needs) {
-            return Err(Problem::not_permitted(by.role(), needs));
-        }
         let query = self.query(&parts)?;
         let (parts, body, place) = if self.at_a_desk {
             // JSON takes many times more than its bytes, so it is read in a place.
@@ -446,6 +509,7 @@ impl<S: Storage> Route<S> {
             asked_at: now,
             secrets: secrets.clone(),
             new_id: new_id.clone(),
+            at_customer,
         };
         let is_person = matches!(call.by.actor(), Actor::Person(_));
         let for_them = move |problem: Problem| match is_person {
@@ -515,6 +579,7 @@ impl<S: Storage> Route<S> {
             asked_at: request.asked_at,
             secrets: Secrets::made_before(request.secret),
             new_id: NewId::kept(request.new_id),
+            at_customer: None,
         };
         let answer = run(call).await;
         answer.map_err(|problem| problem.with_less(&self.parameters).filled_in(&names))
@@ -780,6 +845,15 @@ pub struct Call<S> {
     pub secrets: Secrets,
     /// The id of what is made here, where whoever is asked about it is shown it.
     pub new_id: NewId,
+    /// The app's key at its customer, for a route of [`Route::at_customer`].
+    at_customer: Option<ActingForApp>,
+}
+
+impl<S> Call<S> {
+    pub fn at_customer(&self) -> Result<&ActingForApp, Problem> {
+        let missing = || Problem::failed("this route is not one at a customer");
+        self.at_customer.as_ref().ok_or_else(missing)
+    }
 }
 
 /// The id of the one thing that a request makes. It is kept with a request that waits for a person, so that
@@ -832,6 +906,39 @@ impl<S> Call<S> {
         let uuid = rules::uuid(self.name(name));
         uuid.map(id).ok_or_else(|| Problem::not_found(thing))
     }
+}
+
+/// Lets the app's key in at the customer that the address names, or says why not. The order is that in which
+/// each refusal tells nothing to whoever may not learn it.
+async fn at_customer<S: Storage>(
+    storage: &S,
+    by: &Acting,
+    names: &BTreeMap<String, String>,
+    needs: &[ForCustomer],
+) -> Result<ActingForApp, Problem> {
+    let name = |one: &str| names.get(one).map_or("", String::as_str);
+    let Through::Key(key) = by.through() else {
+        return Err(Problem::from(NotForCustomer::NotOfApp));
+    };
+    let app = rules::reference(name("app"), AppId::from_uuid);
+    let named = match app {
+        Some(app) => {
+            let owner = by.organization();
+            let found = storage.app_the_key_names(owner, key, &app);
+            found.await.map_err(caller::failed)?
+        }
+        None => None,
+    };
+    let app = named.ok_or_else(|| Problem::from(NotForCustomer::NotOfApp))?;
+    let customer = rules::uuid(name("customer")).map(OrganizationId::from_uuid);
+    let customer = customer.ok_or_else(|| Problem::from(NotForCustomer::NoCustomer))?;
+    let at = let_in_at_customer(storage, by, app, customer)
+        .await
+        .map_err(caller::failed)??;
+    if let Some(what) = needs.iter().find(|what| !at.may(**what)) {
+        return Err(Problem::not_permitted(by.role(), what.needs()));
+    }
+    Ok(at)
 }
 
 /// Which part of a list was asked for.
@@ -977,6 +1084,19 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// It went well, and there is nothing to show of it.
+    pub fn nothing() -> Self {
+        Self {
+            status: StatusCode::NO_CONTENT,
+            kind: "application/json",
+            has_door: false,
+            body: Ok(Body::empty()),
+            version: None,
+            before: false,
+            warning: None,
+        }
+    }
+
     pub fn of(shown: &impl Serialize) -> Self {
         let body = serde_json::to_string(shown);
         Self {

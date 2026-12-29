@@ -135,7 +135,7 @@ pub struct Asker {
     /// capitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.
     #[schema(example = false)]
     name_is_shared: bool,
-    /// Whether they signed up from outside by themselves, and nobody here has let them into an app yet.
+    /// Whether they came by themselves, by signing up or by an outside login, and nobody here has let them into an app yet.
     #[schema(example = false)]
     is_from_outside: bool,
 }

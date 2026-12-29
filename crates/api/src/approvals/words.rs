@@ -70,7 +70,7 @@ pub fn title(asked: &Asked) -> String {
                 let who = count(asked.lose, "person", "people");
                 format!("Take access from {who}")
             }
-            Risk::LetsInStranger => "Let somebody in who signed up from outside".to_owned(),
+            Risk::LetsInStranger => "Let somebody in who came by themselves".to_owned(),
             _ if asked.events.iter().any(opens) => "Open an app to another organization".to_owned(),
             _ => "Take access from another organization".to_owned(),
         };
@@ -159,6 +159,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::SignUpTurnedOn { app, .. } => {
             format!("Let anybody sign up to {}", short(&app.title))
+        }
+        Event::CustomerMakingTurnedOn { app } => {
+            format!("Let {} make its own customers", short(&app.title))
         }
         Event::OrganizationMade {
             organization,
@@ -311,12 +314,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             to: Holder::Person(one),
             ..
         } => format!(
-            "Let {} into {}, who signed up from outside",
+            "Let {} into {}, who came by themselves",
             member(one),
             short(&app.title)
         ),
         Event::GroupMemberAdded { group, member: one } => format!(
-            "Put {} into the group {}, who signed up from outside",
+            "Put {} into the group {}, who came by themselves",
             member(one),
             short(&group.title)
         ),
@@ -766,7 +769,10 @@ fn came(came: &Came) -> Vec<String> {
             };
             format!("{since}, invited by {by}{handed}")
         }
-        None if came.is_stranger => format!("{since}, by signing up from outside"),
+        None if came.is_stranger => match &came.by_login {
+            Some(login) => format!("{since}, came by themselves, by {}", quoted(login)),
+            None => format!("{since}, came by themselves"),
+        },
         None => since,
     });
     if came.is_stranger {
@@ -1341,13 +1347,15 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
         ),
-        Event::AccessGiven { app, to, role } => format!(
+        Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
             holder(to),
             of(app),
             with(role.as_ref())
         ),
-        Event::AccessTaken { app, from, role } => format!(
+        Event::AccessTaken {
+            app, from, role, ..
+        } => format!(
             "Take access to the app {}{} from {}.",
             of(app),
             with(role.as_ref()),
@@ -1565,6 +1573,14 @@ fn will(event: &Event, known: &[Known]) -> String {
             settings::say(changes)
         ),
         Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
+        Event::CustomerMakingTurnedOn { app } => format!(
+            "From then on the server of {} makes new organizations and invites whoever it names as their owner, without asking you.",
+            of(app)
+        ),
+        Event::CustomerMakingTurnedOff { app } => format!(
+            "Have the key of the app {} ask a person again before it makes a customer of it.",
+            of(app)
+        ),
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -2119,6 +2135,7 @@ mod tests {
                 }),
                 shown,
                 is_stranger: false,
+                by_login: None,
                 like_them: Vec::new(),
             }),
             ..known(KnownKind::Person)
@@ -2143,41 +2160,47 @@ mod tests {
 
     /// They typed their own name, so the address that they have shown is what there is to go by.
     #[test]
-    fn whoever_signed_up_is_told_of_with_the_address_that_they_showed() {
-        let new = Known {
-            before: Vec::new(),
-            at: vec!["robin@northwind.example".to_owned()],
-            came: Some(Came {
-                since: OffsetDateTime::UNIX_EPOCH,
-                invited: None,
-                shown: true,
-                is_stranger: true,
-                like_them: Vec::new(),
-            }),
-            name: "Robin Vega".to_owned(),
-            ..known(KnownKind::Person)
-        };
-        assert!(stands_out(&new));
-        let one = Named {
-            id: MembershipId::from_uuid(new.id),
-            name: new.name.clone(),
-        };
-        let lets_in = Asked {
-            known: vec![new],
-            risks: [Risk::LetsInStranger].into(),
-            ..asked(vec![Event::AccessGiven {
-                app: app("Wiki"),
-                to: Holder::Person(one),
-                role: None,
-            }])
-        };
-        assert_eq!(
-            title(&lets_in),
-            "Let \"Robin Vega\" (\"robin@northwind.example\") into \"Wiki\", who signed up from outside"
-        );
-        let said = says(&lets_in, &ops());
-        let who = "\"Robin Vega\" has the address \"robin@northwind.example\", belongs here since 1 January 1970, by signing up from outside, has shown that this address is theirs and is somebody new, whom nobody here has let into an app yet.";
-        assert!(said.iter().any(|one| one == who), "{said:?}");
+    fn whoever_came_by_themselves_is_told_of_with_the_address_that_they_showed() {
+        for (by_login, how) in [(None, ""), (Some("Google".to_owned()), ", by \"Google\"")] {
+            let new = Known {
+                before: Vec::new(),
+                at: vec!["robin@northwind.example".to_owned()],
+                came: Some(Came {
+                    since: OffsetDateTime::UNIX_EPOCH,
+                    invited: None,
+                    shown: true,
+                    is_stranger: true,
+                    by_login,
+                    like_them: Vec::new(),
+                }),
+                name: "Robin Vega".to_owned(),
+                ..known(KnownKind::Person)
+            };
+            assert!(stands_out(&new));
+            let one = Named {
+                id: MembershipId::from_uuid(new.id),
+                name: new.name.clone(),
+            };
+            let lets_in = Asked {
+                known: vec![new],
+                risks: [Risk::LetsInStranger].into(),
+                ..asked(vec![Event::AccessGiven {
+                    app: app("Wiki"),
+                    to: Holder::Person(one),
+                    role: None,
+                    by_app: None,
+                }])
+            };
+            assert_eq!(
+                title(&lets_in),
+                "Let \"Robin Vega\" (\"robin@northwind.example\") into \"Wiki\", who came by themselves"
+            );
+            let said = says(&lets_in, &ops());
+            let who = format!(
+                "\"Robin Vega\" has the address \"robin@northwind.example\", belongs here since 1 January 1970, came by themselves{how}, has shown that this address is theirs and is somebody new, whom nobody here has let into an app yet."
+            );
+            assert!(said.contains(&who), "{said:?}");
+        }
     }
 
     #[test]
@@ -2263,6 +2286,7 @@ mod tests {
                 invited: None,
                 shown,
                 is_stranger: false,
+                by_login: None,
                 like_them: Vec::new(),
             }),
             ..known(KnownKind::Person)
@@ -3029,6 +3053,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }];
         assert_eq!(
             title(&asked),

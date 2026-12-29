@@ -1325,7 +1325,7 @@ async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
             Event::GroupMemberRemoved { group, member } => {
                 format!("{} out of {}", member.name, group.name)
             }
-            Event::AccessGiven { app, to, role } => match to {
+            Event::AccessGiven { app, to, role, .. } => match to {
                 Holder::Group(group) => format!("{} to {} as {role:?}", app.name, group.name),
                 Holder::Person(person) => person.name.clone(),
             },

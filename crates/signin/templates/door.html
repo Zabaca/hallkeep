@@ -1,4 +1,5 @@
-{#- The question on one side, the answer on the other. -#}
+{#- The question on one side, the answer on the other. What is set here hides a page's own field of the same name in
+    every block below, so take no name that a page has. -#}
 <!doctype html>
 <html lang="en">
 <head>
@@ -11,7 +12,7 @@
 <body>
 <main class="door">
 <div class="ask">
-{% let look = &frame.look %}{% let place = frame.place.as_str() %}{% include "place.html" %}
+{% let look = &frame.look %}{% let at_the_top = frame.place.as_str() %}{% include "place.html" %}
 <div>
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}

@@ -9,7 +9,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    AccessId, Acting, AppId, AskedAgain, Change, Group, GroupId, KeyLowered, KnownAgain, Listed,
+    AccessId, Acting, AllKnownAgain, AppId, AskedAgain, Change, Group, GroupId, KeyLowered, Listed,
     Made, Member, MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once,
     OrganizationId, Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage,
     Touches, Words,
@@ -331,7 +331,7 @@ pub trait Organizations: Storage {
         by: &Acting,
         app: &Ref<AppId>,
         asked: &[AskedAgain],
-    ) -> impl Future<Output = Result<Vec<KnownAgain>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<AllKnownAgain, Self::Error>> + Send;
 
     fn settings(&self, by: &Acting) -> impl Future<Output = Result<Settings, Self::Error>> + Send;
 

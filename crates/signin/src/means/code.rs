@@ -97,10 +97,37 @@ impl<S: Storage> App<S> {
             purpose,
             person,
             app,
+            account: None,
             sealed: seal_digits(&self.ring, id, &digits, says_to).map_err(Problem::failed)?,
         };
-        let now = OffsetDateTime::now_utc();
-        let job = code_asked(id, purpose == CodeFor::SignUp);
+        self.queue_code(here, code).await
+    }
+
+    /// The same for somebody new who came with an account at an outside login, which waits under this id.
+    pub async fn send_code_to_join(
+        &self,
+        here: &Here,
+        address: &str,
+        account: Uuid,
+    ) -> Result<Uuid, Problem> {
+        let id = Uuid::now_v7();
+        let digits = SixDigits::new().map_err(Problem::failed)?;
+        let code = MailedCode {
+            id,
+            browser: here.browser(),
+            address: address.to_owned(),
+            purpose: CodeFor::Join,
+            person: None,
+            app: None,
+            account: Some(account),
+            sealed: seal_digits(&self.ring, id, &digits, &[]).map_err(Problem::failed)?,
+        };
+        self.queue_code(here, code).await
+    }
+
+    async fn queue_code(&self, here: &Here, code: MailedCode) -> Result<Uuid, Problem> {
+        let (id, now) = (code.id, OffsetDateTime::now_utc());
+        let job = code_asked(id, matches!(code.purpose, CodeFor::SignUp | CodeFor::Join));
         let kept = self.storage.keep_code(&code, &job, here.from, now);
         kept.await.map_err(Problem::stored::<S>)?;
         Ok(id)

@@ -142,7 +142,7 @@ pub enum RiskShown {
     OpensToOthers,
     /// An app of another organization is opened to the people of this one.
     TakesInApp,
-    /// Somebody can open an app who signed up from outside by themselves, and whom nobody here has let in before. An
+    /// Somebody can open an app who came by themselves, by signing up or by an outside login, and whom nobody here has let in before. An
     /// agent waits for it, and a person who lets them in is not asked again.
     LetsInStranger,
     /// Older entries of the audit log are removed.

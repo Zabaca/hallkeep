@@ -101,6 +101,8 @@ pub struct Said {
     pub(super) session_ends: Option<OffsetDateTime>,
     pub(super) way: Option<Claimed<String>>,
     pub(super) certificate: Certificate,
+    pub(super) format: Option<Claimed<String>>,
+    pub(super) is_address: bool,
 }
 
 impl Said {
@@ -141,6 +143,17 @@ impl Said {
     /// organization's to say.
     pub fn way(&self) -> Option<&Claimed<String>> {
         self.way.as_ref()
+    }
+
+    /// What kind of name they say it is that somebody is known by here (`Format`).
+    pub fn format(&self) -> Option<&Claimed<String>> {
+        self.format.as_ref()
+    }
+
+    /// Whether that name is an email address, as they say or as it looks. One goes to somebody else when the address
+    /// does.
+    pub fn is_known_by_address(&self) -> bool {
+        self.is_address || self.who.name.contains('@')
     }
 
     /// The one of the login's certificates whose key signed it, so that an admin sees when an old one is no

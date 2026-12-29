@@ -54,7 +54,7 @@ pub enum Risk {
     OpensToOthers,
     /// An app of another organization is opened to the people of this one. Its owner learns who they are.
     TakesInApp,
-    /// Somebody can open an app who signed up from outside by themselves, and whom nobody here has let in before.
+    /// Somebody can open an app who came by themselves, and whom nobody here has let in before.
     /// It waits for an agent's sake alone: a person who lets them in has looked at who that is.
     LetsInStranger,
     /// The entries of the audit log that are older go for good.
@@ -286,7 +286,8 @@ impl Event {
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
-            | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
+            | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
             }
@@ -373,17 +374,23 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            | Self::JoinedByOutsideLogin { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
             // No agent asks for it: only an owner who is there takes out a name.
             | Self::NameRemoved { .. }
+            // It changes nothing but the report.
+            | Self::DepartureTicked { .. }
+            | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
+            | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
                 was: None,
                 had_by: None,
                 ..
             }
+            | Self::CustomerInvited { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
@@ -500,7 +507,8 @@ impl Event {
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
-    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on,
+    /// or a server that strangers reach makes organizations from then on.
     /// Or somebody is to leave on a date, or no longer is: that takes nothing on the day, however many.
     pub fn always_waits(&self) -> bool {
         match self {
@@ -512,6 +520,7 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
@@ -663,6 +672,8 @@ impl Event {
             | Self::LeaveDateTakenBack { member, .. }
             | Self::LeaveDateHeld { member, .. }
             | Self::NameRemoved { member, .. }
+            | Self::DepartureTicked { member, .. }
+            | Self::DepartureUnticked { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
@@ -672,6 +683,7 @@ impl Event {
             | Self::BroughtNameChanged { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
+            | Self::JoinedByOutsideLogin { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -839,8 +851,11 @@ impl Event {
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::CustomerMakingTurnedOn { app }
+            | Self::CustomerMakingTurnedOff { app }
             | Self::SignUpChanged { app, .. }
             | Self::CustomerChanged { app, .. }
+            | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
@@ -896,7 +911,7 @@ pub struct Did {
     pub names_given: Vec<String>,
     /// The accounts in an app that it says whose they are.
     pub accounts: Vec<AccountShown>,
-    /// Who signed up from outside and can open an app for the first time by it.
+    /// Who came by themselves and can open an app for the first time by it.
     pub strangers: Vec<Named<MembershipId>>,
     /// The role that reaches whoever it is about, where the log says how many they are and not who.
     pub takes: Option<Role>,
@@ -1041,9 +1056,12 @@ pub struct Came {
     pub invited: Option<InvitedBy>,
     /// They have shown that the address is theirs.
     pub shown: bool,
-    /// They signed up from outside, and nobody here has let them into any app before.
+    /// They came by themselves, and nobody here has let them into any app before.
     #[serde(default)]
     pub is_stranger: bool,
+    /// The outside login that they came by, when nobody had invited them. None when the audit log does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_login: Option<String>,
     /// Who has the same name or address and is here too, without an `until`, or left within
     /// [`NAMES_TOLD`].
     pub like_them: Vec<Before>,
@@ -1815,6 +1833,7 @@ mod tests {
             groups: Vec::new(),
             by_hand: false,
             handed: false,
+            by_app: None,
         }
     }
 
@@ -1996,6 +2015,7 @@ mod tests {
                 groups,
                 by_hand: true,
                 handed: true,
+                by_app: None,
             },
             other => other,
         };
@@ -2696,6 +2716,7 @@ mod tests {
                 groups: Vec::new(),
                 by_hand: false,
                 handed: false,
+                by_app: None,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
@@ -2739,6 +2760,7 @@ mod tests {
             app: at(AppId::new()),
             to,
             role: None,
+            by_app: None,
         };
         let person = |member: &Named<MembershipId>| given(Holder::Person(member.clone()));
         let to_group = given(Holder::Group(at(GroupId::new())));
@@ -2770,6 +2792,7 @@ mod tests {
                 invited: None,
                 shown: true,
                 is_stranger,
+                by_login: None,
                 like_them: Vec::new(),
             }),
         };

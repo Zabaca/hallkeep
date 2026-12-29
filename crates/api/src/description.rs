@@ -174,9 +174,19 @@ fn what_it_takes(takes: Takes) -> Value {
 }
 
 fn operation<S: Storage>(route: &Route<S>) -> Value {
-    let needs = match route.needs() {
-        Some(needs) => format!("Needs the permission `{}`.", name_of(needs)),
-        None => "Needs no permission, only a key or a session.".to_owned(),
+    let needs = match (route.needs(), route.for_customer()) {
+        (Some(needs), _) => format!("Needs the permission `{}`.", name_of(needs)),
+        (None, Some(needs)) => {
+            let needs = needs
+                .iter()
+                .map(|what| format!("`{}`", name_of(what.needs())));
+            let needs: Vec<_> = needs.collect();
+            format!(
+                "Needs a key of the app's organization that names the app, whose role has the permission {}.",
+                needs.join(" and ")
+            )
+        }
+        (None, None) => "Needs no permission, only a key or a session.".to_owned(),
     };
     let more = if route.more.is_empty() {
         needs
@@ -213,6 +223,9 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
             Map::from_iter([("Idempotent-Replay".to_owned(), replay)]),
         );
         answers.insert("200".to_owned(), before);
+    } else if route.answers_nothing {
+        let gone = json!({ "description": "It was done. There is nothing to show of it." });
+        answers.insert("204".to_owned(), gone);
     } else {
         answers.insert("200".to_owned(), good("It went well.", Map::new()));
     }

@@ -12,9 +12,9 @@ use time::OffsetDateTime;
 
 use crate::{
     Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
-    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, Mention, Method, NameParts, NewLink,
-    NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, Rules,
-    ShownCode, Through, ToJoin, decide_key,
+    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts,
+    NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role,
+    RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -105,6 +105,10 @@ impl ActingForApp {
         self.key
     }
 
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
     pub fn may(&self, what: ForCustomer) -> bool {
         self.role.may(what.needs())
     }
@@ -173,6 +177,16 @@ pub async fn decide_for_customer<S: Customers>(
         Ok(by) => by,
         Err(refused) => return Ok(Err(refused.into())),
     };
+    let_in_at_customer(storage, &by, app, customer).await
+}
+
+/// The same for a key that was found already, with what it may do then.
+pub async fn let_in_at_customer<S: Customers>(
+    storage: &S,
+    by: &Acting,
+    app: AppId,
+    customer: OrganizationId,
+) -> Result<Result<ActingForApp, NotForCustomer>, S::Error> {
     let (Actor::Agent(agent), Through::Key(key)) = (by.actor(), by.through()) else {
         return Ok(Err(KeyRefused::Unknown.into()));
     };
@@ -221,12 +235,22 @@ pub struct NewCustomer {
     pub app: AppId,
     pub title: String,
     pub owner: String,
+    /// The owner's address as the letters of this app to it are counted: a mark that only this server can make.
+    /// None for the organization that people sign up into, which no key makes and which is not counted.
+    pub owner_mark: Option<[u8; 32]>,
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
     /// Whoever knows that another customer had that id says which, or nothing is made. An agent need not: it waits
     /// for a person.
     pub had_by: Option<OrganizationId>,
+}
+
+/// Whether an app's own key makes customers of it without asking anybody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomerMaking {
+    pub app: Mention<AppId>,
+    pub on: bool,
 }
 
 /// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
@@ -355,6 +379,56 @@ pub enum SignedUp {
     Not(Accepted),
 }
 
+/// A customer as the app's own key sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomerSeen {
+    pub id: OrganizationId,
+    pub title: String,
+    pub their_id: Option<String>,
+}
+
+/// Somebody who can open the app at a customer, as the app's key is told of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPerson {
+    pub membership: MembershipId,
+    pub name: String,
+    /// What the app is told they are called by when they sign in. None until it has been.
+    pub subject: Option<String>,
+    /// Only one that they have shown to be theirs, by the rule by which a sign-in tells it (R43).
+    pub address: Option<String>,
+    /// The app's roles that they have by their own name, and through groups.
+    pub roles: BTreeSet<String>,
+    /// Whether some of their access is by their own name, which the key can take.
+    pub by_name: bool,
+    /// Whether some of it comes through a group, which only the organization changes.
+    pub by_group: bool,
+}
+
+/// An invitation that waits and brings the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppInvitation {
+    pub address: String,
+    pub role: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPeople {
+    pub people: Listed<AppPerson>,
+    pub invitations: Vec<AppInvitation>,
+}
+
+/// An invitation that the app's key sends, or what gives the app to whoever belongs there already.
+#[derive(Clone)]
+pub struct InvitesToApp {
+    pub address: String,
+    /// The address as the letters of this app to it are counted, as in [`NewCustomer::owner_mark`].
+    pub address_mark: [u8; 32],
+    /// The app's role, by its name or id.
+    pub role: Option<Ref<RoleId>>,
+    /// Used only for somebody who does not belong there yet.
+    pub link: NewLink,
+}
+
 /// What the store does for customers.
 pub trait Customers: KeyStorage<Error: Into<Failure>> {
     fn customer_row(
@@ -401,6 +475,23 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         by: &Acting,
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
 
+    /// Whether the app's own key makes customers of it without asking anybody. For whoever may read in the
+    /// organization that the app belongs to.
+    fn customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
+
+    /// Lets it, which a person does who signed in just now, or an agent once such a person says yes. Stopping it
+    /// is for whoever manages the app, agents too, and changes nothing at the customers that are there.
+    fn set_customer_making(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        on: bool,
+    ) -> impl Future<Output = Result<CustomerMaking, Self::Error>> + Send;
+
     /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
     /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which
     /// it was with `had_by`, and an agent waits for a person.
@@ -413,6 +504,53 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         in_place_of: Option<&str>,
         had_by: Option<OrganizationId>,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
+
+    /// The app that this names, when this key of the organization is one for named apps and names it.
+    fn app_the_key_names(
+        &self,
+        owner: OrganizationId,
+        key: KeyId,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<Option<AppId>, Self::Error>> + Send;
+
+    /// The customer as the app's key sees it.
+    fn seen_by_app(
+        &self,
+        by: &ActingForApp,
+    ) -> impl Future<Output = Result<CustomerSeen, Self::Error>> + Send;
+
+    /// Who can open the app there, and the invitations that wait and bring it.
+    fn people_of_app(
+        &self,
+        by: &ActingForApp,
+        page: Page<MembershipId>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<AppPeople, Self::Error>> + Send;
+
+    /// Invites an address as a plain member who has the app. Whoever belongs there with it already has the app from
+    /// then on, and the answer is the same. Refused for an address that somebody left with, and for whoever had the
+    /// app taken from them by the organization.
+    fn invite_to_app(
+        &self,
+        by: &ActingForApp,
+        new: &InvitesToApp,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<AppInvitation, Self::Error>> + Send;
+
+    /// Gives the app to a member by their own name, with this role and no other by their name.
+    fn give_app(
+        &self,
+        by: &ActingForApp,
+        to: MembershipId,
+        role: Option<&Ref<RoleId>>,
+    ) -> impl Future<Output = Result<AppPerson, Self::Error>> + Send;
+
+    /// Takes what a member has of the app by their own name, and ends the sign-ins that rest on it.
+    fn take_app(
+        &self,
+        by: &ActingForApp,
+        from: MembershipId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// What somebody who is signed in is asked before they sign up, or why they cannot. Nothing is changed.
     fn asked_at_sign_up(

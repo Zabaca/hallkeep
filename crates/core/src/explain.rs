@@ -1206,6 +1206,7 @@ mod tests {
             app: app(),
             from,
             role: None,
+            by_app: None,
         };
         let opened = Event::AppOpened {
             app: app(),

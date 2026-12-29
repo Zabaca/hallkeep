@@ -410,7 +410,29 @@ impl Tx<InOrganization> {
     ///
     /// One transaction does this for one organization only: what it has queued already is known by the app
     /// alone (`hallkeep.queued`, migration 0026).
+    ///
+    /// Whoever loses an app by this that the organization was made for is kept, so that the app's key does not
+    /// give it back (migration 0065).
     pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
+        self.remember_taken(what.parts()).await?;
+        self.end_without_remembering(what).await
+    }
+
+    pub(crate) async fn remember_taken(
+        &mut self,
+        (kind, id, membership): (&str, Uuid, Option<Uuid>),
+    ) -> Result<()> {
+        sqlx::query("SELECT remember_taken($1, $2, $3)")
+            .bind(kind)
+            .bind(id)
+            .bind(membership)
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
+    /// The same for what the app's own key takes, which it may give back.
+    pub(crate) async fn end_without_remembering(&mut self, what: Gives) -> Result<Ended> {
         self.watch_ways(&[what]).await?;
         self.confirm_before_ends().await?;
         let (kind, id, membership) = what.parts();

@@ -8,7 +8,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Missing, NotAllowed, Permission, Reason, Role, Thing,
+    MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -91,6 +91,7 @@ codes! {
     // 34
     DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
     DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
+    DepartureLineNotFound "departure_line_not_found" NOT_FOUND "The report has no such line",
     NoLeaveDate "no_leave_date" NOT_FOUND "No date is set on which they leave",
     LeaveDatePassed "leave_date_passed" CONFLICT "The time has come",
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
@@ -147,10 +148,13 @@ codes! {
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
     // 42
     CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
+    KeyNotOfApp "key_not_of_app" FORBIDDEN "Only a key of the app does this",
+    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
+    TheirAdminDecides "their_admin_decides" CONFLICT "An admin there has to let them in",
+    AccessThroughGroup "access_through_group" CONFLICT "The access comes through a group",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
     TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
     TheirIdWasAnothers "their_id_was_anothers" CONFLICT "The app called another customer by this id before",
-    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -711,6 +715,27 @@ impl Problem {
     }
 }
 
+impl From<NotForCustomer> for Problem {
+    fn from(refused: NotForCustomer) -> Self {
+        let (code, fix) = match refused {
+            NotForCustomer::Key(why) => return why.into(),
+            NotForCustomer::NotOfApp => (
+                Code::KeyNotOfApp,
+                "Send it with a key that names the app: \"hallkeep key create\" with \"--app\". A person does this in the console, at the customer.",
+            ),
+            NotForCustomer::NoCustomer => (
+                Code::CustomerNotFound,
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" lists the app's customers, with a key that reads the organization.",
+            ),
+            NotForCustomer::AppOff => (
+                Code::CustomerAppOff,
+                "An admin of the app's organization turns it on.",
+            ),
+        };
+        Self::new(code, refused.to_string(), fix)
+    }
+}
+
 impl From<Failure> for Problem {
     fn from(failure: Failure) -> Self {
         match failure {
@@ -730,6 +755,16 @@ impl From<Failure> for Problem {
                 "\"GET /api/v1/organizations/{organization}/apps/{app}/customers?their_id=...\" shows which one. Give another, or take it from that one first.",
             )
             .as_problem(),
+            Failure::TheirAdminDecides => Self::new(
+                Code::TheirAdminDecides,
+                "An admin there has to let them in. Nothing was changed.",
+                "Ask an admin of the customer to invite them, or to give them the app.",
+            ),
+            Failure::AccessThroughGroup => Self::new(
+                Code::AccessThroughGroup,
+                "They have the app through a group of the customer, which an app's key does not change. Nothing was changed.",
+                "Ask an admin of the customer to take them out of the group, or to take the app from the group.",
+            ),
             Failure::TheirIdIsAnother => Fault::new(
                 "in_place_of",
                 Code::TheirIdIsAnother,

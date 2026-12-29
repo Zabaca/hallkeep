@@ -104,7 +104,7 @@ fn answer_letter(answer: &AnswerToTell, issuer: &str) -> Mail {
 }
 
 /// Without the words of whoever asks: a letter of Hallkeep's is believed, and those are anybody's. The address
-/// is not: somebody in the organization wrote it. Of whoever signed up by themselves both are their own words, and
+/// is not: somebody in the organization wrote it. Of whoever came by themselves both are their own words, and
 /// stand in the console alone.
 fn letter(waits: &ToTell, issuer: &str) -> Mail {
     let named = |name: &str, other: &str| {
@@ -132,7 +132,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
         doubts.push_str(" Somebody else there has the same name.");
     }
     let who = if person.is_stranger {
-        "Somebody who signed up by themselves".to_owned()
+        "Somebody who came by themselves".to_owned()
     } else {
         format!("{who} ({address})")
     };
@@ -269,7 +269,7 @@ mod tests {
         let mut new = waits("Sam Reyes", "Payroll", 1);
         new.first.person.is_stranger = true;
         let mail = letter(&new, "x");
-        let says = "Robin,\n\nSomebody who signed up by themselves asks for access to Payroll at Northwind Dental. Nobody there has let them into an app yet.";
+        let says = "Robin,\n\nSomebody who came by themselves asks for access to Payroll at Northwind Dental. Nobody there has let them into an app yet.";
         assert!(mail.text.contains(says), "{}", mail.text);
         assert!(!mail.text.contains("Sam") && !mail.text.contains("sam@"));
         let mut other = waits("Sam Reyes", "Payroll", 2);

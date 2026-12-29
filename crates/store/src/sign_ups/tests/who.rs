@@ -280,6 +280,7 @@ async fn whoever_is_known_shows_the_address_again_where_only_some_can_sign_up() 
         purpose: CodeFor::Verify,
         person: Some(other.person),
         app: None,
+        account: None,
         sealed: b"sealed".to_vec(),
     };
     let job = JobId::new();

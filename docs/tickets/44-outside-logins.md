@@ -184,7 +184,7 @@ Sizes are guesses from what codes by mail and SAML took, tests included.
 | **1** | **An admin sets one up and tries it.** 0055 and R60: the settings, the secret, what was begun; `GET`, `POST`, `PATCH`, `DELETE /outside-logins` and the secret; the way out, the return address, the page of the try; the crate joined to `outgoing.rs`. It cannot be turned on. **Of use at once:** somebody with a Google account can sign in to it for the first time, before anything rests on it | 1,300 | |
 | **2** | **A company's people come in by it.** Turning it on (with a yes), the button, connected people, "I sign in here already" and **Connect**, the refusals, off, change and remove with what was let in, `auth_time` for a recent sign-in, the second step only where it is trusted. Two readers | 1,500 | 1 |
 | **3** | **Somebody new:** by an invitation, by the digits, whoever was ended, "everybody who comes by it". Two readers | 1,300 | 2; 41 part 1 for the digits |
-| **4** | The console's pages, the command, the page of one's own ways in with taking a connection away | 1,300 | 2 |
+| **4** | The console's pages, the command, the page of one's own ways in with taking a connection away. The page that changes the client ID says, before it is saved, that nobody new comes in by the login any more unless "everybody" is said again | 1,300 | 2 |
 | **5** | Everybody must come through it, with owners by name; Hallkeep's own second step after it. Two readers | 900 | 2 |
 | **6** | Google and GitHub for the customers of an app: `Taken`, which customer takes it, signing up with it through 41's `sign_up`, which gets the account beside the address | 1,300 | 3, 41 part 2, 42c |
 | **7** | In a configuration file: settings without the secret, and never "on" for one that nobody tried | 500 | 4 |
@@ -375,6 +375,40 @@ Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off,
 - Apps are told nothing. Whoever is in one stays there until it asks again. The page of the yes says so.
 - The console has no button for it: part 4.
 - What an organization of thousands waits for the counts was not measured. They end after five seconds. Whoever turns it off themselves waits for no count.
+
+## Result of part 3, somebody new
+
+Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can turn a login on yet (2b-3), so nobody meets it before that.
+
+**Where things are:** the pages in `signin` `coming/new.rs`, nothing there knows OpenID; what decides in `store` `outside_new.rs`, one function for the page and for the button, asked again behind the hold on the organization; the walks in `hallkeep` `outside_new.rs`.
+
+**Decided here**
+
+- **An invitation goes with somebody as what they are on the way to.** "Join with Google" on its page keeps the link's hash as a request, and the address that leads out names the request, never the link. So the way out and the way back are those of part 2.
+- **The digits belong to the account that waits,** not only to the browser (`email_codes.account_id`), and go with it. For a link that was passed on by hand they go to the address that was invited, whatever the browser sends.
+- **Without the installation's mail server a link that was passed on by hand joins without digits,** and the address is kept as one that was not shown, as it is with a passkey.
+- **An account that was somebody's there says "You do not belong to Northwind any more". An address that was somebody's says less:** "Somebody belonged there with it before, or still does", as signing up does, since a member may have an address that they never showed.
+- **Whoever holds an invitation and is known already signs in once** and is led back to the invitation, to join as who they are, or to the page that connects, if they belong there.
+- **Whoever was ended and is invited again joins as before,** by means of their own. The account alone does not bring them back, and the page says what does: a code to their address, where somebody here takes codes, and then they are who they were; else a passkey by "I am new here, or cannot sign in that way any more", and then no app knows them from before. `44-back` lets the account do it.
+- **Whoever has an address that is known here, but perhaps elsewhere,** reads both at once: they sign in, and connect the account if they belong there, or need an invitation if not. Which of the two it is, is not said.
+- **Whoever comes uninvited is marked as a stranger,** by the same function as whoever signs up, and gets no app by coming. So until a person has let them into one, an agent that would open one to them waits for a yes. This holds in every organization, also where no app that signs people up into it has them wait: of several apps the strictest counts. Nothing is asked for in their name: they press the button on the app's page.
+- **The domains of an app that signs people up into the organization hold here too,** of several apps all of them, and also while its signing up is off: its rules stay as they were set, and turning it off lets nobody in by another way.
+- **The words say how they came:** "came by themselves, by "Google"", in place of "signed up from outside", which is not so of a company's own people. The login is read from the log, and left out when the log does not have it any more. In the letter, the command and the console it is "came by themselves", without the login.
+- **An invitation gives its role by a login as it does by any other means.** For member, auditor, helper, admin and owner alike: Hallkeep has no rule that keeps a role from coming in by an outside login. The rules hold for the whole organization, and where they do not take one, nobody joins by it, whatever the role. An owner who joined so has no means of their own, and is not counted as one who can still come in when the login is turned off (`no_owner_left`), until they have made one. When part 5 brings a rule by role or by name, joining has to ask it too.
+- **Another client ID at any OpenID server turns "everybody" off,** unless the same change says it again: which servers give each client other subjects is not kept.
+- Letters and joins count under 41's limits, with the login in place of the app, and throwaway domains are refused alike.
+- **Two entries in the log:** `joined_by_outside_login`, or that of the invitation, and `outside_login_connected` with the account's address, as for whoever connects one. The page to join says that it can be read there, and it goes with their name (0084).
+- **"Join with" on an invitation says at which host the login is,** in the words of every other button to one.
+
+**Found on the way, and mended:** the pages of part 2a named the server where they meant the organization ("login.example.com does not know this Google account yet"). `door.html` set a `place` of its own, which hid the page's. It has another name now, and a test reads the headings.
+
+**Checked with:** the made-up server of part 1, and twenty-two of the lines that decide broken by hand, one after the other. Eighteen were seen by a test. The other four are looked at twice, and one of the two is enough: the edition of the waiting account, that the login still stands, that an account is used up once, and that the rules take the login (by the page of an invitation).
+
+**Not checked**
+
+- No real server, and nobody signed in to Google or GitHub, as in the parts before.
+- The way back from the other server, in a browser: the program asks it by https alone, and a test has no server that the program would trust. `journeys/outside-new.spec.ts` walks the pages in three browsers, and puts the account that came there itself. The way back is walked in `outside_coming.rs`.
+- How long the page takes for a known address and an unknown one after the digits: by then it says which it is.
 
 ## Result of part 2b-2, what has to hold before one is on
 
