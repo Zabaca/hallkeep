@@ -52,7 +52,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
-| 32 | SAML sign-in, checked by outside judges (32a to 32f, 32h and the first two parts of 32g are in, then its certificates) | 32a | doing |
+| 32 | SAML sign-in, checked by outside judges, in the console too (32g-3, who was there before, is left to agents and the command) | 32a | merged b2f7e31 |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | doing |
 | 34 | Offboarding with its report | 33 | doing |

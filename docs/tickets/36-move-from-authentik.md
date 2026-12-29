@@ -626,7 +626,7 @@ And two more:
 
 **Second round (hk-r12-1, on ff2c766f).** Main is joined up to 73f8f9fb.
 
-- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of a name that they saved and still have. Of whoever wrote another one before, the page says that they may have.
+- *"Kim wrote this sign-in name themselves" was also said of a name that an admin had given them since,* because the log knows of a change. It is known only of the name that they have today, and only when they signed up with it, or had another right before and nobody else changed them in between: a page that is saved for the language has the name in it as well, also one that an admin gave. Of all others the page says that they may have.
 - *The command now says of how many nobody can tell* whether they wrote theirs, and which page names them. `--json` has `may_have_written_sign_in_name`, a number.
 - *Whoever is disabled in authentik or gone from it* stood under "Have another sign-in name there by now". They have a heading of their own, and `gone_there` in `--json`. At each app they still count in `told_another_sign_in_name`: it is told a name that cannot be looked up there any more.
 - *Whom the command names as having written theirs* is held by a test now: whoever is here, also when this run left them out, and nobody who is not here.
