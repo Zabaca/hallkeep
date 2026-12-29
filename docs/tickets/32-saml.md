@@ -956,6 +956,8 @@ The two lines on GitLab are what `tests/browser/saml/gitlab.spec.ts` asks for. I
 
 `scripts/test-saml-apps` goes through it with each: before it was told of anything, with both, over, back, and over again; the old key is not ended while an app stays.
 
-**With 32f joined:** it names the apps that need the new certificate, before the yes and after it. Those are now the ones that change by it, and that somebody was given: none with `--apps-stay`, that one alone with `--app`, and with neither all that are not answered with the key already. What 32f measures of an answer is signed with the key of the app. Trying (32f, part two) has to ask for that key too (`keys::open` with the app's id).
+**With 32f joined:** it names the apps that need the new certificate, before the yes and after it. Those are now the ones that change by it, and that somebody was given: none with `--apps-stay`, that one alone with `--app`, and with neither all that are not answered with the key already. What 32f measures of an answer is signed with the key of the app. Trying (32f, part two) asks for that key too, so it shows the certificate that the app really gets.
+
+**With the end of an organization joined (40-3):** 0066 makes the two policies for its removal, and `saml_apps_staying` goes before the connections and the keys.
 
 **Not checked:** an app that keeps the first certificate only, for want of one.

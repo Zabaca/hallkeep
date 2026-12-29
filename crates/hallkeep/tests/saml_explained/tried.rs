@@ -180,6 +180,44 @@ async fn a_test_sign_in_shows_what_an_app_with_saml_would_be_told_and_makes_noth
     );
 }
 
+/// Refusal R61. While the apps go over to another key one by one, a test sign-in shows the certificate that this app
+/// is answered with, and not that of the key that signs for the others.
+#[tokio::test]
+async fn a_test_sign_in_shows_the_certificate_of_the_key_that_the_app_is_answered_with() {
+    let mut world = World::new().await;
+    let both = world.helper.good("hallkeep saml new-key --json");
+    let both: Value = serde_json::from_str(&both).unwrap();
+    let [old, new] = [0, 1].map(|n| both["keys"][n].clone());
+    let shown = |key: &Value| {
+        let print = key["certificate"]["fingerprint"].as_str().unwrap();
+        format!("<code>{print}</code>")
+    };
+    let sent = |key: &Value| {
+        let pem = key["certificate"]["pem"].as_str().unwrap();
+        let lines = pem.lines().filter(|line| !line.starts_with("---"));
+        lines.collect::<String>()
+    };
+    let link = world.try_link("");
+    for (key, more, is, other) in [
+        (&new, "--apps-stay", &old, &new),
+        (&new, "--app wiki", &new, &old),
+        // And back.
+        (&old, "--app wiki", &old, &new),
+    ] {
+        let id = key["id"].as_str().unwrap();
+        let over = format!("hallkeep saml sign-with {id} {more}");
+        world.helper.good(&over);
+        let page = world.tries(&link).await;
+        has(&page, &[&shown(is)]);
+        assert!(!page.body.contains(&shown(other)), "{over}: {}", page.body);
+        // The answer has it, as the page said.
+        let page = world.browser.get(&world.wiki.asking("", "")).await;
+        let said = world.wiki.answer(&page).said;
+        assert!(said.contains(&sent(is)), "{over}: {said}");
+        assert!(!said.contains(&sent(other)), "{over}: {said}");
+    }
+}
+
 /// Refusal R49. With many groups an answer is signed to see how long it is, with what is true of them and by the key
 /// that the app trusts. An app that does not look at the clock would take it, so it is nowhere to be found.
 #[tokio::test]
