@@ -183,21 +183,25 @@ impl Tx<InOrganization> {
         let ids = each(&near, |one| one.id.clone());
 
         // What people of other organizations are called is not known here, so of two of them it cannot be said that
-        // they have two names.
-        let is_unknown: bool = sqlx::query_scalar(
+        // they have two names. Each side is told by its first and its last, or all of the one would be held against
+        // all of the other.
+        let (is_known, is_unknown): (bool, bool) = sqlx::query_as(
             "WITH came AS MATERIALIZED (
-                SELECT DISTINCT n.person_id, k.app_id = $4 AS is_own
+                SELECT DISTINCT n.person_id, k.app_id = $4 AS is_own, k.is_news
                 FROM unnest($2::uuid[], $3::text[], $5::bool[]) AS k (app_id, entity_id, is_news)
                 JOIN saml_names n ON n.organization_id = $1 AND n.app_id = k.app_id
                     AND n.entity_id = k.entity_id
                 WHERE k.app_id = $4 OR k.is_news
+            ), sides AS MATERIALIZED (
+                SELECT is_own, min(person_id::text COLLATE \"C\") AS first,
+                    max(person_id::text COLLATE \"C\") AS last
+                FROM came GROUP BY is_own
             )
-            SELECT EXISTS (SELECT FROM came one JOIN came other
-                ON one.is_own AND NOT other.is_own AND other.person_id <> one.person_id
-                WHERE NOT EXISTS (SELECT FROM memberships m
-                        WHERE m.organization_id = $1 AND m.person_id = one.person_id)
-                    OR NOT EXISTS (SELECT FROM memberships m
-                        WHERE m.organization_id = $1 AND m.person_id = other.person_id))",
+            SELECT EXISTS (SELECT FROM came WHERE is_own) AND EXISTS (SELECT FROM came WHERE is_news),
+                EXISTS (SELECT FROM came c JOIN sides s ON s.is_own <> c.is_own
+                    WHERE (s.first <> c.person_id::text OR s.last <> c.person_id::text)
+                        AND NOT EXISTS (SELECT FROM memberships m
+                            WHERE m.organization_id = $1 AND m.person_id = c.person_id))",
         )
         .bind(self.organization())
         .bind(&apps)
@@ -206,6 +210,10 @@ impl Tx<InOrganization> {
         .bind(each(&near, |one| is_news(one)))
         .fetch_one(self.connection())
         .await?;
+        // Two people of one name are there only where both sides know somebody.
+        if !is_known {
+            return Ok(Role::Member);
+        }
         if is_unknown {
             return Ok(Role::Owner);
         }

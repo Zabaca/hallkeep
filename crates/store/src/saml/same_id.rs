@@ -2026,6 +2026,34 @@ mod tests {
         }
     }
 
+    /// All names of both are looked at, and a change has seconds. Everybody has the same name at both.
+    #[tokio::test]
+    async fn two_apps_of_many_people_come_to_one_place_in_time() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let [_, second] = two_places(&fixture, &by, &a.member).await;
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TEMP TABLE many AS
+                SELECT n, gen_random_uuid() AS person FROM generate_series(1, 5000) AS n;
+            INSERT INTO people (id, name) SELECT person, 'Person ' || n FROM many;
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), '{0}', person, 'Person ' || n, n || '@many.example.com', true
+                FROM many;
+            INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+                SELECT '{0}', k.app_id, k.entity_id,
+                    saml_name(k.app_id, k.entity_id, n || '@many.example.com'), 1, person
+                FROM many CROSS JOIN saml_app_ids k WHERE k.organization_id = '{0}';
+            ANALYZE memberships; ANALYZE saml_names",
+            a.organization
+        );
+        fixture.database.run(many).await;
+        let to = answers_at(ANSWERS);
+        let moved = store.change_saml_app(&by, &second, None, &to).await;
+        assert_eq!(moved.map(drop), Ok(()));
+    }
+
     /// Refusal R44. What was settled with an app is settled for the id that it had then, and not for what it knew under
     /// another one.
     #[tokio::test]
