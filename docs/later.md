@@ -549,3 +549,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Leaving on a date: no test holds "was to leave" in `person list`, nor a held date once there is another owner (`has_other_owner` in `may_change_date`) | Two tests | PR 222 |
 | `/ways-in` with one passkey and one connected account says "You have two ways to sign in" and right under it "Add a second one" | "Add a second passkey" | PR 221 |
 | Outside logins: the log's entry for `they_refused` speaks to the person and not to an admin, and what the server answered (`invalid_scope`) is not in it; for a missing `iss` that is the server's own fault "It says" is not quite right | Keep the answer if it is one of the RFC's names | PR 221 |
+| `customer change --no-their-id --had-by X` is taken without a word, though the second says nothing then | Refuse it | PR 214 |
