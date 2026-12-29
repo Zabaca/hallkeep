@@ -697,6 +697,7 @@ impl World {
             WHERE id = '{who}' AND ended_at IS NULL"
         );
         self.fixture.database.run(sql).await;
+        self.fixture.write_who_left().await;
         self.log.push(format!("{} {who:?} left", self.real.step));
     }
 
