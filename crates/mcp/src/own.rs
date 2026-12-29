@@ -696,6 +696,7 @@ const WORDS: &[&str] = &[
     "start_recovery",
     "starttls",
     "state",
+    "stays",
     "still_wait",
     "stopped",
     "stops_sign_in",
