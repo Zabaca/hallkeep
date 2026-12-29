@@ -18,6 +18,14 @@ type Opened = Answer<"get", "/apps-from-others">["items"][number];
 /** By name, before the rest is only counted. */
 const NAMED = 5;
 
+/** The first of them by name, and how many are left. Nothing when there is nobody. */
+const some = (all: string[]): [string[], number] | null => {
+  if (all.length === 0) return null;
+  const sorted = byName(all, (one) => one);
+  const named = sorted.length <= NAMED + 1 ? sorted : sorted.slice(0, NAMED);
+  return [named, sorted.length - named.length];
+};
+
 /** An app of another organization that is open to this one. Who of theirs has it is all there is to set. */
 export default function FromOther({ id, missing }: { id: string; missing?: Problem }) {
   const { load } = useAll("/apps-from-others", {});
@@ -69,14 +77,27 @@ const GiveUp = ({ app }: { app: Opened }) => {
   const text = words.giveUp;
   const opens = useList("/apps/{app}/people", { app: app.id }, { opens: true });
 
-  /** Nobody gets into one that is turned off, so then only the access that was given is left to say. */
+  const access = useList("/access", {}, { app: app.id });
+
+  /** Nobody gets into one that is turned off, so then whoever was let in is named. */
   const who = (): string[] => {
-    if (opens.load.state === "loading") return [text.reading(title)];
-    if (opens.load.state === "failed") return [text.unread(title)];
-    const all = byName(opens.load.value, (one) => one.person.name).map((one) => one.person.name);
-    if (all.length === 0) return [];
-    const some = all.length <= NAMED + 1 ? all : all.slice(0, NAMED);
-    return [text.who(some, all.length - some.length, opens.more !== undefined, title)];
+    if (opens.load.state === "loading" || access.load.state === "loading") {
+      return [text.reading(title)];
+    }
+    if (opens.load.state === "failed") return [text.unread(title), text.access];
+    const people = some(opens.load.value.map((one) => one.person.name));
+    if (people !== null) {
+      return [text.who(...people, opens.more !== undefined, title), text.access];
+    }
+    if (access.load.state === "failed") return [text.access];
+    // One of them can have it several times, as different things.
+    const each = new Map(
+      access.load.value.map(({ group, person }) => {
+        return group === null ? [person?.id, person?.name ?? ""] : [group.id, group.title];
+      }),
+    );
+    const given = some([...each.values()]);
+    return given === null ? [] : [text.accessOf(...given, access.more !== undefined)];
   };
 
   return (
@@ -84,13 +105,8 @@ const GiveUp = ({ app }: { app: Opened }) => {
       <Confirm
         trigger={text.trigger(title)}
         title={text.title(title)}
-        lost={[
-          ...who(),
-          text.access,
-          text.signedOut(title),
-          text.back(app.from ?? words.theOwner, title),
-        ]}
-        waits={opens.load.state === "loading"}
+        lost={[...who(), text.signedOut(title), text.back(app.from ?? words.theOwner, title)]}
+        waits={opens.load.state === "loading" || access.load.state === "loading"}
         yes={{
           label: text.yes(title),
           busyLabel: text.busy,

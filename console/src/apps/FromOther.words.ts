@@ -29,8 +29,11 @@ export const words = {
     who: (some: readonly string[], others: number, more: boolean, app: string) =>
       `${names(some, others)}${more ? ", and more," : ""} can no longer use ${app} from here.`,
     access: "All access to it that was given here.",
+    /** While nobody gets in, only who was let in can be named. */
+    accessOf: (some: readonly string[], others: number, more: boolean) =>
+      `The access that was given here to ${names(some, others)}${more ? ", and more" : ""}.`,
     signedOut: (app: string) =>
-      `Whoever is in ${app} now is signed out of it, unless it is an app that ends that only by itself.`,
+      `Whoever is in ${app} now is signed out of it. If it signs people in with SAML it is told nothing, and they stay in until it ends that itself.`,
     back: (owner: string, app: string) =>
       `You cannot take that back by yourself. ${owner} would have to open ${app} to you again.`,
     yes: (app: string) => `Yes, give ${app} up`,

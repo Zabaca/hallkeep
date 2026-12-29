@@ -87,6 +87,10 @@ test("an app of another organization is found, given with a role, taken away and
   await row.click();
   await expect(beside(page).getByText("Lakeside Software has turned Notebook off, so nobody gets in.")).toBeVisible();
   await expect(users(page).getByRole("listitem")).toHaveCount(2);
+  // Nobody gets in now, and still somebody would lose it.
+  await beside(page).getByRole("button", { name: "Give Notebook up" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("The access that was given here to Ana Duarte and Front desk.");
+  await page.keyboard.press("Escape");
   theirs();
   hallkeep.run("app", "change", "notes", "--enabled", "true");
   ours();
