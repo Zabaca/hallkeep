@@ -20,7 +20,7 @@ use crate::error::Result;
 use crate::scope::{InOrganization, System, Tx};
 
 /// The columns of a [`Look`], as [`look_of`] reads them, of the table `looks` by that name.
-const COLUMNS: &str = "looks.colour, looks.help_address, looks.terms_address,
+const COLUMNS: &str = "looks.colour, looks.line, looks.help_address, looks.terms_address,
     looks.privacy_address, looks.organization_id AS of_organization,
     encode(looks.picture, 'hex') AS picture,
     (SELECT ARRAY[p.width, p.height] FROM pictures p
@@ -64,6 +64,7 @@ fn look_of(row: &PgRow) -> Result<Look> {
         picture: picture_of(row, "picture", "picture_sides")?,
         picture_dark: picture_of(row, "picture_dark", "dark_sides")?,
         colour: row.try_get("colour")?,
+        line: row.try_get("line")?,
         help_address: row.try_get("help_address")?,
         terms_address: row.try_get("terms_address")?,
         privacy_address: row.try_get("privacy_address")?,
@@ -209,11 +210,11 @@ impl Tx<InOrganization> {
         sqlx::query(
             "INSERT INTO looks
                 (organization_id, app_id, colour, help_address, terms_address, privacy_address,
-                picture, picture_dark)
-            VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'hex'), decode($8, 'hex'))
+                picture, picture_dark, line)
+            VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'hex'), decode($8, 'hex'), $9)
             ON CONFLICT (organization_id, app_id) DO UPDATE
                 SET colour = $3, help_address = $4, terms_address = $5, privacy_address = $6,
-                    picture = decode($7, 'hex'), picture_dark = decode($8, 'hex')",
+                    picture = decode($7, 'hex'), picture_dark = decode($8, 'hex'), line = $9",
         )
         .bind(self.organization())
         .bind(of.map(AppId::as_uuid))
@@ -223,6 +224,7 @@ impl Tx<InOrganization> {
         .bind(&becomes.privacy_address)
         .bind(becomes.picture.as_ref().map(|one| &one.hash))
         .bind(becomes.picture_dark.as_ref().map(|one| &one.hash))
+        .bind(&becomes.line)
         .execute(self.connection())
         .await?;
         // A picture that no look names any more is gone with this change.
@@ -347,7 +349,7 @@ impl Store {
 
     /// The look of the only organization there is, if there is one alone. One that has ended is behind
     /// a wall here, as in every question of each organization, so nothing of it is shown.
-    pub(crate) async fn only_looks(self, _: Vec<()>) -> Result<HashMap<(), Look>> {
+    pub(crate) async fn only_looks(self, _: Vec<()>) -> Result<HashMap<(), (String, Look)>> {
         self.system(System::Setup, |mut tx| async move {
             let two: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM organizations LIMIT 2")
                 .fetch_all(tx.connection())
@@ -357,8 +359,13 @@ impl Store {
             };
             let tx = tx.anywhere();
             let mut inside = tx.in_organization(OrganizationId::from_uuid(only)).await?;
+            let row = sqlx::query("SELECT title::text AS title FROM organizations WHERE id = $1")
+                .bind(only)
+                .fetch_one(inside.connection())
+                .await?;
+            let Called(title) = row.try_get("title")?;
             let look = inside.look_set(None).await?;
-            Ok((inside.anywhere(), HashMap::from([((), look)])))
+            Ok((inside.anywhere(), HashMap::from([((), (title, look))])))
         })
         .await
     }

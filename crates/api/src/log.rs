@@ -733,6 +733,7 @@ fn fields(changes: &[Change]) -> String {
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
         "colour" => "the colour".to_owned(),
+        "line" => "the line of text".to_owned(),
         "picture" => "the picture".to_owned(),
         "picture_dark" => "the picture for dark screens".to_owned(),
         "help_address" => "the address for help".to_owned(),

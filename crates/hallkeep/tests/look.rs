@@ -59,6 +59,7 @@ fn shows_nothing(page: &Page, of: &str) {
         "example.com/terms",
         PRIVACY,
         "class=\"small links\"",
+        "<blockquote",
     ] {
         assert!(!page.body.contains(part), "{of}: {part}: {}", page.body);
     }
@@ -69,6 +70,7 @@ async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() 
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
     let long = format!("https://example.com/{}", "a".repeat(2000));
+    let wordy = "word ".repeat(25);
     for (part, sent) in [
         ("colour", "teal"),
         ("colour", "#12345"),
@@ -98,13 +100,29 @@ async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() 
         ("terms_address", "https://EXAMPLE.com/terms"),
         ("privacy_address", "https://0x7f.1/privacy"),
         ("privacy_address", &long),
+        // Nothing in the line can be followed or called, and it is one line that shows all it holds.
+        ("line", ""),
+        ("line", "Welcome.\nType your password below."),
+        ("line", "Welcome \u{202e}kcab"),
+        ("line", "Lost? See help.example.com"),
+        ("line", "Lost? See help\u{200b}.example\u{200b}.com"),
+        ("line", "Write to desk@example.com"),
+        ("line", "https://example.com"),
+        ("line", "Call 020 7946 0958"),
+        ("line", &wordy),
     ] {
         let said = owner.patch(LOOK, &json!({ part: sent })).await;
         assert_eq!(said.status, 422, "{part} {sent}: {}", said.body);
         assert_eq!(said.json()["field"], part, "{sent}");
     }
     let is = owner.get(LOOK).await.json();
-    for part in ["colour", "help_address", "terms_address", "privacy_address"] {
+    for part in [
+        "colour",
+        "line",
+        "help_address",
+        "terms_address",
+        "privacy_address",
+    ] {
         assert_eq!(is["set"][part], Value::Null, "{part}");
     }
 }
@@ -195,6 +213,42 @@ async fn nothing_of_a_look_but_the_colour_is_on_the_answer_side() {
 /// An invitation is the organization's, and the page of somebody's apps is that of the only one that they
 /// belong to. Neither has an app, and the links stay off the page of apps.
 #[tokio::test]
+async fn a_line_of_text_is_quoted_on_the_question_side_under_whose_it_is() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let words = "Welcome back. Lost? Ask <the> front desk.";
+    set(&mut owner, LOOK, json!({ "line": words })).await;
+    let said = "<figcaption><bdi>Northwind Dental</bdi> says</figcaption><blockquote dir=\"auto\">";
+    let escaped = "Welcome back. Lost? Ask &#60;the&#62; front desk.</blockquote>";
+
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki.clone())).await;
+    // A sign-in for an app and one for none, each with the name right before the words.
+    for path in [format!("/sign-in?request={id}"), "/sign-in".to_owned()] {
+        let page = browser.get(&path).await;
+        let (question, answer) = halves(&page);
+        let quoted = format!("{said}{escaped}");
+        assert!(question.contains(&quoted), "{path}: {question}");
+        assert!(!answer.contains("Welcome back"), "{path}: {answer}");
+    }
+
+    // The app's own stands in its place.
+    let of_the_app = "/api/v1/organizations/northwind-dental/apps/wiki/look";
+    let own = json!({ "line": "The wiki of the practice." });
+    set(&mut owner, of_the_app, own).await;
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    let own = "The wiki of the practice.</blockquote>";
+    assert!(page.body.contains(own), "{}", page.body);
+    assert!(!page.body.contains("Welcome back"), "{}", page.body);
+
+    // What is taken away is said no more.
+    set(&mut owner, LOOK, json!({ "line": null })).await;
+    let page = browser.get("/sign-in").await;
+    assert!(!page.body.contains("<figure"), "{}", page.body);
+}
+
+#[tokio::test]
 async fn an_invitation_and_my_apps_look_as_their_organization() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
@@ -236,6 +290,7 @@ async fn an_error_page_and_a_page_about_hallkeep_itself_show_no_look() {
     let (mut owner, _) = server.set_up().await;
     let all = json!({
         "colour": "#1a7f64",
+        "line": "Welcome back.",
         "help_address": HELP,
         "terms_address": TERMS,
         "privacy_address": PRIVACY,
@@ -406,6 +461,18 @@ async fn an_agent_changes_where_a_sign_in_page_links_only_with_a_persons_yes() {
     assert_eq!(done.status, 303, "{}", done.body);
     let page = guest.get("/sign-in").await;
     assert!(page.body.contains("example.com/terms"), "{}", page.body);
+
+    // A line can say anything, so it waits too, and whoever says yes reads all of it.
+    let (status, said) = asks(json!({ "line": "Ask the front desk." })).await;
+    assert_eq!(status, 202, "{said}");
+    assert_eq!(said["approval"]["risks"], json!(["changes_sign_in_page"]));
+    let path = said["approval"]["page"].as_str().unwrap();
+    let path = path.strip_prefix(support::ISSUER).unwrap();
+    let page = owner.get(path).await;
+    let whole = "The line of text says &#34;Ask the front desk.&#34;.";
+    assert!(page.body.contains(whole), "{}", page.body);
+    assert!(!page.body.contains("<blockquote"), "{}", page.body);
+    assert!(!guest.get("/sign-in").await.body.contains("front desk"));
 
     let (status, said) = asks(json!({ "terms_address": null })).await;
     assert_eq!(status, 200, "{said}");

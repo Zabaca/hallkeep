@@ -15,6 +15,7 @@
 <div>
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}
+{% let look = &frame.look %}{% let owner = frame.owner.as_str() %}{% include "says.html" %}
 </div>
 <div class="last">
 {% let look = &frame.look %}{% include "links.html" %}

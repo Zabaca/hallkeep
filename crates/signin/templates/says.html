@@ -1,0 +1,2 @@
+{#- What an organization says in its own words, under its name, so that nobody takes it for Hallkeep's. -#}
+{% if let Some(words) = &look.line %}<figure class="says"><figcaption><bdi>{{ owner }}</bdi> says</figcaption><blockquote dir="auto">{{ words }}</blockquote></figure>{% endif %}

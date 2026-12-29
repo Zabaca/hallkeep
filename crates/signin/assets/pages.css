@@ -262,16 +262,32 @@ code {
 .last .links a {
   padding-block: 0.125rem;
 }
+/* An organization's own line of text: quoted, under its name. */
+.says {
+  max-width: 34rem;
+  margin: var(--space-4) 0 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 0.1875rem solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.says figcaption {
+  font-size: var(--text-small);
+}
+.says blockquote {
+  margin: var(--space-1) 0 0;
+}
 /* What somebody else wrote never looks like the words around it, or a title could say them itself.
    Letters alone will not do it, since some are drawn thin whatever weight is asked for: each title
    also stands on a ground of its own, which goes on over a line break. The first of these is the
    address, which nobody else wrote. The ground takes no room, or long titles would push the answer
    off a phone's screen. */
-.line bdi {
+.line bdi,
+.says bdi {
   color: var(--ink);
   font-weight: 600;
 }
-.line bdi ~ bdi {
+.line bdi ~ bdi,
+.says bdi {
   border-radius: var(--radius-s);
   background: var(--rule);
   box-shadow: 0 0 0 0.15em var(--rule);
@@ -280,7 +296,8 @@ code {
 }
 /* A ground and its shadow are dropped where the colours are forced, and an edge stays. */
 @media (forced-colors: active) {
-  .line bdi ~ bdi {
+  .line bdi ~ bdi,
+  .says bdi {
     /* Nearly square, or the corners would cross the first and the last letter. */
     border-radius: 2px;
     outline: 1px solid CanvasText;
