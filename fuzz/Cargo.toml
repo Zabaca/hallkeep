@@ -24,6 +24,9 @@ options = ["-rss_limit_mb=512"]
 [package.metadata.night.saml_answer]
 begins_with = ["tests/saml/hostile/answers", "tests/saml/sent"]
 
+[package.metadata.night.saml_their_metadata]
+begins_with = ["tests/saml/metadata"]
+
 [dependencies]
 hallkeep-look = { path = "../crates/look", features = ["fuzz"] }
 hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }

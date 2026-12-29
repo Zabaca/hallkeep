@@ -230,15 +230,8 @@ mod tests {
 
     const METADATA: &str = r##"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://wiki.example.com"><md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>AAAA</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://wiki.example.com/saml" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>"##;
 
-    /// A server's metadata, with a certificate that reads. Its key was thrown away.
-    static THEIRS: LazyLock<String> = LazyLock::new(|| {
-        let pem = include_str!("../../../tests/saml/hostile/answers/northwind.pem");
-        let lines = pem.lines().filter(|line| !line.starts_with('-'));
-        let certificate: String = lines.collect();
-        format!(
-            r##"<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sso.northwind.example/metadata"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.northwind.example/sign-in?a=b"/><KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>{certificate}</X509Certificate></X509Data></KeyInfo></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>"##
-        )
-    });
+    /// A server's metadata, with a certificate that reads. The nights begin with it.
+    const THEIRS: &str = include_str!("../../../tests/saml/metadata/northwind.xml");
 
     /// What takes the place of a few letters.
     fn put_in() -> impl Strategy<Value = String> {
@@ -313,7 +306,7 @@ mod tests {
         }
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));
-        assert!(their_metadata(&THEIRS));
+        assert!(their_metadata(THEIRS));
     }
 
     /// The answers of `tests/saml/hostile`, good ones among them.
@@ -431,7 +424,7 @@ mod tests {
             put_in in put_in(),
             (at, place) in (0..8_usize, any::<Index>()),
         ) {
-            their_metadata(&altered(&THEIRS, &changes));
+            their_metadata(&altered(THEIRS, &changes));
             let mut parts: Vec<_> = THEIRS.split('"').map(str::to_owned).collect();
             // The address, more often than anything else.
             let leads = parts.iter().position(|part| part.ends_with("?a=b")).unwrap();
