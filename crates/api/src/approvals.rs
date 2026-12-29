@@ -136,10 +136,13 @@ pub enum RiskShown {
     MakesKey,
     /// Everybody signs in by other rules, or nobody by an outside login any more. Or an app that uses SAML lets people in who did not sign in as it asks.
     ChangesSignInRules,
-    /// An app is opened to another organization.
+    /// An app is opened to another organization, or more people can sign up to it by themselves.
     OpensToOthers,
     /// An app of another organization is opened to the people of this one.
     TakesInApp,
+    /// Somebody can open an app who signed up from outside by themselves, and whom nobody here has let in before. An
+    /// agent waits for it, and a person who lets them in is not asked again.
+    LetsInStranger,
     /// Older entries of the audit log are removed.
     ShortensLog,
     /// An app is removed, and something with it that nobody can make again: the ids that it knows people by, or
@@ -185,6 +188,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesSignInRules => Self::ChangesSignInRules,
             Risk::OpensToOthers => Self::OpensToOthers,
             Risk::TakesInApp => Self::TakesInApp,
+            Risk::LetsInStranger => Self::LetsInStranger,
             Risk::ShortensLog => Self::ShortensLog,
             Risk::LosesForGood => Self::LosesForGood,
             Risk::TakesFromMany => Self::TakesFromMany,

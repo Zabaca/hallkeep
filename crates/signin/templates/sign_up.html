@@ -1,8 +1,8 @@
 {% extends "door.html" %}
 {% block script %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script>{% endblock %}
-{% block title %}Sign up to {{ app }}{% endblock %}
-{% block question %}Sign up to {{ app }}{% endblock %}
-{% block more %}<p class="lede">You get six digits by email, and type them on the next page. Nobody is signed up before that.</p>{% endblock %}
+{% block title %}Sign up to {{ takes.app.title }}{% endblock %}
+{% block question %}Sign up to {{ takes.app.title }}{% endblock %}
+{% block more %}<p class="lede">You get six digits by email, and type them on the next page. Nobody is signed up before that.{% if takes.is_for_some %} Only addresses at certain domains can sign up. Once you have typed the digits you read whether yours is at one of them.{% endif %}{% if takes.waits %} Then somebody there says yes before you can open {{ takes.app.title }}.{% endif %}</p>{% endblock %}
 {% block answer %}
 <form method="post" action="{{ frame.issuer }}/sign-up" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}

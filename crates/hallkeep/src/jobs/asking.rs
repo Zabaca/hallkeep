@@ -103,7 +103,8 @@ fn answer_letter(answer: &AnswerToTell, issuer: &str) -> Mail {
 }
 
 /// Without the words of whoever asks: a letter of Hallkeep's is believed, and those are anybody's. The address
-/// is not: somebody in the organization wrote it.
+/// is not: somebody in the organization wrote it. Of whoever signed up by themselves both are their own words, and
+/// stand in the console alone.
 fn letter(waits: &ToTell, issuer: &str) -> Mail {
     let named = |name: &str, other: &str| {
         if could_be_a_link(name) {
@@ -129,6 +130,14 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
     if person.name_is_shared {
         doubts.push_str(" Somebody else there has the same name.");
     }
+    let who = if person.is_stranger {
+        "Somebody who signed up by themselves".to_owned()
+    } else {
+        format!("{who} ({address})")
+    };
+    if person.is_stranger {
+        doubts = " Nobody there has let them into an app yet. The console shows their name and the address that they have shown to be theirs.".to_owned();
+    }
     let app = named(&first.app.title, "an app");
     let at = named(&organization.title, "your organization");
     let others = match waiting.saturating_sub(1) {
@@ -137,7 +146,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
         more => format!(" {more} more requests wait."),
     };
     let text = format!(
-        "{hello}\n\n{who} ({address}) asks for access to {app} at {at}.{doubts}{others} You can say yes or no in the console.\n\nThis is the only letter while anybody waits, however many more ask. A request that nobody answers goes away after 30 days."
+        "{hello}\n\n{who} asks for access to {app} at {at}.{doubts}{others} You can say yes or no in the console.\n\nThis is the only letter while anybody waits, however many more ask. A request that nobody answers goes away after 30 days."
     );
     Mail {
         to: admin.address.clone(),
@@ -192,6 +201,7 @@ mod tests {
                     address: "sam@example.com".to_owned(),
                     address_is_verified: true,
                     name_is_shared: false,
+                    is_stranger: false,
                 },
                 app: Mention {
                     id: AppId::new(),
@@ -253,6 +263,12 @@ mod tests {
             let mail = letter(&waits("Sam Reyes", "Payroll", waiting), "x");
             assert!(mail.text.contains(says), "{}", mail.text);
         }
+        let mut new = waits("Sam Reyes", "Payroll", 1);
+        new.first.person.is_stranger = true;
+        let mail = letter(&new, "x");
+        let says = "Robin,\n\nSomebody who signed up by themselves asks for access to Payroll at Northwind Dental. Nobody there has let them into an app yet.";
+        assert!(mail.text.contains(says), "{}", mail.text);
+        assert!(!mail.text.contains("Sam") && !mail.text.contains("sam@"));
         let mut other = waits("Sam Reyes", "Payroll", 2);
         other.first.person.address_is_verified = false;
         other.first.person.name_is_shared = true;
