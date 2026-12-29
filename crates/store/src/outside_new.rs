@@ -285,13 +285,8 @@ impl Tx<InOrganization> {
                     .await?;
             }
             None => {
-                sqlx::query(
-                    "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
-                )
-                .bind(tx.organization())
-                .bind(member.id.as_uuid())
-                .execute(tx.connection())
-                .await?;
+                // Also where no app here has whoever signs up wait: of several the strictest counts.
+                tx.came_by_themselves(member.id).await?;
                 // It says that they connected the account as well.
                 tx.record(actor, &Event::JoinedByOutsideLogin { member, login })
                     .await?;
@@ -374,12 +369,15 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        CodeFor, JobId, MailedCode, Means, NameParts, NewJob, OutsideLogin, OutsidePeople, Whose,
-        Work,
+        Acting, CodeFor, Failure, Holder, JobId, MailedCode, Management, Means, MembershipId,
+        NameParts, NewJob, OutsideLogin, OutsideLoginFailure, OutsideLogins, OutsidePeople, Ref,
+        Risk, Whose, Work,
     };
     use tokio::task::JoinSet;
 
     use super::*;
+    use crate::approvals::waits;
+    use crate::manage::tests::key_by;
     use crate::outside_people::tests::{account, came};
     use crate::testing::{Fixture, Side};
 
@@ -520,6 +518,103 @@ pub(crate) mod tests {
             let done = joins(store, &unknown, "kims", by).await;
             assert_eq!(done, Ok(expected), "{change}");
         }
+    }
+
+    /// Refusal: whoever came uninvited gets into no app without a person's yes, whether or not an app here has those who
+    /// sign up wait. Whoever is asked reads by which login they came.
+    #[tokio::test]
+    async fn whoever_came_uninvited_gets_an_app_only_by_a_persons_yes() {
+        for waits_there in [false, true] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let signs_up = format!(
+                "DELETE FROM sign_ups WHERE organization_id = '{0}';
+                INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, waits)
+                VALUES ('{0}', '{1}', '{0}', now(), {waits_there});
+                UPDATE organizations SET agents_need_approval = true WHERE id = '{0}'",
+                a.organization, a.app
+            );
+            fixture.database.run(signs_up).await;
+            let login = open(&fixture, a).await;
+            let unknown = came(store, login).await;
+            let shown = shows(&fixture, &unknown, "kim@example.com").await;
+            let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+            assert_eq!(done, Ok(Ok(())));
+            let kim = "SELECT id FROM memberships WHERE address = 'kim@example.com'";
+            let kim = fixture.database.value(kim).await;
+            let has = format!("SELECT count(*) FROM access WHERE membership_id = '{kim}'");
+            assert_eq!(fixture.database.value(&has).await, "0");
+
+            let by = Acting::operator(a.organization);
+            let (agent, _) = key_by(store, &by, "robot", [21; 32]).await;
+            let to = Holder::Person(MembershipId::from_uuid(kim.parse().unwrap()));
+            let now = OffsetDateTime::now_utc();
+            let app = Ref::Id(a.app);
+            let given = store.grant(&agent, &app, &to, None, None, now).await;
+            let asked = waits(given.map(drop));
+            assert!(asked.risks.contains(&Risk::LetsInStranger));
+            let came = asked.known.iter().find_map(|one| one.came.as_ref());
+            let came = came.expect("how they came");
+            assert!(came.is_stranger && came.shown);
+            assert_eq!(came.by_login.as_deref(), Some("Google"));
+            assert_eq!(fixture.database.value(&has).await, "0");
+        }
+    }
+
+    /// Whatever role an invitation gives, somebody new can take it by a login, as they can come in by one with it. An
+    /// owner who has nothing else is none who can still come in: the last way in of the others stays.
+    #[tokio::test]
+    async fn an_owner_who_has_only_the_login_does_not_count_as_one_who_can_come_in() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let of = a.organization;
+        for role in ["member", "auditor", "helper", "admin", "owner"] {
+            let login = open(&fixture, a).await;
+            let link = *Uuid::now_v7().as_bytes();
+            let link: [u8; 32] = [link, link].concat().try_into().unwrap();
+            let hex = link.map(|byte| format!("{byte:02x}")).concat();
+            let invite = format!(
+                "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, by_mail, letter_id,
+                    expires_at)
+                SELECT gen_random_uuid(), '{of}', 'new-{role}@example.com', id, decode('{hex}', 'hex'), true,
+                    gen_random_uuid(), now() + interval '1 day' FROM roles
+                WHERE organization_id = '{of}' AND key = '{role}' AND app_id IS NULL"
+            );
+            fixture.database.run(invite).await;
+            let unknown = came(store, login).await;
+            let by = JoinsBy::Link { link, shown: None };
+            let done = joins(store, &unknown, role, by).await;
+            assert_eq!(done, Ok(Ok(())), "{role}");
+            let has = format!(
+                "SELECT coalesce(string_agg(r.key::text, ' '), 'none') FROM memberships m
+                JOIN membership_roles h ON h.membership_id = m.id JOIN roles r ON r.id = h.role_id
+                WHERE m.organization_id = '{of}' AND m.address = 'new-{role}@example.com'"
+            );
+            let gives = if role == "member" { "none" } else { role };
+            assert_eq!(fixture.database.value(&has).await, gives);
+        }
+        // The new one is the only owner, and has been here for long.
+        let alone = format!(
+            "DELETE FROM membership_roles h USING roles r, memberships m
+            WHERE r.id = h.role_id AND m.id = h.membership_id AND h.organization_id = '{of}'
+                AND r.key = 'owner' AND m.address <> 'new-owner@example.com';
+            UPDATE memberships SET created_at = now() - interval '30 days' WHERE organization_id = '{of}'"
+        );
+        fixture.database.run(alone).await;
+        let by = Acting::operator(of);
+        let now = OffsetDateTime::now_utc();
+        let off = async || {
+            let off = store.turn_off_outside_login(&by, a.outside.id, &[], now);
+            off.await.map(|is| is.on)
+        };
+        let no_owner = Failure::OutsideLogin(OutsideLoginFailure::NoOwnerLeft);
+        assert_eq!(off().await, Err(no_owner.into()));
+        let passkey =
+            "INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+            SELECT gen_random_uuid(), person_id, 'login.example.com', '\\x01', '{}', 'laptop'
+            FROM memberships WHERE address = 'new-owner@example.com'";
+        fixture.database.run(passkey).await;
+        assert_eq!(off().await, Ok(false));
     }
 
     /// Refusal R60: digits alone bring nobody in by a login that lets in only who is here or invited.

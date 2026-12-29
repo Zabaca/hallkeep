@@ -2951,7 +2951,7 @@ export interface components {
              */
             id: string;
             /**
-             * @description Whether they signed up from outside by themselves, and nobody here has let them into an app yet.
+             * @description Whether they came by themselves, by signing up or by an outside login, and nobody here has let them into an app yet.
              * @example false
              */
             is_from_outside: boolean;

@@ -55,7 +55,7 @@ async fn digits(all: &All, code: &str) -> String {
     let sealed = all.fixture.database.value(sealed).await;
     let sealed = (0..sealed.len())
         .step_by(2)
-        .map(|at| u8::from_str_radix(&sealed[at..at + 2], 16).unwrap())
+        .map(|at| u8::from_str_radix(sealed.get(at..at + 2).unwrap(), 16).unwrap())
         .collect();
     let opened = open_digits(&all.ring, code.parse().unwrap(), sealed).unwrap();
     String::from_utf8(opened.digits().to_vec()).unwrap()

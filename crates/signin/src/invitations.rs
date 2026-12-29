@@ -618,7 +618,7 @@ pub async fn by_link_kept<S: Storage>(
         return Ok(None);
     };
     let kept = app.request(here, Some(request)).await?;
-    if !kept.is_some_and(|(_, request)| request.continue_at == BACK) {
+    if kept.is_none_or(|(_, request)| request.continue_at != BACK) {
         return Ok(None);
     }
     Ok(Some(working(app, here, request).await?))

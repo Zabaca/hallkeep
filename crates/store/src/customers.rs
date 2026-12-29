@@ -1024,6 +1024,19 @@ impl Tx<InOrganization> {
         Ok((tx, SignedUp::Joined(here)))
     }
 
+    /// Nobody here has heard of them, so until somebody has let them into an app, whatever would open one to them waits
+    /// for a person's yes.
+    pub(crate) async fn came_by_themselves(&mut self, member: MembershipId) -> Result<()> {
+        sqlx::query(
+            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// They belong here now, and ask for the app as if they had pressed the button on its page (ticket 25b). It takes
     /// the place of one that they asked for here before they did, which has reached nobody.
     async fn has_to_wait(
@@ -1034,13 +1047,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let here = OrganizationId::from_uuid(self.organization());
-        sqlx::query(
-            "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
-        )
-        .bind(self.organization())
-        .bind(member.as_uuid())
-        .execute(self.connection())
-        .await?;
+        self.came_by_themselves(member).await?;
         let mut own = self.as_person(person).await?;
         own.note_asking(app.id, &app.title, None, Some(here), now)
             .await?;

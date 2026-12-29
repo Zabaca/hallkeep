@@ -865,7 +865,7 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("lets_in_stranger", member, _, app) => {
             let who = member.unwrap_or("somebody");
             let to = app.unwrap_or_else(|| "an app".to_owned());
-            Some(format!("let {who} into {to}, who signed up from outside"))
+            Some(format!("let {who} into {to}, who came by themselves"))
         }
         ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
         ("loses_for_good", _, _, Some(app)) => {

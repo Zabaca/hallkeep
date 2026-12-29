@@ -52,7 +52,7 @@ pub enum Risk {
     OpensToOthers,
     /// An app of another organization is opened to the people of this one. Its owner learns who they are.
     TakesInApp,
-    /// Somebody can open an app who signed up from outside by themselves, and whom nobody here has let in before.
+    /// Somebody can open an app who came by themselves, and whom nobody here has let in before.
     /// It waits for an agent's sake alone: a person who lets them in has looked at who that is.
     LetsInStranger,
     /// The entries of the audit log that are older go for good.
@@ -865,7 +865,7 @@ pub struct Did {
     pub names_given: Vec<String>,
     /// The accounts in an app that it says whose they are.
     pub accounts: Vec<AccountShown>,
-    /// Who signed up from outside and can open an app for the first time by it.
+    /// Who came by themselves and can open an app for the first time by it.
     pub strangers: Vec<Named<MembershipId>>,
     /// The role that reaches whoever it is about, where the log says how many they are and not who.
     pub takes: Option<Role>,
@@ -1010,9 +1010,12 @@ pub struct Came {
     pub invited: Option<InvitedBy>,
     /// They have shown that the address is theirs.
     pub shown: bool,
-    /// They signed up from outside, and nobody here has let them into any app before.
+    /// They came by themselves, and nobody here has let them into any app before.
     #[serde(default)]
     pub is_stranger: bool,
+    /// The outside login that they came by, when nobody had invited them. None when the audit log does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_login: Option<String>,
     /// Who has the same name or address and is here too, without an `until`, or left within
     /// [`NAMES_TOLD`].
     pub like_them: Vec<Before>,
@@ -2695,6 +2698,7 @@ mod tests {
                 invited: None,
                 shown: true,
                 is_stranger,
+                by_login: None,
                 like_them: Vec::new(),
             }),
         };
