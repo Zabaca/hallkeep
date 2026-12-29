@@ -574,3 +574,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The page for a yes to accepting an offer lists the same app twice, the second time as "1 more thing" | Count it once | the trial of ticket 46b |
 | The preview of a look, in CI: the journey lets one sentence of Chromium through on every page (Playwright's own script brings it), so another frame without scripts would go unheard; and the dark picture has no journey | Let it through on the look's page only; the journey is written (`zz43n.spec.ts`) | PR 234 |
 | On a slow machine the first start takes over 20 s, for the steps of the database alone, and says nothing meanwhile | Say "Setting up the database" at the first start | `containers` on ARM, 29 December |
+| An offer of an app is accepted by the command or an agent, not in the console | A button on "From other organizations", some 100 lines | ticket 46b, part 5 |
