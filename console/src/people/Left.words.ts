@@ -60,8 +60,8 @@ export const words = {
       const apps = more ? `${n} more` : n === 1 ? "1 app" : `${n} apps`;
       return `${apps} that they could open. No sign-in of theirs is in the log since ${since}.`;
     },
-    keys: (agents: string) =>
-      `Keys that they made, of ${agents}, no longer work. Make new ones for what still needs them.`,
+    key: (agent: string, at: number, of: number) =>
+      `${of === 1 ? "A key" : `Key ${at} of ${of}`} that they made, of ${agent}, no longer works. Make a new one for what still needs it.`,
     invitation: (address: string) =>
       `The invitation they sent to ${address} does not work until somebody sends it again.`,
     file: (file: string) =>
@@ -70,6 +70,10 @@ export const words = {
       `A text of ${file} that was planned ${when} names them and was not applied. Take them out before it is.`,
     unknownFile: (file: string) => `Hallkeep does not know who is named in ${file}. Look in it.`,
     see: "Open the invitation",
+    next: (address: string) =>
+      `An app that knows people by their address may give whoever has ${address} next the old account. Close it there before that address is invited again.`,
+    openToAll: (apps: string) =>
+      `Anybody may sign up to ${apps}: they can come in again as somebody new, and an app that knows them by their address gives them their old account.`,
   },
   notice: {
     front: "Its proxy turns away the sign-ins that ended, at the next request.",
@@ -104,4 +108,17 @@ export const words = {
   },
   open: "An invitation to them is open.",
   again: "Invite them again",
+  print: "Print this report",
+  done: {
+    label: "Done",
+    by: (who: string, when: string) => `Ticked as done by ${who}, ${when}.`,
+    somebody: "somebody",
+    /** What the box of a line is, for whoever hears it without the line. */
+    what: (line: string) => `Done: ${line}`,
+    app: (title: string) => `their account in ${title}`,
+    key: (agent: string, at: number, of: number) =>
+      `a new key for ${agent}${of === 1 ? "" : `, ${at} of ${of}`}`,
+    invitation: (address: string) => `the invitation to ${address}`,
+    file: (file: string) => `their name in ${file}`,
+  },
 } as const;

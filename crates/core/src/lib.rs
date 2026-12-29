@@ -149,7 +149,7 @@ pub use access::{
 };
 pub use audit::{
     Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor, EntryFilter,
-    Event, Gravest, Named, NotKept, RequestFault, ToldApp, Word,
+    Event, Gravest, Named, NotKept, RequestFault, TickedLine, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{

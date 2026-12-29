@@ -678,6 +678,8 @@ async fn side(
         };
         insert(db, sqlx::query(sql).bind(of).bind(id).bind(to)).await;
     }
+    let ticked = "INSERT INTO departure_ticks (organization_id, departure_id, line) VALUES ($1, $2, 'file:main.toml')";
+    insert(db, sqlx::query(ticked).bind(id).bind(left)).await;
 
     // Proven by a login of this organization's own, which counts nowhere else.
     let login = OutsideLoginId::new();

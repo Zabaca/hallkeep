@@ -13,8 +13,8 @@ use hallkeep_core::{
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
     NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
     PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount,
-    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, ToldApp, day_and_time, decide_inside,
-    host_in,
+    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp, day_and_time,
+    decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -201,6 +201,27 @@ pub struct DateBefore {
     by: ActorShown,
 }
 
+/// Which line of a report on somebody who left was ticked, by its id alone.
+#[derive(ToSchema)]
+#[schema(as = TickedLine)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct TickedLineShown {
+    /// `app`, `key`, `invitation` or `file`.
+    #[schema(example = "app")]
+    kind: String,
+    #[schema(nullable = false)]
+    app: Option<Uuid>,
+    /// The key that was to be made anew.
+    #[schema(nullable = false)]
+    key: Option<Uuid>,
+    /// The invitation that was to be sent again.
+    #[schema(nullable = false)]
+    invitation: Option<Uuid>,
+    /// The configuration file that named them.
+    #[schema(nullable = false)]
+    file: Option<String>,
+}
+
 /// What the entry is about, with the names of that time. Which of these are there depends on the kind.
 #[derive(ToSchema)]
 #[schema(as = AuditDetails)]
@@ -341,6 +362,10 @@ pub struct Details {
     plan: Option<Uuid>,
     #[schema(nullable = false)]
     file: Option<String>,
+    // 34a
+    /// Which line of a report on somebody who left was ticked, or lost its tick.
+    #[schema(nullable = false)]
+    line: Option<TickedLineShown>,
     // 17
     /// The address by which a program is known that a person let in as an agent.
     #[schema(nullable = false, example = "https://agent.example.com/client.json")]
@@ -772,6 +797,16 @@ fn account(address: Option<&str>) -> String {
     address.map_or_else(String::new, |address| format!(" ({address})"))
 }
 
+/// What kind of line of a report on somebody who left it is. The entry has its id and no name.
+fn ticked(line: &TickedLine) -> String {
+    match line {
+        TickedLine::App { .. } => "the line of an app".to_owned(),
+        TickedLine::Key { .. } => "the line of an agent's key".to_owned(),
+        TickedLine::Invitation { .. } => "the line of an invitation".to_owned(),
+        TickedLine::File { file } => format!("the line of the file {file}"),
+    }
+}
+
 fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
     match event {
         Some(event) => format!("{who} {}.", did(event)),
@@ -1189,6 +1224,16 @@ pub fn did(event: &Event) -> String {
             "did not end the membership of {} on the date set, {}, since they are the only owner",
             member.name,
             day_and_time(*at)
+        ),
+        Event::DepartureTicked { member, line } => format!(
+            "ticked {} as done on the report on {}",
+            ticked(line),
+            member.name
+        ),
+        Event::DepartureUnticked { member, line } => format!(
+            "took back the tick at {} on the report on {}",
+            ticked(line),
+            member.name
         ),
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {

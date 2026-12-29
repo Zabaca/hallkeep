@@ -369,6 +369,9 @@ impl Event {
             | Self::AccountDeletionSent { .. }
             // No agent asks for it: only an owner who is there takes out a name.
             | Self::NameRemoved { .. }
+            // It changes nothing but the report.
+            | Self::DepartureTicked { .. }
+            | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerChanged {
@@ -636,6 +639,8 @@ impl Event {
             | Self::LeaveDateTakenBack { member, .. }
             | Self::LeaveDateHeld { member, .. }
             | Self::NameRemoved { member, .. }
+            | Self::DepartureTicked { member, .. }
+            | Self::DepartureUnticked { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }

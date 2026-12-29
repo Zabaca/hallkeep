@@ -20,6 +20,9 @@ export const leftApp = (title: string, more: Partial<LeftApp> = {}): LeftApp => 
   sign_ins: { state: "none", at: null, why: null },
   front_check: false,
   account: "by_hand",
+  line: null,
+  ticked: null,
+  anybody_may_sign_up: false,
   ...more,
 });
 

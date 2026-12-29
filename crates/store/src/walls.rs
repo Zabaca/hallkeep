@@ -47,6 +47,7 @@ auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
 customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
+departure_ticks   | sid  |      |      |      |
 departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid

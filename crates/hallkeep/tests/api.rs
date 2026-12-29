@@ -4968,7 +4968,68 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     let without = json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" });
     apply(&without).await;
     let later = api.get(&after, &agent).await.good();
-    assert_eq!(later["files"], in_effect(&["main"]));
+    assert_eq!(later["files"][0]["file"], "main");
+    assert_eq!(later["files"].as_array().unwrap().len(), 1);
+    assert_eq!(later["files"][0]["line"], "file:main");
+
+    // What only a person can see is ticked by whoever may end people, and read by an auditor.
+    let ticks = format!("{member}/departure/ticks");
+    let line = later["apps"][0]["line"].as_str().unwrap().to_owned();
+    assert_eq!(line, format!("app:{}", a.app.as_uuid()));
+    let tick = json!({ "line": line });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(tick.clone()),
+            },
+            &auditor,
+        )
+        .await;
+    assert_eq!(refused.problem(), "not_permitted");
+    let none = json!({ "line": "app:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(none),
+            },
+            &agent,
+        )
+        .await;
+    assert_eq!(refused.problem(), "departure_line_not_found");
+    let wrong = json!({ "line": "wiki" });
+    let refused = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(wrong),
+            },
+            &agent,
+        )
+        .await;
+    assert_eq!(refused.problem(), "request_wrong");
+    let ticked = api
+        .ask(
+            &Method::PUT,
+            &Asked {
+                path: ticks.clone(),
+                body: Some(tick.clone()),
+            },
+            &agent,
+        )
+        .await
+        .good();
+    assert_eq!(ticked["ticked"]["by"]["kind"], "agent", "{ticked}");
+    let report = api.get(&after, &auditor).await.good();
+    assert_eq!(report["apps"][0]["ticked"], ticked["ticked"]);
+    assert_eq!(report["apps"][0]["account"], "by_hand");
+    let back = api.delete(&format!("{ticks}?line={line}"), &agent).await;
+    assert_eq!(back.good(), json!({ "line": line, "ticked": null }));
+    assert_eq!(api.get(&after, &auditor).await.good(), later);
     assert_eq!(
         (&later["files_unknown"], &later["unread"]),
         (&json!([]), &json!([]))
@@ -5034,7 +5095,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
 
 /// Files that name somebody by what was applied last.
 fn in_effect(files: &[&str]) -> Value {
-    let one = |file: &&str| json!({ "file": file, "in_effect": true, "planned_at": null });
+    let one = |file: &&str| json!({ "file": file, "in_effect": true, "planned_at": null, "line": null, "ticked": null });
     files.iter().map(one).collect()
 }
 
