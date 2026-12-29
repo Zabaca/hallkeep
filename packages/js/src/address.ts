@@ -37,9 +37,21 @@ export function appAddress(address: string): URL {
   return url;
 }
 
+/** A path of this app that is set once: one that is none is a mistake, and said when the app starts. */
+export function settingPath(what: string, path: string): string {
+  const read = returnPath(path);
+  if (!path.startsWith("/") || (read === "/" && path !== "/")) {
+    throw new HallkeepError("settings", `The ${what} has to be a path of this app that begins with a slash, such as /auth.`);
+  }
+  return read;
+}
+
+/** The longest path to come back to. It goes along in a cookie, and browsers drop one over 4,096 bytes. */
+const LONGEST = 2000;
+
 /**
  * Where to go after signing in: a path of this app, or else its front page. Anything that could lead
- * elsewhere, such as `//other.example.com` or a whole address, is passed over.
+ * elsewhere, such as `//other.example.com` or a whole address, is passed over, and so is what is too long to keep.
  */
 export function returnPath(sent: string | null): string {
   if (!sent?.startsWith("/")) return "/";
@@ -54,5 +66,6 @@ export function returnPath(sent: string | null): string {
   }
   // `/.//host` is a path here and becomes `//host`, which a browser reads as another site.
   if (at.origin !== "https://app.invalid" || at.pathname.startsWith("//")) return "/";
-  return `${at.pathname}${at.search}${at.hash}`;
+  const path = `${at.pathname}${at.search}${at.hash}`;
+  return path.length > LONGEST ? "/" : path;
 }

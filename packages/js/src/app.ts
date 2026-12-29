@@ -1,4 +1,4 @@
-// Sign-in for an app on a server: the routes under /auth, and who is signed in.
+// Sign-in for an app on a server: the routes under /auth, and who is signed in at which organization.
 //
 // The browser gets one cookie, which holds a sealed random id and nothing else. The tokens are in the
 // app's store, under that id, and sealed too. openid-client speaks the protocol; what is here keeps
@@ -6,15 +6,16 @@
 
 import { base64url, jwtVerify } from "jose";
 import * as oidc from "openid-client";
-import { appAddress, returnPath } from "./address.ts";
-import { tokenCheck, type TokenCheck } from "./check.ts";
+import { appAddress, returnPath, settingPath } from "./address.ts";
+import { type At, keysAreAway, tokenCheck, type TokenCheck, tokenWho, type TokenWho } from "./check.ts";
 import { cookiesOf, setCookie } from "./cookies.ts";
-import { HallkeepError } from "./errors.ts";
+import { HallkeepError, type Log, noting, toConsole } from "./errors.ts";
 import { ALGORITHMS, issuerAt } from "./issuer.ts";
+import { claimedId, mustBeAt, organizationId, type Present, presents, type Told, told } from "./person.ts";
 import { sealer } from "./seal.ts";
 import type { Store } from "./store.ts";
 
-export interface Options {
+export interface Options<Role extends string = string> {
   /** Hallkeep's public address, exactly as it is set there. */
   issuer: string;
   clientId: string;
@@ -25,54 +26,64 @@ export interface Options {
    * `openssl rand -base64 32`. */
   secret: string;
   store: Store;
+  /** The app's own roles, by the short names that they have in Hallkeep: `["editor", "reader"]`. Only
+   * these are ever asked for or told. */
+  roles?: readonly Role[];
   /** Where the routes of the library are. `/auth` without it. */
   path?: string;
   /** Where people are after signing out. `/` without it. */
   afterSignOut?: string;
+  /** Where the words of a fault in these settings go, which no visitor sees. The console without it. */
+  log?: Log;
   fetch?: typeof globalThis.fetch;
 }
 
-/** An organization of Hallkeep. Nothing gives it yet. */
-export interface Organization {
-  id: string;
-  /** Its short name, which can change. Go by the id. */
-  name: string;
-}
-
-/** Who is signed in. */
-export interface Person {
-  /** The id that does not change. Keep this, and nothing else, as who they are. */
-  sub: string;
-  name?: string;
-  /** Left out unless Hallkeep knows that the address is theirs. */
-  email?: string;
-  emailVerified?: boolean;
-  organization?: Organization;
-}
-
-/** A sign-in to this app. */
-export interface Session {
-  person: Person;
-  /** For an API that checks it with `tokenCheck`. Keep it on the server. */
-  accessToken: string;
+/** A sign-in to this app: somebody, at one organization. A browser has one at a time. */
+export interface Session<Role extends string = string> extends Present<Role> {
+  /** For an API that checks it with `tokenCheck`. Keep it on the server: it is left out when the session
+   * is copied or made into JSON. */
+  readonly accessToken: string;
   /** When the access token ends. `session` gets a new one before that. */
   expiresAt: Date;
 }
 
-export interface Hallkeep {
+/** Where a sign-in leads. */
+export interface SignInOptions {
+  /** The id of the organization to sign in at. Whoever cannot open the app through it is refused.
+   * Without it somebody who has several is asked by Hallkeep. */
+  organization?: string;
+}
+
+export interface Hallkeep<Role extends string = string> {
   /** Answers the library's own routes, and gives null for every other request. */
   handle(request: Request): Promise<Response | null>;
-  /** Who is signed in in this browser, or null. When the access token is about to end, Hallkeep is
-   * asked whether they may still be. */
-  session(request: Request): Promise<Session | null>;
-  /** The same, asking Hallkeep now. */
-  refresh(request: Request): Promise<Session | null>;
+  /**
+   * Who is signed in in this browser, or null. When the access token is about to end, Hallkeep is asked
+   * whether they may still be, and what their roles are.
+   *
+   * **Give the organization that the page or the form is about,** as its address names it. Somebody who
+   * went over to another customer in another tab is then turned away with the code `organization`, where
+   * they would otherwise read or change the wrong one's.
+   */
+  session(request: Request, at?: At): Promise<Session<Role> | null>;
+  /** The same, asking Hallkeep now: before what cannot be undone. */
+  refresh(request: Request, at?: At): Promise<Session<Role> | null>;
   /** Where a link to sign in leads. `returnTo` is a path of this app. */
-  signInPath(returnTo?: string): string;
+  signInPath(returnTo?: string, options?: SignInOptions): string;
+  /** Where a link to sign up leads, for an app that takes people who are new. */
+  signUpPath(returnTo?: string, options?: SignInOptions): string;
+  /** Where a form sends its POST to go over to another organization: with the field `organization`, its
+   * id, or without it to be asked by Hallkeep, and with `return_to`, a path of this app. */
+  readonly switchPath: string;
   /** Where a form sends its POST to sign out. */
   readonly signOutPath: string;
+  /** A page that says what went wrong with `request`. For somebody at another organization it has the
+   * button to go over. */
+  problem(error: HallkeepError, request: Request): Response;
   /** Checks an access token of this app, in an API. */
   readonly check: TokenCheck;
+  /** Checks one and asks Hallkeep who that is by now, with their roles. */
+  readonly who: TokenWho<Role>;
 }
 
 /** How long a sign-in is kept at most. Hallkeep ends it sooner when the organization says so. */
@@ -83,7 +94,7 @@ const BEGUN = 10 * 60;
 const WAITING = 10;
 /** An access token that ends within this is replaced now. */
 const SOON = 30_000;
-const SCOPES = "openid profile email offline_access";
+const SCOPES = "openid profile email roles offline_access";
 const LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
 /** What a sign-in began with, sealed in a cookie of its own, so that two tabs do not share one. */
@@ -92,12 +103,13 @@ interface Begun {
   nonce: string;
   verifier: string;
   returnTo: string;
+  /** The organization that it was begun for, if one was named. */
+  organization?: string;
 }
 
-interface Kept {
+interface Kept extends Told {
   /** The key it is under, so that one that was moved in the store counts for nobody. */
   key: string;
-  person: Person;
   /** Hallkeep's id of this sign-in. */
   sid: string;
   refreshToken: string;
@@ -127,14 +139,6 @@ function redirect(to: string, cookies: string[] = []): Response {
 /** A route that was asked for in another way than it takes. */
 function method(allowed: string): Response {
   return new Response(null, { status: 405, headers: { allow: allowed } });
-}
-
-function person(sub: string, told: Record<string, unknown>): Person {
-  return {
-    sub,
-    ...(typeof told.name === "string" ? { name: told.name } : {}),
-    ...(typeof told.email === "string" ? { email: told.email, emailVerified: told.email_verified === true } : {}),
-  };
 }
 
 /** What of a failure may be logged. openid-client keeps on its errors what it read, an answer with
@@ -177,14 +181,18 @@ function failed(error: unknown): HallkeepError {
   return new HallkeepError("unavailable", "Hallkeep did not answer as it should. Try again in a moment.", cause);
 }
 
-export function createHallkeep(options: Options): Hallkeep {
-  const { issuer, clientId, clientSecret, store } = options;
+export function createHallkeep<const Role extends string = never>(options: Options<Role>): Hallkeep<Role> {
+  const { issuer, clientId, clientSecret, store, log = toConsole } = options;
   for (const [name, value] of Object.entries({ clientId, clientSecret, store })) {
     if (!value) throw new HallkeepError("settings", `The ${name} is missing. See the README of @hallkeep/js.`);
   }
+  if ([store.get, store.set, store.delete].some((one) => typeof one !== "function")) {
+    throw new HallkeepError("settings", "The store has to have get, set and delete. See the README of @hallkeep/js.");
+  }
   const app = appAddress(options.url);
-  const base = returnPath(options.path ?? "/auth").replace(/\/$/, "");
-  const after = returnPath(options.afterSignOut ?? "/");
+  const base = settingPath("path", options.path ?? "/auth").replace(/\/$/, "");
+  const after = settingPath("afterSignOut", options.afterSignOut ?? "/");
+  const present = presents<Role>(options.roles ?? []);
   const redirectUri = `${app.origin}${base}/callback`;
   const seals = sealer(options.secret);
   const read = issuerAt(issuer, clientId, clientSecret, options.fetch);
@@ -210,7 +218,7 @@ export function createHallkeep(options: Options): Hallkeep {
     const sealed = await store.get(key);
     if (!sealed) return undefined;
     const kept = await seals.open<Kept>("hallkeep-record", sealed);
-    if (!kept || kept.key !== key) return undefined;
+    if (!kept || kept.key !== key || !kept.organization) return undefined;
     if (await store.get(under("ended", kept.sid))) {
       await store.delete(key);
       return undefined;
@@ -222,7 +230,20 @@ export function createHallkeep(options: Options): Hallkeep {
     await store.set(kept.key, await seals.seal("hallkeep-record", kept, KEPT), KEPT);
   }
 
-  const shown = (kept: Kept): Session => ({ person: kept.person, accessToken: kept.accessToken, expiresAt: new Date(kept.accessEnds) });
+  function shown(kept: Kept): Session<Role> {
+    const session = { ...present(kept), expiresAt: new Date(kept.accessEnds) };
+    // Not among what is copied, so that a page that is given the session does not carry the token along.
+    return Object.defineProperty(session, "accessToken", { value: kept.accessToken, enumerable: false }) as Session<Role>;
+  }
+
+  const late = () =>
+    new HallkeepError("settings", "The store does not give what was written to it last, so people are signed out. It has to do so from every copy of the app: a database or Redis does, Workers KV does not.");
+
+  /** Ends a sign-in to this app at Hallkeep, and leaves them signed in there. That it is over here does not
+   * wait for it. */
+  async function giveBack(configuration: oidc.Configuration, refreshToken: string): Promise<void> {
+    await oidc.tokenRevocation(configuration, refreshToken).catch(() => undefined);
+  }
 
   /** Once more when the answer was lost: within 30 seconds Hallkeep gives the same one again. */
   async function twice<T>(ask: () => Promise<T>): Promise<T> {
@@ -234,7 +255,7 @@ export function createHallkeep(options: Options): Hallkeep {
     }
   }
 
-  async function ask(key: string): Promise<Session | null> {
+  async function ask(key: string): Promise<Session<Role> | null> {
     const { configuration } = await read();
     // What is in the store now, and not what a request read before: each refresh token is used once.
     const kept = await load(key);
@@ -257,29 +278,43 @@ export function createHallkeep(options: Options): Hallkeep {
     } catch (error) {
       return over(error);
     }
-    const claims = tokens.claims();
-    if (claims && claims.sub !== kept.person.sub) {
+    const refreshToken = tokens.refresh_token ?? kept.refreshToken;
+    /** What they had here is somebody else's or another organization's, so nothing of it goes on. */
+    const another = async (): Promise<never> => {
       await store.delete(key);
-      throw new HallkeepError("sign_in", "Hallkeep answered for somebody else than who signed in. Sign in again.");
-    }
+      await giveBack(configuration, refreshToken);
+      throw new HallkeepError("sign_in", "Hallkeep answered for somebody else, or for another organization, than this sign-in is for. Sign in again.");
+    };
+    const claims = tokens.claims();
+    if (claims && (claims.sub !== kept.person.sub || claimedId(claims) !== kept.organization.id)) return another();
     // Signed out while Hallkeep was asked: it stays so.
     if (!(await load(key))) return null;
     const next: Kept = {
       ...kept,
-      refreshToken: tokens.refresh_token ?? kept.refreshToken,
+      refreshToken,
       accessToken: tokens.access_token,
       accessEnds: Date.now() + (tokens.expiresIn() ?? 0) * 1000,
       idToken: tokens.id_token ?? kept.idToken,
     };
     // Kept before anything else is asked: the token that was used up is good for nothing now.
     await keep(next);
+    let says: Record<string, unknown>;
     try {
-      const told = await oidc.fetchUserInfo(configuration, next.accessToken, kept.person.sub);
-      next.person = person(kept.person.sub, told);
+      says = await oidc.fetchUserInfo(configuration, next.accessToken, kept.person.sub);
     } catch (error) {
       return over(error);
     }
-    if (!(await load(key))) return null;
+    const found = told(kept.person.sub, kept.organization.id, says);
+    if (!found) return another();
+    Object.assign(next, found);
+    const now = await load(key);
+    if (!now) return null;
+    if (now.refreshToken !== refreshToken) {
+      // The one from before again: whoever reads next would send a token that was used up.
+      if (now.refreshToken === kept.refreshToken) throw late();
+      // Another process went on from what this one wrote, and has asked later.
+      return shown(now);
+    }
     await keep(next);
     return shown(next);
   }
@@ -288,8 +323,8 @@ export function createHallkeep(options: Options): Hallkeep {
   // what one request began never comes to another once the first has ended: there each asks, and gets
   // Hallkeep's same answer.
   const shares = globalThis.navigator?.userAgent !== "Cloudflare-Workers";
-  const asking = new Map<string, Promise<Session | null>>();
-  function refreshed(key: string): Promise<Session | null> {
+  const asking = new Map<string, Promise<Session<Role> | null>>();
+  function refreshed(key: string): Promise<Session<Role> | null> {
     if (!shares) return ask(key);
     let running = asking.get(key);
     if (!running) {
@@ -299,13 +334,19 @@ export function createHallkeep(options: Options): Hallkeep {
     return running;
   }
 
-  async function signIn(request: Request, url: URL): Promise<Response> {
+  /** Sends the browser to Hallkeep, to come back signed in at the organization that is named. */
+  async function begin(request: Request, wanted: { returnTo: string | null; organization: string | null; isNew?: boolean }): Promise<Response> {
+    const organization = wanted.organization === null ? undefined : organizationId(wanted.organization);
+    if (wanted.organization !== null && !organization) {
+      throw new HallkeepError("sign_in", "This link names an organization by something that is no id. Sign in without it.");
+    }
     const { configuration } = await read();
     const begun: Begun = {
       state: oidc.randomState(),
       nonce: oidc.randomNonce(),
       verifier: oidc.randomPKCECodeVerifier(),
-      returnTo: returnPath(url.searchParams.get("return_to")),
+      returnTo: returnPath(wanted.returnTo),
+      ...(organization ? { organization } : {}),
     };
     const to = oidc.buildAuthorizationUrl(configuration, {
       redirect_uri: redirectUri,
@@ -314,6 +355,8 @@ export function createHallkeep(options: Options): Hallkeep {
       nonce: begun.nonce,
       code_challenge: await oidc.calculatePKCECodeChallenge(begun.verifier),
       code_challenge_method: "S256",
+      ...(organization ? { organization } : {}),
+      ...(wanted.isNew ? { prompt: "create" } : {}),
     });
     // The oldest of too many go, or the browser's cookies would outgrow what a server reads.
     const waiting = [...cookiesOf(request).keys()].filter((one) => one.startsWith(begunName)).sort();
@@ -322,6 +365,32 @@ export function createHallkeep(options: Options): Hallkeep {
     const cookie = `${begunName}${Date.now().toString(36)}-${begun.state.slice(0, 16)}`;
     const sealed = await seals.seal("hallkeep-begin", begun, BEGUN);
     return redirect(to.href, [...dropped, setCookie(cookie, sealed, BEGUN)]);
+  }
+
+  /** A link to sign in or up. Anybody can write one, so it takes nobody from one organization to another. */
+  async function signIn(request: Request, url: URL, isNew: boolean): Promise<Response> {
+    const organization = url.searchParams.get("organization");
+    if (organization !== null) {
+      const key = await keyOf(request);
+      const kept = key ? await load(key) : undefined;
+      if (kept) mustBeAt(organization, kept.organization);
+    }
+    return begin(request, { returnTo: url.searchParams.get("return_to"), organization, isNew });
+  }
+
+  /** The cookie does not come with another site's form. This turns away a sister host's too. */
+  function isFromHere(request: Request): boolean {
+    const site = request.headers.get("sec-fetch-site");
+    const origin = request.headers.get("origin");
+    return site ? site === "same-origin" || site === "none" : origin === null || origin === app.origin;
+  }
+
+  async function change(request: Request): Promise<Response> {
+    if (!isFromHere(request)) return new Response("Change the organization from a page of this app.", { status: 403 });
+    const long = (request.headers.get("content-length") ?? "0").length > 5;
+    const sent = new URLSearchParams(long ? "" : await request.text().catch(() => ""));
+    // Where they are now stays until they are back, so nothing is lost when they turn around.
+    return begin(request, { returnTo: sent.get("return_to"), organization: sent.get("organization") });
   }
 
   async function callback(request: Request, url: URL): Promise<Response> {
@@ -340,7 +409,7 @@ export function createHallkeep(options: Options): Hallkeep {
     const answered = new URL(redirectUri);
     answered.search = url.search;
     let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
-    let told: Record<string, unknown>;
+    let says: Record<string, unknown>;
     try {
       tokens = await oidc.authorizationCodeGrant(configuration, answered, {
         expectedState: begun.state,
@@ -348,7 +417,7 @@ export function createHallkeep(options: Options): Hallkeep {
         pkceCodeVerifier: begun.verifier,
         idTokenExpected: true,
       });
-      told = await oidc.fetchUserInfo(configuration, tokens.access_token, tokens.claims()!.sub);
+      says = await oidc.fetchUserInfo(configuration, tokens.access_token, tokens.claims()!.sub);
     } catch (error) {
       if (error instanceof oidc.AuthorizationResponseError) {
         throw new HallkeepError("sign_in", `Hallkeep did not sign you in: ${error.error_description ?? error.error}`, { cause: kind(error) });
@@ -363,20 +432,33 @@ export function createHallkeep(options: Options): Hallkeep {
       throw new HallkeepError("settings", "Hallkeep gave no refresh token, so the app could not see when access ends. Turn on offline access for it: hallkeep app change <app> --offline-access true");
     }
 
+    const at = claimedId(claims);
+    if (!at) {
+      throw new HallkeepError("settings", "The ID token names no organization. Check that the issuer is a Hallkeep, and not one older than this library.");
+    }
+    const found = told(claims.sub, at, says);
+    if (!found || (begun.organization && begun.organization !== at)) {
+      await giveBack(configuration, tokens.refresh_token);
+      throw new HallkeepError("sign_in", "Hallkeep signed you in at another organization than was asked for, so it was not taken. Sign in again.");
+    }
+
     const id = random();
     const key = under("signed-in", await digest(id));
-    // Who was signed in here before, if anyone, is replaced.
-    const before = await keyOf(request);
-    if (before) await store.delete(before);
     await keep({
+      ...found,
       key,
-      person: person(claims.sub, told),
       sid: claims.sid,
       refreshToken: tokens.refresh_token,
       accessToken: tokens.access_token,
       accessEnds: Date.now() + (tokens.expiresIn() ?? 0) * 1000,
       idToken: tokens.id_token!,
     });
+    if ((await load(key))?.refreshToken !== tokens.refresh_token) throw late();
+    // Who was signed in here before, if anyone, is replaced, and that sign-in ends at Hallkeep too.
+    const before = await keyOf(request);
+    const replaced = before ? await load(before) : undefined;
+    if (before) await store.delete(before);
+    if (replaced) await giveBack(configuration, replaced.refreshToken);
     return redirect(`${app.origin}${begun.returnTo}`, [
       setCookie(cookie, "", 0),
       setCookie(name, await seals.seal("hallkeep-session", id, KEPT), KEPT),
@@ -384,12 +466,7 @@ export function createHallkeep(options: Options): Hallkeep {
   }
 
   async function signOut(request: Request): Promise<Response> {
-    // The cookie does not come with another site's form. This turns away a sister host's too.
-    const site = request.headers.get("sec-fetch-site");
-    const origin = request.headers.get("origin");
-    if (site ? site !== "same-origin" && site !== "none" : origin !== null && origin !== app.origin) {
-      return new Response("Sign out from a page of this app.", { status: 403 });
-    }
+    if (!isFromHere(request)) return new Response("Sign out from a page of this app.", { status: 403 });
     const gone = [setCookie(name, "", 0)];
     const key = await keyOf(request);
     const kept = key ? await load(key) : undefined;
@@ -425,7 +502,12 @@ export function createHallkeep(options: Options): Hallkeep {
         requiredClaims: ["exp", "iat", "jti"],
         clockTolerance: 5,
       }));
-    } catch {
+    } catch (error) {
+      if (keysAreAway(error)) {
+        // Nothing is known of the token, so Hallkeep has to send it again.
+        const why = "Hallkeep's keys could not be read. Send it again.";
+        return Response.json({ error: "temporarily_unavailable", error_description: why }, { status: 503, headers: { "cache-control": "no-store" } });
+      }
       return refuse("The logout token is not one of this Hallkeep for this app, or it has ended.");
     }
     const events = claims.events as Record<string, unknown> | undefined;
@@ -437,8 +519,22 @@ export function createHallkeep(options: Options): Hallkeep {
     return new Response(null, { status: 200, headers: { "cache-control": "no-store" } });
   }
 
-  function problem(error: HallkeepError): Response {
-    const html = `<!doctype html><meta charset="utf-8"><title>Sign-in</title><p>${escaped(error.message)}</p><p><a href="${base}/sign-in">Sign in</a></p>`;
+  /** The page that `request` was for, to go back to: of a link to sign in the one that it leads to, and of
+   * a form none, since what it sent is not sent again. */
+  function wanted(request: Request): string {
+    const { pathname, search, searchParams } = new URL(request.url);
+    if (pathname.startsWith(`${base}/`)) return returnPath(searchParams.get("return_to"));
+    return request.method === "GET" ? returnPath(`${pathname}${search}`) : "/";
+  }
+
+  function problem(error: HallkeepError, request: Request): Response {
+    const { organization } = error;
+    const field = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escaped(value)}">`;
+    const onward =
+      error.code === "organization" && organization
+        ? `<form method="post" action="${base}/switch">${field("organization", organization)}${field("return_to", wanted(request))}<button>Go to the other organization</button></form><p><a href="/">Stay here</a></p>`
+        : `<p><a href="${escaped(signInPath(wanted(request)))}">Sign in</a></p>`;
+    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in</title><p>${escaped(error.shown)}</p>${onward}</html>`;
     return new Response(html, {
       status: error.status,
       headers: {
@@ -450,39 +546,56 @@ export function createHallkeep(options: Options): Hallkeep {
     });
   }
 
+  function leads(route: string, returnTo?: string, { organization }: SignInOptions = {}): string {
+    const query = new URLSearchParams();
+    if (returnTo) query.set("return_to", returnTo);
+    if (organization !== undefined) query.set("organization", organization);
+    return `${base}/${route}${query.size > 0 ? `?${query}` : ""}`;
+  }
+  const signInPath = (returnTo?: string, options?: SignInOptions) => leads("sign-in", returnTo, options);
+
   async function handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
     const route = url.pathname.startsWith(`${base}/`) ? url.pathname.slice(base.length + 1) : "";
     const get = request.method === "GET";
     const post = request.method === "POST";
     try {
-      if (route === "sign-in") return get ? await signIn(request, url) : method("GET");
+      return await noting(log, () => answer());
+    } catch (error) {
+      if (error instanceof HallkeepError) return problem(error, request);
+      throw error;
+    }
+
+    async function answer(): Promise<Response | null> {
+      if (route === "sign-in" || route === "sign-up") return get ? await signIn(request, url, route === "sign-up") : method("GET");
+      if (route === "switch") return post ? await change(request) : method("POST");
       if (route === "callback") return get ? await callback(request, url) : method("GET");
       if (route === "sign-out") return post ? await signOut(request) : method("POST");
       if (route === "backchannel") return post ? await backchannel(request) : method("POST");
       return null;
-    } catch (error) {
-      if (error instanceof HallkeepError) return problem(error);
-      throw error;
     }
   }
 
+  /** The sign-in of this browser, held against the organization that is asked for before Hallkeep is. */
+  async function here(request: Request, at: At = {}, now = false): Promise<Session<Role> | null> {
+    const key = await keyOf(request);
+    const kept = key ? await load(key) : undefined;
+    if (!key || !kept) return null;
+    mustBeAt(at.organization, kept.organization);
+    return !now && kept.accessEnds - Date.now() > SOON ? shown(kept) : refreshed(key);
+  }
+
+  const tokens = { issuer, clientId, log, ...(options.fetch ? { fetch: options.fetch } : {}) };
   return {
     handle,
-    async session(request) {
-      const key = await keyOf(request);
-      const kept = key ? await load(key) : undefined;
-      if (!key || !kept) return null;
-      return kept.accessEnds - Date.now() > SOON ? shown(kept) : refreshed(key);
-    },
-    async refresh(request) {
-      const key = await keyOf(request);
-      return key ? refreshed(key) : null;
-    },
-    signInPath(returnTo) {
-      return returnTo ? `${base}/sign-in?return_to=${encodeURIComponent(returnTo)}` : `${base}/sign-in`;
-    },
+    session: (request, at) => noting(log, () => here(request, at)),
+    refresh: (request, at) => noting(log, () => here(request, at, true)),
+    signInPath,
+    signUpPath: (returnTo, options) => leads("sign-up", returnTo, options),
+    switchPath: `${base}/switch`,
     signOutPath: `${base}/sign-out`,
-    check: tokenCheck({ issuer, clientId, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    problem,
+    check: tokenCheck(tokens),
+    who: tokenWho<Role>({ ...tokens, roles: options.roles ?? [] }),
   };
 }
