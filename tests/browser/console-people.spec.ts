@@ -4,7 +4,7 @@ import { App } from "./app.ts";
 import { addPeople, ask, beside, held, northwind, pictures, title } from "./console.ts";
 import { changed, leftApp } from "./console-people-departure.ts";
 import { Device } from "./device.ts";
-import { expect, type Hallkeep, test } from "./hallkeep.ts";
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 /** Another person at a device of their own. */
 async function somebody(browser: Browser): Promise<Page> {
@@ -694,6 +694,37 @@ test("several leave at once, or none does", async ({ hallkeep, device: _, page }
   await expect(leaf.getByRole("heading", { level: 1 })).toContainText("2 people leave on 30 June");
   await leaf.getByRole("button", { name: "Open Mina Okafor" }).click();
   await expect(leaf).toContainText("30 June");
+});
+
+test("an agent's request to end several says how many, and names each", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const plain = Array.from({ length: 12 }, (_none, at) => `Plain ${at}`);
+  await addPeople(
+    hallkeep,
+    ["Kim Lind", ...plain].map((name) => ({
+      name,
+      address: `${name.toLowerCase().replace(" ", ".")}@example.com`,
+    })),
+  );
+  await hallkeep.database.unsafe(`SET session_replication_role = replica;
+    INSERT INTO hallkeep.membership_roles (organization_id, membership_id, role_id)
+      SELECT m.organization_id, m.id, r.id FROM hallkeep.memberships m
+      JOIN hallkeep.roles r USING (organization_id)
+      WHERE m.address = 'kim.lind@example.com' AND r.key = 'admin' AND r.app_id IS NULL;
+    SET session_replication_role = origin`);
+  hallkeep.manage();
+  const addresses = ["kim.lind@example.com", ...plain.map((_, at) => `plain.${at}@example.com`)];
+  await page.goto(hallkeep.asks("person", "end", ...addresses, "--yes"));
+  await expect(page.getByRole("button", { name: /^Yes, end the membership of/ })).toHaveText(
+    /Kim Lind.*, and 12 more things$/,
+  );
+  for (const name of plain) {
+    await expect(page.getByText(`End the membership of "${name}"`)).toBeVisible();
+  }
 });
 
 test("the report says all that Hallkeep does, also what it could not read or do", async ({

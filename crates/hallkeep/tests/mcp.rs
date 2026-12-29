@@ -1085,6 +1085,39 @@ async fn a_plan_knows_what_agents_have_taken_that_day() {
     assert!(change(vec![address(12)]), "one more that day is too many");
 }
 
+/// More than ten lose their place with one list, and that waits for a person, whoever they are. The agent
+/// is told so before it sends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_of_those_who_leave_is_said_to_wait() {
+    let place = Place::new().await;
+    let mut agent = place.agent(&place.key("ops", Role::Admin).await);
+    let member = place.a.member.membership;
+    let database = &place.server.database;
+    database
+        .run("INSERT INTO people (id, name) SELECT gen_random_uuid(), 'Plain ' || n FROM generate_series(1, 11) n")
+        .await;
+    database
+        .run(&format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), (SELECT organization_id FROM memberships WHERE id = '{member}'),
+                id, name, replace(lower(name), ' ', '.') || '@example.com', true
+            FROM people WHERE name LIKE 'Plain %'"
+        ))
+        .await;
+    let ids = database
+        .value("SELECT string_agg(id::text, ',') FROM memberships WHERE name LIKE 'Plain %'")
+        .await;
+    let ids: Vec<&str> = ids.split(',').collect();
+    let will = |said: &Value| said["will_it_wait"].as_str().unwrap().to_owned();
+
+    let ten = agent.does("person_leaves", json!({ "people": ids[..10] }));
+    assert!(will(&ten).starts_with("No, unless"), "{ten}");
+    let eleven = agent.does("person_leaves", json!({ "people": ids }));
+    assert!(will(&eleven).starts_with("Yes."), "{eleven}");
+    let sent = agent.does("person_leaves", json!({ "people": ids, "now": true }));
+    assert!(sent["waits"].is_object() || sent["waits"] == true, "{sent}");
+}
+
 /// Somebody leaves: first what will end, then the end of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn somebody_leaves_with_a_tool() {

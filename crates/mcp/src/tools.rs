@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hallkeep_core::{MOST_ENDED_AT_ONCE, by_others};
+use hallkeep_core::{MOST_ENDED_AT_ONCE, MOST_LOSE_ACCESS, by_others};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -2002,7 +2002,7 @@ async fn person_leaves<A: Asks>(asks: &A, mut sent: PersonLeaves) -> Done {
 
 const WILL_END: &str = "Their membership, every sign-in of theirs as a member here to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.";
 
-/// Whether an agent's request to end these would wait, as far as their roles say.
+/// Whether an agent's request to end these would wait, as far as their number and their roles say.
 async fn will_wait<A: Asks>(asks: &A, before: &[Value]) -> Result<&'static str, NotDone> {
     let settings = ask(asks, Ask::get([])).await?;
     let has = |role: &str| {
@@ -2016,6 +2016,10 @@ async fn will_wait<A: Asks>(asks: &A, before: &[Value]) -> Result<&'static str, 
         }
         (_, true) if asks_first => {
             "Yes. An admin or an owner has to allow it, and not the one who leaves."
+        }
+        // Each one who leaves loses their place here, so they alone are too many to go unasked.
+        _ if asks_first && before.len() > MOST_LOSE_ACCESS => {
+            "Yes. So many lose access at once that an admin or an owner has to allow it, and not one who leaves."
         }
         _ => "No, unless agents have taken access from many people within a day.",
     })
