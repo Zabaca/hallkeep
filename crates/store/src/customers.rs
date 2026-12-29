@@ -930,7 +930,7 @@ async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
         DELETE FROM access WHERE organization_id = '{customer}' AND app_id = '{app}';
         INSERT INTO access (organization_id, id, app_id, membership_id)
         VALUES ('{customer}', gen_random_uuid(), '{app}', '{taken}')",
-        short = &hash[..12],
+        short = hash.chars().take(12).collect::<String>(),
         org = maker.organization,
         app = maker.app,
         agent = agent.as_uuid(),
