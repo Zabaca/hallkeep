@@ -995,7 +995,7 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - **A line in Settings,** "The certificate that apps trust", once there is one: until when it is good, how many apps still use the old one, or that it does not open. Where that cannot be read, the other settings are shown without it.
 - **The page** follows how far it is: one certificate; a new one that nothing uses yet; some apps on each; all on the new one. "Make a new certificate" makes it and begins with it while each app stays. If that stops halfway, the page offers to go on or to take the new one away.
 - **Each app** has its steps, the certificate, and "Slack has it: use the new one". Then the way to open it, and the way back. The old one can be ended once no app uses it.
-- **Somebody may have the key:** first what they can do until the certificate is out of each app, with the names, then a tick, then all at once. If it stops halfway, the page says that the old key is not ended, also to whoever comes later, and the button goes on from there. It never makes a third key. In the end it says that the old certificate has to come out of every app, and names those that have to get the new one.
+- **Somebody may have the key:** first what they can do until the certificate is out of each app, with the names, then a tick, then all at once. If it stops halfway, the page says that the old key is not ended, also to whoever comes later, and the button goes on from there. It never makes a third key. In the end it names every app, since the old certificate has to come out of each, and those that have to get the new one.
 - **The key does not open:** the same without that question, and nobody is offered to begin while the apps stay with it.
 - **On Home,** for whoever may change apps: a certificate that ends within 60 days or has ended, the old one too as long as an app is answered with it, a change left for 7 days, a key that does not open. The worst alone is said.
 - **The first line of an app's page** says when nobody was sent there since its certificate was changed. It is from the log: the app's own change, or one of all apps at once.
@@ -1005,6 +1005,8 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 
 - **The new one is the one that was made later,** also when the command turned all apps back to the other. Then the page offers to begin with it once more, or to take it away.
 - **"Nobody can use it"** speaks of this organization alone: "Nobody of Northwind Dental can use it". An app can be open to people of others, and that is not told.
+- **"5 apps trust it"** is "5 apps are answered with it. An app that does not have it lets nobody in. One that still has an older one trusts that one too." So it is true also for whoever comes after all went over at once.
+- **The old certificate stands beside the way back,** since an app that takes a single one has the new one in its place by then.
 - **What was refused or failed** stands at the top until the next press, since its button is gone when something else was done meanwhile.
 - "Nobody notices" is not true of every app. One that reads our metadata again by itself and keeps only the last certificate (passport-saml-metadata 5.0.0, as it comes) is out as soon as a new one is there. The page says so beside the button and after it, and to change that one first.
 - After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
@@ -1012,6 +1014,6 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 
 **Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Ten deciding lines were broken one at a time, and each was red.
 
-**Not checked:** Firefox and WebKit. The whole browser suite. A real app that others make: `scripts/test-saml-apps` does that for the command. More than 200 apps, which is by reading only.
+**Not checked:** Firefox and WebKit. The whole browser suite. A real app that others make: `scripts/test-saml-apps` does that for the command.
 
 **Left:** when the *new* key does not open while the old one does, the page says so and lets each app go back; to end the new one takes the command. An app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.

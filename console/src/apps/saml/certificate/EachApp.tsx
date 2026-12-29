@@ -115,11 +115,17 @@ const Rows = ({
               </details>
             )}
             {may && !isOld && before !== undefined && before.certificate !== null && (
-              <ActionButton
-                label={words.back(app.title)}
-                busyLabel={words.goingBack}
-                action={() => done(goOver(api, before, app.id), words.wentBack(app.title))}
-              />
+              <>
+                <details className="quiet-details">
+                  <summary>{words.needsOld(app.title)}</summary>
+                  <OneCertificate of={before.certificate} />
+                </details>
+                <ActionButton
+                  label={words.back(app.title)}
+                  busyLabel={words.goingBack}
+                  action={() => done(goOver(api, before, app.id), words.wentBack(app.title))}
+                />
+              </>
             )}
           </li>
         );

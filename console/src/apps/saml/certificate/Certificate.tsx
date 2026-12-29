@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../../../api/organization.ts";
-import { type ReadList, readAgain, useList, useRead } from "../../../api/read.ts";
+import { readAgain, useAll, useRead } from "../../../api/read.ts";
 import { Thing } from "../../../app/Page.tsx";
 import { ActionButton, buttonClass } from "../../../kit/Button.tsx";
 import { Confirm } from "../../../kit/Confirm.tsx";
@@ -8,7 +8,6 @@ import { ProblemView } from "../../../kit/ProblemView.tsx";
 import { moveFocus } from "../../../lib/focus.ts";
 import { type Load, ready } from "../../../lib/load.ts";
 import { type Problem, toProblem } from "../../../lib/problem.ts";
-import { More } from "../../../log/Happened.tsx";
 import { words as settings } from "../../../settings/words.ts";
 import { theDate } from "../../when.ts";
 import { words } from "./Certificate.words.ts";
@@ -46,7 +45,8 @@ interface Said {
 /** The certificate that every app with SAML trusts: until when it is good, who has it, and going over to a new one. */
 export const Certificate = () => {
   const login = useRead("/saml", {});
-  const apps = useList("/apps", {}, {});
+  // Each of them: the first page can be without one that uses SAML.
+  const apps = useAll("/apps", {});
   const both: Load<{ login: Login; apps: App[] }> =
     login.load.state !== "ready"
       ? login.load
@@ -55,12 +55,12 @@ export const Certificate = () => {
         : ready({ login: login.load.value, apps: apps.load.value });
   return (
     <Thing of={both} kind={settings.title} title={() => words.title}>
-      {(it) => <Whole {...it} list={apps} />}
+      {(it) => <Whole {...it} />}
     </Thing>
   );
 };
 
-const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadList<App> }) => {
+const Whole = ({ login, apps }: { login: Login; apps: App[] }) => {
   const may = useOrganization().may("manage_apps");
   const api = useApi();
   const [said, setSaid] = useState<Said>();
@@ -85,9 +85,9 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
   const [active, next, old] = [activeOf(login), newOf(login), oldOf(login)];
   const back = isTurnedBack(login);
   if (active === undefined) return <p>{words.none}</p>;
-  const more = list.more !== undefined;
   const users = usersOf(apps, login);
   const all = users.map((one) => one.app);
+  const titles = all.map((app) => app.title);
   const onOld = users.filter((one) => one.isOld).map((one) => one.app);
   const closed = login.notes.filter((note) => note.code === "saml_key_closed");
   const ends = login.notes.find((note) => note.code === "saml_certificate_ends");
@@ -115,11 +115,10 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
         <>
           <h2>
             {stage === "changed"
-              ? words.all(users.length, more)
-              : words.how(all.length - onOld.length, all.length, more)}
+              ? words.all(users.length)
+              : words.how(all.length - onOld.length, all.length)}
           </h2>
           <EachApp login={login} users={users} done={done} />
-          <More of={list} />
           <p>
             {back ? words.addedOld : words.added}{" "}
             {old.certificate !== null && words.oldEnds(theDate(old.certificate.ends_at))}
@@ -147,8 +146,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
               <b>{ends?.detail ?? words.good(theDate(active.certificate.ends_at))}</b>
             </p>
           )}
-          <Trusting apps={all} more={more} />
-          <More of={list} />
+          <Trusting apps={all} opens={active.certificate !== null} />
           {active.certificate !== null && <OneCertificate of={active.certificate} />}
           {may && stage === "made" && next !== undefined && active.certificate !== null && (
             <div className="stack-tight">
@@ -184,18 +182,9 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
               <p>{words.closedThen(all.length)}</p>
               <ActionButton
                 tone="main"
-                label={words.closedAll(all.length, more)}
+                label={words.closedAll(all.length)}
                 busyLabel={words.changing}
-                action={() =>
-                  done(
-                    leaveAtOnce(api, active),
-                    words.outNow(
-                      all.length,
-                      all.map((app) => app.title),
-                      more,
-                    ),
-                  )
-                }
+                action={() => done(leaveAtOnce(api, active), words.outNow(titles, titles))}
               />
             </div>
           )}
@@ -205,9 +194,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
         <Stolen
           old={isTwo ? old : active}
           trust={all}
-          // Which stay is known of all, however many apps were read.
-          out={isTwo ? (back ? onOld : login.apps_staying) : all}
-          more={more}
+          out={isTwo ? onOld : all}
           isOther={isTwo}
           done={done}
         />
@@ -223,14 +210,12 @@ const Stolen = ({
   old,
   trust,
   out,
-  more,
   isOther,
   done,
 }: {
   old: Key | undefined;
   trust: App[];
   out: readonly { title: string }[];
-  more: boolean;
   isOther: boolean;
   done: Done;
 }) =>
@@ -241,15 +226,14 @@ const Stolen = ({
       old={old}
       trust={trust}
       out={out.map((app) => app.title)}
-      more={more}
       isOther={isOther}
       done={done}
     />
   );
 
-const Trusting = ({ apps, more }: { apps: readonly App[]; more: boolean }) => (
+const Trusting = ({ apps, opens }: { apps: readonly App[]; opens: boolean }) => (
   <div className="stack-tight">
-    <p>{words.trust(apps.length, more)}</p>
+    <p>{words.trust(apps.length, opens)}</p>
     {apps.length > 0 && (
       <ul aria-label={words.list}>
         {apps.map((app) => (

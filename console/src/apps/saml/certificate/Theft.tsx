@@ -15,14 +15,12 @@ export const Theft = ({
   old,
   trust,
   out,
-  more,
   isOther,
   done,
 }: {
   old: Key;
   trust: readonly App[];
   out: readonly string[];
-  more: boolean;
   /** There is a new one already, and this is about the one from before. */
   isOther: boolean;
   done: Done;
@@ -31,14 +29,21 @@ export const Theft = ({
   const [knows, setKnows] = useState(false);
   // Where it stopped halfway they are changed already, and do not have the new one all the same.
   const changed = useRef(new Set<string>());
-  const alone = out.length === 1 && !more ? out[0] : undefined;
+  const alone = out.length === 1 ? out[0] : undefined;
   const act = () => {
     if (out.length > 0 && !knows) {
       throw new ProblemError({ code: "value_missing", title: words.tickFirst, detail: "" });
     }
     for (const title of out) changed.current.add(title);
     const those = [...changed.current].sort((one, other) => one.localeCompare(other));
-    return done(leaveAtOnce(api, old), words.outNow(trust.length, those, more), { old });
+    return done(
+      leaveAtOnce(api, old),
+      words.outNow(
+        trust.map((app) => app.title),
+        those,
+      ),
+      { old },
+    );
   };
   return (
     <details className="connection">
@@ -46,7 +51,7 @@ export const Theft = ({
       <div className="stack-tight">
         {trust.length > 0 && (
           <>
-            <p>{words.theft(trust.length, more)}</p>
+            <p>{words.theft(trust.length)}</p>
             <ul>
               {trust.map((app) => (
                 <li key={app.id}>{app.title}</li>
@@ -59,7 +64,7 @@ export const Theft = ({
         {out.length > 0 && (
           <Tick
             name="knows"
-            label={words.know(out.length, more, alone)}
+            label={words.know(out.length, alone)}
             note={words.knowNote}
             value={knows}
             onChange={setKnows}
@@ -67,7 +72,7 @@ export const Theft = ({
         )}
         <ActionButton
           tone="danger"
-          label={words.allNow(out.length, more, alone, !isOther && out.length === 0)}
+          label={words.allNow(out.length, alone, !isOther && out.length === 0)}
           busyLabel={words.changing}
           action={act}
         />
