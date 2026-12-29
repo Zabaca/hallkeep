@@ -85,20 +85,7 @@ jobs:
       matrix:
         machine: ${{ fromJSON(needs.plan.outputs.machines) }}
     env:
-      HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
       MACHINE: ${{ matrix.machine }}
-    services:
-      postgres:
-        # The version in scripts/test-postgres.
-        image: postgres:18.7-alpine
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ['127.0.0.1:5432:5432']
-        options: >-
-          --tmpfs /var/lib/postgresql
-          --health-cmd "pg_isready --host 127.0.0.1"
-          --health-interval 2s
-          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,6 +97,8 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.154
       - run: gh run download "$GITHUB_RUN_ID" --name mutants-plan --dir target/night
+      # The database is that of scripts/test-postgres. One that GitHub starts takes 100 connections, which all tests
+      # together run out of, and then nothing is judged here.
       - run: scripts/mutants-night share "$MACHINE" "$MACHINES"
         env:
           MACHINES: ${{ strategy.job-total }}
