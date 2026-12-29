@@ -1621,7 +1621,7 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
-        if route.id == "turn_off_outside_login" {
+        if ["turn_off_outside_login", "open_outside_login_to_customers"].contains(&route.id) {
             let on = "UPDATE outside_logins SET disabled_at = NULL";
             api.fixture.database.run(on).await;
         }
