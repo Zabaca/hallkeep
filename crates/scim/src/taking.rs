@@ -161,6 +161,34 @@ impl App {
         Err(fault.unwrap_or(Fault::NotSure))
     }
 
+    /// The same for an account that was known as somebody else's here until now, and that is this person's by a yes which
+    /// named both. Whoever had it is not to be among `everybody`.
+    ///
+    /// Where the app says by no id whose the account is, it is theirs by the yes alone, which the caller keeps.
+    pub async fn hand_over(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        seen: &AppAccount,
+        everybody: &Everybody,
+        now: OffsetDateTime,
+    ) -> Result<AppAccount, Fault> {
+        let step = self.look_up(sends, person, everybody, now).await?;
+        if let Step::Unclear(Unclear::AnotherId(_)) = step {
+            return self.take_over(sends, person, seen, everybody, now).await;
+        }
+        let there = step.account().ok_or(Fault::Different)?;
+        // Done before, when nobody was there any more to hear of it.
+        let is_done = matches!(step, Step::Matched { .. })
+            && there.id == seen.id
+            && !matching::has_new_address(person, seen, there);
+        if person.should == Should::HaveNone || there != seen && !is_done {
+            return Err(Fault::Different);
+        }
+        let taken = self.take(sends, person, &step, now).await?;
+        taken.account.ok_or(Fault::Different)
+    }
+
     /// The same where our id cannot take the place of the other one: by the yes alone.
     async fn take_as_it_is(
         &self,

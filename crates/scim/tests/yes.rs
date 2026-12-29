@@ -538,10 +538,8 @@ async fn an_account_with_the_address_of_somebody_who_works_here_waits_for_a_pers
         ));
         assert_eq!(step.strange(), [strange(KIM, &people[1..2])]);
         assert!(step.waits_for_a_person());
-        assert_eq!(
-            whole.steps[1].1,
-            Step::Unclear(Unclear::SomebodyElses(gone.id.into()))
-        );
+        let theirs = ("another", vec![gone.id.into()], Some(at.as_str()));
+        assert_eq!(whose(&whole.steps[1].1), theirs);
         // One who is looked up alone is held against the others.
         let alone = app.look_up(&peer, &gone, &nobody(), NOW).await.unwrap();
         assert!(alone.waits_for_a_person());
@@ -1182,10 +1180,11 @@ async fn two_people_who_lead_to_one_account_are_both_said() {
     let peer = StandIn::new(STRICT);
     let app = app(&peer, &Ways::default(), Closing::Deactivate);
     let emails = json!({ "emails": [{ "value": ROBIN, "primary": true }, { "value": KIM }] });
-    peer.put_there(with(from_another_system(), emails)).await;
+    let at = peer.put_there(with(from_another_system(), emails)).await;
     let people = [robin.clone(), has(KIM, "Kim Lee")];
-    let several = Step::Unclear(Unclear::SeveralPeople(vec![people[1].id.into()]));
-    assert_eq!(preview(&app, &peer, &people).await.steps[0].1, several);
+    let several = preview(&app, &peer, &people).await.steps.remove(0).1;
+    let both = ("several", vec![people[1].id.into()], Some(at.as_str()));
+    assert_eq!(whose(&several), both);
     let alone = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     assert!(matches!(alone, Step::Unclear(Unclear::AnotherId(_))));
     assert_eq!(app.beside(&robin, &alone, &here(&people)), several);

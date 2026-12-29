@@ -28,7 +28,7 @@ impl World {
         world
     }
 
-    fn app(&self) -> Ref<AppId> {
+    pub fn app(&self) -> Ref<AppId> {
         Ref::Id(self.fixture.a.app)
     }
 
@@ -102,7 +102,7 @@ impl World {
     }
 }
 
-async fn one(peer: &StandIn, id: &str) -> Value {
+pub async fn one(peer: &StandIn, id: &str) -> Value {
     let all = peer.all().await;
     all.into_iter().find(|one| one["id"] == id).unwrap()
 }
