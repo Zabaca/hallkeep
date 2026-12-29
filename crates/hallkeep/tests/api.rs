@@ -229,7 +229,14 @@ impl Api {
         let apps = hallkeep_scim::Setup {
             sends: Apps(Arc::clone(&asked)),
         };
-        let api = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml), Arc::new(Draws), Arc::new(apps));
+        let api = Mounted::new(
+            store,
+            ring,
+            Arc::new(Post),
+            Arc::new(saml),
+            Arc::new(Draws),
+            Arc::new(apps),
+        );
         let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

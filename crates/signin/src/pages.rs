@@ -8,8 +8,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
-    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId, SetUp,
-    Show, ToShow,
+    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId,
+    SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -358,6 +358,7 @@ pub fn preview(of: &Preview) -> Result<String, askama::Error> {
         takes_password: false,
         takes_code: false,
         takes_new: false,
+        outside: Vec::new(),
         preview: true,
     }
     .render()
