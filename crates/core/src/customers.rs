@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
@@ -223,7 +224,47 @@ pub struct NewCustomer {
     pub link: NewLink,
     /// The app's own id for it, one for each customer of the app.
     pub their_id: Option<String>,
+    /// Whoever knows that another customer had that id says which, or nothing is made. An agent need not: it waits
+    /// for a person.
+    pub had_by: Option<OrganizationId>,
 }
+
+/// The customer that the app called by an id before. What it is called is asked each time that it is shown, and
+/// written down nowhere with the event: what somebody had removed is not kept under another name.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HadBy {
+    pub customer: OrganizationId,
+    /// None as it is written down, and once it is removed for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// When it ended, of one that is removed for good.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub gone_since: Option<OffsetDateTime>,
+}
+
+impl HadBy {
+    #[must_use]
+    pub const fn new(customer: OrganizationId) -> Self {
+        Self {
+            customer,
+            title: None,
+            gone_since: None,
+        }
+    }
+}
+
+/// What was read to show it is no part of what happened, or of what was asked for.
+impl PartialEq for HadBy {
+    fn eq(&self, other: &Self) -> bool {
+        self.customer == other.customer
+    }
+}
+
+impl Eq for HadBy {}
 
 /// A customer as whoever manages the app reads it. Nothing of its people is in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,7 +390,8 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
     ) -> impl Future<Output = Result<Option<InvitedTo>, Self::Error>> + Send;
 
     /// Writes down the app's own id for a customer of it, or none. `in_place_of` is the one that it has now, and
-    /// none when it has none: otherwise nothing is changed.
+    /// none when it has none: otherwise nothing is changed. Of one that another customer had, a person says which
+    /// it was with `had_by`, and an agent waits for a person.
     fn set_their_id(
         &self,
         by: &Acting,
@@ -357,6 +399,7 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         id: OrganizationId,
         their_id: Option<&str>,
         in_place_of: Option<&str>,
+        had_by: Option<OrganizationId>,
     ) -> impl Future<Output = Result<Customer, Self::Error>> + Send;
 
     /// What somebody who is signed in is asked before they sign up, or why they cannot. Nothing is changed.

@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::Storage;
 use crate::approvals::words;
+use crate::approvals::words::whose;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
@@ -1029,7 +1030,7 @@ pub fn did(event: &Event) -> String {
         } => {
             let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
                 let before = had_by.as_ref().map_or_else(String::new, |had| {
-                    format!(", as it called {} before", had.title)
+                    format!(", as it called {} before", whose(had, str::to_owned))
                 });
                 format!(", which calls it {}{before}", quoted(theirs))
             });
@@ -1449,7 +1450,7 @@ pub fn did(event: &Event) -> String {
                     let mut before =
                         was.map_or_else(String::new, |was| format!(", in place of {was}"));
                     if let Some(had) = had_by {
-                        before += &format!(", as it called {} before", had.title);
+                        before += &format!(", as it called {} before", whose(had, str::to_owned));
                     }
                     format!(
                         "wrote down that {} calls the customer {} {}{before}",

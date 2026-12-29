@@ -1020,7 +1020,8 @@ impl Management for Store {
         page: Page<EntryId>,
     ) -> Result<Listed<Entry>> {
         self.read(by, |mut tx| async move {
-            let entries = tx.entries(filter, page).await?;
+            let mut entries = tx.entries(filter, page).await?;
+            let tx = tx.names_in_entries(&mut entries.items).await?;
             Ok((tx, entries))
         })
         .await
@@ -1028,7 +1029,9 @@ impl Management for Store {
 
     async fn entry(&self, by: &Acting, id: EntryId) -> Result<Entry> {
         self.read(by, |mut tx| async move {
-            let entry = tx.entry(id).await?;
+            let mut entry = [tx.entry(id).await?];
+            let tx = tx.names_in_entries(&mut entry).await?;
+            let [entry] = entry;
             Ok((tx, entry))
         })
         .await

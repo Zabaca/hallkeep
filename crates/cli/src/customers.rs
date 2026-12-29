@@ -31,6 +31,9 @@ pub enum CustomerCommand {
         /// What the app calls it, such as the id it has there
         #[arg(long, value_name = "TEXT")]
         their_id: Option<String>,
+        /// The customer that had that id before, as the refusal says it
+        #[arg(long, value_name = "CUSTOMER", requires = "their_id")]
+        had_by: Option<String>,
         #[command(flatten)]
         once: Once,
     },
@@ -54,7 +57,17 @@ pub enum CustomerCommand {
         /// What the app calls it until now, when it calls it something
         #[arg(long, value_name = "ID")]
         in_place_of: Option<String>,
+        /// The customer that had the new one before, as the refusal says it
+        #[arg(long, value_name = "CUSTOMER")]
+        had_by: Option<String>,
     },
+}
+
+/// Whose the id was, which is sent only where it is said.
+fn said_whose(body: &mut Value, had_by: Option<&str>) {
+    if let (Some(had_by), Value::Object(body)) = (had_by, body) {
+        body.insert("had_by".to_owned(), json!(had_by));
+    }
 }
 
 pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
@@ -87,12 +100,14 @@ pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
             title,
             owner,
             their_id,
+            had_by,
             once,
         } => {
             let mut body = json!({ "title": title, "owner": owner });
             if let (Some(their_id), Value::Object(body)) = (their_id, &mut body) {
                 body.insert("their_id".to_owned(), json!(their_id));
             }
+            said_whose(&mut body, had_by.as_deref());
             let ask = Ask::post(&["apps", named(app)?, "customers"], body);
             let ask = ask.once(once.idempotency_key.as_deref());
             Ok(Said::new(server.ask(ask).await?, |made| {
@@ -113,9 +128,11 @@ pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
             their_id,
             no_their_id: _,
             in_place_of,
+            had_by,
         } => {
             let path = ["apps", named(app)?, "customers", named(customer)?];
-            let body = json!({ "their_id": their_id, "in_place_of": in_place_of });
+            let mut body = json!({ "their_id": their_id, "in_place_of": in_place_of });
+            said_whose(&mut body, had_by.as_deref());
             let ask = Ask::patch(&path, body);
             Ok(Said::new(server.ask(ask).await?, |customer| {
                 let theirs = customer.pointer("/their_id").and_then(Value::as_str);

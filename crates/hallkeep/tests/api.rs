@@ -613,6 +613,7 @@ async fn an_apps_key_reaches_a_customer_by_no_other_route() {
             handed: false,
         },
         their_id: None,
+        had_by: None,
     };
     let owner = Acting::operator(a.organization);
     store.make_customer(&owner, &new, None, now).await.unwrap();

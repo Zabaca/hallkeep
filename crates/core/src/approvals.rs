@@ -10,7 +10,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
@@ -649,6 +649,16 @@ impl Event {
                 others.chain([member]).map(|one| one.id).collect()
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// The customer that had an app's id before, so that whoever shows it can say what it is called.
+    pub fn had_by_mut(&mut self) -> Option<&mut HadBy> {
+        match self {
+            Self::OrganizationMade { had_by, .. } | Self::CustomerChanged { had_by, .. } => {
+                had_by.as_mut()
+            }
+            _ => None,
         }
     }
 
@@ -1776,7 +1786,7 @@ mod tests {
             if let Event::OrganizationMade { had_by, .. } | Event::CustomerChanged { had_by, .. } =
                 &mut event
             {
-                *had_by = Some(other());
+                *had_by = Some(HadBy::new(OrganizationId::new()));
             }
             event
         };

@@ -165,6 +165,7 @@ async fn for_them<S: Storage>(
         owner,
         link,
         their_id: None,
+        had_by: None,
     })
 }
 

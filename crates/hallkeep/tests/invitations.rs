@@ -3093,6 +3093,11 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
             page.body
         );
     }
+    // The list of what waits says the ids too.
+    let list = owner.get(&format!("{HERE}/approvals")).await.body;
+    for said in ["shop-7", "shop-8", "Lakeside Bakery"] {
+        assert!(list.contains(said), "{said}: {list}");
+    }
     // One that nobody had is written freely, and so is one's own again after it was taken off.
     assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
     let off = format!("{HERE}/apps/wiki/customers/{harbour}");
@@ -3100,6 +3105,61 @@ async fn an_apps_id_for_a_customer_is_moved_only_with_a_persons_yes() {
     assert_eq!(owner.patch(&off, &taken).await.status, 200);
     assert_eq!(call(&other, json!({ "their_id": "shop-9" })).await.0, 200);
     assert_eq!(server.database.value(of_harbour).await, "shop-9");
+
+    // A person is refused once with whose it was, and then says it knowingly.
+    let to = json!({ "their_id": "shop-8", "in_place_of": "shop-9" });
+    for wrong in [
+        to.clone(),
+        json!({ "their_id": "shop-8", "in_place_of": "shop-9", "had_by": harbour }),
+    ] {
+        let refused = owner.patch(&off, &wrong).await;
+        assert_eq!(
+            (refused.status, refused.json()["code"].as_str()),
+            (409, Some("their_id_was_anothers")),
+            "{}",
+            refused.body
+        );
+        for said in ["Lakeside Bakery", made.as_str()] {
+            assert!(refused.body.contains(said), "{said}: {}", refused.body);
+        }
+    }
+    assert_eq!(server.database.value(of_harbour).await, "shop-9");
+    let knowingly = json!({ "their_id": "shop-8", "in_place_of": "shop-9", "had_by": made });
+    assert_eq!(owner.patch(&off, &knowingly).await.status, 200);
+    let entries = format!("{HERE}/audit-log?kind=customer_changed");
+    let log = owner.get(&entries).await.body;
+    assert!(
+        log.contains("as it called the customer Lakeside Bakery before"),
+        "{log}"
+    );
+    let third = json!({ "title": "Corner Deli", "owner": "lee@example.com", "their_id": "shop-7" });
+    let refused = owner.post(&customers, &third).await;
+    assert_eq!(
+        refused.json()["code"],
+        "their_id_was_anothers",
+        "{}",
+        refused.body
+    );
+
+    // Once it is removed for good, its name is kept nowhere that says whose the id was: only since when it is gone.
+    let removed = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{made}', '2026-05-12T12:00:00Z');
+        DELETE FROM organizations WHERE id = '{made}'"
+    );
+    server.database.run(removed).await;
+    let refused = owner.post(&customers, &third).await;
+    for page in [refused.body, owner.get(&entries).await.body] {
+        assert!(
+            page.contains("a customer that is gone since 12 May 2026"),
+            "{page}"
+        );
+        assert!(!page.contains("called the customer Lakeside"), "{page}");
+    }
+    let mut third = third;
+    third["had_by"] = json!(made);
+    let done = owner.post(&customers, &third).await;
+    assert!(done.status < 300, "{}", done.body);
 }
 
 /// A customer can call itself like any other organization, so whoever is invited to one reads whose customer it is,
@@ -3120,6 +3180,18 @@ async fn an_invitation_to_a_customer_says_whose_customer_it_is() {
     assert!(letter.contains(says), "{letter}");
     let page = server.browser().get(&link).await.body;
     assert!(page.contains(says), "{page}");
+    // So does every letter that the customer sends later.
+    let mut sam = server.browser();
+    let joined = sam
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert!(joined.status < 400, "{}", joined.body);
+    let later = json!({ "address": "later@example.com" });
+    let invited = format!("/api/v1/organizations/{made}/invitations");
+    assert_eq!(sam.post(&invited, &later).await.status, 201);
+    let link = link_in_letter(&mail, 2).await;
+    let letter = mail.letters().last().unwrap().text.clone();
+    assert!(letter.contains(says), "{letter}");
     let opening = format!("{HERE}/apps/wiki/organizations/{made}");
     assert!(owner.delete(&opening).await.status < 300);
     let page = server.browser().get(&link).await.body;

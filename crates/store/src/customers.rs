@@ -2,11 +2,11 @@
 //! one (refusal R52). The way back in for the app itself is judged by `core`.
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, Actor, AppId, Customer, CustomerOpening, CustomerRow, Customers,
-    Event, Failure, FullySignedIn, Holder, InvitationFailure, InvitationId, InvitedThere,
-    InvitedTo, KeyId, Listed, Made, Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId,
-    Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignedUp, SignsUp, SignsUpTo,
-    Thing, Through, ToSignUp, WhoSignsUp,
+    Accepted, AccessId, Acting, Actor, AppId, Approval, Customer, CustomerOpening, CustomerRow,
+    Customers, Entry, Event, Failure, FullySignedIn, HadBy, Holder, InvitationFailure,
+    InvitationId, InvitedThere, InvitedTo, KeyId, Listed, Made, Mention, Named, NewCustomer,
+    NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules,
+    ShownCode, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -146,6 +146,7 @@ impl Customers for Store {
         id: OrganizationId,
         their_id: Option<&str>,
         in_place_of: Option<&str>,
+        said: Option<OrganizationId>,
     ) -> Result<Customer> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
@@ -172,11 +173,12 @@ impl Customers for Store {
             }
             let had_by = match their_id {
                 Some(to) => {
-                    tx.writes_down_their_id(of_app, to, &was.organization)
+                    tx.writes_down_their_id(of_app, to, was.organization.id)
                         .await?
                 }
                 None => None,
             };
+            let mut tx = tx.knows_whose(by, had_by.as_ref(), said).await?;
             let event = Event::CustomerChanged {
                 app,
                 customer: was.organization.clone(),
@@ -435,27 +437,25 @@ impl Tx<InOrganization> {
         &mut self,
         app: AppId,
         their_id: &str,
-        customer: &Mention<OrganizationId>,
-    ) -> Result<Option<Mention<OrganizationId>>> {
+        customer: OrganizationId,
+    ) -> Result<Option<HadBy>> {
         let organization = self.organization();
+        // Of two who give the same one at once, the second waits here for the first.
         let first = sqlx::query(
-            "INSERT INTO app_their_ids
-                (organization_id, app_id, their_id, customer_id, customer_name, customer_title)
-            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+            "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id)
+            VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
         )
         .bind(organization)
         .bind(app.as_uuid())
         .bind(their_id)
-        .bind(customer.id.as_uuid())
-        .bind(&customer.name)
-        .bind(&customer.title)
+        .bind(customer.as_uuid())
         .execute(self.connection())
         .await?;
         if first.rows_affected() == 1 {
             return Ok(None);
         }
-        let row = sqlx::query(
-            "SELECT customer_id, customer_name, customer_title FROM app_their_ids
+        let had: Uuid = sqlx::query_scalar(
+            "SELECT customer_id FROM app_their_ids
             WHERE organization_id = $1 AND app_id = $2 AND their_id = $3 FOR UPDATE",
         )
         .bind(organization)
@@ -463,24 +463,95 @@ impl Tx<InOrganization> {
         .bind(their_id)
         .fetch_one(self.connection())
         .await?;
-        let columns = ["customer_id", "customer_name", "customer_title"];
-        let had = mention(&row, columns, OrganizationId::from_uuid)?;
-        if had.id == customer.id {
+        if had == customer.as_uuid() {
             return Ok(None);
         }
         sqlx::query(
-            "UPDATE app_their_ids SET customer_id = $4, customer_name = $5, customer_title = $6
+            "UPDATE app_their_ids SET customer_id = $4
             WHERE organization_id = $1 AND app_id = $2 AND their_id = $3",
         )
         .bind(organization)
         .bind(app.as_uuid())
         .bind(their_id)
-        .bind(customer.id.as_uuid())
-        .bind(&customer.name)
-        .bind(&customer.title)
+        .bind(customer.as_uuid())
         .execute(self.connection())
         .await?;
-        Ok(Some(had))
+        Ok(Some(HadBy::new(OrganizationId::from_uuid(had))))
+    }
+
+    /// A person who gives a customer an id that another had says whose it was, and is told it once by the refusal.
+    /// An agent waits for a person, who reads it.
+    async fn knows_whose(
+        self,
+        by: &Acting,
+        had: Option<&HadBy>,
+        said: Option<OrganizationId>,
+    ) -> Result<Self> {
+        let Some(had) = had else {
+            return Ok(self);
+        };
+        if matches!(by.actor(), Actor::Agent(_)) || said == Some(had.customer) {
+            return Ok(self);
+        }
+        let mut had = had.clone();
+        self.names_had_by(vec![&mut had]).await?;
+        Err(Failure::TheirIdWasAnothers(had).into())
+    }
+
+    /// Says what each of these customers is called, or since when it is gone. Asked each time that it is shown,
+    /// and written down nowhere.
+    pub(crate) async fn names_had_by(mut self, had: Vec<&mut HadBy>) -> Result<Self> {
+        let home = OrganizationId::from_uuid(self.organization());
+        for one in had {
+            // The scope reads one organization, and needs no app to read it.
+            let mut reading = self.enter(Maker(one.customer, AppId::new())).await?;
+            one.title = sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1")
+                .bind(one.customer.as_uuid())
+                .fetch_optional(reading.connection())
+                .await?;
+            one.gone_since = match one.title {
+                Some(_) => None,
+                None => {
+                    sqlx::query_scalar(
+                        "SELECT ended_at FROM organization_ends
+                        WHERE organization_id = $1 AND taken_back_at IS NULL",
+                    )
+                    .bind(one.customer.as_uuid())
+                    .fetch_optional(reading.connection())
+                    .await?
+                }
+            };
+            self = reading.in_organization(home).await?;
+        }
+        Ok(self)
+    }
+
+    /// The same in what the log says.
+    pub(crate) async fn names_in_entries(mut self, entries: &mut [Entry]) -> Result<Self> {
+        let may = |kind: &str| ["organization_made", "customer_changed"].contains(&kind);
+        for entry in entries.iter_mut().filter(|entry| may(&entry.kind)) {
+            let Ok(mut details) = serde_json::from_str::<serde_json::Value>(&entry.details) else {
+                continue;
+            };
+            let Ok(mut had) = serde_json::from_value::<HadBy>(details["had_by"].clone()) else {
+                continue;
+            };
+            self = self.names_had_by(vec![&mut had]).await?;
+            if let Ok(had) = serde_json::to_value(had) {
+                details["had_by"] = had;
+                entry.details = details.to_string();
+            }
+        }
+        Ok(self)
+    }
+
+    /// The same in what waits for a person, or was asked of one.
+    pub(crate) async fn names_in_approvals(self, approvals: &mut [Approval]) -> Result<Self> {
+        let events = approvals
+            .iter_mut()
+            .flat_map(|one| one.asked.events.iter_mut());
+        let had = events.filter_map(Event::had_by_mut).collect();
+        self.names_had_by(had).await
     }
 
     /// See [`Customers::make_customer`].
@@ -529,9 +600,10 @@ impl Tx<InOrganization> {
         let mut tx = there.in_organization(app.owner).await?;
         (tx.word, tx.watched) = (word, watched);
         let had_by = match &new.their_id {
-            Some(id) => tx.writes_down_their_id(app.app.id, id, &customer).await?,
+            Some(id) => tx.writes_down_their_id(app.app.id, id, customer.id).await?,
             None => None,
         };
+        let mut tx = tx.knows_whose(by, had_by.as_ref(), new.had_by).await?;
         let event = Event::OrganizationMade {
             organization: customer,
             for_app: Some(app.app),
@@ -872,7 +944,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
     walk.did("make_customer", done).await;
     let app = Ref::Id(side.app);
-    let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None);
+    let done = store.set_their_id(walk.by, &app, new.id, Some("shop-70"), None, None);
     walk.did("set_their_id", done.await).await;
 
     // Somebody who belongs to neither signs up to an app of the other one, which this one was made for.
@@ -963,6 +1035,7 @@ pub(crate) mod tests {
                 handed: false,
             },
             their_id: None,
+            had_by: None,
         }
     }
 
@@ -2526,22 +2599,22 @@ pub(crate) mod tests {
         let other = Error::Management(Failure::TheirIdIsAnother);
         for in_place_of in [None, Some("shop-6")] {
             for to in [Some("acct-8"), None] {
-                let done = store.set_their_id(&by, &app, first.id, to, in_place_of);
+                let done = store.set_their_id(&by, &app, first.id, to, in_place_of, None);
                 assert_eq!(done.await, Err(other.clone()), "{in_place_of:?}");
             }
         }
         assert_eq!(found(Some("shop-7")).await, [first.id]);
         let one = store
-            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"))
+            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"), None)
             .await;
         assert_eq!(one.unwrap().their_id.as_deref(), Some("acct-8"));
         assert_eq!(found(Some("acct-8")).await, [first.id]);
         // Sent again, it is there already.
         let again = store
-            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"))
+            .set_their_id(&by, &app, first.id, Some("acct-8"), Some("shop-7"), None)
             .await;
         assert_eq!(again.unwrap().their_id.as_deref(), Some("acct-8"));
-        let one = store.set_their_id(&by, &app, first.id, None, Some("acct-8"));
+        let one = store.set_their_id(&by, &app, first.id, None, Some("acct-8"), None);
         assert_eq!(one.await.unwrap().their_id, None);
     }
 
@@ -2583,23 +2656,23 @@ pub(crate) mod tests {
             OrganizationId::new(),
         ] {
             let done = store
-                .set_their_id(&by, &app, not_one, Some("x"), None)
+                .set_their_id(&by, &app, not_one, Some("x"), None, None)
                 .await;
             assert_eq!(done, Err(missing(Thing::Customer)), "{not_one}");
         }
         let done = store
-            .set_their_id(&theirs, &app, of_a.id, Some("x"), None)
+            .set_their_id(&theirs, &app, of_a.id, Some("x"), None, None)
             .await;
         assert_eq!(done, Err(missing(Thing::App)));
         let done = store
-            .set_their_id(&member, &app, of_a.id, Some("x"), None)
+            .set_their_id(&member, &app, of_a.id, Some("x"), None, None)
             .await;
         assert!(matches!(done, Err(Error::NotAllowed(_))), "{done:?}");
         assert_eq!(all(&fixture).await, before);
 
         store.close_app(&by, &app, of_a.id).await.unwrap();
         let done = store
-            .set_their_id(&by, &app, of_a.id, Some("x"), None)
+            .set_their_id(&by, &app, of_a.id, Some("x"), None, None)
             .await;
         assert_eq!(done, Err(missing(Thing::Customer)));
         let found = store.customers(&by, &app, None, page).await.unwrap();

@@ -145,6 +145,7 @@ codes! {
     CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
     TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
     TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    TheirIdWasAnothers "their_id_was_anothers" CONFLICT "The app called another customer by this id before",
     CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
@@ -713,6 +714,16 @@ impl From<Failure> for Problem {
                 "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
             )
             .as_problem(),
+            Failure::TheirIdWasAnothers(had) => {
+                let whose = crate::approvals::words::whose(&had, |title| format!("\"{title}\""));
+                Fault::new(
+                    "had_by",
+                    Code::TheirIdWasAnothers,
+                    format!("The app called {whose} by this \"their_id\" before, and would find under it what it keeps of them. Nothing was changed."),
+                    format!("If it is this customer's from now on, send the same again with \"had_by\": \"{}\".", had.customer),
+                )
+                .as_problem()
+            }
             Failure::CustomerAppOff => Self::new(
                 Code::CustomerAppOff,
                 "The app is turned off, so nobody could open it. Nothing was changed.",

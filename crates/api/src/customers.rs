@@ -8,15 +8,17 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter};
 use serde::Serialize;
+use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::caller::failed;
 use crate::description::Shape;
+use crate::fields::{Read, wrong};
 use crate::invitations::write;
 use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Parameter, Route, Takes, page};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
 use crate::shown::{List, Note};
 use crate::{Storage, rules};
 
@@ -67,7 +69,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<CustomerShown>(),
             change,
         )
-        .more("The first one is written at once. To change one that is there, or to take it off, say in \"in_place_of\" which it is now, so that of two who change it at once the second does not take the first's. An agent waits for a person's word on that, whatever else it may do without one: the app finds its customer by this id, and with it all that it keeps of them.")
+        .more("The first one is written at once. To change one that is there, or to take it off, say in \"in_place_of\" which it is now, so that of two who change it at once the second does not take the first's. An id that another customer of the app had is no first one: whoever gives it says in \"had_by\" whose it was, and an agent waits for a person's word. An agent waits for a person's word on that, whatever else it may do without one: the app finds its customer by this id, and with it all that it keeps of them.")
         .takes::<CustomerToChange>(),
     ]
 }
@@ -130,6 +132,10 @@ pub struct CustomerToMake {
     /// What the app calls it, such as the id it has there. One for each customer of the app.
     #[schema(max_length = 200, nullable = false)]
     their_id: Option<String>,
+    /// The customer that had that id before, when the app gave it to another. A person says which, or nothing is
+    /// made, and the refusal says which it is.
+    #[schema(nullable = false)]
+    had_by: Option<Uuid>,
 }
 
 #[derive(ToSchema)]
@@ -142,10 +148,25 @@ pub struct CustomerToChange {
     /// What the app calls it until now. Left out, or null, when it has none.
     #[schema(max_length = 200)]
     in_place_of: Option<String>,
+    /// The customer that had the new one before, when the app gave it to another. A person says which, or nothing
+    /// is changed, and the refusal says which it is.
+    #[schema(nullable = false)]
+    had_by: Option<Uuid>,
 }
 
 fn app<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
     call.reference("app", AppId::from_uuid, Thing::App)
+}
+
+/// The id of a customer, as a refusal says it.
+fn a_customer(value: &Value) -> Read<OrganizationId> {
+    match a_reference(value, OrganizationId::from_uuid)? {
+        Ref::Id(id) => Ok(id),
+        Ref::Name(_) => wrong(
+            "This is not an id.",
+            "Give the id of the customer, as the refusal says it.",
+        ),
+    }
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -200,6 +221,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let title = body.need("title", "\"Lakeside Bakery\"", rules::title);
     let owner = body.need("owner", "\"robin@example.com\"", rules::mail_address);
     let their_id = body.may("their_id", rules::outside_id);
+    let had_by = body.may("had_by", a_customer);
     let (title, owner) = body.done(title.zip(owner))?;
     let app = call.storage.app(&call.by, &app).await.map_err(failed)?;
     let (app, app_title) = (app.id, app.title);
@@ -233,6 +255,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         owner,
         link,
         their_id,
+        had_by,
     };
     let done = call
         .storage
@@ -286,6 +309,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     body.has_to_be_there("their_id", "\"shop-7\", or null");
     let their_id = body.may_end("their_id", rules::outside_id);
     let in_place_of = body.may_end("in_place_of", rules::outside_id).flatten();
+    let had_by = body.may("had_by", a_customer);
     let their_id = body.done(their_id)?;
     let done = call.storage.set_their_id(
         &call.by,
@@ -293,6 +317,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         id,
         their_id.as_deref(),
         in_place_of.as_deref(),
+        had_by,
     );
     Ok(Answer::of(&CustomerShown::from(
         done.await.map_err(failed)?,

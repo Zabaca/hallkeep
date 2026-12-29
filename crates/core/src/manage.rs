@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, InvitationFailure, KeyId,
     MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
     OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
     SamlKeyFailure, Session, Storage, provisioning::ProvisioningFailure,
@@ -571,6 +571,8 @@ pub enum Failure {
     TheirIdTaken,
     /// The customer's `their_id` is not the one that the change says it takes the place of.
     TheirIdIsAnother,
+    /// Another customer had this `their_id`, and the change does not say that it knows which.
+    TheirIdWasAnothers(HadBy),
     /// The app is turned off, so nobody could open what would be made for it.
     CustomerAppOff,
     AlreadyInGroup,

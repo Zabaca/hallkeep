@@ -22,7 +22,7 @@ CREATE INDEX invitations_that_give ON invitations (gives_app, organization_id) W
 
 -- Whose customer an organization is: the app's organization and the app that it was made for. A customer can call
 -- itself like any other organization, so an invitation to it says this, and goes on saying it when the app is closed
--- to it. Both are empty once either is removed, and then it says nothing.
+-- to it. Each is emptied when what it names is removed, and with either one empty it says nothing.
 ALTER TABLE organizations ADD COLUMN customer_of_organization uuid REFERENCES organizations ON DELETE SET NULL;
 ALTER TABLE organizations ADD COLUMN customer_of_app uuid REFERENCES apps ON DELETE SET NULL;
 CREATE INDEX organizations_customer_of_organization ON organizations (customer_of_organization)
@@ -56,16 +56,15 @@ CREATE FUNCTION scope_made_for() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
 CREATE POLICY maker_reads ON organizations FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_maker());
 CREATE POLICY maker_reads ON apps FOR SELECT USING (scope_purpose() = 'maker' AND id = scope_made_for());
 
--- Every id that the app has had a customer by, and who had it last. An id is not free for another customer because
--- the one that had it was given another, closed the app, or ended: the app finds its customer by it, and with it
--- all that it keeps of them. Its title stays as the log of the app's organization has it.
+-- Every id that the app has had a customer by, and whose it was last. An id is not free for another customer
+-- because the one that had it was given another, closed the app, or ended: the app finds its customer by it, and
+-- with it all that it keeps of them. Nothing of the customer is kept here but which it was: what it is called is
+-- read while it is there, and once it is removed `organization_ends` says since when.
 CREATE TABLE app_their_ids (
     organization_id uuid NOT NULL,
     app_id uuid NOT NULL,
     their_id text NOT NULL,
     customer_id uuid NOT NULL,
-    customer_name text NOT NULL,
-    customer_title text NOT NULL,
     PRIMARY KEY (organization_id, app_id, their_id),
     FOREIGN KEY (organization_id, app_id) REFERENCES apps (organization_id, id) ON DELETE CASCADE
 );

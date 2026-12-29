@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
-    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
-    SamlSetUp, SignInRefusal, SignedInBy,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
+    KeyId, MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted,
+    PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder,
+    SamlKeyId, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -182,7 +182,7 @@ pub enum Event {
         their_id: Option<String>,
         /// Another customer that the app called so before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        had_by: Option<Mention<OrganizationId>>,
+        had_by: Option<HadBy>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -217,7 +217,7 @@ pub enum Event {
         was: Option<String>,
         /// Another customer that the app called by the new one before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        had_by: Option<Mention<OrganizationId>>,
+        had_by: Option<HadBy>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
