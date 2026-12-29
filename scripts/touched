@@ -103,6 +103,8 @@ place_crate() {
     crates/saml/* | crates/saml-sign-in/*) need judge saml ;;
     crates/scim/*) need judge scim ;;
     crates/outside/*) need judge outside ;;
+    # Behind the proxies that people have.
+    crates/front-check/*) need judge containers ;;
   esac
 }
 

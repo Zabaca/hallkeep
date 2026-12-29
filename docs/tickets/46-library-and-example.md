@@ -156,6 +156,8 @@ Two readers: one tried to mix customers up, with an app written by the README al
 
 **Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.
 
+**The reading of 46b-2:** Ctrl-C ended Hallkeep with Notes when `try` had started both, and all that was made was lost: `scripts/demo` starts it in a process group of its own now. Notes no longer shows whoever asks the words of an error, and answers 400 to a form that it cannot read. The README's fourth step begins at the bakery and says what June chooses.
+
 ## Result of 46b-3 (2026-12-29)
 
 **`@hallkeep/js/react`:** `HallkeepProvider`, `useSession`, `SignIn`, `SwitchOrganization` and `SignOut`, and on the server `hallkeep.forBrowser(session)` with the route `/auth/me`, which answers the same. One page of Notes uses them: it searches the notes in the browser.

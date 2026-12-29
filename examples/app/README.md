@@ -14,7 +14,7 @@ The first start builds Hallkeep, which takes minutes. Northwind Dental makes Not
 1. Open Ana's two links in one browser. Sign in to Notes, and Hallkeep asks where. Write a note at the bakery.
 2. Open Notes in a second tab and change to Harbor Books there. The note is not there, and neither is the form.
 3. Go back to the first tab and send its form. Nothing is written at either: Notes says that you are somewhere else now.
-4. Open June's link in another browser, or a private window. In the console, find Ana and press Take out beside Editors. Ana presses Remove, and is told that she reads.
+4. In the first tab, go to the other organization, so that Ana is at the bakery again. Open June's link in another browser, or a private window, choose "Remove it" and make a passkey: the one that June had was a script's, and nobody has it any more. In the console, find Ana and press Take out beside Editors. Ana presses Remove, and is told that she reads.
 5. Sign out in Hallkeep, and Notes knows nobody.
 
 ## What to take from it

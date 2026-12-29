@@ -147,6 +147,9 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
 
     expect(await sends(ana, lakeside, { text: "From elsewhere" }, "same-site")).toBe(404);
 
+    const unread = { data: "{}", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" } };
+    expect((await ana.context().request.post(`${notes.url}${lakeside}`, unread)).status()).toBe(400);
+
     // What was typed is not lost when it cannot be kept.
     await text(ana).evaluate((field) => field.removeAttribute("maxlength"));
     await text(ana).fill("x".repeat(1001));
