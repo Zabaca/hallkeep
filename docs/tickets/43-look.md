@@ -252,3 +252,13 @@ Each can go to `main` alone. A second language is not in it.
 
 **Left.** An app that is removed between the two reads leaves the page with no look.
 
+## Result of 43h (2026-12-29): letters, and six looks
+
+**The letter of an invitation** has, at its top, the title of whose look it is, on their colour where they have one, and the button is in that colour: the same answer as the invitation's page (`shown`), read by the same read when the letter is sent, so also an invitation that is sent again and one that brings an app. The subject names the sign-in's address beside the title, which is cut there at 60 characters, and the last line of the text says it too. No picture and nothing that a mail program loads; the colour is painted only through `accent_for`, the same in light and dark, and the plain part says the title and all else. The address under the button is written out.
+
+**No other letter has a look.** A code or a recovery link that somebody asked for by an address goes out before anybody has said whose it is, or to somebody unknown, and the two may not differ by it (R13). A recovery, a request that waits and the test lead to pages that take none. The answer to what somebody asked for is Hallkeep's own, names no organization, and leads to My apps, whose colour depends on the session.
+
+**Six looks,** one ugly on purpose (neon, a picture of a form 1024 px square, 120 capitals, three links), are walked by `looks.spec` over the invitation and joining, signing in with its steps, choosing, no access, signing out and My apps, at 360 and 1280 px, light and dark: axe finds nothing, nothing but the colour is on the answer side, and nothing scrolls sideways. With each the passkey button is whole on the first screen at 360 x 740 (the ugly one ends at 674). `PICTURES=folder` leaves a picture of each; they are 22 MB, so they are not in the repository.
+
+**Left.** Signing up to an app shows no look, where signing in to the same app does. The console's view shows the first step of a sign-in only.
+
