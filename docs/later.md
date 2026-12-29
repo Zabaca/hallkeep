@@ -561,3 +561,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Taking out somebody's name: where two memberships of an organization hold one address, taking one out also blanks that address in older log entries about the other | By the membership and not by the address | 34e |
 | Connecting an outside account that was taken off somebody else says "This account signs somebody else in here", though it signs in nobody | Say that it was somebody else's here, with part 4 | PR 221 |
 | `setup::tests::a_free_connection_is_waited_for` gives the database 300 ms, and was red once on a Mac under full load ("it does not answer"); six runs after it were green | `testing::patient`, or a longer first wait | PR 222 |
+| Notes, the example app: two notes that begin with the same 80 letters have the same name on their Remove, for a screen reader | Add when it was written, with 46b-4 | ticket 46b, part 3 |
