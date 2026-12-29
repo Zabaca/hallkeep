@@ -44,6 +44,7 @@ const FORMS: &[(&str, Leads)] = &[
         "/outside/try/{organization}/{login}",
         On("trying an outside login leads on to the other server, and back"),
     ),
+    ("/outside/saml/{login}/answer", Others),
     ("/outside/account/{id}/sign-in", Here),
     (
         "/outside/account/{id}/connect",

@@ -90,7 +90,9 @@ fn what_a_server_calls_itself_has_an_end_in_bytes() {
     let begins = "https://sso.example.com/";
     let fits = format!("{begins}{}", "a".repeat(1024 - begins.len()));
     let too_long = format!("{begins}{}", "\u{e9}".repeat(513));
-    for (them, is_taken) in [(&fits, true), (&too_long, false)] {
+    // As it stands in instructions that are for everybody.
+    let to_fill_in = format!("{begins}{{tenantid}}/");
+    for (them, is_taken) in [(&fits, true), (&too_long, false), (&to_fill_in, false)] {
         let mut set_up = set_up(SIGN_IN);
         set_up.them = them;
         let why = Login::new(set_up).err();

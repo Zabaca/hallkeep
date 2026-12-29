@@ -17,9 +17,10 @@ use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
     CodeFor, Connections, FrontChecks, Invitations, JobId, JoinsBy, KeyStorage, MailedCode,
     MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
-    OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, PendingRequest,
-    PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns,
-    SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins, Work,
+    OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, OutsideSaml,
+    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
+    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins,
+    Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -165,6 +166,32 @@ const TAKE_OUTSIDE_BEGUN: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
         assert_eq!(store.take_outside_begun(made_up(), now).await, Ok(None));
+    })
+};
+const SAML_WAITS: Ask = |store, _| {
+    let login = OutsideLoginId::new();
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.saml_waits(login, now).await, Ok(None));
+    })
+};
+const KEEP_SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let answer = hallkeep_core::SamlAnswer {
+            id: Uuid::now_v7(),
+            value: made_up(),
+            login: OutsideLoginId::new(),
+            request: made_up(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.keep_saml_answer(&answer, now).await, Ok(false));
+    })
+};
+const SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.saml_answer(made_up(), now).await, Ok(None));
     })
 };
 const PERSON_OF_ACCOUNT: Ask = |store, known| {
@@ -619,7 +646,23 @@ const HELD: &[(&str, Held)] = &[
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
-        "outside_settings::begin_outside_try",
+        "outside_answers::saml_waits",
+        After(&[Try::SignInBegun], &[SAML_WAITS]),
+    ),
+    (
+        "outside_answers::keep_saml_answer",
+        After(&[Try::SignInBegun], &[KEEP_SAML_ANSWER]),
+    ),
+    (
+        "outside_answers::saml_answer",
+        After(&[Try::SignInBegun], &[SAML_ANSWER]),
+    ),
+    (
+        "outside_answers::take_saml_answer",
+        Not("the owner or the admin whose try it is"),
+    ),
+    (
+        "outside_settings::begin_try",
         Not("an owner or an admin who is signed in"),
     ),
     (

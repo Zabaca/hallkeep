@@ -291,7 +291,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
 | "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
 | The line that says whose sign-in it is has the app's title in the middle, and somebody who hears the page is told no edge of it | The owner before the app ("an app of Southwind, called Notes"), so that a title comes last; with 54's words | PR 190 |
-| Whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does know them, and may give them the old account (GitLab, tried) | Words there; and the admin who invites to such an address, and the report on leaving (34), say to close the old account in the apps first | PR 193 |
+| Whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does know them, and may give them the old account (GitLab, tried) | Words there; and the admin who invites to such an address is told to close the old account in the apps first, as the report on leaving says | PR 193 |
 | In the console nobody can give somebody the ID that they had in an app with SAML: the page shows who has one, and the command | "Somebody was there before" in ticket 32 is drawn and ready (32g-3) | 32g |
 | `scripts/due` passes over runs that were cancelled, and GitHub calls a run cancelled whose job reached its time limit (seen on 2026-12-28): a weekly job that always takes too long begins again at each push | Count what ran longer than some minutes as run; one at a time by its `concurrency`, so it costs one machine | PR 193 |
 | `scripts/test-saml-apps` that is broken off while containers start leaves some of them; `gitlab.spec.ts` writes its settings by hand, though its header says it takes the template's | End the children first, then `down`; read the template | PR 193 |
@@ -307,7 +307,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Where an app keeps the first id it got for good, somebody whose account was given to another ("this is Kim's now") gets no second one, and waits with the other named | Say in the page what has to be done in the app | 33d-2 |
 | The letter to somebody disabled who signs up says "sign in as you always do" | Words that fit everybody and promise nothing | PR 195 |
 | Two people turn open sign-up on at the same moment: the second may read that a letter goes to an owner who was not invited (by reading) | Say who the owner is, from what is there | PR 195 |
-| Whoever was ended in a company can sign up as somebody new to an app of that company that anybody may sign up to, and only the customers' log says so | The report on leaving (34) names such apps: an app that goes by the address gives them their old account | PR 195 |
 | Moving from authentik: `not_read_of` names those who would come by now and those who were added and stay behind; no test is red without the second kind (`stay` in `moving/bring.rs`) | One test | PR 180 |
 | Many who sign up at once from one network: the page says "in a minute", `Retry-After` says 1 second | One and the same time | PR 195 |
 | The test that the system keeps little of a connection compares with the constants themselves: larger ones stay green (`sockets.rs`) | Hold it against `KEPT_BY_THE_SYSTEM` | PR 185 |
@@ -445,7 +444,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Provisioning: an admin's yes to the whole can close an owner's account that has our id of somebody who lost the app. It is meant, since it can be taken back, and the preview shows the address | Weigh it with 33g | PR 211 |
 | An invitation that brings an app: with the app turned off, the page still says "You can open Wiki once you join" | Leave the sentence out while the app is off | PR 214 |
 | Two customers of an app with one title are told apart in the list by id alone where they have no `their_id` | Say when each was made, in the console's list (42f) | PR 214 |
-| Making customers: twelve in a row with one owner's address send twelve letters there | 42e's limit of 5, which does not come after the switch | PR 214 |
 | Making customers: no test notices when `CustomerChanged` is no longer in the list of what is about an app; a key for named apps is then refused more, not less | A case | PR 214 |
 | Provisioning, deletions: when the program stops between turning an account off and writing that down, it stays closed and is never asked about | The nightly look finds it; ask then | PR 215 |
 | Provisioning, deletions: one refused without a question has an empty `answer`, so nobody can answer it; and a 409 to a deletion is explained as a taken address | With 33g | PR 215 |
@@ -666,3 +664,20 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving from authentik: an app with thousands of offers and hundreds of closings within a day cannot be checked for that day | Read the newest closings first, and stop at the first that counts | ticket 36, PR 256 |
 | Moving from authentik: where the clock of one copy runs ahead, a closing right after an offer was accepted is taken for an offer taken back, and the day of waiting is missing | Order by the transaction and not by the clock | ticket 36, PR 256 |
 | Moving from authentik: where some have an id and others not, "What Wiki knows people by is not copied" reads as if it were nobody's | "Not copied for 1 person" | ticket 36, PR 256 |
+| Coming in by an outside login: the page of an invitation with a long unbroken title of a login or an organization pushes "Join with X" off the page, and its contrast fails at 320 in the dark | Break the title, the darker colour | ticket 44, PR 262 |
+| Coming in by an outside login: `/ways-in` asks an owner who has only the outside login for a passkey or password that they do not have; the way out is "I cannot get in" | Name the outside login there | ticket 44, PR 262 |
+| Coming in by an outside login: letters to one address are counted together for logins and apps, so five asked for at a login leave none for signing up to an app that day | None before somebody meets it | ticket 44, PR 262 |
+| Coming in by an outside login: a letter with a code is tried again until the code is over, once its organization has ended | None instead of an error in `code_to_send` | ticket 44, PR 262 |
+| Coming in by an outside login: not walked, that another Google domain leaves the standing "everybody" as it is; the buttons in a real browser | With part 4b | ticket 44, PR 262 |
+| The report on leaving: the log says "the line of an app" and not which | Look the title up by its id | ticket 34, PR 264 |
+| The report on leaving: paper does not say which time zone its times are in | Say it below | ticket 34, PR 264 |
+| The report on leaving: a file whose own name has a person in it keeps that in the log after the name is taken out; and a file's tick stays when the file no longer names them | Say so on the page that takes a name out | ticket 34, PR 264 |
+| The report on leaving: an app ticked while it is still being told, and then given up on, keeps its tick; a file name of 200 letters outside ASCII does not read back as one line | Take the tick back when an app is given up on | ticket 34, PR 264 |
+| A customer's SAML login: whoever loads the page of a try that worked again reads "Nothing came of it" | Keep the answer as long as the page | ticket 45, PR 266 |
+| A customer's SAML login: of a certificate that is over the page says only that it works | Its last day beside it | ticket 45, PR 266 |
+| Making customers: one that waits for a yes is not told of when the switch goes on, and a later yes makes a second one | Say it on the page of the yes | ticket 42, PR 255 |
+| Making customers: letters to one address count for each app, so over several apps of one organization they add up | None: counting them together tells a key of another app | ticket 42, PR 255 |
+| Making customers: one stranger can use up the day of an organization by an app maker's own form | The guide for makers says to limit that form | ticket 42, PR 255 |
+| Making customers: the advice in the 429 names a field that a making does not have; customers that nobody joined stay, and an owner cannot end one from there | Words; a button in the list | ticket 42, PR 255 |
+| Making customers: while many are made, the owner's other changes are slower, and stopping it can wait some seconds behind many invitations of the key | A shorter wait for the lock | ticket 42, PR 255 |
+| Making customers: no store test notices the lock behind the five a day, nor `risky.count() > 1` in `the_apps_switch` | A test with two at once | ticket 42, PR 255 |

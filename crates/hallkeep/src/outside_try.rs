@@ -245,7 +245,7 @@ pub struct Page {
 pub struct All {
     pub fixture: Fixture,
     pub ring: Arc<KeyRing>,
-    routes: TowerToHyperService<Router>,
+    pub routes: TowerToHyperService<Router>,
     api: TowerToHyperService<Router>,
     pub theirs: Arc<Theirs>,
     pub login: OutsideLoginSettings,
@@ -413,7 +413,7 @@ impl All {
         }
     }
 
-    fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
+    pub fn page_of(&self, side: &Side, login: OutsideLoginId) -> String {
         format!("/outside/try/{}/{login}", side.organization)
     }
 
@@ -484,7 +484,7 @@ impl All {
     }
 
     /// Every row that there is, by its table.
-    async fn rows(&self) -> BTreeMap<String, String> {
+    pub async fn rows(&self) -> BTreeMap<String, String> {
         let tables = "SELECT string_agg(relname::text, ' ') FROM pg_class
             WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'";
         let mut rows = BTreeMap::new();
@@ -932,7 +932,7 @@ async fn the_page_of_a_try_says_what_is_missing_and_what_is_given_away() {
 
 /// Everything that is logged, at its most talkative.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(pub Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Log {
     fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {

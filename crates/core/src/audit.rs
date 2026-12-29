@@ -10,8 +10,9 @@ use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
     KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
-    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
-    SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
+    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, ReportLine, Role, SamlAppBefore,
+    SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -41,6 +42,30 @@ pub struct DateBefore {
     pub at: OffsetDateTime,
     #[serde(with = "Tagged")]
     pub by: Maker,
+}
+
+/// Which line of a report on somebody who left was ticked, by its id alone. The entry can outlast the taking
+/// out of a name, so it keeps nothing that the report says beside the id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TickedLine {
+    App { app: AppId },
+    Key { key: KeyId },
+    Invitation { invitation: InvitationId },
+    File { file: String },
+}
+
+impl From<&ReportLine> for TickedLine {
+    fn from(line: &ReportLine) -> Self {
+        match line {
+            ReportLine::App(app) => Self::App { app: *app },
+            ReportLine::Key(key) => Self::Key { key: *key },
+            ReportLine::Invitation(invitation) => Self::Invitation {
+                invitation: *invitation,
+            },
+            ReportLine::File(file) => Self::File { file: file.clone() },
+        }
+    }
 }
 
 /// Whoever did something, written as the API says who did: `kind`, and for a person or an agent `id` and `name`.
@@ -243,6 +268,14 @@ pub enum Event {
     SignUpTurnedOff {
         app: Mention<AppId>,
     },
+    /// From then on a key that names the app makes a customer of it without asking anybody.
+    CustomerMakingTurnedOn {
+        app: Mention<AppId>,
+    },
+    /// The app's own key asks a person again before it makes a customer of the app.
+    CustomerMakingTurnedOff {
+        app: Mention<AppId>,
+    },
     /// Who can sign up is another one, or whether they wait, while it is on.
     SignUpChanged {
         app: Mention<AppId>,
@@ -322,6 +355,16 @@ pub enum Event {
         member: Named<MembershipId>,
         /// What apps call them stayed. Which names those are is not said.
         stays: bool,
+    },
+    /// Somebody ticked a line of the report on `member`, who left. It changes nothing but the report.
+    DepartureTicked {
+        member: Named<MembershipId>,
+        line: TickedLine,
+    },
+    /// The tick of a line was taken back.
+    DepartureUnticked {
+        member: Named<MembershipId>,
+        line: TickedLine,
     },
 
     GroupAdded {
@@ -1100,10 +1143,14 @@ impl Event {
             // 12
             | Self::RecoveryStopped { .. }
             // 41
-            | Self::SignUpTurnedOff { .. } => true,
+            | Self::SignUpTurnedOff { .. }
+            // 42e
+            | Self::CustomerMakingTurnedOff { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
+            | Self::DepartureTicked { .. }
+            | Self::DepartureUnticked { .. }
             | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -1117,6 +1164,7 @@ impl Event {
             | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
             | Self::CustomerInvited { .. }
@@ -1214,6 +1262,8 @@ impl Event {
         "leave_date_taken_back",
         "leave_date_held",
         "name_removed",
+        "departure_ticked",
+        "departure_unticked",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1329,6 +1379,8 @@ impl Event {
         // 42
         "customer_changed",
         "customer_invited",
+        "customer_making_turned_on",
+        "customer_making_turned_off",
     ];
 }
 
@@ -1676,6 +1728,24 @@ mod tests {
                     stays: true,
                 },
                 json!({ "kind": "name_removed", "member": robin, "stays": true }),
+            ),
+            (
+                Event::DepartureTicked {
+                    member: member.clone(),
+                    line: TickedLine::File {
+                        file: "main.toml".to_owned(),
+                    },
+                },
+                json!({ "kind": "departure_ticked", "member": robin, "line": { "kind": "file", "file": "main.toml" } }),
+            ),
+            (
+                Event::DepartureUnticked {
+                    member: member.clone(),
+                    line: TickedLine::File {
+                        file: "main.toml".to_owned(),
+                    },
+                },
+                json!({ "kind": "departure_unticked", "member": robin, "line": { "kind": "file", "file": "main.toml" } }),
             ),
             (
                 Event::GroupAdded {
@@ -2534,6 +2604,14 @@ mod tests {
                     customer: organization(),
                 },
                 json!({ "kind": "customer_invited", "app": wiki, "customer": northwind }),
+            ),
+            (
+                Event::CustomerMakingTurnedOn { app: app.clone() },
+                json!({ "kind": "customer_making_turned_on", "app": wiki }),
+            ),
+            (
+                Event::CustomerMakingTurnedOff { app: app.clone() },
+                json!({ "kind": "customer_making_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

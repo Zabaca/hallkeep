@@ -283,7 +283,8 @@ impl Event {
             | Self::OrganizationMade {
                 for_app: Some(_), ..
             }
-            | Self::SignUpTurnedOn { .. } => Some(Risk::OpensToOthers),
+            | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
             }
@@ -370,8 +371,12 @@ impl Event {
             | Self::AccountDeletionSent { .. }
             // No agent asks for it: only an owner who is there takes out a name.
             | Self::NameRemoved { .. }
+            // It changes nothing but the report.
+            | Self::DepartureTicked { .. }
+            | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
+            | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
                 was: None,
                 had_by: None,
@@ -495,7 +500,8 @@ impl Event {
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
     /// was somebody's: by the id that this one had there, or since it is another app that takes the place of the
-    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on.
+    /// one they had, and whose it was is all that says whether that is right. Or strangers come in from then on,
+    /// or a server that strangers reach makes organizations from then on.
     /// Or somebody is to leave on a date, or no longer is: that takes nothing on the day, however many.
     pub fn always_waits(&self) -> bool {
         match self {
@@ -507,6 +513,7 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::CustomerMakingTurnedOn { .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment.
@@ -637,6 +644,8 @@ impl Event {
             | Self::LeaveDateTakenBack { member, .. }
             | Self::LeaveDateHeld { member, .. }
             | Self::NameRemoved { member, .. }
+            | Self::DepartureTicked { member, .. }
+            | Self::DepartureUnticked { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
@@ -813,6 +822,8 @@ impl Event {
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
+            | Self::CustomerMakingTurnedOn { app }
+            | Self::CustomerMakingTurnedOff { app }
             | Self::SignUpChanged { app, .. }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }

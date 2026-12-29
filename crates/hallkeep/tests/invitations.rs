@@ -3369,3 +3369,234 @@ async fn an_invitation_to_a_customer_says_whose_customer_it_is() {
     let page = server.browser().get(&other).await.body;
     assert!(!page.contains("is a customer of"), "{page}");
 }
+
+/// Ticket 42e: the app's own key asks a person before it makes a customer, whatever its organization says of its
+/// agents, until a person has let the app do it. Every other agent goes by what the organization says, and no agent
+/// gives an id that another customer had without a person.
+#[tokio::test]
+async fn an_apps_own_key_makes_customers_only_once_a_person_has_let_it() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let notes = json!({
+        "name": "notes", "title": "Notes", "oidc": { "redirect_addresses": ["https://notes.example.com/callback"] },
+    });
+    let notes = owner.post(&format!("{HERE}/apps"), &notes).await;
+    assert_eq!(notes.status, 201, "{}", notes.body);
+    let mut keys = Vec::new();
+    for new in [
+        json!({ "agent": "wiki-server", "role": "admin", "apps": ["wiki"] }),
+        json!({ "agent": "notes-server", "role": "admin", "apps": ["notes"] }),
+        json!({ "agent": "wiki-reader", "role": "auditor", "apps": ["wiki"] }),
+        json!({ "agent": "ops", "role": "admin" }),
+    ] {
+        let made = owner.post(&format!("{HERE}/keys"), &new).await;
+        keys.push(made.json()["secret"].as_str().unwrap().to_owned());
+    }
+    let [wiki, notes, reader, ops] = keys.try_into().unwrap();
+    // Agents here wait for nothing that they need not wait for.
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    server.database.run(alone).await;
+
+    let customers = format!("{HERE}/apps/wiki/customers");
+    let making = format!("{HERE}/apps/wiki/customer-making");
+    let send = async |method: reqwest::Method, path: &str, key: &str, body: Value| {
+        let url = format!("{}{path}", server.base);
+        let sent = server.http.request(method, url).bearer_auth(key);
+        let sent = if body.is_null() {
+            sent
+        } else {
+            sent.json(&body)
+        };
+        let answer = sent.send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+    let new = |title: &str, their_id: &str| {
+        let owner = format!("{}@example.com", title.to_lowercase());
+        json!({ "title": title, "owner": owner, "their_id": their_id })
+    };
+    let made = async || {
+        let count = "SELECT count(*) FROM app_organizations WHERE made_for_app";
+        server.database.value(count).await
+    };
+    let post = reqwest::Method::POST;
+
+    let agents_wait = async |waits: bool| {
+        let rule = format!("UPDATE organizations SET agents_need_approval = {waits}");
+        server.database.run(&rule).await;
+    };
+
+    // Off: the app's own key waits all the same, and another agent does as the organization says.
+    let (status, asked) = send(post.clone(), &customers, &wiki, new("Early", "shop-0")).await;
+    assert_eq!(status, 202, "{asked}");
+    assert_eq!(made().await, "0");
+    agents_wait(true).await;
+    let (status, asked) = send(post.clone(), &customers, &ops, new("Open", "o")).await;
+    assert_eq!(status, 202, "{asked}");
+    agents_wait(false).await;
+    let (status, body) = send(post.clone(), &customers, &ops, new("Open", "o")).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(made().await, "1");
+
+    // No agent lets the app do it. A person does, who signed in just now.
+    let (status, asked) = send(post.clone(), &making, &wiki, Value::Null).await;
+    assert_eq!(status, 202, "{asked}");
+    let path = asked["approval"]["page"].as_str().unwrap();
+    let page = owner.get(path.strip_prefix(ISSUER).unwrap()).await;
+    assert!(
+        page.body.contains("From then on the server of"),
+        "{}",
+        page.body
+    );
+    let long_ago = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
+    server.database.run(long_ago).await;
+    let late = owner.post(&making, &json!({})).await;
+    assert_eq!(late.json()["code"], "sign_in_again", "{}", late.body);
+    let is = owner.get(&making).await;
+    assert_eq!(is.json()["on"], false, "{}", is.body);
+    let now = "UPDATE session_proofs SET proven_at = now()";
+    server.database.run(now).await;
+    let is = owner.post(&making, &json!({})).await;
+    assert_eq!(is.json()["on"], true, "{}", is.body);
+
+    // On: at once for the key of this app, whether or not agents here otherwise wait.
+    for (title, waits) in [("Lakeside", false), ("Harbour", true)] {
+        agents_wait(waits).await;
+        let (status, body) = send(post.clone(), &customers, &wiki, new(title, title)).await;
+        assert_eq!(status, 201, "{title}: {body}");
+    }
+    assert_eq!(made().await, "3");
+    // The switch says nothing of any other agent.
+    let (status, asked) = send(post.clone(), &customers, &ops, new("Corner", "c")).await;
+    assert_eq!(status, 202, "{asked}");
+    agents_wait(false).await;
+
+    // Refusals. A key of another app, and one whose role is too low.
+    for (key, code) in [(&notes, "other_apps"), (&reader, "not_permitted")] {
+        let (status, body) = send(post.clone(), &customers, key, new("Corner", "c")).await;
+        assert_eq!((status, body["code"].as_str()), (403, Some(code)), "{body}");
+    }
+    // An id that another customer had is a person's to give, switch or none.
+    let listed = owner.get(&format!("{customers}?their_id=Lakeside")).await;
+    let lakeside = listed.json()["items"][0]["id"].as_str().unwrap().to_owned();
+    let off = json!({ "their_id": null, "in_place_of": "Lakeside" });
+    let taken = owner.patch(&format!("{customers}/{lakeside}"), &off).await;
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    for key in [&wiki, &ops] {
+        let (status, asked) = send(post.clone(), &customers, key, new("Third", "Lakeside")).await;
+        assert_eq!(status, 202, "{asked}");
+    }
+    assert_eq!(made().await, "3");
+
+    // Stopping it needs nobody, and from then on the key waits again. What was made stays.
+    let (status, is) = send(reqwest::Method::DELETE, &making, &ops, Value::Null).await;
+    assert_eq!((status, is["on"].as_bool()), (200, Some(false)), "{is}");
+    let (status, asked) = send(post, &customers, &wiki, new("Fourth", "d")).await;
+    assert_eq!(status, 202, "{asked}");
+    assert_eq!(made().await, "3");
+    let log = owner.get(&format!("{HERE}/audit-log")).await.body;
+    for said in [
+        "let the app's own key make customers of the app Wiki without asking anybody",
+        "had the app's own key ask a person again before it makes a customer of the app Wiki",
+    ] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
+}
+
+/// Ticket 42e: each customer counts its own letters and begins at none, so the app's organization counts what goes
+/// to one address about any of them, whoever causes it.
+#[tokio::test]
+async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let key = json!({ "agent": "wiki-server", "role": "admin", "apps": ["wiki"] });
+    let key = owner.post(&format!("{HERE}/keys"), &key).await;
+    let key = key.json()["secret"].as_str().unwrap().to_owned();
+    let customers = format!("{HERE}/apps/wiki/customers");
+    let new = |title: &str, address: &str| json!({ "title": title, "owner": address });
+    let mut ids = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        let made = owner.post(&customers, &new(title, SAM)).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        ids.push(made.json()["id"].as_str().unwrap().to_owned());
+    }
+    let other = owner
+        .post(&customers, &new("Other", "kim@example.com"))
+        .await;
+    let other = other.json()["id"].as_str().unwrap().to_owned();
+    let invite = async |customer: &str, address: &str| {
+        let url = format!("{}{customers}/{customer}/invitations", server.base);
+        let sent = server.http.post(url).bearer_auth(&key);
+        let sent = sent.json(&json!({ "address": address }));
+        let answer = sent.send().await.unwrap();
+        let status = answer.status().as_u16();
+        (status, answer.json::<Value>().await.unwrap())
+    };
+
+    // The fifth is the app's key's.
+    let (status, body) = invite(&other, SAM).await;
+    assert!(status < 300, "{body}");
+    let (status, body) = invite(&other, SAM).await;
+    assert!(status < 300, "one that waits sends nothing more: {body}");
+
+    // Neither writes to them again that day, in whatever letters the address is written, nor to another address
+    // of the same mailbox.
+    let shouted = SAM.to_uppercase();
+    let sorted = ["+1@", "+2@"].map(|tag| SAM.replacen('@', tag, 1));
+    for address in [SAM, &shouted, &sorted[0], &sorted[1]] {
+        let refused = owner.post(&customers, &new("Six", address)).await;
+        assert_eq!(
+            (refused.status, refused.json()["code"].as_str()),
+            (429, Some("too_many_letters")),
+            "{}",
+            refused.body
+        );
+    }
+    let (status, body) = invite(&ids[0], "lee@example.com").await;
+    assert!(status < 300, "{body}");
+    let third = owner
+        .post(&customers, &new("Third", "lee@example.com"))
+        .await;
+    assert_eq!(third.status, 201, "{}", third.body);
+    let fifth = third.json()["id"].as_str().unwrap().to_owned();
+    for address in [SAM, &sorted[0]] {
+        let (status, body) = invite(&fifth, address).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (429, Some("too_many_letters")),
+            "{address}: {body}"
+        );
+    }
+    let made = "SELECT count(*) FROM app_organizations WHERE made_for_app";
+    assert_eq!(server.database.value(made).await, "6");
+
+    // Each app is counted by itself, so that a key learns of its own app's customers alone.
+    let notes = json!({
+        "name": "notes", "title": "Notes", "oidc": { "redirect_addresses": ["https://notes.example.com/callback"] },
+    });
+    let notes = owner.post(&format!("{HERE}/apps"), &notes).await;
+    assert_eq!(notes.status, 201, "{}", notes.body);
+    let there = format!("{HERE}/apps/notes/customers");
+    let theirs = owner.post(&there, &new("Theirs", SAM)).await;
+    assert_eq!(theirs.status, 201, "{}", theirs.body);
+    // Nobody's key makes the organization that people sign up into, and it is not counted.
+    let sign_up = format!("{HERE}/apps/wiki/sign-up");
+    let on = owner.post(&sign_up, &json!({ "owner": SAM })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    // What is kept of an address is not one that anybody could try against it.
+    let tried = format!(
+        "SELECT count(*) FROM customer_letters WHERE address_mark = sha256('{SAM}'::bytea)"
+    );
+    assert_eq!(server.database.value(tried).await, "0");
+
+    // A day later they can be written to again.
+    let day = "SET session_replication_role = replica;
+        UPDATE customer_letters SET at = at - interval '1 day'";
+    server.database.run(day).await;
+    let again = owner.post(&customers, &new("Six", SAM)).await;
+    assert_eq!(again.status, 201, "{}", again.body);
+}

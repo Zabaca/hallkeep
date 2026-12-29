@@ -799,8 +799,12 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         match who {
-            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::always_waits) => Ok(()),
-            Who::Agent { .. } => {
+            Who::Agent { asks, apps } => {
+                let switch = self.the_apps_switch(&did, apps.as_ref()).await?;
+                // Where the switch says nothing, the organization does.
+                if switch.unwrap_or(!asks) && !did.events.iter().any(Event::always_waits) {
+                    return Ok(());
+                }
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())
             }
@@ -822,6 +826,44 @@ impl Tx<InOrganization> {
                 Err(ApprovalFailure::SignInAgain.into())
             }
         }
+    }
+
+    /// What the switch of an app says, where a key that names the app makes a customer of it: go on, or wait,
+    /// whatever its organization says of its agents, since such a key stands on a server that strangers reach.
+    /// None for everything else, and for every other agent. It does not speak for an id that another customer
+    /// had, which always waits.
+    async fn the_apps_switch(
+        &mut self,
+        did: &Did,
+        apps: Option<&BTreeSet<AppId>>,
+    ) -> Result<Option<bool>> {
+        let Some(named) = apps else {
+            return Ok(None);
+        };
+        let made = did.events.iter().find_map(|event| match event {
+            Event::OrganizationMade {
+                for_app: Some(app), ..
+            } if named.contains(&app.id) => Some(app.id),
+            _ => None,
+        });
+        let Some(app) = made else {
+            return Ok(None);
+        };
+        // Held until this is done, so that turning it off waits for it, or it sees that it is off.
+        let on: bool = sqlx::query_scalar(
+            "SELECT makes_customers FROM apps WHERE organization_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let risky = did.events.iter().filter(|event| event.risk().is_some());
+        // On, it lets through the making of one organization and nothing else that is risky.
+        Ok(if on && risky.count() > 1 {
+            None
+        } else {
+            Some(on)
+        })
     }
 
     /// Whether a person reads all that this does before it is done, or did.
@@ -2025,8 +2067,6 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// What waits and was asked for with a key that goes back to this person, and stops when they leave. As
-    /// with [`Tx::keys_lowered`], nothing here says whether they are disabled.
     /// The keys of an agent that work, and those that one of its keys made, whether that works or not,
     /// and so on.
     async fn keys_from(

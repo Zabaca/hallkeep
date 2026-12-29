@@ -61,7 +61,7 @@ hallkeep access grant --app tasks-dev --person robin@example.com --role editor
 
 **Exit code 9 means that a person has to say yes.** Nothing was done, and a link was printed. Give it to your person, and do not send the command again: Hallkeep does it when they have said yes. `hallkeep approval show <id>` says what has become of it. Do not look for another way to the same thing.
 
-**Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. With your key it is never done at once, and that is right: it waits for a person (9), or where that Hallkeep has no mail server, as `scripts/demo` has none, it is refused with `no_mail_server` (6) until whoever runs it names one. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
+**Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. With your key it is not done at once: it waits for a person (9). That changes only when a person turns on `hallkeep app customers on tasks-dev`, from when a key that names the app makes the customer at once and a letter goes to a real person. Where that Hallkeep has no mail server, as `scripts/demo` has none, it is refused with `no_mail_server` (6) until whoever runs it names one. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
 
 ## 3. Change the app
 
