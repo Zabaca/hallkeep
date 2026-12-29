@@ -784,6 +784,10 @@ async fn an_app_that_wants_no_page_is_told_that_nobody_came() {
     server.comes_by_an_outside_login().await;
     let back = sign_in.replace("/sign-in", "/saml/continue");
     assert_eq!(browser.get(&back).await.onward(), sign_in);
+    // Whoever is sent there reads whose login a button leads to.
+    let page = server.browser().get(&sign_in).await;
+    let button = "/outside/go/";
+    assert!(page.body.contains(button) && page.body.contains("<small>The login of "));
 }
 
 /// Refusal R48. `decide_access` says yes first, by the organization's own rules, and only then is it looked at

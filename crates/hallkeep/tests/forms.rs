@@ -116,6 +116,7 @@ const FORMS: &[(&str, Leads)] = &[
     ("/ways-in/sessions/end-others", Here),
     ("/ways-in/passkeys/{id}/name", Here),
     ("/ways-in/passkeys/{id}/remove", Here),
+    ("/ways-in/accounts/{id}/remove", Here),
     (
         "/ways-in/password",
         On("a password that is set on the way leads on to the app"),
