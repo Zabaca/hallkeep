@@ -27,6 +27,29 @@ pub struct Mail {
     /// When what is in it stops working. It is not sent after that.
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub good_until: Option<OffsetDateTime>,
+    /// Whose it is and in what colour, as the page that its link leads to. It is not kept with a waiting
+    /// letter: it is read as that page reads it, when the letter is sent.
+    #[serde(skip)]
+    pub look: Option<LetterLook>,
+}
+
+/// A title as far as it is shown in a letter, so that what stands after it is still read.
+#[must_use]
+pub fn cut_title(title: &str, at: usize) -> String {
+    if title.chars().count() <= at {
+        return title.to_owned();
+    }
+    let start: String = title.chars().take(at).collect();
+    format!("{}...", start.trim_end())
+}
+
+/// What a letter carries of a look: no picture, so that a mail program loads nothing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LetterLook {
+    /// The title of the organization whose look it is. None where it could be read as a link.
+    pub title: Option<String>,
+    /// `#rrggbb`
+    pub colour: Option<String>,
 }
 
 impl fmt::Debug for Mail {
@@ -388,6 +411,7 @@ mod tests {
             code: Some("123456".to_owned()),
             link: None,
             good_until: None,
+            look: None,
         };
         assert_eq!(format!("{mail:?}"), "Mail");
     }
