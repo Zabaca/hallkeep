@@ -309,7 +309,7 @@ export interface paths {
         post?: never;
         /**
          * Gives up an app of another organization.
-         * @description The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. To have it again, the other organization has to offer it again. The answer is how it was. Needs the permission `manage_apps`.
+         * @description The access that was given to it here is gone, and every sign-in to it from here ends. An app that does not listen for sign-outs, or uses SAML, is told nothing: whoever is in it stays in until it ends that itself. To have it again, the other organization has to offer it again. The answer is how it was. Needs the permission `manage_apps`.
          */
         delete: operations["give_up_app"];
         options?: never;
@@ -521,7 +521,7 @@ export interface paths {
         post?: never;
         /**
          * Closes an app to an organization, or takes back the offer.
-         * @description The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is how it was. Needs the permission `manage_apps`.
+         * @description The access that was given there is gone, and every sign-in to the app from there ends. An app that does not listen for sign-outs, or uses SAML, is told nothing: whoever is in it stays in until it ends that itself. The answer is how it was. Needs the permission `manage_apps`.
          */
         delete: operations["close_app"];
         options?: never;
@@ -1457,7 +1457,7 @@ export interface paths {
         post?: never;
         /**
          * Ends a person's place in the organization, and answers with the report on it.
-         * @description As a member of it they are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. An app with SAML is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
+         * @description As a member of it they lose their roles, groups and access, every sign-in of theirs to its apps ends, and the keys that they made stop working. An app that does not listen for sign-outs, or uses SAML, is told nothing: if they are in it, they stay in until it ends that itself. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
          */
         delete: operations["end_membership"];
         options?: never;

@@ -62,6 +62,7 @@ console/src/apps/as-text.ts: hallkeep app change ${app.name}
 console/src/apps/Connect.tsx: hallkeep app add ${app.name}
 console/src/apps/explaining.ts: --was ${one}
 console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} --id-there ID${had}
+console/src/apps/FromOther.tsx: hallkeep access list --app ${app.id}
 console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}

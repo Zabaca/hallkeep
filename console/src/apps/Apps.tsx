@@ -1,14 +1,14 @@
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
-import { useList } from "../api/read.ts";
+import { useAll, useList } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
-import { Page, PageHead } from "../app/Page.tsx";
+import { Page, PageHead, Section } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { RuledList, type State } from "../kit/RuledList.tsx";
 import { byName } from "../lib/by-name.ts";
-import { ready } from "../lib/load.ts";
+import { loading, ready } from "../lib/load.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Apps.words.ts";
 
@@ -31,6 +31,11 @@ export default function Apps() {
   const { load, more } = apps;
   // Sorted once all of them are here; before that, a name could come after the end of the list.
   const all = load.state === "ready" && more === undefined;
+  const others = useAll("/apps-from-others", {}).load;
+  const none = all && load.value.length === 0;
+  // An organization may have only what others opened to it, and "No apps yet" would be wrong there.
+  const onlyOthers = none && others.state === "ready" && others.value.length > 0;
+  const own = none && others.state === "loading" ? loading : load;
 
   return (
     <Page title={words.title}>
@@ -44,29 +49,59 @@ export default function Apps() {
             </Button>
           )}
         </PageHead>
-        <RuledList
-          label={words.title}
-          of={
-            load.state === "ready"
-              ? ready(
-                  byName(load.value, (app) => (all ? app.title : "")).map((app) => ({
-                    id: thingId("app", app.id),
-                    kind: "app" as const,
-                    name: app.title,
-                    state: troubleOf(app),
-                  })),
-                )
-              : load
-          }
-          empty={{ title: words.empty.title, children: words.empty.detail }}
-          selected={open}
-          onOpen={show}
-        />
+        {!onlyOthers && (
+          <RuledList
+            label={words.title}
+            of={
+              own.state === "ready"
+                ? ready(
+                    byName(own.value, (app) => (all ? app.title : "")).map((app) => ({
+                      id: thingId("app", app.id),
+                      kind: "app" as const,
+                      name: app.title,
+                      state: troubleOf(app),
+                    })),
+                  )
+                : own
+            }
+            empty={{ title: words.empty.title, children: words.empty.detail }}
+            selected={open}
+            onOpen={show}
+          />
+        )}
         <More of={apps} />
         {all && load.value.length > 0 && (
           <div>
             <CopyAs command={words.command} file={words.file} />
           </div>
+        )}
+        {(others.state === "failed" || (others.state === "ready" && others.value.length > 0)) && (
+          <Section title={words.others.title}>
+            <RuledList
+              label={words.others.title}
+              of={
+                others.state === "ready"
+                  ? ready(
+                      byName(others.value, (app) => app.title).map((app) => ({
+                        id: thingId("app-from-other", app.id),
+                        kind: "app" as const,
+                        name: app.title,
+                        meta: words.others.of(app.from),
+                        state: app.enabled
+                          ? undefined
+                          : { tone: "plain" as const, text: words.off },
+                      })),
+                    )
+                  : others
+              }
+              empty={{ title: words.others.title }}
+              selected={open}
+              onOpen={show}
+            />
+            <div>
+              <CopyAs command={words.others.command} />
+            </div>
+          </Section>
         )}
       </div>
     </Page>
