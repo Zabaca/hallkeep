@@ -8,6 +8,8 @@ export const words = {
     owner: "Owner",
   },
   /** A moment, after "Left", "started" and the like. */
+  thisDay: "today",
+  onDay: (day: string) => `on ${day}`,
   today: (time: string) => `today at ${time}`,
   yesterday: (time: string) => `yesterday at ${time}`,
   on: (day: string, time: string) => `on ${day} at ${time}`,

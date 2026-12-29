@@ -3,10 +3,12 @@
 
 mod approvals;
 mod asking;
+mod customers;
 mod explain;
 mod front_check;
 mod look;
 mod mail_and_invitations;
+mod not_come;
 mod of_nobody;
 mod organization;
 mod outside_logins;
@@ -58,11 +60,13 @@ impl Part {
 pub const PARTS: &[Part] = &[
     mail_and_invitations::PART,
     organization::PART,
+    customers::PART,
     front_check::PART,
     look::PART,
     plans::PART,
     approvals::PART,
     explain::PART,
+    not_come::PART,
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,

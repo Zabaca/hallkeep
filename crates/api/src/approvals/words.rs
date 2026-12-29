@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
-    Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder, InvitedBy,
+    Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlSetUp, by_others, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -141,11 +141,21 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
-        } => format!(
-            "Open {} to a new customer, {}",
-            short(&app.title),
-            short(&organization.title)
-        ),
+            their_id,
+            had_by,
+        } => {
+            // By it the app finds its customer, so the list of what waits says it as well.
+            let theirs = their_id.as_ref();
+            let theirs = theirs.map_or_else(String::new, |id| match had_by {
+                Some(had) => format!(", by the id {} that {} had", short(id), whose(had, short)),
+                None => format!(", which it calls {}", short(id)),
+            });
+            format!(
+                "Open {} to a new customer, {}{theirs}",
+                short(&app.title),
+                short(&organization.title)
+            )
+        }
         Event::AppChanged { app, .. }
         | Event::FrontCheckAdded { app, .. }
         | Event::FrontCheckChanged { app, .. }
@@ -160,6 +170,35 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::FrontCheckEnded { app } => {
             format!("End the front check of {}", short(&app.title))
+        }
+        // By these the app finds its customer, so the list of what waits says them.
+        Event::CustomerChanged {
+            app,
+            customer,
+            their_id,
+            was,
+            had_by,
+        } => {
+            let (app, customer) = (short(&app.title), short(&customer.title));
+            let what = match (was, their_id) {
+                (Some(was), Some(to)) => format!(
+                    "Change what {app} calls the customer {customer} from {} to {}",
+                    short(was),
+                    short(to)
+                ),
+                (Some(was), None) => format!(
+                    "Take off the id {}, by which {app} finds the customer {customer}",
+                    short(was)
+                ),
+                (None, to) => format!(
+                    "Write down that {app} calls the customer {customer} {}",
+                    short(to.as_deref().unwrap_or_default())
+                ),
+            };
+            match had_by {
+                Some(had) => format!("{what}, as it called {} before", whose(had, short)),
+                None => what,
+            }
         }
         Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
             format!("Change who people are in {}", short(&app.title))
@@ -795,6 +834,15 @@ fn day(at: OffsetDateTime) -> String {
     format!("{day} {month} {year}")
 }
 
+/// Who had an id before, with the title as `name` writes it.
+pub(crate) fn whose(had: &HadBy, name: impl Fn(&str) -> String) -> String {
+    match &had.title {
+        Some(title) => format!("the customer {}", name(title)),
+        None if had.gone => "a customer that is gone for good".to_owned(),
+        None => "a customer from before".to_owned(),
+    }
+}
+
 fn apps(apps: &[Mention<AppId>]) -> String {
     let apps: Vec<_> = apps.iter().map(of).collect();
     if apps.is_empty() {
@@ -810,6 +858,7 @@ fn shall(event: &Event, asked: &Asked) -> String {
     if let Event::OrganizationMade {
         organization,
         for_app: Some(app),
+        ..
     } = event
         && asked.events.iter().any(
             |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
@@ -1211,11 +1260,63 @@ fn will(event: &Event, known: &[Known]) -> String {
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
-        } => format!(
-            "Make the organization {} and open the app {} to it, as a customer. Its own owner decides who of its people can open the app.",
-            quoted(&organization.title),
-            of(app)
-        ),
+            their_id,
+            had_by,
+        } => {
+            let theirs = their_id.as_ref().map_or_else(String::new, |theirs| {
+                let theirs = quoted(theirs);
+                match had_by {
+                    Some(had) => format!(
+                        " The app will call it {theirs}, which is what it called {} before: whatever it keeps under {theirs} is this new customer's from then on.",
+                        whose(had, quoted)
+                    ),
+                    None => format!(
+                        " The app will call it {theirs}, and finds with it whatever it keeps under that id."
+                    ),
+                }
+            });
+            format!(
+                "Make the organization {} and open the app {} to it, as a customer. It is not made yet. Its owner can change everything there and nothing here, and can open the app once they join.{theirs}",
+                quoted(&organization.title),
+                of(app)
+            )
+        }
+        Event::CustomerChanged {
+            app,
+            customer,
+            their_id,
+            was,
+            had_by,
+        } => {
+            let (app, customer) = (of(app), quoted(&customer.title));
+            let before = had_by.as_ref().map(|had| whose(had, quoted));
+            match (was, their_id) {
+                (Some(was), Some(theirs)) => {
+                    let (was, theirs) = (quoted(was), quoted(theirs));
+                    let before = before.map_or_else(String::new, |before| {
+                        format!(" It called {before} so before.")
+                    });
+                    format!(
+                        "Let the app {app} call the customer {customer} {theirs} and no more {was}. The app finds its customer by this id: whatever it keeps under {theirs} is this customer's from then on.{before}"
+                    )
+                }
+                (Some(was), None) => format!(
+                    "Take off the id {}, by which the app {app} finds the customer {customer} and all that it keeps of them.",
+                    quoted(was)
+                ),
+                (None, theirs) => {
+                    let theirs = quoted(theirs.as_deref().unwrap_or_default());
+                    match before {
+                        Some(before) => format!(
+                            "Let the app {app} call the customer {customer} {theirs}, which is what it called {before} before: whatever it keeps under {theirs} is {customer}'s from then on."
+                        ),
+                        None => format!(
+                            "Write down that the app {app} calls the customer {customer} {theirs}."
+                        ),
+                    }
+                }
+            }
+        }
         Event::AppOfferAnswered {
             app,
             accepted: true,
@@ -2169,6 +2270,8 @@ mod tests {
         let made = Event::OrganizationMade {
             organization: into.clone(),
             for_app: Some(app("Wiki")),
+            their_id: None,
+            had_by: None,
         };
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
@@ -2212,6 +2315,8 @@ mod tests {
                 title: "Lakeside Bakery".to_owned(),
             },
             for_app: Some(app("Wiki")),
+            their_id: None,
+            had_by: None,
         };
         let mut asked = asked(vec![made]);
         asked.risks = [Risk::OpensToOthers].into();

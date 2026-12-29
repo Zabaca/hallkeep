@@ -553,6 +553,9 @@ impl<S: Sends> Accounts<'_, S> {
 
     /// Looks once, and does what is to be done. None when there is nothing to say of them now: the app is not
     /// asked, or may not be told who they are.
+    ///
+    /// Each step is on the heap. Beside each other they would be on the stack under whatever one of them asks, and each
+    /// new one would add to that. In a debug build that was a quarter of what a thread has.
     async fn once(&self, to: &ToSettle, how: How) -> Result<Option<Settled>, Stop> {
         let Some(should) = should(&to.should).filter(|_| to.with.state == State::On) else {
             return Ok(None);
@@ -563,7 +566,7 @@ impl<S: Sends> Accounts<'_, S> {
         let is_new = person.should != Should::HaveNone
             && (&person.account, person.known_as.as_slice()) == (&None, &[]);
         if how.by_a_list && is_new && app.asks_for_whole_list() {
-            let list = self.list(&to.with, &app).await?;
+            let list = Box::pin(self.list(&to.with, &app)).await?;
             app = app.with_list(list);
         }
         let before = waits_of(to.waits.as_deref());
@@ -572,7 +575,7 @@ impl<S: Sends> Accounts<'_, S> {
         let agreed = before.filter(|_| how.by_a_yes);
         let agreed = agreed.and_then(|waits| waits.agreed(to.read_at));
         let of = (self.owner, self.app);
-        let everybody = |since| self.readings.everybody(self.store, of, since);
+        let everybody = |since| Box::pin(self.readings.everybody(self.store, of, since));
         let settled = |account: Option<&AppAccount>, waits: Option<Waits>| {
             Ok(Some(Settled {
                 side: to.should.side(),
@@ -592,7 +595,7 @@ impl<S: Sends> Accounts<'_, S> {
             person.clone_from(theirs);
         }
         let asked = leaving::asked(&person, before, &to.had, is_free);
-        let mut found = app.look_up(self.sends, &person, &among, now()).await?;
+        let mut found = Box::pin(app.look_up(self.sends, &person, &among, now())).await?;
         if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
             found = Step::Nothing;
         }
@@ -600,14 +603,14 @@ impl<S: Sends> Accounts<'_, S> {
         if has_none(&found)
             && let Some(asked) = asked_about(&person, before, is_free)
         {
-            let there = app.look_up(self.sends, &asked, &among, now()).await?;
+            let there = Box::pin(app.look_up(self.sends, &asked, &among, now())).await?;
             if is_still_asked(&there) {
                 (found, person) = (there, asked);
             }
         }
         let mut others = Vec::new();
         for one in &asked {
-            let step = app.look_at(self.sends, one, &among, now()).await?;
+            let step = Box::pin(app.look_at(self.sends, one, &among, now())).await?;
             if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
                 others.push((id, step));
             }
@@ -641,7 +644,7 @@ impl<S: Sends> Accounts<'_, S> {
             }));
         }
         if found == Step::Nothing {
-            let waits = self.may_be_there(&app, &person, to, &among).await?;
+            let waits = Box::pin(self.may_be_there(&app, &person, to, &among)).await?;
             return settled(None, waits);
         }
         // Everybody as they are now, and the account as it was read, are asked about in there.
@@ -650,10 +653,8 @@ impl<S: Sends> Accounts<'_, S> {
             && person.should != Should::HaveNone
         {
             let everybody = everybody(Instant::now()).await?;
-            let taken = self
-                .take_over(&app, to, &person, seen, &everybody, None)
-                .await?;
-            return settled(Some(&taken), None);
+            let taken = self.take_over(&app, to, &person, seen, &everybody, None);
+            return settled(Some(&Box::pin(taken).await?), None);
         }
         if let Some((from, seen)) = agreed.and_then(handed_over)
             && person.should != Should::HaveNone
@@ -663,10 +664,8 @@ impl<S: Sends> Accounts<'_, S> {
                 return Err(Stop::NotAsAgreed);
             }
             let everybody = everybody.without(from.into());
-            let taken = self
-                .take_over(&app, to, &person, seen, &everybody, Some(from))
-                .await?;
-            return settled(Some(&taken), None);
+            let taken = self.take_over(&app, to, &person, seen, &everybody, Some(from));
+            return settled(Some(&Box::pin(taken).await?), None);
         }
         // Somebody can have come, or taken an address, while the app was asked.
         let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
@@ -715,7 +714,7 @@ impl<S: Sends> Accounts<'_, S> {
             .filter(|_| is_agreed || person.should == Should::HaveNone)
             .map(|account| Touched::new(person.id, account, beside(&step)));
         if let Some(touched) = &touches
-            && self.is_still_used(touched).await?
+            && Box::pin(self.is_still_used(touched)).await?
         {
             if is_agreed {
                 return Err(Stop::NotAsAgreed);
@@ -734,13 +733,13 @@ impl<S: Sends> Accounts<'_, S> {
         };
         let mut question = None;
         let taken = if turns_off {
-            let asks = self.turn_off(&app, &sends, &person, &step, &among).await;
+            let asks = Box::pin(self.turn_off(&app, &sends, &person, &step, &among)).await;
             asks.map(|asks| {
                 question = Some(asks).filter(|asks| *asks != Step::Nothing);
                 None
             })
         } else {
-            match app.take(&sends, &person, &step, now()).await {
+            match Box::pin(app.take(&sends, &person, &step, now())).await {
                 Err(Fault::Different) if is_agreed => Err(Stop::NotAsAgreed),
                 taken => taken.map(|taken| taken.account).map_err(Stop::from),
             }
@@ -754,7 +753,7 @@ impl<S: Sends> Accounts<'_, S> {
         {
             // Only a list says that it is theirs. When its number is known it is looked at by itself, and asked about.
             let found = Found::There(account.id.as_str());
-            let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+            let kept = Box::pin(self.store.keep_found(self.owner, self.app, to, found)).await;
             kept.map_err(NotDone::silence)?;
         }
         let taken = taken?;
@@ -776,7 +775,7 @@ impl<S: Sends> Accounts<'_, S> {
             _ => None,
         };
         if let Some(found) = found {
-            let kept = self.store.keep_found(self.owner, self.app, to, found).await;
+            let kept = Box::pin(self.store.keep_found(self.owner, self.app, to, found)).await;
             if !kept.map_err(NotDone::silence)? {
                 return Err(Stop::Again);
             }
@@ -1059,13 +1058,13 @@ impl<S: Sends> AsRead<'_, S> {
 impl<S: Sends> Sends for AsRead<'_, S> {
     async fn send(&self, request: Request) -> Result<Answer, NotSent> {
         if request.method != Method::Get
-            && let Err(stopped) = self.may_write(request.method).await
+            && let Err(stopped) = Box::pin(self.may_write(request.method)).await
         {
             // Whoever takes the step looks here before anything that is made of the answer.
             _ = self.stopped.set(stopped);
             return Err(NotSent::Address);
         }
-        self.accounts.sends.send(request).await
+        Box::pin(self.accounts.sends.send(request)).await
     }
 }
 
