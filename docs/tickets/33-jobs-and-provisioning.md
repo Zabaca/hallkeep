@@ -137,9 +137,10 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 | Part | What | Lines |
 |---|---|---|
 | **33d-1** | read, keep and show; the yes to the whole; settle by a yes; the shared list | 1,000 |
-| **33d-2** | the yes to one and to many, "this is Kim's now", the daily look | 650 |
+| **33d-2** | the yes to one and to many, "this is Kim's now" | 650 |
+| **33d-3** | the limit on deletions in a day, why an app refused one, the daily look | 700 |
 
-33d-1 can go to main alone, since nothing connects before 33e. 33e can begin on it, and goes in after 33d-2.
+33d-1 can go to main alone, since nothing connects before 33e. 33e can begin on it, and goes in after 33d-3.
 
 **To show, tests first:** a yes to a preview that is an hour old, of another connection, or after somebody came or went; an account that changed between the yes and the doing; a yes stopped at each request; an agent's yes; Robin and Kim at apps that take, keep and never take our id; 20,000 accounts.
 
@@ -369,7 +370,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A new token before any account is known takes another yes,** as a new address does. Nothing there could tell whether it is the same customer of the app. That is so too when the first token was refused before anybody had an account.
 - **Whoever leaves before a yes was carried out is out all the same.** The yes said whose the account is, so it is closed as the app is set to, deleting too, as long as the yes counts and no address came into the account since (`provisioning/leaving.rs`). The preview says so.
 - **Whoever leaves with a question goes on waiting,** and is named in the preview, for as long as that account is open and nobody else's. So it is also when a yes was given up, refused, or taken back by another connection: what was asked or said yes to stays beside why it was not done (`Undone`). Of several accounts none is left out, also beside one that is known. A yes to the whole closes the account where no address in it is strange, and otherwise leaves the question.
-- **A yes to deleting never outlives its day,** also when the app was away or refused it meanwhile. It is a question again then. Why the app refused is not said beside it yet.
+- **A yes to deleting never outlives its day,** also when the app was away or refused it meanwhile. It is a question again then, with why the app refused beside it (33d-3).
 - **An agent's yes waits for a person also where agents need no approval.** An agent sees who here is in the preview and under which kind. What the app has of them it does not see, and of all other accounts only the number. A key that is for some apps has only those read.
 - **Whoever has not shown that their address is theirs** stands there as `not_told`. The app is not told of them, and nothing is done. An account that has to do with somebody here and is not to be theirs is `of_others`, apart from those of nobody: they cannot open the app, or are `not_told`.
 - **Whoever is deleted without a word is shown as that,** `delete_at_once`: the app is on, closing is deleting, they have lost the app, and nobody was asked about them. Whoever stands under `delete` takes a yes. The yes to the whole makes no question of the former.
@@ -423,3 +424,23 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **For 33e:** `accounts_that_wait` and the other reads ask for no role, as no read in the store does, so the route has to (`Permission`). A member who only opens apps gets none of it.
 
 **Tried:** each kind of app, with the answer to every request lost once. 52 guards were taken out one at a time, and each made a test fail. With 5,000 people who wait, a look for who else was asked about one account takes 10 ms.
+
+## Result of 33d-3
+
+**There is:** a limit on deletions in a day, why an app did not delete, what took the app from whoever waits, and the daily look.
+
+**Decided here**
+
+- **A fifth of the accounts that are known in the app, at least 3 and at most 10,** are deleted within 24 hours without a word. The rest is turned off and asked about, by name or in a preview. Where the app turns nobody off, the account stays open and is asked about. A yes to deleting has no limit and takes nobody's room.
+- **The limit is counted in the log.** `account_deletion_sent` is written before the app is told, under the lock of the connection, so many jobs at once do not get past it. One whose answer was lost counts too, and the same account counts once. The entry has the digest of the app's own id and not the id: agents read the log, and get no text of an app that nobody here wrote.
+- **Whoever was turned off stays known with the account** until somebody has answered. When it is opened by hand in the app, it is turned off again.
+- **Why the app did not delete stays with the question** (`Refused` or `GivenUp`), and the next look does not wipe it. It takes another yes. `provisioning_steps.outcome` stays unwritten: a yes by name has no line there.
+- **What took the app from them** (`Waiting::lost`) is the last change in the log that took one of their ways to it: a membership that ended, the app closed to the organization, access that was taken, or a group that led there right before and is gone or that they were taken out of. A change that took nothing from them is passed over. Where the log cannot tell of a later one whether it did, as when a role in the app went, nothing is said.
+- **What is deleted is the very account that was seen.** One that was opened, closed, renamed or changed in any other way since is asked about anew. One that was found in a list is read by itself first, since a list can say less. When an app says it otherwise each time, it is turned off and asked about. Right before it is written down that the app is told, under the lock of the connection, it is read once more whether they still should have none.
+- **A fault of the app is no deletion,** and neither is a 404 that is not the standard's: the account was closed before, so that it is closed says nothing. It is tried again, and after a day asked about again. An app that says yes and keeps the account closed has done what it does.
+- **The daily look** is a job of its own per app, between 0 and 6 UTC at a moment that comes from the app's id. The hourly look at who can open the app queues it. Where putting right is on, it only has each of those settled whose account is not as it should be and who wait for nobody, so a deletion goes through the limit there too.
+- **Two that were left from 33d-1:** whoever may have an account that nobody could tell of is shown under `asks`. What a yes covers says that a closed account which is matched is opened again.
+
+**Known:** somebody with a turned-off account beside other open ones is asked about the others, and the one that was turned off is then never deleted. A preview's `delete_at_once` does not say that some of them may wait because of the limit; 33g has to. Where an app's list says less than the account, a yes to the preview deletes nothing and it is asked about again; a yes by name deletes it.
+
+**Tried:** 42 guards were taken out one at a time, and each made a test fail.

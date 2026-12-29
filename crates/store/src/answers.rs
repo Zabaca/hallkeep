@@ -24,26 +24,28 @@ use crate::settling::waits_about;
 
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
-/// closed by hand in the app.
+/// closed by hand in the app. A deletion that the app refused, or did not do for a day, is asked about as before.
 macro_rules! question {
     () => {
         "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
-        WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
+        WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
+            waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
         WHEN seen ->> 'should' IS DISTINCT FROM 'have' THEN NULL
         WHEN waits #> '{step,unclear,another_id}' IS NOT NULL
             THEN CASE WHEN o.id IS NULL OR o.ended_at IS NOT NULL THEN 'take_over' END
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
-    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
     o.id AS had_id, o.name::text AS had_by,
     (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
         WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
-            FROM jsonb_path_query(waits, '$.step.*.strange[*].of[*].member') one)) AS beside,
+            FROM jsonb_path_query(waits, '$.**.strange[*].of[*].member') one)) AS beside,
     coalesce(waits #> '{step,matched,account}', waits #> '{step,change,account}', waits #> '{step,close,account}',
         waits #> '{step,unclear,another_id}', waits #> '{step,unclear,somebody_elses,account}',
-        waits #> '{step,unclear,several_people,account}') AS account,
+        waits #> '{step,unclear,several_people,account}', waits #> '{refused,step,close,account}',
+        waits #> '{given_up,step,close,account}') AS account,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
     };
 }
@@ -183,7 +185,12 @@ impl Store {
             .bind(i64::from(limit))
             .fetch_all(tx.connection())
             .await?;
-            let read = |row: &PgRow| -> Result<Waiting> {
+            let ids: Vec<Uuid> = rows
+                .iter()
+                .map(|row| row.try_get("membership_id"))
+                .collect::<Result<_, _>>()?;
+            let mut lost = tx.what_took(app, &ids).await?;
+            let mut read = |row: &PgRow| -> Result<Waiting> {
                 let question = question(row)?;
                 Ok(Waiting {
                     member: Named {
@@ -194,12 +201,13 @@ impl Store {
                     answer: question.answer,
                     is_alone: question.is_alone,
                     had_by: question.had_by,
+                    lost: lost.remove(&row.try_get("membership_id")?),
                     beside: question.beside,
                     read: question.read,
                     waits: row.try_get("waits")?,
                 })
             };
-            let all = rows.iter().map(read).collect::<Result<_>>()?;
+            let all = rows.iter().map(&mut read).collect::<Result<_>>()?;
             Ok((tx, all))
         })
         .await
@@ -307,7 +315,8 @@ impl Store {
             sqlx::query(
                 "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
                     waits = jsonb_build_object('agreed', jsonb_build_object(
-                        'step', waits -> 'step', 'until', $5::bigint))
+                        'step', coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}'),
+                        'until', $5::bigint))
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
             )
             .bind(tx.organization())

@@ -1337,7 +1337,7 @@ async fn an_app_with_saml_from_a_file_is_made_by_a_persons_yes() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;
     // The first app has the one way of the two, as every app that is there.
-    let none = "DELETE FROM saml_keys; DELETE FROM oidc_connections;
+    let none = "DELETE FROM saml_apps_staying; DELETE FROM saml_keys; DELETE FROM oidc_connections;
         UPDATE organizations SET agents_need_approval = false";
     place.server.database.run(none).await;
     let text = "[apps.notes.saml]\nid = \"https://wiki.example.com\"\naddresses = [{ address = \"https://notes.example.com/saml\" }]\nanswers_anyway = true\n";
@@ -3282,7 +3282,8 @@ async fn an_app_added_by_hand_meanwhile_is_not_what_a_file_was_to_make_of_a_temp
     {
         let place = Place::new().await;
         let agent = place.agent(Role::Admin).await;
-        let none = "DELETE FROM saml_keys; DELETE FROM oidc_connections;
+        let none =
+            "DELETE FROM saml_apps_staying; DELETE FROM saml_keys; DELETE FROM oidc_connections;
             UPDATE organizations SET agents_need_approval = true";
         place.server.database.run(none).await;
         let said: Vec<_> = blanks.as_object().unwrap().iter().collect();

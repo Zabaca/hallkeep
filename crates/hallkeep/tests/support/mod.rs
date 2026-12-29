@@ -420,11 +420,9 @@ pub struct Browser {
     pub headers: HeaderMap,
 }
 
-/// The policy of every page that is made on the server, those on the way to an app too. All of it is
-/// here, so that whoever loosens it for one page sees that it is for all.
-pub const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
-/// The console's, which has pictures of its own beside that.
-pub const CONSOLE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+/// The policy of every page, the console's and those on the way to an app too. All of it is here, so
+/// that whoever loosens it for one page sees that it is for all.
+pub const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 pub const SESSION: &str = "__Host-hk_session";
 pub const BROWSER: &str = "__Host-hk_browser";
@@ -526,6 +524,23 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Page {
         self.send_json(reqwest::Method::DELETE, path, &json!({}))
             .await
+    }
+
+    pub async fn put(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PUT, path, body).await
+    }
+
+    /// As a page of ours sends a file.
+    pub async fn put_file(&mut self, path: &str, kind: &str, file: Vec<u8>) -> Page {
+        let request = self
+            .http
+            .put(format!("{}{path}", self.base))
+            .header("origin", ISSUER)
+            .header("sec-fetch-site", "same-origin")
+            .header("accept", "application/json")
+            .header("content-type", kind)
+            .body(file);
+        self.send(request).await
     }
 
     async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {

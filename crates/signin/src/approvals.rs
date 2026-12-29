@@ -7,13 +7,16 @@
 use askama::Template;
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer,
+    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer, Event,
     Failure, LONGEST_REASON, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId,
-    Page, Permission, Role, RulesCompared, Session, Told, decide_inside, one_line,
+    Page, Permission, PictureOf, Role, RulesCompared, Session, Told, decide_inside, one_line,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -39,6 +42,10 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
 }
 
 const AT: &str = "/approvals";
+/// The policy of every page, but that the page of one approval holds a picture in itself.
+const POLICY: HeaderValue = HeaderValue::from_static(
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+);
 /// How many of one organization are listed. No more than these wait at once.
 const MOST: u16 = 100;
 
@@ -178,6 +185,10 @@ struct ApprovalPage {
     told: Told,
     /// Of a change of the sign-in rules that waits.
     compared: Option<RulesCompared>,
+    /// Of a change of a picture that waits.
+    pictured: Option<Pictured>,
+    /// The picture that is asked for could not be drawn, so there is no yes.
+    unshown: bool,
     can: CanAnswer,
     own: bool,
     /// It is about them, and still theirs to answer: nobody else can.
@@ -399,6 +410,15 @@ impl<S: Storage> App<S> {
             notes: vec![not.fix],
         });
         let compared = approver.compared(&seen.by, &approval).await;
+        let mut pictured = pictured(&seen.by, &approval);
+        if let Some(pictured) = &mut pictured {
+            let png = approver.picture_asked(&seen.by, &approval).await;
+            pictured.then =
+                png.map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png)));
+        }
+        // Nobody says yes to what they have not seen.
+        let unshown = matches!(approval.can, CanAnswer::Yes | CanAnswer::SignInAgain)
+            && pictured.as_ref().is_some_and(|one| one.then.is_none());
         let no_before = approval.said_no_before.as_deref().map(|no| {
             let who = match &no.by {
                 Some(by) if is_them(&by.id) => "You",
@@ -417,7 +437,7 @@ impl<S: Storage> App<S> {
             (said, no.reason.clone())
         });
         let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
-        show(&ApprovalPage {
+        let mut page = show(&ApprovalPage {
             frame: Frame::of(here),
             here: here.link(&path),
             console: here.link(&format!("/console/{}", seen.organization.name)),
@@ -426,14 +446,58 @@ impl<S: Storage> App<S> {
             approval,
             told,
             compared,
+            pictured,
+            unshown,
             own,
             about_them,
             trouble,
             typed,
             no_before,
             now,
-        })
+        })?;
+        let headers = page.headers_mut();
+        headers.insert(header::CONTENT_SECURITY_POLICY, POLICY);
+        Ok(page)
     }
+}
+
+/// The picture that is there now beside the one that would be.
+struct Pictured {
+    /// It is the one for dark screens.
+    dark: bool,
+    /// Where the one that is there is given out, when there is one.
+    now: Option<String>,
+    /// The one that is asked for, held by the page itself, so that a yes is offered only where it is.
+    /// None when it could not be drawn.
+    then: Option<String>,
+}
+
+/// None for all but a change that would set a picture, while it waits.
+fn pictured(by: &Acting, approval: &Approval) -> Option<Pictured> {
+    if approval.state != ApprovalState::Waits {
+        return None;
+    }
+    let changes = approval.asked.events.iter().find_map(|event| match event {
+        Event::LookChanged { changes, .. } => Some(changes),
+        _ => None,
+    })?;
+    let one = changes
+        .iter()
+        .find(|one| one.field.starts_with("picture") && !one.to.is_empty())?;
+    let now = (!one.from.is_empty()).then(|| {
+        let now = PictureOf {
+            organization: by.organization(),
+            hash: one.from.clone(),
+            width: 0,
+            height: 0,
+        };
+        now.address()
+    });
+    Some(Pictured {
+        dark: one.field == "picture_dark",
+        now,
+        then: None,
+    })
 }
 
 pub fn failed(error: Failure) -> Problem {

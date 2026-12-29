@@ -32,6 +32,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
                 "back": false, "since": "2027-01-10T12:00:00Z",
                 "given": { "apps": [{ "id": "{id}", "name": "wiki", "title": "Wiki" }], "more": 2 } }"#,
         ),
+        (
+            "saml_app_key_changed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "key": "{id}",
+                "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z", "back": false }"#,
+        ),
         ("saml_key_ended", r#"{ "key": "{id}" }"#),
         (
             "saml_person_id_changed",
@@ -84,6 +89,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
                 "member": { "id": "{id}", "name": "Robin Vega" }, "answer": "hand_over",
                 "had_by": { "id": "{id}", "name": "Kim Lee" },
                 "beside": [{ "id": "{id}", "name": "Sam Lind" }] }"#,
+        ),
+        (
+            "account_deletion_sent",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" }, "account": "7", "agreed": false }"#,
         ),
     ],
     ..Part::NONE

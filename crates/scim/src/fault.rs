@@ -17,7 +17,9 @@ pub enum Fault {
         "It could not be made sure how the account is now. Look in the app whether it is as it should be."
     )]
     NotSure,
-    #[error("The app said yes, and the account is still open. Close it in the app by hand.")]
+    #[error(
+        "The app was told to close the account, and it is still open. Close it in the app by hand."
+    )]
     StillOpen,
 
     // Somebody has to do something first.

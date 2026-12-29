@@ -47,6 +47,14 @@ macro_rules! waits_about {
 }
 pub(crate) use waits_about;
 
+/// When today the list of the app `app_id` is looked at: between 0 and 6 UTC.
+macro_rules! tonight {
+    () => {
+        "date_trunc('day', now(), 'UTC')
+            + make_interval(secs => (hashtextextended(app_id::text, 0) & 2147483647) % 21600)"
+    };
+}
+
 /// Whether something that is written down changes who can open an app, or what an app is told of somebody.
 fn is_followed(event: &Event) -> bool {
     matches!(
@@ -115,6 +123,27 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Queues the look at the whole list for the next night, of an app that is on: between 0 and 6 UTC, and for each app at a
+    /// moment of its own, so that they do not all come at once.
+    async fn look_at_night(&mut self, app: AppId) -> Result<()> {
+        sqlx::query(concat!(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, key, next_at)
+            SELECT gen_random_uuid(), organization_id, 'read_accounts', app_id,
+                concat_ws(' ', 'read_accounts', app_id, 'each night'),
+                CASE WHEN tonight > now() THEN tonight ELSE tonight + interval '1 day' END
+            FROM provisioning, LATERAL (SELECT ",
+            tonight!(),
+            " AS tonight) AS night
+            WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NOT NULL AND stopped IS NULL
+            ON CONFLICT DO NOTHING"
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The person's row, as long as nobody else changes it. None when nothing is known of them, or the app is
     /// not connected any more.
     async fn hold_wanted(&mut self, app: AppId, member: MembershipId) -> Result<Option<i64>> {
@@ -128,6 +157,64 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         Ok(wanted)
+    }
+
+    /// The same as [`Store::to_settle`], in a transaction that goes on.
+    pub(crate) async fn read_to_settle(
+        mut self,
+        app: AppId,
+        member: MembershipId,
+    ) -> Result<(Self, Option<ToSettle>)> {
+        let owner = OrganizationId::from_uuid(self.organization());
+        // What happens after this is counted, so it is read first.
+        let row = sqlx::query(
+            "SELECT wanted, account_id, known_as, other_id, unsure_since,
+                waits::text, clock_timestamp() AS read_at
+            FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let with = self.own_connection(app).await?;
+        let (Some(row), Some(with)) = (row, with) else {
+            return Ok((self, None));
+        };
+        let has: Option<Uuid> = sqlx::query_scalar(
+            "SELECT m.person_id FROM memberships m
+            WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
+                AND EXISTS (SELECT FROM app_organizations s
+                    WHERE s.app_id = $2 AND s.served_organization_id = $1)
+                AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
+                    AND (g.membership_id = m.id OR g.group_id IN (
+                        SELECT i.group_id FROM group_members i
+                        WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let should = match has {
+            Some(person) => {
+                let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+                let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
+                self = theirs.in_organization(owner).await?;
+                ShouldBe::Have(profile)
+            }
+            None => ShouldBe::HaveNone,
+        };
+        let found = ToSettle {
+            with,
+            should,
+            known: known_account(&row, member)?,
+            unsure_since: row.try_get("unsure_since")?,
+            waits: row.try_get("waits")?,
+            wanted: row.try_get("wanted")?,
+            read_at: row.try_get("read_at")?,
+        };
+        Ok((self, Some(found)))
     }
 
     /// Ends a job where its work is written down. It is this copy's no more when the answer is no.
@@ -146,10 +233,9 @@ impl Tx<InOrganization> {
     }
 
     /// With `is_given_up`, whoever waits for a person goes on waiting for the same. And whether it was given up or the
-    /// app refused: a deletion that waits for a person's word goes on waiting, and a yes to one is a question again.
-    /// Without that nothing would say later that the account is deleted by such a word alone. Of anything else the step
-    /// is kept, since the account that somebody was asked about, or said yes to, need not be known otherwise
-    /// (`Undone` of the crate `scim`).
+    /// app refused: a deletion that waits for a person's word goes on waiting. Of anything else the step is kept beside why it
+    /// was not done, since the account that somebody was asked about, or said yes to, need not be known otherwise (`Undone`
+    /// of the crate `scim`). A yes to deleting is a question again by that, so that nothing is deleted later without one.
     async fn write_settled(
         &mut self,
         app: AppId,
@@ -167,8 +253,6 @@ impl Tx<InOrganization> {
                     WHEN $7 AND waits ?| ARRAY['step', 'may_be_there'] THEN waits
                     WHEN NOT ($7 OR coalesce($6::jsonb ? 'refused', false)) THEN $6::jsonb
                     WHEN waits #>> '{step,close,how}' = 'delete' OR waits ? 'may_be_there' THEN waits
-                    WHEN waits #>> '{agreed,step,close,how}' = 'delete'
-                        THEN jsonb_build_object('step', waits #> '{agreed,step}')
                     ELSE (SELECT jsonb_object_agg(what, undone || jsonb_build_object('step', coalesce(
                             waits -> 'step', waits #> '{agreed,step}', waits #> '{refused,step}',
                             waits #> '{given_up,step}')))
@@ -295,6 +379,7 @@ impl Store {
             .bind(app.as_uuid())
             .execute(tx.connection())
             .await?;
+            tx.look_at_night(app).await?;
             Ok((tx, ()))
         })
         .await
@@ -308,58 +393,8 @@ impl Store {
         app: AppId,
         member: MembershipId,
     ) -> Result<Option<ToSettle>> {
-        self.in_organization(owner, |mut tx| async move {
-            // What happens after this is counted, so it is read first.
-            let row = sqlx::query(
-                "SELECT wanted, account_id, known_as, other_id, unsure_since,
-                    waits::text, clock_timestamp() AS read_at
-                FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(member.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let with = tx.own_connection(app).await?;
-            let (Some(row), Some(with)) = (row, with) else {
-                return Ok((tx, None));
-            };
-            let has: Option<Uuid> = sqlx::query_scalar(
-                "SELECT m.person_id FROM memberships m
-                WHERE m.organization_id = $1 AND m.id = $3 AND m.ended_at IS NULL
-                    AND EXISTS (SELECT FROM app_organizations s
-                        WHERE s.app_id = $2 AND s.served_organization_id = $1)
-                    AND EXISTS (SELECT FROM access g WHERE g.organization_id = $1 AND g.app_id = $2
-                        AND (g.membership_id = m.id OR g.group_id IN (
-                            SELECT i.group_id FROM group_members i
-                            WHERE i.organization_id = $1 AND i.membership_id = m.id)))",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(member.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let should = match has {
-                Some(person) => {
-                    let mut theirs = tx.as_person(PersonId::from_uuid(person)).await?;
-                    let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
-                    tx = theirs.in_organization(owner).await?;
-                    ShouldBe::Have(profile)
-                }
-                None => ShouldBe::HaveNone,
-            };
-            let found = ToSettle {
-                with,
-                should,
-                known: known_account(&row, member)?,
-                unsure_since: row.try_get("unsure_since")?,
-                waits: row.try_get("waits")?,
-                wanted: row.try_get("wanted")?,
-                read_at: row.try_get("read_at")?,
-            };
-            Ok((tx, Some(found)))
-        })
-        .await
+        self.in_organization(owner, |tx| tx.read_to_settle(app, member))
+            .await
     }
 
     /// Ends the work on somebody, with what came of it, or with nothing when it could not be begun. The answer is

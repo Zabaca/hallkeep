@@ -627,6 +627,17 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_app_look", "As for the organization's."),
     (
+        "put_look_picture",
+        "A file holds no pictures, and applying one never touches them.",
+    ),
+    ("remove_look_picture", "As for setting it."),
+    ("put_look_picture_dark", "As for the other picture."),
+    ("remove_look_picture_dark", "As for setting it."),
+    ("put_app_look_picture", "As for the organization's."),
+    ("remove_app_look_picture", "As for setting it."),
+    ("put_app_look_picture_dark", "As for the organization's."),
+    ("remove_app_look_picture_dark", "As for setting it."),
+    (
         "add_app.saml",
         "A file does not say yet how an app uses SAML. An export names each app that does.",
     ),

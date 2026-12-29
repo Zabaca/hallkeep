@@ -208,6 +208,7 @@ export const kinds: Record<string, Kind> = {
   saml_key_added: told("A key for SAML was added"),
   saml_key_activated: told("Another key for SAML began to sign"),
   saml_key_ended: told("A key for SAML was ended"),
+  saml_app_key_changed: told("An app got another key for SAML"),
   saml_person_id_changed: told("Who someone is in an app was changed"),
   move_agreed: told("A move from another login server got a yes"),
   member_brought: told("Someone was brought from another login server"),
@@ -216,11 +217,18 @@ export const kinds: Record<string, Kind> = {
   saml_answer_too_long: told("An app would be told too much of someone", "could not open too long"),
   saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
   saml_id_shared: told("An app can be taken for another", "same id address account"),
-  look_changed: told("The look of sign-in pages was changed", "colour link help terms privacy"),
+  look_changed: told(
+    "The look of sign-in pages was changed",
+    "colour link help terms privacy picture logo",
+  ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(
     "Someone's account in an app got a yes",
     "provisioning scim whose taken over closed deleted",
+  ),
+  account_deletion_sent: told(
+    "An app was told to delete an account",
+    "provisioning scim left removed",
   ),
   outside_login_added: told("An outside login was added", "google github openid"),
   outside_login_changed: told("An outside login was changed", "google github openid"),

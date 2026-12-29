@@ -67,24 +67,51 @@ export async function openFromMyApps(person: Person, title: string) {
   await person.page.getByRole("link", { name: title }).click();
 }
 
+const keyThatIs = (state: "next" | "former" | "active") => login().keys.find((one) => one.state === state)?.id ?? "";
+
+/**
+ * Goes over to another certificate by itself, while apps that are there stay with the old one, and back once. The app
+ * reads what Hallkeep says of itself while both certificates stand there. `others` are there as well, and go over last.
+ */
+export async function goesOverByItself(
+  app: string,
+  tellApp: () => unknown,
+  getsIn: () => Promise<void>,
+  others: string[] = [],
+) {
+  hk("saml", "new-key");
+  hk("saml", "sign-with", keyThatIs("next"), "--apps-stay");
+  // It has heard of nothing yet.
+  await getsIn();
+  await tellApp();
+  await getsIn();
+  hk("saml", "sign-with", keyThatIs("active"), "--app", app);
+  await getsIn();
+  hk("saml", "sign-with", keyThatIs("former"), "--app", app);
+  await getsIn();
+  expect(() => hk("saml", "end-key", keyThatIs("former"))).toThrow("saml_key_signs");
+  for (const one of [app, ...others]) hk("saml", "sign-with", keyThatIs("active"), "--app", one);
+  hk("saml", "end-key", keyThatIs("former"));
+  await tellApp();
+  await getsIn();
+}
+
 /**
  * Goes over to another certificate, twice. The first time as it should be done: the app is told of the next one
  * while the old one signs, then the next one signs, then the old one ends. The second time the app is told too
  * late, and has to let nobody in until it is: that it does is what the signature is for.
  */
 export async function changesCertificate(tellApp: () => unknown, getsIn: () => Promise<void>, staysOut: () => Promise<void>) {
-  const next = () => login().keys.find((one) => one.state === "next")?.id ?? "";
-  const former = () => login().keys.find((one) => one.state === "former")?.id ?? "";
   hk("saml", "new-key");
   await tellApp();
   await getsIn();
-  hk("saml", "sign-with", next());
+  hk("saml", "sign-with", keyThatIs("next"));
   await getsIn();
-  hk("saml", "end-key", former());
+  hk("saml", "end-key", keyThatIs("former"));
   await getsIn();
 
   hk("saml", "new-key");
-  hk("saml", "sign-with", next());
+  hk("saml", "sign-with", keyThatIs("next"));
   await staysOut();
   await tellApp();
   await getsIn();
