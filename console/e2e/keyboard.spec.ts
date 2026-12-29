@@ -19,6 +19,12 @@ const at = async (page: Page, part: string) => {
   });
 };
 
+/** Stops the page's clock, so that what waits goes on waiting for as long as somebody looks. */
+const hold = async (page: Page) => {
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+};
+
 test.describe("the frame", () => {
   test.beforeEach(({ page }) => visit(page, "home"));
 
@@ -126,10 +132,12 @@ test.describe("the parts", () => {
     await at(page, "buttons");
     const add = page.locator("#buttons button", { hasText: /Riverside Lab|Adding…/ });
     await tabTo(page, add);
+    await hold(page);
     await page.keyboard.press("Enter");
     await expect(add).toHaveText("Adding…");
     await expect(add).toHaveAttribute("aria-busy", "true");
     await expect(add).toBeFocused();
+    await page.clock.resume();
     await expect(page.locator("#buttons").getByRole("alert")).toContainText(
       "Riverside Lab is already an outside login",
     );
@@ -142,6 +150,7 @@ test.describe("the parts", () => {
     const first = page.locator("#requests .ask").first();
     const yes = first.getByRole("button", { name: "Yes, make Tom an admin" });
     await tabTo(page, yes, 10);
+    await hold(page);
     await page.keyboard.press("Enter");
     const waiting = first.getByRole("button", { name: "Making Tom an admin…" });
     await expect(waiting).toBeFocused();
@@ -151,6 +160,7 @@ test.describe("the parts", () => {
       "true",
     );
     await expect(first.getByRole("status")).toHaveText("Making Tom an admin…");
+    await page.clock.resume();
     await expect(first.locator("[data-answered]")).toBeFocused();
     await expect(first).toContainText("You said yes. Tom Okafor is an admin.");
     await expect(first).toContainText("Mara Lindqvist");

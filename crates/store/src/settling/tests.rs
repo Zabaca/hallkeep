@@ -781,7 +781,7 @@ async fn what_counts_when_an_app_is_removed_is_written_with_its_connection_held(
     let was = setup.read(robin).await;
     let kept = async || drop(store.keep_found(own, app, &was, Found::Made("7")).await);
     let told = async || {
-        let told = store.note_address_told(own, app, &was.with, robin, "a@example.com", true);
+        let told = store.note_told(own, app, &was.with, robin, &["a@example.com"], true);
         told.await.unwrap();
     };
     let not_made = async || store.was_not_made(own, app, &was).await.unwrap();
@@ -872,7 +872,7 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
     setup.found().await;
     let was = setup.read(robin).await;
     let tell = async |is_unsure| {
-        let told = store.note_address_told(own, app, &was.with, robin, "a@example.com", is_unsure);
+        let told = store.note_told(own, app, &was.with, robin, &["a@example.com"], is_unsure);
         told.await.unwrap();
     };
     tell(false).await;
