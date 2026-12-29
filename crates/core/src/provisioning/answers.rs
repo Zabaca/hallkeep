@@ -5,6 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use super::StillUsed;
 use crate::saml::words;
 use crate::{EntryId, MembershipId, Named};
 
@@ -62,17 +63,21 @@ pub struct Waiting {
     pub had_by: Option<Named<MembershipId>>,
     /// Others here who have one of the addresses in it.
     pub beside: Vec<Named<MembershipId>>,
-    /// Whether somebody still has the app without this organization whose account it is or was, or whose address is in it.
-    /// Then no yes counts ([`ProvisioningFailure::StillUsed`](super::ProvisioningFailure::StillUsed)). Who it is, and
-    /// whether they belong here, is not said beyond the names above.
-    pub is_still_used: bool,
-    /// Whether it can be somebody else's who still uses it without this organization, which cannot be told
-    /// ([`StillUsed::Unsure`](super::StillUsed::Unsure)). A yes counts, but for one to delete it.
-    pub can_be_anothers: bool,
+    /// Whether somebody still uses the account without this organization: whose it is or was, or whose address is in it. Who
+    /// it is, and whether they belong here, is not said beyond the names above. None where the question names no single
+    /// account and nothing is known: that nobody uses them is not said then.
+    pub used: Option<StillUsed>,
     pub read: Read,
     /// JSON of the crate `scim`'s `Waits`. None for an agent, which gets no address out of an app that nobody here
     /// wrote.
     pub waits: Option<String>,
+}
+
+impl Waiting {
+    /// Whether no yes counts ([`ProvisioningFailure::StillUsed`](super::ProvisioningFailure::StillUsed)).
+    pub fn takes_no_yes(&self) -> bool {
+        self.used.is_some_and(|used| used.takes_no(self.answer))
+    }
 }
 
 /// Which account it is that somebody is asked about, as the app shows it, for whoever says yes to what an agent asks for.

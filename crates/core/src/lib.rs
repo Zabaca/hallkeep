@@ -158,7 +158,7 @@ pub use manage::{
     App, AppChange, AppConnection, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered,
     Lacking, Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management,
     Member, MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS,
-    OidcConnection, Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
+    OidcConnection, Once, Page, RecoveryUnderWay, Ref, RefusedOne, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,

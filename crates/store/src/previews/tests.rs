@@ -28,13 +28,13 @@ async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> Previ
         member: Some((one.known.member, one.side)),
         kind: kind(one.known.member),
         step: Some("{\"is\": \"a step\"}".to_owned()),
-        can_be_anothers: false,
+        used: StillUsed::No,
     };
     let nobodys = Line {
         member: None,
         kind: Kind::OfNobody,
         step: Some("{\"account\": \"kim@example.org\"}".to_owned()),
-        can_be_anothers: false,
+        used: StillUsed::No,
     };
     let new = NewPreview {
         print: [7; 32],
@@ -396,7 +396,7 @@ async fn a_yes_for_twenty_thousand_is_in_time() {
         member,
         kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
         step: Some("{}".to_owned()),
-        can_be_anothers: false,
+        used: StillUsed::No,
     };
     let theirs = there
         .iter()
@@ -471,6 +471,16 @@ async fn a_yes_is_to_the_connection_that_was_looked_at() {
         // As if it had been said yes to again.
         let on = "UPDATE provisioning SET agreed_at = now(), stopped = NULL";
         setup.fixture.database.run(on).await;
+        if what == "path" {
+            // Another place, so nothing is known of the accounts there, and no yes is left to any.
+            let known = format!(
+                "SELECT count(*) FROM app_accounts WHERE app_id = '{}'",
+                a.app
+            );
+            assert_eq!(setup.fixture.database.value(known).await, "0");
+            assert_eq!(setup.agree(id, Part::Deletions).await, old());
+            continue;
+        }
         let stays = what == "nights";
         let agreed = if stays { "agreed" } else { "step" };
         assert_eq!(
