@@ -300,6 +300,14 @@ impl Fixture {
         let (shared, shared_session) = person(&mut db, "shared").await;
         let a = side(&mut db, "a", issuer, shared, shared_session).await;
         let b = side(&mut db, "b", issuer, shared, shared_session).await;
+        // As if two of a had made them by signing up to a's app, so that each has something that the other may not see.
+        // The letters of both are counted for that, see `was_made_by_no_sign_up`.
+        for (made, by) in [(&a, &a.member), (&b, &a.admin)] {
+            let sql = "INSERT INTO customers_by_sign_up (organization_id, app_id, person_id) VALUES ($1, $2, $3)";
+            let sql = sqlx::query(sql).bind(made.organization.as_uuid());
+            let sql = sql.bind(a.app.as_uuid()).bind(by.person.as_uuid());
+            insert(&mut db, sql).await;
+        }
         database.keep(db).await;
         Self {
             store,
@@ -643,12 +651,6 @@ async fn side(
             insert(db, sql.bind(app.as_uuid())).await;
         }
     }
-    // As if their member had made it by signing up to its own app. Its letters are counted for that, see
-    // `was_made_by_no_sign_up`.
-    let made =
-        "INSERT INTO customers_by_sign_up (organization_id, app_id, person_id) VALUES ($1, $2, $3)";
-    let made = sqlx::query(made).bind(id).bind(app.as_uuid());
-    insert(db, made.bind(person_member.as_uuid())).await;
     let left = Uuid::now_v7();
     // With what the job does that this queues.
     for sql in [
