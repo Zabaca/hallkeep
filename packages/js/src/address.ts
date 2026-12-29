@@ -40,7 +40,7 @@ export function appAddress(address: string): URL {
 /** A path of this app that is set once: one that is none is a mistake, and said when the app starts. */
 export function settingPath(what: string, path: string): string {
   const read = returnPath(path);
-  if (!path.startsWith("/") || (read === "/" && path !== "/")) {
+  if (read === "/" && path !== "/") {
     throw new HallkeepError("settings", `The ${what} has to be a path of this app that begins with a slash, such as /auth.`);
   }
   return read;

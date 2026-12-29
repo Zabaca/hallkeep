@@ -218,7 +218,7 @@ export function createHallkeep<const Role extends string = never>(options: Optio
     const sealed = await store.get(key);
     if (!sealed) return undefined;
     const kept = await seals.open<Kept>("hallkeep-record", sealed);
-    if (!kept || kept.key !== key || !kept.organization) return undefined;
+    if (!kept || kept.key !== key) return undefined;
     if (await store.get(under("ended", kept.sid))) {
       await store.delete(key);
       return undefined;
@@ -540,7 +540,8 @@ export function createHallkeep<const Role extends string = never>(options: Optio
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy": "default-src 'none'",
+        // The button on it is pressed by whoever sees it, so no other page shows it in a frame.
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
         "referrer-policy": "no-referrer",
       },
     });

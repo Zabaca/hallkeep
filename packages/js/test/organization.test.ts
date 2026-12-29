@@ -212,6 +212,7 @@ describe("going over to another organization", () => {
     for (const path of [one.app.signInPath("/notes", fields), one.app.signUpPath("/notes", fields)]) {
       const page = await one.handle(one.browser.request(path));
       expect(page.status).toBe(409);
+      expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
       const body = await page.text();
       // The button that does it, which only they press.
       expect(body).toContain(`<form method="post" action="/auth/switch">`);
