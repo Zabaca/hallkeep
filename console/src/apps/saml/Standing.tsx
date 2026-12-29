@@ -31,6 +31,14 @@ export const Standing = ({ app }: { app: AppInFull }) => {
           </a>
         </div>
       )}
+      {/* Whoever may read the log may try it, with access or without: it lets nobody in and sends nothing. */}
+      {may("read_audit_log") && app.saml_settings !== null && (
+        <p>
+          <a href={`${app.saml_settings.id}/try/${app.id}`} target="_blank" rel="noopener">
+            {words.told(app.title)}
+          </a>
+        </p>
+      )}
     </div>
   );
 };
@@ -40,11 +48,14 @@ type Kind =
   | "app_refused"
   | "saml_name_refused"
   | "saml_answer_too_long"
-  | "app_request_refused";
+  | "app_request_refused"
+  | "saml_app_key_changed"
+  | "saml_key_activated";
 
-/** The last of its kind in the log, if there is one. Nothing while that is not known. */
-const useLast = (app: string, kind: Kind) => {
-  const { load } = useRead("/audit-log", {}, { about: [app], kind, limit: 1 });
+/** The last of its kind in the log, of one app or of all, if there is one. Nothing while that is not known. */
+const useLast = (app: string | undefined, kind: Kind) => {
+  const about = app === undefined ? {} : { about: [app] };
+  const { load } = useRead("/audit-log", {}, { ...about, kind, limit: 1 });
   return load.state === "ready" ? (load.value.items[0] ?? null) : undefined;
 };
 
@@ -60,7 +71,10 @@ const Last = ({ app }: { app: AppInFull }) => {
     useLast(app.id, "saml_answer_too_long"),
   ];
   const request = useLast(app.id, "app_request_refused");
+  const own = useLast(app.id, "saml_app_key_changed");
+  const all = useLast(undefined, "saml_key_activated");
   if (sent === undefined || request === undefined || theirs.includes(undefined)) return null;
+  if (own === undefined || all === undefined) return null;
   const refused = theirs.reduce<AuditEntry | null>(
     (last, one) => (newer(one ?? null, last) ? (one ?? null) : last),
     null,
@@ -70,6 +84,12 @@ const Last = ({ app }: { app: AppInFull }) => {
   const stopped = newer(refused, sent) ? refused : sent === null ? asked : null;
   if (stopped !== null) return <Stop app={app.title} of={stopped} />;
   if (sent === null) return <Says>{words.nobody(app.title, organization)}</Says>;
+  // A new one that the apps did not go over to is none of this app's yet.
+  const every = all !== null && !("apps_stay" in all.details) ? all : null;
+  const changed = newer(every, own) ? every : own;
+  if (changed !== null && newer(changed, sent)) {
+    return <Says>{words.since(app.title, organization, inASentence(changed.at))}</Says>;
+  }
   const when = inASentence(sent.at);
   return (
     <>

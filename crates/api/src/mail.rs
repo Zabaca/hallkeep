@@ -397,11 +397,11 @@ pub struct Tests {
 
 /// When each organization did something, for as long as that counts.
 #[derive(Default)]
-struct Times(Mutex<HashMap<OrganizationId, Vec<OffsetDateTime>>>);
+pub(crate) struct Times(Mutex<HashMap<OrganizationId, Vec<OffsetDateTime>>>);
 
 impl Times {
     /// Counts one more, or says when there can be one again.
-    fn one_more(
+    pub(crate) fn one_more(
         &self,
         of: OrganizationId,
         now: OffsetDateTime,

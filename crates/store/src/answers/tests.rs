@@ -124,8 +124,12 @@ async fn an_agents_yes_to_one_account_waits_for_a_person() {
 
 /// Has the member of this side wait with this step, in an app that is looked after.
 async fn asks(fixture: &Fixture, side: &Side, step: Value) -> Waiting {
+    waits_with(fixture, side, &json!({ "step": step })).await
+}
+
+async fn waits_with(fixture: &Fixture, side: &Side, waits: &Value) -> Waiting {
     let (app, member) = (side.app, side.member.membership);
-    let waits = json!({ "step": step }).to_string().replace('\'', "''");
+    let waits = waits.to_string().replace('\'', "''");
     let sql = format!(
         "UPDATE provisioning SET agreed_at = now(), stopped = NULL WHERE app_id = '{app}';
         INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
@@ -461,4 +465,26 @@ async fn whoever_answers_an_agent_is_shown_which_account_it_is() {
     let (_, whom) = asks_for("7").await;
     let said = yes().agree_to_accounts(&agent, &app, &whom, now()).await;
     assert_eq!(said, Ok(()));
+}
+
+/// Refusal R26. A deletion that the app did not do is asked about with the same account, and with everybody who is in it.
+#[tokio::test]
+async fn a_deletion_that_was_not_done_says_which_account_it_is() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (app, shared) = (Ref::Id(a.app), a.shared.membership);
+    let admin = inside(store, a, &a.admin).await;
+    let agent = agent(store, &admin, "agent", 1, Role::Admin).await;
+    let beside = json!([{ "address": "kim@example.com", "of": [{ "member": shared }] }]);
+    let close =
+        json!({ "account": { "id": "7" }, "by": "address", "strange": beside, "how": "delete" });
+    for why in ["refused", "given_up"] {
+        let waits = json!({ why: { "why": "The app said no.", "step": { "close": close } } });
+        let asked = waits_with(&fixture, a, &waits).await;
+        assert_eq!((asked.answer, asked.is_alone), (Some(YesTo::Delete), true));
+        assert_eq!(asked.beside[0].id, shared);
+        let whom = [(asked.member.id, asked.read)];
+        let asked = waits_for(store.agree_to_accounts(&agent, &app, &whom, now()).await);
+        assert_eq!(asked.accounts[0].id, "7", "{why}");
+    }
 }

@@ -86,6 +86,15 @@ const FORMS: &[(&str, Leads)] = &[
         On("a code by mail leads on to the app"),
     ),
     ("/sign-up", Here),
+    ("/sign-up/as-i-am", Here),
+    ("/sign-up/as-i-am/start", Script),
+    ("/sign-up/as-i-am/finish", Script),
+    (
+        "/sign-up/as-i-am/join",
+        On("somebody signed in signs up as who they are, and it leads on to the app"),
+    ),
+    ("/sign-up/{code}/name/start", Script),
+    ("/sign-up/{code}/name/finish", Script),
     // Of somebody who is known already.
     (
         "/sign-up/{code}",

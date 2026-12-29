@@ -50,6 +50,8 @@ struct Before {
     login: Option<String>,
     address: Option<String>,
     name: Option<String>,
+    /// When they signed in with `login`.
+    login_at: Option<OffsetDateTime>,
 }
 
 impl Before {
@@ -96,6 +98,34 @@ fn by_log(field: &Field, saves: &[Save], before: &Before, person: &Person) -> By
         Some(_) => ByLog::Changed,
         None => ByLog::NobodyKnows,
     }
+}
+
+/// Whether they themselves wrote what they sign in as today: a page that they saved has it, right before that they had
+/// another, and nobody else changed them in between. Each page has all that they are, so one that they saved for
+/// something else has also what an admin gave them.
+fn wrote_what_they_have(
+    saves: &[Save],
+    before: &Before,
+    others: &[OffsetDateTime],
+    person: &Person,
+) -> bool {
+    let is = &*person.known_as.login;
+    let mut had: Vec<_> = saves
+        .iter()
+        .filter_map(|save| Some((save.at, save.wrote.get(&Field::Login)?.as_str()?)))
+        .chain(before.login_at.zip(before.login.as_deref()))
+        .collect();
+    had.sort_by_key(|(at, _)| *at);
+    let made = saves.iter().filter(|save| save.made_them);
+    let mut made = made.filter_map(|save| save.wrote.get(&Field::Login));
+    made.any(|login| login.as_str() == Some(is))
+        || had.windows(2).any(|two| {
+            let [(was_at, was), (at, wrote)] = two else {
+                return false;
+            };
+            let between = |other: &OffsetDateTime| was_at < other && *other < *at - SAME_MOMENT;
+            wrote == &is && was != &is && !others.iter().any(between)
+        })
 }
 
 impl Authentik {
@@ -147,13 +177,14 @@ impl Authentik {
                 let login = login.map(|one| one.known_as.login.as_str());
                 self.had_before(*person, login, saves).await?
             };
-            Ok::<_, NotRead>((*person, before))
+            let others = self.changed_by_others(*person).await?;
+            Ok::<_, NotRead>((*person, before, others))
         });
         let before: Vec<_> = stream::iter(asked)
             .buffer_unordered(AT_ONCE)
             .try_collect()
             .await?;
-        for (person, before) in &before {
+        for (person, before, others) in &before {
             let (Some(saves), Some(is)) = (saves.get(person), moving.people.get(person)) else {
                 continue;
             };
@@ -171,6 +202,8 @@ impl Authentik {
             let any = fields.iter().map(|field| by_log(field, saves, before, is));
             let wrote = Wrote {
                 login,
+                has_login_they_wrote: login == ByLog::Changed
+                    && wrote_what_they_have(saves, before, others, is),
                 address,
                 upn: of(Field::upn()),
                 any: any.max().unwrap_or_default(),
@@ -179,6 +212,26 @@ impl Authentik {
         }
         self.as_superuser().await?;
         Ok(changed)
+    }
+
+    /// When somebody else changed them.
+    async fn changed_by_others(&self, person: TheirPerson) -> Result<Vec<OffsetDateTime>, NotRead> {
+        let number = person.0.to_string();
+        let query = [
+            ("context_model_app", "authentik_core"),
+            ("context_model_name", "user"),
+            ("context_model_pk", &*number),
+            ("ordering", "created"),
+        ];
+        let mut all = Vec::new();
+        let more = self.each_event(&query, |event| {
+            if event.user.whose().is_some_and(|by| by != person.0) {
+                all.push(event.created);
+            }
+            true
+        });
+        more.await?;
+        Ok(all)
     }
 
     /// Whoever saves something has got in before, and that is in the log with what they signed in as and with
@@ -218,6 +271,7 @@ impl Authentik {
                 if theirs(event) {
                     had.login.clone_from(&event.user.username);
                     had.address.clone_from(&event.user.email);
+                    had.login_at = Some(event.created);
                 }
                 event.created < first.at
             });

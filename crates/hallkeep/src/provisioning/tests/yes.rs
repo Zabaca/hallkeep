@@ -321,6 +321,16 @@ async fn is_there(peer: &StandIn, one: &str) -> bool {
     peer.all().await.iter().map(address).any(|own| own == one)
 }
 
+/// Whether a person is asked about deleting an account, with or without why it was not done before.
+fn is_asked_to_delete(waits: Option<&Waits>) -> bool {
+    let deletes = |step: &Step| matches!(step, Step::Close { how, .. } if *how == Closing::Delete);
+    waits.is_some_and(|waits| {
+        !matches!(waits, Waits::Agreed { .. })
+            && waits.is_for_a_person()
+            && waits.step().is_some_and(deletes)
+    })
+}
+
 /// Refusal R40. A yes to deleting counts for a day as every other does. The app was away for that long, so a person is
 /// asked again.
 #[tokio::test]
@@ -334,9 +344,7 @@ async fn a_yes_to_deleting_is_over_after_a_day() {
         world.a_day_goes_by(&peer).await;
         assert!(is_there(&peer, "member-a@example.com").await);
         let waits = world.waits_with("member").await;
-        let Some(Waits::Step(Step::Close { .. })) = waits else {
-            panic!("{waits:?}")
-        };
+        assert!(is_asked_to_delete(waits.as_ref()), "{waits:?}");
     }
 }
 
@@ -369,9 +377,7 @@ async fn a_refusal_makes_no_yes_of_a_question() {
         world.works(&peer).await;
         assert!(is_there(&peer, "member-a@example.com").await, "{is_agreed}");
         let waits = world.waits_with("member").await;
-        let Some(Waits::Step(Step::Close { .. })) = waits else {
-            panic!("{is_agreed}: {waits:?}")
-        };
+        assert!(is_asked_to_delete(waits.as_ref()), "{is_agreed}: {waits:?}");
     }
 }
 
@@ -877,7 +883,8 @@ async fn one_bad_page_stops_no_app_that_is_on() {
             } else {
                 let later = store.look_again_later(a.organization, a.app).await;
                 later.unwrap();
-                let is_time = "UPDATE jobs SET next_at = now() WHERE kind = 'read_accounts'";
+                let is_time = "UPDATE jobs SET next_at = now()
+                    WHERE kind = 'read_accounts' AND key NOT LIKE '% each night'";
                 world.run(is_time).await;
             }
             let way = Way::new(&peer, async |at, _| bad.clone().filter(|_| at == 1));
@@ -885,7 +892,7 @@ async fn one_bad_page_stops_no_app_that_is_on() {
             assert_eq!(way.asked.load(Ordering::Relaxed), 3, "{what}");
             assert_eq!(world.stopped().await, "on", "{what}");
             let trouble = "SELECT last_error IS NOT NULL FROM jobs WHERE kind = 'read_accounts'
-                AND done_at IS NULL";
+                AND done_at IS NULL AND key NOT LIKE '% each night'";
             assert_eq!(world.value(trouble).await, "true", "{what}");
             let under_way = world.look().await.under_way;
             let trouble = under_way.and_then(|one| one.trouble);
@@ -1171,4 +1178,93 @@ async fn whoever_waited_to_be_deleted_is_turned_off_when_closing_is_that() {
     let (is_open, all) = open(&peer).await;
     assert!(!is_open.contains(&"member-a@example.com".to_owned()));
     assert_eq!((all, world.waits().await), (3, Vec::new()));
+}
+
+/// Refusal R40. Once a night the app's list is held against what should be there. That changes nothing by itself, until
+/// somebody has turned on that it is put right. Then it does what waits for nobody, and whatever is asked is asked on.
+#[tokio::test]
+async fn what_differs_at_night_is_put_right_only_where_that_is_turned_on() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let shared = id_of(&peer, "shared@example.com").await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    let admins = id_of(&peer, "admin-a@example.com").await;
+    peer.alter(&shared, json!({ "displayName": "Another" }))
+        .await;
+    let more = json!([{ "value": "member-a@example.com" }, { "value": "office@example.com" }]);
+    peer.alter(&robins, json!({ "displayName": "Another", "emails": more }))
+        .await;
+    peer.removes(&admins);
+    let before = peer.all().await;
+
+    let at = "SELECT bool_and(next_at > now() AND next_at <= now() + interval '1 day'
+            AND extract(hour FROM next_at AT TIME ZONE 'UTC') < 6) AND count(*) = 1
+        FROM jobs WHERE key LIKE 'read_accounts % each night' AND done_at IS NULL";
+    for puts_right in [false, true] {
+        assert_eq!(world.value(at).await, "true");
+        world
+            .run("UPDATE provisioning SET puts_right = false")
+            .await;
+        if puts_right {
+            world.run("UPDATE provisioning SET puts_right = true").await;
+        }
+        // Somebody who only wants to see it changes nothing by that.
+        world.reads(&peer).await;
+        world.works(&peer).await;
+        assert_eq!(peer.all().await, before);
+        world
+            .run("UPDATE jobs SET next_at = now() WHERE key LIKE '% each night'")
+            .await;
+        world.does_kind(&peer, "read_accounts").await;
+        let last = world.look().await.last.unwrap();
+        assert_eq!((last.asked_by, last.agreed), (None, None));
+        for kind in [Kind::Asks, Kind::Make, Kind::Change] {
+            assert_eq!(last.counts.get(&kind), Some(&1), "{kind:?} {last:?}");
+        }
+        world.works(&peer).await;
+        if !puts_right {
+            assert_eq!(peer.all().await, before);
+            assert_eq!(world.waits().await, []);
+            // The next one is for another night.
+            world.looks().await;
+            world.does_kind(&peer, "find_accounts").await;
+        }
+    }
+    assert_ne!(one(&peer, &shared).await["displayName"], "Another");
+    assert_eq!(peer.all().await.len(), 3);
+    assert_eq!(one(&peer, &robins).await["displayName"], "Another");
+}
+
+/// Refusal R40. One may have been made for Robin, who has left since, and nobody could tell. That the app's list leads to
+/// none is not shown as if all were well, since somebody is still to look there.
+#[tokio::test]
+async fn whoever_may_have_one_is_not_shown_as_right() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    world.leaves(world.robin()).await;
+    world.works(&peer).await;
+    peer.removes(&robins);
+    for (waits, kind) in [
+        ("NULL, waits_since = NULL", Kind::Fits),
+        (
+            "'{ \"may_be_there\": null }', waits_since = now()",
+            Kind::Asks,
+        ),
+    ] {
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET waits = {waits}
+                WHERE membership_id = (SELECT id FROM memberships WHERE name = 'member'
+                    AND organization_id = '{}')",
+                world.fixture.a.organization
+            ))
+            .await;
+        let preview = world.reads(&peer).await;
+        let says = world.says(preview).await;
+        let of_robin: Vec<_> = says.iter().filter(|(name, _)| name == "member").collect();
+        assert_eq!(of_robin, [&("member".to_owned(), kind)], "{says:?}");
+    }
 }

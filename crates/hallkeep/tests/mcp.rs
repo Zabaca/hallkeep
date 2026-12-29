@@ -425,7 +425,11 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         (done.status.success(), text(done.stdout), text(done.stderr))
     };
     // Those of the fixture do not open.
-    place.server.database.run("DELETE FROM saml_keys").await;
+    place
+        .server
+        .database
+        .run("DELETE FROM saml_apps_staying; DELETE FROM saml_keys")
+        .await;
     let (ok, _, wrong) = command(&["saml", "new-key"]);
     assert!(ok, "{wrong}");
     let (ok, listed, wrong) = command(&["app", "templates"]);
@@ -1528,6 +1532,8 @@ fn about_a_person(
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
+        | ("put" | "delete", "/look/picture" | "/look/picture-dark")
+        | ("put" | "delete", "/apps/{app}/look/picture" | "/apps/{app}/look/picture-dark")
         | (
             "patch" | "delete",
             "/apps/{app}/roles/{app_role}" | "/groups/{group}" | "/outside-logins/{outside_login}",

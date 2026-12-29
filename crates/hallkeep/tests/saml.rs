@@ -8,11 +8,13 @@
 mod saml_explained;
 mod support;
 
+use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    Acting, NewSamlApp, OrganizationId, Ref, SamlAddress, SamlApp, SamlApps, SamlAttribute,
-    SamlChange, SamlConnection, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned, SamlSource,
+    Acting, NewSamlApp, NewSamlKey, OrganizationId, Ref, SamlAddress, SamlApp, SamlApps,
+    SamlAttribute, SamlChange, SamlConnection, SamlLogins, SamlNameFormat, SamlNameFrom,
+    SamlNaming, SamlSigned, SamlSignsFor, SamlSource,
 };
 use hallkeep_saml_sign_in::{certificate, new_key};
 use reqwest::Url;
@@ -376,6 +378,110 @@ async fn an_app_signs_someone_in_by_saml() {
     assert_eq!((answer.name(), &answer.state), (first.name(), &None));
 }
 
+/// Refusal R61. Two apps that hold one certificate each. Each is answered with the key that it was given, by every
+/// way in, before, between and after, and nobody notices that the other one changed.
+#[tokio::test]
+async fn each_app_is_answered_with_the_key_that_it_was_given() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let [wiki, notes] = [
+        connect(&server, "Wiki", |_| ()).await,
+        connect(&server, "Notes", |_| ()).await,
+    ];
+    let (store, by, now) = (
+        &server.store,
+        Acting::operator(wiki.organization),
+        OffsetDateTime::now_utc(),
+    );
+    // The first was made with the first app, and only its certificate matters here.
+    let one = store
+        .saml_keys(&by)
+        .await
+        .unwrap()
+        .unwrap()
+        .active()
+        .clone();
+    let one = NewSamlKey {
+        organization: wiki.organization,
+        id: one.id,
+        certificate: one.certificate,
+        ends_at: one.ends_at,
+        private_key: one.private_key,
+    };
+    let two = new_key(&server.key_ring(), wiki.organization, now).unwrap();
+    store.add_next_saml_key(&by, &two, now).await.unwrap();
+    let mut signs = async |app: &App, key: &NewSamlKey, other: &NewSamlKey| {
+        let open = format!("{}/open/{}", app.path(), app.saml.app.id);
+        for path in [app.asking("", ""), open] {
+            let said = app.answer(&browser.get(&path).await).said;
+            assert!(is_signed_by(&said, key) && !is_signed_by(&said, other));
+        }
+        // What is no answer to who they are is signed as well.
+        let quiet = app.asking("IsPassive=\"true\"", "");
+        let nobody = app.answer(&server.browser().get(&quiet).await).said;
+        assert!(is_signed_by(&nobody, key) && !is_signed_by(&nobody, other));
+    };
+    // In which order the metadata names the two.
+    let names = async || {
+        let metadata = server.browser().get(&wiki.path()).await.body;
+        let metadata: String = metadata.split_whitespace().collect();
+        let mut all = [&one, &two].map(|key| metadata.find(&STANDARD.encode(&key.certificate)));
+        let first = if all[0] < all[1] { one.id } else { two.id };
+        all.sort();
+        assert!(all[0].is_some());
+        first
+    };
+    let sign = async |key: &NewSamlKey, signs_for: SamlSignsFor| {
+        let keys = store.sign_with_saml_key(&by, key.id, &signs_for, now).await;
+        keys.unwrap();
+    };
+    let alone = |app: &App| SamlSignsFor::App(Ref::Id(app.saml.app.id));
+
+    signs(&wiki, &one, &two).await;
+    signs(&notes, &one, &two).await;
+    assert_eq!(names().await, one.id);
+    sign(&two, SamlSignsFor::New).await;
+    signs(&wiki, &one, &two).await;
+    signs(&notes, &one, &two).await;
+    let added = connect(&server, "Board", |_| ()).await;
+    signs(&added, &two, &one).await;
+    assert_eq!(names().await, one.id);
+
+    sign(&two, alone(&notes)).await;
+    signs(&wiki, &one, &two).await;
+    signs(&notes, &two, &one).await;
+    sign(&one, alone(&notes)).await;
+    signs(&notes, &one, &two).await;
+    sign(&two, alone(&notes)).await;
+    assert_eq!(names().await, one.id);
+
+    // The key that an app stays with is lost, and the other one is still not put in its place.
+    let sealed = |with: &str| {
+        format!(
+            "SET session_replication_role = replica;
+            UPDATE saml_keys SET private_key = {with} WHERE id = '{}'",
+            one.id
+        )
+    };
+    server.database.run(sealed("private_key || 'x'")).await;
+    let page = server
+        .browser()
+        .get(&wiki.asking("IsPassive=\"true\"", ""))
+        .await;
+    assert_eq!(page.status, 500, "{}", page.body);
+    signs(&notes, &two, &one).await;
+    let whole = "substring(private_key FROM 1 FOR length(private_key) - 1)";
+    server.database.run(sealed(whole)).await;
+    signs(&wiki, &one, &two).await;
+
+    sign(&two, alone(&wiki)).await;
+    signs(&wiki, &two, &one).await;
+    signs(&notes, &two, &one).await;
+    assert_eq!(names().await, two.id);
+    store.end_saml_key(&by, one.id).await.unwrap();
+    signs(&wiki, &two, &one).await;
+}
+
 /// From the page of their apps, where nobody asked for it.
 #[tokio::test]
 async fn an_app_with_saml_opens_from_the_page_of_somebodys_apps() {
@@ -570,6 +676,47 @@ async fn an_app_that_was_changed_meanwhile_is_answered_as_it_is_now() {
     assert_eq!(server.browser().get(&going_on).await.status, 410);
     // Going on without signing in leads back.
     assert_eq!(browser.get(&going_on).await.onward(), sign_in);
+}
+
+/// Whether this very key signed the document, in each place where it is signed. Of all that is signed only the list of what is, which
+/// names no space of its own: the others hold what a whole answer is.
+fn is_signed_by(document: &str, key: &NewSamlKey) -> bool {
+    let parts = document.split("<ds:SignedInfo").skip(1);
+    let all = parts.map(|part| {
+        let (list, after) = part.split_once("</ds:SignedInfo>").unwrap();
+        // As it is written before it is signed: with its space, and no element without an end of its own.
+        let mut whole = "<ds:SignedInfo".to_owned();
+        if !list.split('>').next().unwrap().contains("xmlns:ds") {
+            whole += " xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"";
+        }
+        let mut rest = list;
+        while let Some((before, after)) = rest.split_once("/>") {
+            let name = before.rsplit_once('<').unwrap().1;
+            let name = name.split_whitespace().next().unwrap();
+            whole += &format!("{before}></{name}>");
+            rest = after;
+        }
+        whole += &format!("{rest}</ds:SignedInfo>");
+        let value: String = within(after, "<ds:SignatureValue")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        // An RSA key of 2048 bits as a certificate has it, which begins the same in each.
+        const BEGINS: [u8; 19] = [
+            0x30, 0x82, 0x01, 0x22, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
+            0x01, 0x01, 0x01, 0x05, 0x00,
+        ];
+        let mut places = key.certificate.windows(BEGINS.len());
+        let at = places.position(|some| some == BEGINS).unwrap();
+        let public = &key.certificate[at..at + 0x122 + 4];
+        let value = STANDARD.decode(value).unwrap();
+        UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, public)
+            .verify(whole.as_bytes(), &value)
+            .is_ok()
+    });
+    let all: Vec<bool> = all.collect();
+    assert!(!all.is_empty() && all.iter().all(|one| *one == all[0]));
+    all[0]
 }
 
 /// What a page of ours still has to know is asked before the sign-in is saved. Whoever is told that it did not work can
