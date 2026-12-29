@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf, KeptOtherwise,
-    LetPast, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes, Rules, Stays, WhyLetter,
-    WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    AppComes, AppHere, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf,
+    KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes,
+    Rules, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -518,6 +518,46 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     );
 }
 
+/// Refusal: of whoever wrote their sign-in name themselves, by the log there, it is said as what is known, by name and
+/// before those of whom nobody can say. That holds for whoever is new, and for whoever gets another name by the yes.
+#[test]
+fn whoever_wrote_their_sign_in_name_is_named_as_known() {
+    let mut list = list(5);
+    list.changed.logins = [id(1), id(3)].into();
+    list.changed.wrote_logins = [id(3)].into();
+    let known = "wrote this sign-in name themselves";
+    let may = "may have written that themselves";
+    let says = "Person 3 wrote this sign-in name themselves. 1 person may have written it themselves, and nobody can say whether they did.";
+    let look = |list: &MoveList, key: &str| {
+        let read = read_with_mail(list);
+        let item = of(&read, key);
+        assert_eq!(item.mark, Some(Mark::BeforeYes));
+        assert_eq!(item.names[0].name, "Person 3", "{key}");
+        assert_eq!(item.names[0].more[1], known, "{key}");
+        assert_eq!(item.names[1].more[1], may, "{key}");
+        let said = item.names.iter().filter(|line| line.more.len() > 1);
+        assert_eq!(said.count(), 2, "{key}");
+        assert!(item.then.concat().contains(says), "{key}: {:?}", item.then);
+    };
+    list.apps[0].tells_login = true;
+    look(&list, "logins-0");
+    for number in [0, 1, 3] {
+        let login = "before".to_owned();
+        list.people.get_mut(&id(number)).unwrap().login_here =
+            Some(LoginHere { login, stays: None });
+    }
+    look(&list, "logins-right");
+    list.apps[0].tells_login = false;
+    list.apps[0].ids = IdsOf::Nobody(WhyNoIds::LoginNotTold);
+    look(&list, "logins-unsettled");
+    // Of several it stays one sentence.
+    list.changed.wrote_logins = [id(1), id(3)].into();
+    let read = read_with_mail(&list);
+    let item = of(&read, "logins-unsettled");
+    let says = "Person 1 and Person 3 wrote theirs themselves. Look";
+    assert!(item.then[1].starts_with(says), "{:?}", item.then);
+}
+
 /// Of whoever is named as unsure nobody says that they find their own.
 #[test]
 fn everybody_else_finds_their_own_only_where_nobody_is_in_doubt() {
@@ -597,7 +637,12 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
     let one = list.people.get_mut(&id(1)).unwrap();
     one.here = HereAlready::Came;
     one.login = "boss".to_owned();
-    one.login_here = Some("person1".to_owned());
+    let login = "person1".to_owned();
+    let stays = Some(WhyLoginStays::Told(vec![AppHere {
+        name: Some("books".to_owned()),
+        title: "Books".to_owned(),
+    }]));
+    one.login_here = Some(LoginHere { login, stays });
     list.apps[0].tells_login = true;
     list.apps[0].without = BTreeMap::from([(id(1), WhyNoId::CameWithAnotherLogin)]);
     let read = read_with_mail(&list);
@@ -611,6 +656,102 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
         .any(|line| line.address == list.people[&id(1)].address);
     assert!(!named, "{:?}", logins.names);
     assert!(!shown.contains("goes on being boss there"), "{shown}");
+    let here = of(&read, "logins-here");
+    assert_eq!(here.says, "1 person keeps another sign-in name here");
+    let more = [
+        "signs in at the old login as boss",
+        "is person1 here, and boss at the old login by now",
+        "Books was told the one here already",
+    ];
+    assert!(more[1..].iter().all(|one| shown.contains(one)), "{shown}");
+    // The one that was told knows them, by the one here, and is not among those that know everybody again.
+    assert!(shown.contains("would start from nothing"), "{shown}");
+    list.apps[0].name = Some("books".to_owned());
+    let shown = format!("{:?}", read_with_mail(&list));
+    for never in [
+        "would start from nothing",
+        "everybody will find their own things again",
+        "nobody who comes can open it",
+        "Wiki: somebody came before with another username",
+    ] {
+        assert!(!shown.contains(never), "{never}: {shown}");
+    }
+}
+
+/// Refusal: an app that is told another sign-in name of somebody than theirs there is in no sentence that sounds as if
+/// all were well with it, whatever it knows people by, and whether they come, stay behind or are gone.
+#[test]
+fn an_app_that_is_told_a_name_that_stays_is_not_said_to_be_right() {
+    let right = "everybody will find their own things again";
+    let nobody = "nobody who comes can open it";
+    let login = "person1".to_owned();
+    let mut taken = list(3);
+    let one = taken.people.get_mut(&id(1)).unwrap();
+    one.login = "kim".to_owned();
+    one.login_here = Some(LoginHere {
+        login: login.clone(),
+        stays: Some(WhyLoginStays::Taken),
+    });
+    let mut behind = list(3);
+    behind.set_came_before(vec![CameFromThere {
+        id_there: id(7),
+        name: "Person 7".to_owned(),
+        address: "person7@example.com".to_owned(),
+        login,
+    }]);
+    for mut list in [taken, behind] {
+        assert!(format!("{:?}", read_with_mail(&list)).contains(right));
+        list.apps[0].tells_login = true;
+        let shown = format!("{:?}", read_with_mail(&list));
+        assert!(
+            !shown.contains(right) && shown.contains("do not switch Wiki"),
+            "{shown}"
+        );
+        // Nothing is copied of it for anybody, and it is told the name all the same.
+        let everybody = list.people.keys().cloned();
+        let without = everybody.map(|id| (id, WhyNoId::CameWithAnotherLogin));
+        list.apps[0].without = without.collect();
+        list.apps[0].lose_nothing = list.people.keys().cloned().collect();
+        let shown = format!("{:?}", read_with_mail(&list));
+        assert!(!shown.contains(nobody), "{shown}");
+        list.apps[0].open_here = 0;
+        assert!(format!("{:?}", read_with_mail(&list)).contains(nobody));
+    }
+}
+
+/// Refusal: nobody gets another sign-in name here that the owner did not read, and it is said before the yes which
+/// one takes the place of which.
+#[test]
+fn whoever_gets_another_sign_in_name_by_a_yes_is_shown_with_both() {
+    let mut list = list(3);
+    let one = list.people.get_mut(&id(1)).unwrap();
+    one.here = HereAlready::Came;
+    one.login = "lee".to_owned();
+    let login = "boss".to_owned();
+    one.login_here = Some(LoginHere { login, stays: None });
+    // No app is told one, so there is nothing to find by it.
+    let read = read_with_mail(&list);
+    let item = of(&read, "logins-right");
+    assert_eq!(item.says, "1 person gets another sign-in name here");
+    assert_eq!(item.mark, None);
+    assert_eq!(
+        item.names[0].more,
+        ["is boss here, and lee at the old login by now"]
+    );
+    list.apps[0].tells_login = true;
+    list.changed.logins.insert(id(1));
+    let read = read_with_mail(&list);
+    let item = of(&read, "logins-right");
+    assert_eq!(item.mark, Some(Mark::BeforeYes));
+    assert_eq!(item.names[0].more[1], "may have written that themselves");
+    assert!(
+        item.then
+            .iter()
+            .any(|one| one.contains("Wiki can know people by it"))
+    );
+    let shown = format!("{read:?}");
+    assert!(!shown.contains("logins-here"), "{shown}");
+    assert!(shown.contains("goes on being lee there"), "{shown}");
 }
 
 /// Refusal: an app is told of everybody who came, so whoever stays behind this time or is there no more is named
@@ -766,6 +907,8 @@ fn whoever_is_known_to_an_app_by_another_id_than_today_is_named() {
         id_here: "desk".to_owned(),
         id_there: there.map(ToOwned::to_owned),
         now_of: now_of.map(ToOwned::to_owned),
+        told: true,
+        put_right: false,
     };
     let mut list = list(4);
     list.apps[0].kept_otherwise = vec![
@@ -789,4 +932,20 @@ fn whoever_is_known_to_an_app_by_another_id_than_today_is_named() {
     assert_eq!(wrong.mark, Some(Mark::BeforeSwitch));
     let text = format!("{:?}", chapter.items);
     assert!(!text.contains("find their own things again"), "{text}");
+
+    // With those that this yes puts right everybody finds their own.
+    let app = &mut list.apps[0];
+    app.without.clear();
+    app.kept_otherwise.truncate(1);
+    app.kept_otherwise[0].put_right = true;
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+    assert_eq!(
+        says(&chapter.items),
+        [
+            "In 1 app everybody will find their own things again",
+            "What was copied for Wiki is put right for 1 person"
+        ]
+    );
+    assert_eq!(of(&read, "kept-right-wiki").mark, None);
 }

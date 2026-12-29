@@ -549,9 +549,11 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         "sign_up_from",
         "sign_up_domain",
         "sign_up_letter",
-        "sign_up_of_all",
         "sign_up_of_app",
         "sign_up_share",
+        "sign_up_site",
+        "sign_up_of_all",
+        "sign_up_site_of_all",
     ];
     let mut browser = place.server.browser();
     let to = place.asks(&mut browser, KIM).await;
@@ -561,15 +563,20 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
         sent.push(left(&place, kind).await);
     }
     browser.fill_in(&to, &[("code", &digits)]).await.onward();
-    let is_kept = [true, true, false, false, false, false];
+    let is_kept = [true, true, false, false, false, false, false, false];
     for ((kind, before), kept) in kinds.into_iter().zip(sent).zip(is_kept) {
         assert_eq!(left(&place, kind).await == before, kept, "{kind}");
     }
 
     let used_up = [
-        ("sign_up_of_app", "Many are signing up to this app"),
+        ("sign_up_of_app", "Many are signing up just now"),
         ("sign_up_of_all", "Many are signing up just now"),
         ("sign_up_share", "Many are signing up from where you are"),
+        ("sign_up_site", "Many are signing up from where you are"),
+        (
+            "sign_up_site_of_all",
+            "Many are signing up from where you are",
+        ),
         ("sign_up_domain", "Many are signing up from where you are"),
         ("sign_up_from", "Many are signing up from where you are"),
     ];
@@ -579,6 +586,9 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
             WHERE kind = '{kind}' AND held_until > '-infinity'"
         );
         place.run(&all).await;
+        if kind == "sign_up_of_all" {
+            place.run(FLOODED).await;
+        }
         let mut other = place.server.browser();
         let to = place.signs_up(&mut other).await;
         let page = other.fill_in(&to, &[("address", "new@example.com")]).await;
@@ -599,6 +609,64 @@ async fn so_many_letters_go_out_for_one_network_and_for_one_app() {
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
     assert_eq!(place.value(letters).await, "1");
+}
+
+/// The app has 200 of its thousand letters open, and so more than those that are spared.
+const FLOODED: &str = "UPDATE tries SET held_until = now() - 799 * interval '86.4 seconds'
+    WHERE kind = 'sign_up_of_app' AND held_until > '-infinity'
+        AND held_until = (SELECT min(held_until) FROM tries WHERE kind = 'sign_up_of_app')";
+
+/// Refusal: what all apps have together is used up by a flood of some, and the others have a tenth of their own then.
+/// Whoever is held back at one that is flooded does not learn whether it is that one or all.
+#[tokio::test]
+async fn a_flood_of_one_app_keeps_nobody_out_of_another() {
+    let mut place = Place::open().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, KIM).await;
+    place.run(FLOODED).await;
+    with_wiki(&mut place).await;
+    let wiki = place.value("SELECT md5('wiki')::uuid").await;
+    let there = browser.get(&request_of(&wiki)).await.onward();
+    let there = there.replace("/sign-in?", "/sign-up?");
+    let page = browser.fill_in(&there, &[("address", KIM)]).await;
+    assert_eq!(page.status, 303, "{}", page.body);
+    // For the network and for everybody, whichever app it is for.
+    let of_all = "SELECT count(*) FROM tries WHERE kind = 'sign_up_of_all'";
+    assert_eq!(place.value(of_all).await, "2");
+
+    let here = place.signs_up(&mut browser).await;
+    let mut said = Vec::new();
+    for (kind, which) in [
+        // The network has a count of its own under it, which began less long ago.
+        ("sign_up_of_all", "held_until < now() - interval '2 hours'"),
+        ("sign_up_of_app", "true"),
+    ] {
+        place
+            .run(&format!(
+                "UPDATE tries SET held_until = now() + interval '9 minutes 30 seconds'
+                WHERE kind = '{kind}' AND {which}"
+            ))
+            .await;
+        let page = browser
+            .fill_in(&here, &[("address", "new@example.com")])
+            .await;
+        assert_eq!(page.status, 429, "{kind}: {}", page.body);
+        assert!(page.body.contains("Many are signing up just now"));
+        let number = page.body.split_once("give them this number: ");
+        let number = number.map(|(_, rest)| rest.split('.').next().unwrap().to_owned());
+        let (_, _, body) = seen(&page, "new@example.com");
+        said.push(body.replace(&number.unwrap_or_default(), "NUMBER"));
+        // What was just said of the one is not remembered of the other.
+        if kind == "sign_up_of_all" {
+            let page = browser
+                .fill_in(&there, &[("address", "new@example.com")])
+                .await;
+            assert_eq!(page.status, 303, "{}", page.body);
+        }
+        place.server.start_again();
+        browser.base.clone_from(&place.server.base);
+    }
+    assert_eq!(said[0], said[1]);
 }
 
 /// Refusal: digits give back the letter that they came in, and no other, however often they are typed.
@@ -628,6 +696,10 @@ async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
     let mut place = Place::open().await;
     let mut browser = place.server.browser();
     place.asks(&mut browser, KIM).await;
+    // Else it is as good as unused after ten seconds, and what is given back then is written down as another time.
+    place
+        .run("UPDATE tries SET held_until = now() - interval '10 minutes' WHERE kind = 'sign_up_from'")
+        .await;
     let network = "SELECT held_until FROM tries WHERE kind = 'sign_up_from'";
     let before = place.value(network).await;
     let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
@@ -641,7 +713,7 @@ async fn whoever_is_turned_away_for_the_app_has_used_up_no_letter_of_theirs() {
         browser.base.clone_from(&place.server.base);
         let page = browser.fill_in(&to, &robin).await;
         assert_eq!(page.status, 429, "{n}: {}", page.body);
-        let says = "Many are signing up to this app";
+        let says = "Many are signing up just now";
         assert!(page.body.contains(says), "{n}: {}", page.body);
     }
     assert_eq!(place.value(network).await, before);

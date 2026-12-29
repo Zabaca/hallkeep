@@ -103,8 +103,8 @@ pub(crate) fn network(from: Option<CameFrom>) -> [u8; 32] {
     }
 }
 
-/// The same for whose turn it is to have a letter sent, where nothing is refused: whoever has a site of IPv6
-/// has 65,536 networks, and all of them have one turn together.
+/// The same where whoever has a site of IPv6 with its 65,536 networks counts once: for whose turn it is to have a
+/// letter sent, and for letters to those who sign up while few are left.
 pub(crate) fn site(from: Option<CameFrom>) -> [u8; 32] {
     let site = from.map(|CameFrom(address)| match address.to_canonical() {
         IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 80 << 80).into()),
@@ -127,9 +127,14 @@ fn plain(about: &[u8]) -> Vec<u8> {
 #[derive(Clone, Copy)]
 struct Of {
     count: Count,
+    /// What it is remembered as here, and counted together by. It is the count itself, but where not all who take
+    /// from one can take as much.
+    known_as: Count,
     rate: Rate,
-    /// See [`TryLimits::when_short`](hallkeep_core::TryLimits::when_short).
+    /// See [`TryLimits::when_short`](hallkeep_core::TryLimits::when_short), and so for the next two.
     when_short: Option<u32>,
+    are_few: Option<u32>,
+    spares_few: bool,
     /// Whether it is everybody's together.
     is_everybodys: bool,
 }
@@ -138,23 +143,43 @@ impl Of {
     fn new(count: Count, rate: Rate) -> Self {
         Self {
             count,
+            known_as: count,
             rate,
             when_short: None,
+            are_few: None,
+            spares_few: false,
             is_everybodys: false,
         }
     }
 
-    /// How many are left alone when what everybody has is short.
-    fn leaves(&self, is_short: bool) -> u32 {
-        let most = self.when_short.filter(|_| is_short);
-        most.map_or(0, |most| self.rate.at_once.saturating_sub(most))
+    /// How many are left alone when what everybody has is short. Less than none for those that can take more than
+    /// there is.
+    fn leaves(&self, before: Before) -> i32 {
+        let whole = |of: u32| i32::try_from(of).unwrap_or(i32::MAX);
+        match self.when_short {
+            Some(most) if before.is_short => whole(self.rate.at_once.saturating_sub(most)),
+            None if self.spares_few && before.are_few => -whole(self.rate.at_once),
+            _ => 0,
+        }
     }
 
-    /// Whether more than half is used of what everybody has, when the next one is there `then`.
-    fn is_short(&self, then: OffsetDateTime, now: OffsetDateTime) -> bool {
+    /// What there is to say to the tries after it, when the next one is there `then`.
+    fn after(&self, then: OffsetDateTime, now: OffsetDateTime) -> Before {
         let Rate { at_once, every } = self.rate;
-        self.is_everybodys && now - then < every * (at_once.saturating_sub(1) / 2)
+        let few = self.are_few.map(|few| at_once.saturating_sub(few));
+        Before {
+            is_short: now - then < every * (at_once.saturating_sub(1) / 2),
+            are_few: few.is_some_and(|left| now - then >= every * left - every),
+        }
     }
+}
+
+/// What the last try before it says that has something for everybody.
+#[derive(Clone, Copy, Default)]
+struct Before {
+    /// More than half of that is used.
+    is_short: bool,
+    are_few: bool,
 }
 
 /// What became of one that was to be taken.
@@ -187,7 +212,13 @@ impl Counts {
     fn of(attempt: &Attempt<'_>, known: Option<PersonId>, letters: u32) -> Self {
         let limits = attempt.what.limits_with(letters);
         let kind = attempt.what.as_str();
-        let place = known.map_or_else(|| network(attempt.from), person);
+        let place = known.map_or_else(
+            || match limits.is_of_a_site {
+                true => site(attempt.from),
+                false => network(attempt.from),
+            },
+            person,
+        );
         let about = attempt.about.map(plain);
         let mut rates = Vec::with_capacity(2);
         if known.is_some() {
@@ -200,9 +231,14 @@ impl Counts {
                 ..Of::new((kind, place), limits.of_network)
             });
             if let (Some(about), Some(rate)) = (&about, limits.of_person) {
+                let of_one = (kind, hashed("everywhere", &[about]));
+                let of_all = (kind, hashed("everywhere", &[]));
                 rates.push(Of {
+                    known_as: of_one,
+                    are_few: limits.are_few,
+                    spares_few: limits.spares_few,
                     is_everybodys: true,
-                    ..Of::new((kind, hashed("everywhere", &[about])), rate)
+                    ..Of::new(if limits.spares_few { of_all } else { of_one }, rate)
                 });
             }
         }
@@ -223,7 +259,7 @@ impl Counts {
     }
 
     fn all(&self) -> impl Iterator<Item = Count> {
-        let rates = self.rates.iter().map(|of| of.count);
+        let rates = self.rates.iter().map(|of| of.known_as);
         rates.chain(self.growing.map(|(count, _)| count))
     }
 }
@@ -395,12 +431,13 @@ fn after(wait: Duration) -> MayTry {
 
 impl Tx<System> {
     /// Takes up to `most` of what there is at this rate. Says how many, and when there is another
-    /// one. What is not taken is not counted. So many are left alone, as if they were not there.
+    /// one. What is not taken is not counted. So many are left alone, as if they were not there, and where that is
+    /// less than none so many more are taken than there are.
     async fn take(
         &mut self,
         (kind, what): Count,
         rate: Rate,
-        leaves: u32,
+        leaves: i32,
         most: usize,
         now: OffsetDateTime,
     ) -> Result<(usize, OffsetDateTime)> {
@@ -427,7 +464,7 @@ impl Tx<System> {
         .bind(rate.every * rate.at_once.saturating_sub(1))
         .bind(i32::try_from(most).unwrap_or(i32::MAX))
         .bind(i32::try_from(rate.at_once).unwrap_or(i32::MAX))
-        .bind(i32::try_from(leaves).unwrap_or(i32::MAX))
+        .bind(leaves)
         .fetch_optional(self.connection())
         .await?;
         let (given, until) = match taken {
@@ -582,17 +619,17 @@ impl Store {
     }
 
     /// Takes one, with all others that want one of the same at this moment.
-    async fn take(&self, of: Of, leaves: u32, line: Line, now: OffsetDateTime) -> Result<Taken> {
+    async fn take(&self, of: Of, leaves: i32, line: Line, now: OffsetDateTime) -> Result<Taken> {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.takes.push((now, tell));
-        self.see_to(of.count, of.rate, leaves, line, add);
+        self.see_to(of, leaves, line, add);
         self.is_told(told).await
     }
 
-    async fn give_back(&self, count: Count, rate: Rate, line: Line) -> Result<()> {
+    async fn give_back(&self, of: Of, line: Line) -> Result<()> {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.returns.push(tell);
-        self.see_to(count, rate, 0, line, add);
+        self.see_to(of, 0, line, add);
         self.is_told(told).await
     }
 
@@ -607,14 +644,8 @@ impl Store {
 
     /// It goes on when whoever came first has gone away, since others wait for it too. Those that come at the same
     /// moment leave as many alone as the first of them.
-    fn see_to(
-        &self,
-        count: Count,
-        rate: Rate,
-        leaves: u32,
-        line: Line,
-        add: impl FnOnce(&mut Waiting),
-    ) {
+    fn see_to(&self, of: Of, leaves: i32, line: Line, add: impl FnOnce(&mut Waiting)) {
+        let count = of.known_as;
         if self.memory.join(count, add) {
             let store = self.clone();
             tokio::spawn(async move {
@@ -626,7 +657,7 @@ impl Store {
                         Ok((over, turn)) => {
                             // Apart, so that if it panics there is still someone who sees to the next.
                             let counting = tokio::spawn(async move {
-                                over.count_together(count, rate, leaves, waiting).await;
+                                over.count_together(of, leaves, waiting).await;
                                 turn.done();
                             });
                             let _ = counting.await;
@@ -638,7 +669,8 @@ impl Store {
         }
     }
 
-    async fn count_together(&self, count: Count, rate: Rate, leaves: u32, waiting: Waiting) {
+    async fn count_together(&self, of: Of, leaves: i32, waiting: Waiting) {
+        let Of { count, rate, .. } = of;
         let Waiting { takes, returns } = waiting;
         let (wanted, returned) = (takes.len(), returns.len());
         let gives_back = !returns.is_empty();
@@ -657,7 +689,7 @@ impl Store {
         if let (Ok((given, until)), Some(now)) = (&done, now)
             && *given < wanted
         {
-            self.memory.hold(count, *until, now);
+            self.memory.hold(of.known_as, *until, now);
         }
         for tell in returns {
             let _ = tell.send(done.clone().map(drop));
@@ -759,7 +791,7 @@ impl Store {
         let counts = &Counts::of(attempt, known, self.sign_up_letters);
         let rates = async {
             for of in &counts.rates {
-                at_last(|| self.give_back(of.count, of.rate, counts.line)).await?;
+                at_last(|| self.give_back(*of, counts.line)).await?;
             }
             Ok(())
         };
@@ -831,20 +863,21 @@ impl Store {
         }
         let mut held = None;
         let mut taken = Vec::new();
-        let mut was_short = false;
+        let mut before = Before::default();
         'rates: for (at, counts) in all.iter().enumerate() {
-            let mut is_short = false;
             for of in &counts.rates {
-                let took = self.take(*of, of.leaves(was_short), counts.line, now);
+                let leaves = of.leaves(before);
+                let took = self.take(*of, leaves, counts.line, now);
                 let took = took.await?;
                 if took.is_held {
                     held = Some((at, took.next));
                     break 'rates;
                 }
-                is_short |= of.is_short(took.next, now);
-                taken.push((of.count, of.rate, counts.line));
+                if of.is_everybodys {
+                    before = of.after(took.next - of.rate.every * leaves, now);
+                }
+                taken.push((*of, counts.line));
             }
-            was_short = is_short;
         }
         // Last, because it cannot be given back: one more makes the next wait longer.
         for (at, counts) in all.iter().enumerate() {
@@ -856,8 +889,8 @@ impl Store {
             }
         }
         if held.is_some() {
-            for (count, rate, line) in taken {
-                self.give_back(count, rate, line).await?;
+            for (of, line) in taken {
+                self.give_back(of, line).await?;
             }
         }
         Ok(held)
@@ -1289,20 +1322,8 @@ mod tests {
     async fn a_network_has_a_share_of_an_app_and_less_of_it_while_that_is_short() {
         let fixture = Fixture::create().await;
         let (store, at) = (&fixture.store, now());
-        let letter = |app, from| {
-            [
-                about(Try::SignUpOfApp, app, from),
-                about(Try::SignUpShare, app, from),
-            ]
-        };
-        let gets = async |app: &'static str, from: &'static str, at| {
-            let mut good = 0;
-            while store.may_try_all(&letter(app, from), at).await.unwrap() == Ok(()) {
-                good += 1;
-                assert!(good < 2_000, "this never ends");
-            }
-            good
-        };
+        let gets =
+            async |app: &'static str, from: &'static str, at| letters(store, app, from, at).await;
         let (one, office) = ("192.0.2.1", "198.51.100.1");
         assert_eq!(gets("notes", one, at).await, 125);
         // It is the share that holds it back, and only at this app.
@@ -1336,6 +1357,106 @@ mod tests {
         assert_eq!(gets("notes", "192.0.2.6", later).await, 125);
     }
 
+    /// What a letter to somebody who signs up counts for.
+    fn letter<'a>(app: &'a str, from: &'a str) -> [Attempt<'a>; 5] {
+        [
+            about(Try::SignUpOfApp, app, from),
+            about(Try::SignUpShare, app, from),
+            about(Try::SignUpSite, app, from),
+            about(Try::SignUpOfAll, app, from),
+            about(Try::SignUpSiteOfAll, "", from),
+        ]
+    }
+
+    /// How many letters go out until none does any more.
+    async fn letters(store: &Store, app: &str, from: &str, at: OffsetDateTime) -> usize {
+        let mut good = 0;
+        while store.may_try_all(&letter(app, from), at).await.unwrap() == Ok(()) {
+            good += 1;
+            assert!(good < 2_000, "this never ends");
+        }
+        good
+    }
+
+    /// Refusal: whoever has a site of IPv6 uses up neither what an app has nor what all apps have, however many of
+    /// its networks and however many apps they take. With 100 letters for each app, where 1 in 50 is what a site has
+    /// while few are left.
+    #[tokio::test]
+    async fn a_site_of_ipv6_uses_up_neither_an_app_nor_all_of_them() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_sign_up_letters(100);
+        let at = now();
+        let from_site = async |app: &str, site: usize| {
+            let mut good = 0;
+            for n in 0..30 {
+                let from = format!("2001:db8:{site:x}:{n:x}::1");
+                good += letters(&store, app, &from, at).await;
+            }
+            good
+        };
+        // Before that it is as many networks as it has: the phones of a company can be one site.
+        assert_eq!(from_site("one", 0).await, 50);
+        // Somebody elsewhere gets theirs, and so would 24 more sites.
+        let mut sites = 1;
+        while from_site("one", sites).await == 2 {
+            sites += 1;
+        }
+        assert_eq!(sites, 26);
+        let held = store.may_try_all(&letter("one", "192.0.2.1"), at).await;
+        assert!(matches!(held, Ok(Err((0, _)))), "{held:?}");
+
+        // All apps together have 300, of which 100 are gone. The same site takes what is there until half are.
+        assert_eq!(from_site("two", 0).await, 50);
+        assert_eq!(from_site("three", 0).await, 0);
+        assert_eq!(from_site("three", 100).await, 2);
+    }
+
+    /// Refusal: a flood of one organization's apps keeps nobody out of another's. What that has open is counted with
+    /// all the same.
+    #[tokio::test]
+    async fn an_app_with_little_open_has_letters_when_all_together_have_none() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store.with_sign_up_letters(100);
+        let at = now();
+        let mut flood = 0;
+        for app in ["one", "two", "three"] {
+            for n in 0..120 {
+                let from = format!("2001:db8:{n:x}::1");
+                flood += letters(store, app, &from, at).await;
+            }
+        }
+        assert_eq!(flood, 300);
+        let used_up = "UPDATE tries SET held_until = now() + interval '1 hour'
+            WHERE kind = 'sign_up_of_all' AND held_until > now() - interval '1 day'";
+        fixture.database.run(used_up).await;
+        let store = &copy(&fixture).await.with_sign_up_letters(100);
+        let of_all = "SELECT max(held_until) FROM tries WHERE kind = 'sign_up_of_all'";
+        let before = fixture.database.value(of_all).await;
+        // Another copy of the flood at the same moment does not take their place.
+        let held = store.may_try_all(&letter("one", "192.0.2.200"), at).await;
+        assert!(matches!(held, Ok(Err(_))), "{held:?}");
+        let mut good = 0;
+        for n in 0..20 {
+            good += letters(store, "ours", &format!("192.0.2.{n}"), at).await;
+        }
+        assert_eq!(good, 10);
+        let held = store.may_try_all(&letter("ours", "192.0.2.99"), at).await;
+        assert!(matches!(held, Ok(Err((3, _)))), "{held:?}");
+        assert_ne!(fixture.database.value(of_all).await, before);
+        // Digits that were right give back as much as was taken, and then a site has its two again.
+        for n in 0..20 {
+            let from = format!("192.0.2.{n}");
+            for attempt in letter("ours", &from) {
+                if n < 5 {
+                    store.it_worked(attempt).await;
+                    store.it_worked(attempt).await;
+                }
+            }
+        }
+        assert_eq!(fixture.database.value(of_all).await, before);
+        assert_eq!(letters(store, "ours", "192.0.2.99", at).await, 2);
+    }
+
     /// Whoever runs it says how many letters each app has.
     #[tokio::test]
     async fn an_operator_says_how_many_letters_an_app_has_for_people_who_sign_up() {
@@ -1349,6 +1470,14 @@ mod tests {
         ] {
             let attempt = about(what, "notes", "192.0.2.1");
             assert_eq!(use_up(&store, attempt, at).await, most, "{what:?}");
+        }
+        // Of most numbers a day has no whole part, and none of them may keep everybody out.
+        for letters in [1, 7, 700, 1100, 99_999, 100_000] {
+            fixture.database.run("DELETE FROM tries").await;
+            let store = fixture.store.with_sign_up_letters(letters);
+            let app = &format!("app {letters}");
+            let may = store.may_try_all(&letter(app, "192.0.2.9"), at).await;
+            assert_eq!(may, Ok(Ok(())), "{letters}");
         }
     }
 

@@ -446,7 +446,7 @@ impl Authentik {
             .await;
     }
 
-    async fn change(&self, path: &str, to: Value) {
+    pub async fn change(&self, path: &str, to: Value) {
         let request = self.request(Method::PATCH, path).json(&to);
         let status = request.send().await.unwrap().status();
         assert!(status.is_success(), "{path} with {to}: {status}");

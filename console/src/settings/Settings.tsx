@@ -1,5 +1,7 @@
 import { useRead } from "../api/read.ts";
 import { Page, PageHead } from "../app/Page.tsx";
+import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
+import { certificateNow } from "../apps/saml/certificate/now.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
@@ -25,9 +27,15 @@ export default function Settings() {
   const settings = useRead("", {});
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
+  const saml = useRead("/saml", {});
+  // The others are shown without it where it does not come.
+  const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
 
   const all: Load<{ lines: Line[]; count: number }> =
-    settings.load.state === "ready" && rules.load.state === "ready" && mail.load.state === "ready"
+    settings.load.state === "ready" &&
+    rules.load.state === "ready" &&
+    mail.load.state === "ready" &&
+    saml.load.state !== "loading"
       ? ready(
           (() => {
             const counts = notUsual({
@@ -75,6 +83,17 @@ export default function Settings() {
                 bad: through === "nothing",
                 setBy: null,
               },
+              ...(trusted === undefined
+                ? []
+                : [
+                    {
+                      id: "setting.certificate",
+                      title: certificate.title,
+                      now: trusted,
+                      unusual: false,
+                      setBy: null,
+                    },
+                  ]),
               {
                 id: "setting.log",
                 title: words.groups.log,
