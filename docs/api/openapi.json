@@ -2880,10 +2880,12 @@
           },
           "by_group": {
             "description": "Some of it comes through a group, which only the customer changes.",
+            "example": false,
             "type": "boolean"
           },
           "by_name": {
             "description": "Some of it is given to them by name, which the key can take.",
+            "example": true,
             "type": "boolean"
           },
           "membership": {
@@ -12319,8 +12321,8 @@
                   "items": [
                     {
                       "address": "robin@example.com",
-                      "by_group": null,
-                      "by_name": null,
+                      "by_group": false,
+                      "by_name": true,
                       "membership": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Baker",
                       "roles": [
@@ -12458,8 +12460,8 @@
               "application/json": {
                 "example": {
                   "address": "robin@example.com",
-                  "by_group": null,
-                  "by_name": null,
+                  "by_group": false,
+                  "by_name": true,
                   "membership": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "Robin Baker",
                   "roles": [

@@ -1649,6 +1649,8 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
+        // Only an app's key writes it, whose routes are tried in `at_customer`.
+        "customer_invited",
     ];
     assert_eq!(missing, of_nobody_else.iter().collect::<Vec<_>>());
     // None is told in the words for a kind that this version does not know.

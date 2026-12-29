@@ -111,8 +111,10 @@ pub struct CustomerPerson {
     #[schema(example = json!(["editor"]))]
     roles: Vec<String>,
     /// Some of it is given to them by name, which the key can take.
+    #[schema(example = true)]
     by_name: bool,
     /// Some of it comes through a group, which only the customer changes.
+    #[schema(example = false)]
     by_group: bool,
 }
 

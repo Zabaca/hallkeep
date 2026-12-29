@@ -3102,9 +3102,15 @@ export interface components {
              * @example robin@example.com
              */
             address: string | null;
-            /** @description Some of it comes through a group, which only the customer changes. */
+            /**
+             * @description Some of it comes through a group, which only the customer changes.
+             * @example false
+             */
             by_group: boolean;
-            /** @description Some of it is given to them by name, which the key can take. */
+            /**
+             * @description Some of it is given to them by name, which the key can take.
+             * @example true
+             */
             by_name: boolean;
             /**
              * Format: uuid
@@ -9468,8 +9474,8 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
-                     *           "by_group": null,
-                     *           "by_name": null,
+                     *           "by_group": false,
+                     *           "by_name": true,
                      *           "membership": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Baker",
                      *           "roles": [
@@ -9523,8 +9529,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
-                     *       "by_group": null,
-                     *       "by_name": null,
+                     *       "by_group": false,
+                     *       "by_name": true,
                      *       "membership": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "Robin Baker",
                      *       "roles": [
