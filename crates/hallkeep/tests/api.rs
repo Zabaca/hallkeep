@@ -600,6 +600,8 @@ async fn no_route_reaches_another_organization() {
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if route.id == "end_organization" {
             assert_eq!(said.problem(), "ended_by_owner", "{place}");
+        } else if route.id == "write_to_not_come" && !console {
+            assert_eq!(said.problem(), "for_people", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -1561,9 +1563,10 @@ async fn the_description_is_true() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" | "set_leave_date" | "take_back_leave_date" => {
-                &api.console(a.admin.person).await
-            }
+            "let_people_sign_up"
+            | "write_to_not_come"
+            | "set_leave_date"
+            | "take_back_leave_date" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;

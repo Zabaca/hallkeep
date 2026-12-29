@@ -587,7 +587,7 @@ impl Management for Store {
         page: &Page<ByName>,
     ) -> Result<Sorted<Member>> {
         self.read(by, |mut tx| async move {
-            let people = tx.people(filter, page).await?;
+            let people = tx.people(filter, page, None).await?;
             Ok((tx, people))
         })
         .await

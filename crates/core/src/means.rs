@@ -533,11 +533,28 @@ pub struct Recovering {
     /// owner, and no owner has anything that the rules take, as where only a code by email is taken and
     /// no mail is sent. Only a link from the machine itself does that.
     pub opens: Vec<String>,
+    /// Whether they were brought from another login and have not signed in here yet.
+    pub is_first: bool,
     /// The accounts at other servers that get somebody in as them. None are told while something is needed.
     pub accounts: Vec<ConnectedAccount>,
 }
 
 impl Recovering {
+    /// Whether there is nothing that they signed in with before, so that nobody asks them what becomes of it.
+    pub fn has_nothing_before(&self) -> bool {
+        let Has {
+            passkeys,
+            password_since,
+            second_step,
+            ..
+        } = self.has;
+        self.is_first
+            && passkeys == 0
+            && password_since.is_none()
+            && !second_step
+            && self.accounts.is_empty()
+    }
+
     /// Whether their second step goes. Whoever comes back with a password would be asked for one that
     /// they have just been unable to show, and their app stays only when they have shown it.
     pub fn loses_step(&self, with_password: bool, keeps_old: bool) -> bool {
@@ -596,8 +613,9 @@ pub struct RecoverWith {
     pub means: NewMeans,
     /// Whether what they had goes on working, but for what the new way in takes the place of. Otherwise
     /// all of it goes, and so do the sign-ins to apps that would outlast signing out and the keys that
-    /// go back to them: the person says that someone else may have had their things.
-    pub keeps_old: bool,
+    /// go back to them: the person says that someone else may have had their things. None when nobody asked
+    /// them, because there was nothing ([`Recovering::has_nothing_before`]).
+    pub keeps_old: Option<bool>,
     /// The letter that says so.
     pub letter: Option<NewJob>,
 }
@@ -959,7 +977,8 @@ pub trait Means: Storage {
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
     /// Uses the link up, with every other of the person's, and keeps what they sign in with now. None as
-    /// [`Means::recovering`] is, or while the link is short of something.
+    /// [`Means::recovering`] is, or while the link is short of something, or when they were not asked what
+    /// becomes of what they had and there is something by now. Then nothing is done, and the link works on.
     fn recover(
         &self,
         recovery: &RecoverWith,
@@ -972,6 +991,10 @@ pub trait Means: Storage {
 pub struct StartedBy {
     pub organization: OrganizationId,
     pub membership: MembershipId,
+    /// Whether it is only for somebody whom a move brought and who has not come yet. When they came before the letter
+    /// goes out, none does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_come: bool,
 }
 
 #[cfg(test)]
