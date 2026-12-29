@@ -264,7 +264,7 @@ pub(crate) fn counted_address(
 ) -> [u8; 32] {
     let place = Place::letters_to(organization, app);
     // The same address however it is typed, as the database takes it elsewhere.
-    ring.mark(&place, address.to_ascii_lowercase().as_bytes())
+    ring.mark(&place, hallkeep_sign_up::mailbox(address).as_bytes())
 }
 
 /// A letter with the link by which somebody owns an organization that is being made. It goes by the

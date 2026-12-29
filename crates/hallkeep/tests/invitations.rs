@@ -3543,9 +3543,11 @@ async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
     let (status, body) = invite(&other, SAM).await;
     assert!(status < 300, "one that waits sends nothing more: {body}");
 
-    // Neither writes to them again that day, in whatever letters the address is written.
+    // Neither writes to them again that day, in whatever letters the address is written, nor to another address
+    // of the same mailbox.
     let shouted = SAM.to_uppercase();
-    for address in [SAM, &shouted] {
+    let sorted = ["+1@", "+2@"].map(|tag| SAM.replacen('@', tag, 1));
+    for address in [SAM, &shouted, &sorted[0], &sorted[1]] {
         let refused = owner.post(&customers, &new("Six", address)).await;
         assert_eq!(
             (refused.status, refused.json()["code"].as_str()),
@@ -3561,12 +3563,14 @@ async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
         .await;
     assert_eq!(third.status, 201, "{}", third.body);
     let fifth = third.json()["id"].as_str().unwrap().to_owned();
-    let (status, body) = invite(&fifth, SAM).await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (429, Some("too_many_letters")),
-        "{body}"
-    );
+    for address in [SAM, &sorted[0]] {
+        let (status, body) = invite(&fifth, address).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (429, Some("too_many_letters")),
+            "{address}: {body}"
+        );
+    }
     let made = "SELECT count(*) FROM app_organizations WHERE made_for_app";
     assert_eq!(server.database.value(made).await, "6");
 

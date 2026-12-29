@@ -56,6 +56,7 @@ pub enum CustomerCommand {
         in_place_of: Option<String>,
     },
     /// Let the app's own key make customers of it without asking anybody. An agent waits for a person's word.
+    /// The console has no switch for this yet: it is turned on and off here, or over the API.
     On {
         /// The app's short name or its id
         app: String,
@@ -71,7 +72,7 @@ fn said_on(is: &Value) -> String {
     let app = text(is, "/app/title");
     if flag(is, "/on") {
         format!(
-            "The key of {app} makes its customers without asking. It has to be a key for this app alone, with the role admin."
+            "The key of {app} makes its customers without asking. It has to be a key that names this app, with the role admin."
         )
     } else {
         format!("The key of {app} asks a person before it makes a customer of it.")

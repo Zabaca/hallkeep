@@ -217,9 +217,9 @@ What differs from the paper, or it did not say:
 
 - **The switch** is `apps.makes_customers`, off (migration 0058). `GET`, `POST` and `DELETE /apps/{app}/customer-making`, and `hallkeep app customers on|off`. A person turns it on who signed in just now; an agent waits for such a person. Anyone who manages the app turns it off.
 - **It is judged where every change is weighed** (`Tx::the_apps_switch`): for a key that is good for named apps and names this one, the switch says whether making a customer goes on or waits, whatever the organization says. No id that another customer had goes on. The app's row is held meanwhile, so a switch that is turned off then is seen.
-- **Five letters a day to one address** about one app's customers, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, kept a day). The address is not kept, only a mark of it and of the app that is made with the key ring (`KeyRing::mark`). Each app is counted by itself, so a key learns nothing of another app's letters. With another ring key, the day's count begins again. The organization that people sign up into is not counted.
+- **Five letters a day to one address** about one app's customers, whether to the owner of a new one or to whom the app's key invites (`customer_letters`, kept a day). What is counted is the mailbox (`hallkeep_sign_up::mailbox`): what follows a `+` does not count, nor do dots at Google. The address is not kept, only a mark of it and of the app that is made with the key ring (`KeyRing::mark`). Each app is counted by itself, so a key learns nothing of another app's letters, and over several apps of one organization the letters to one address add up, up to the organization's letters of a day. With another ring key, the day's count begins again. The organization that people sign up into is not counted.
 
 **Not done, and weak.**
 
-- The console has no switch on the app's page yet (42f).
+- The console has no switch on the app's page: that is 42f's. Until then it is `hallkeep app customers on|off`, and the API.
 - With an address at its five, a key can still tell whether it belongs at one of this app's customers already, since nothing is written to whoever does and everybody else is refused. It learns nothing of another app's customers or of anyone elsewhere.
