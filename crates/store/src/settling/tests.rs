@@ -936,3 +936,39 @@ async fn each_app_is_looked_at_at_a_moment_of_its_own_between_midnight_and_six()
     );
     assert_eq!(setup.fixture.database.value(sql).await, "true");
 }
+
+/// Refusal R40. An account is still used by whoever has the app elsewhere and has shown that an address in it is theirs,
+/// however it is written, and whether or not they belong here. An address that somebody only typed is nobody's.
+#[tokio::test]
+async fn an_account_is_used_by_who_has_shown_an_address_in_it() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let (robin, kim) = (a.member.membership, a.shared.membership);
+    let is_used = async |own: MembershipId, others: &[MembershipId], account: &[&str]| {
+        let account: Vec<_> = account.iter().map(|one| (*one).to_owned()).collect();
+        let store = setup.store();
+        let is = store.is_still_used(a.organization, a.app, own, others, &account);
+        is.await.unwrap()
+    };
+    const KIM: &str = "Shared@Example.com";
+    assert!(!is_used(robin, &[kim], &[KIM]).await);
+    let opened = setup
+        .fixture
+        .open_app(a.app, a.organization, b.organization);
+    opened.await;
+    let elsewhere = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+        b.organization, a.app, b.shared.membership
+    );
+    setup.fixture.database.run(elsewhere).await;
+    assert!(is_used(robin, &[], &["kim", KIM]).await);
+    assert!(is_used(robin, &[kim], &[]).await);
+    assert!(!is_used(robin, &[], &["kim", "somebody@example.com", ""]).await);
+    // It is theirs by right. Whether they are to have it is another question.
+    assert!(!is_used(kim, &[], &[KIM]).await);
+    let sql = "SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = NULL WHERE address_key = 'shared@example.com'";
+    setup.fixture.database.run(sql).await;
+    assert!(!is_used(robin, &[], &[KIM]).await);
+}

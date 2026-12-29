@@ -595,7 +595,7 @@ impl<S: Sends> Accounts<'_, S> {
         if let Some(theirs) = &said {
             person.clone_from(theirs);
         }
-        let asked = leaving::asked(&person, before, is_free);
+        let asked = leaving::asked(&person, before, &to.had, is_free);
         let mut found = app.look_up(self.sends, &person, &among, now()).await?;
         if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
             found = Step::Nothing;
@@ -713,11 +713,26 @@ impl<S: Sends> Accounts<'_, S> {
             }
             _ => None,
         };
+        // Of whoever can open the app, the account is theirs, unless it takes a yes to say so.
+        let touches = step
+            .account()
+            .filter(|_| is_agreed || person.should == Should::HaveNone)
+            .map(|account| Touched::new(person.id, account, beside(&step)));
+        if let Some(touched) = &touches
+            && self.is_still_used(touched).await?
+        {
+            if is_agreed {
+                return Err(Stop::NotAsAgreed);
+            }
+            let is_known = to.known.id.as_deref() == person.account.as_ref().map(AccountId::as_str);
+            let waits = leaving::question(step.clone(), before, is_known);
+            return settled(step.account(), Some(waits));
+        }
         let sends = AsRead {
             accounts: self,
             to,
             tells,
-            takes_from: Vec::new(),
+            touches,
             deletes: step.account().map(|account| (&account.id, is_agreed)),
             stopped: OnceLock::new(),
         };
@@ -818,16 +833,19 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
-    /// A yes to taking an account from somebody is none while they have the app without this organization.
-    async fn nobody_still_has_it(&self, whom: &[MembershipId]) -> Result<(), Stop> {
-        if whom.is_empty() {
-            return Ok(());
-        }
-        let still_have = self.store.who_still_has(self.owner, self.app, whom).await;
-        if still_have.map_err(NotDone::silence)?.is_empty() {
-            return Ok(());
-        }
-        Err(Stop::NotAsAgreed)
+    /// Whether somebody has the app without this organization whose account it is, or whose address is in it.
+    async fn is_still_used(&self, touched: &Touched) -> Result<bool, Stop> {
+        let Touched {
+            own,
+            others,
+            addresses,
+        } = touched;
+        let of = (self.owner, self.app);
+        let is_used = self
+            .store
+            .is_still_used(of.0, of.1, *own, others, addresses)
+            .await;
+        Ok(is_used.map_err(NotDone::silence)?)
     }
 
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
@@ -849,13 +867,16 @@ impl<S: Sends> Accounts<'_, S> {
         let id = seen.external_id.as_deref();
         let id = id.and_then(|id| Uuid::try_parse(id).ok());
         let takes_from = from.into_iter().chain(id.map(MembershipId::from_uuid));
-        let takes_from: Vec<_> = takes_from.filter(|one| *one != person.id).collect();
-        self.nobody_still_has_it(&takes_from).await?;
+        let takes_from = takes_from.filter(|one| *one != person.id).collect();
+        let touched = Touched::new(person.id, seen, takes_from);
+        if self.is_still_used(&touched).await? {
+            return Err(Stop::NotAsAgreed);
+        }
         let sends = AsRead {
             accounts: self,
             to,
             tells,
-            takes_from,
+            touches: Some(touched),
             deletes: None,
             stopped: OnceLock::new(),
         };
@@ -956,6 +977,37 @@ impl<S: Sends> Accounts<'_, S> {
     }
 }
 
+/// An account that is closed, or is somebody's from now on, and who else has to do with it.
+struct Touched {
+    /// Whose it is to be, or was.
+    own: MembershipId,
+    /// Whose it is until now, and others here whose address is in it.
+    others: Vec<MembershipId>,
+    /// All that is in it, by which it can be somebody's who is not here.
+    addresses: Vec<String>,
+}
+
+impl Touched {
+    fn new(own: MembershipId, account: &AppAccount, others: Vec<MembershipId>) -> Self {
+        let addresses = account.addresses.iter().chain([&account.user_name]);
+        Self {
+            own,
+            others,
+            addresses: addresses.cloned().collect(),
+        }
+    }
+}
+
+/// Members whom the organization shows with an address in the account that this is about.
+fn beside(step: &Step) -> Vec<MembershipId> {
+    let all = step.strange().iter().flat_map(|one| &one.of);
+    all.filter_map(|who| match who {
+        Who::Member(id) => Some(*id),
+        _ => None,
+    })
+    .collect()
+}
+
 /// The way to an app for one step. Many questions can lie between what was read here and the moment when something is
 /// written there, each of half a minute, and what is deleted does not come back. So it is read once more right before
 /// each request that is more than a question. Only then it is noted what the app is told, and that it is to make an
@@ -965,8 +1017,8 @@ struct AsRead<'a, S> {
     to: &'a ToSettle,
     /// The address that it is told.
     tells: Option<&'a str>,
-    /// Those whose account it is until now.
-    takes_from: Vec<MembershipId>,
+    /// The account that nobody else may still use.
+    touches: Option<Touched>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
     deletes: Option<(&'a AccountId, bool)>,
     /// Why nothing was sent.
@@ -984,7 +1036,11 @@ impl<S: Sends> AsRead<'_, S> {
         if !now.is_some_and(|now| self.to.is_still(&now)) {
             return Err(Stop::Again);
         }
-        self.accounts.nobody_still_has_it(&self.takes_from).await?;
+        if let Some(touched) = &self.touches
+            && self.accounts.is_still_used(touched).await?
+        {
+            return Err(Stop::NotAsAgreed);
+        }
         if let Some(address) = self.tells {
             let makes = method == Method::Post;
             let noted = store.note_address_told(owner, app, &self.to.with, member, address, makes);

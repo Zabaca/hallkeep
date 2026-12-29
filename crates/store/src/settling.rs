@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{
     Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled, ShouldBe, Side,
-    State, ToSettle,
+    State, ToSettle, compared,
 };
 use hallkeep_core::{
     Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
@@ -28,7 +28,7 @@ use crate::called::name_in;
 use crate::error::Result;
 use crate::jobs::attempts;
 use crate::manage::each;
-use crate::scope::{AsOneWhoStillHas, InOrganization, Tx};
+use crate::scope::{AsOneWhoStillHas, InOrganization, System, Tx};
 
 /// How many of the accounts that are known are asked for after a new token. When the app has none of those that
 /// were seen last, it is another one.
@@ -164,6 +164,50 @@ impl Tx<InOrganization> {
         Ok((self, have))
     }
 
+    /// Whether somebody has the app without this organization who has to do with an account in it: one of these members, or
+    /// whoever has shown that one of these addresses is theirs. `own` is whose account it is to be, whose own addresses are
+    /// in it by right. They need not belong here, and what is told is no more than the yes or no.
+    ///
+    /// The app is told no address that is not in here as [`compared`] has it.
+    pub(crate) async fn is_still_used(
+        self,
+        app: AppId,
+        own: MembershipId,
+        members: &[MembershipId],
+        account: &[String],
+    ) -> Result<(Self, bool)> {
+        let owner = OrganizationId::from_uuid(self.organization());
+        let (mut tx, still_have) = self.who_has_without(app, members).await?;
+        let addresses: Vec<_> = account.iter().filter_map(|one| compared(one)).collect();
+        if !still_have.is_empty() || addresses.is_empty() {
+            return Ok((tx, !still_have.is_empty()));
+        }
+        let own: Uuid = sqlx::query_scalar(
+            "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(tx.organization())
+        .bind(own.as_uuid())
+        .fetch_one(tx.connection())
+        .await?;
+        let mut finding = tx.enter(System::FindPerson).await?;
+        let people: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT person_id FROM person_emails
+            WHERE verified_at IS NOT NULL AND address_key = ANY ($1) AND person_id <> $2 ORDER BY person_id",
+        )
+        .bind(&addresses)
+        .bind(own)
+        .fetch_all(finding.connection())
+        .await?;
+        let mut is_used = false;
+        let mut at = finding.anywhere();
+        for person in people {
+            let mut theirs = at.for_who_still_has(PersonId::from_uuid(person)).await?;
+            is_used |= theirs.has_without(owner, app).await?;
+            at = theirs.anywhere();
+        }
+        Ok((at.in_organization(owner).await?, is_used))
+    }
+
     /// Whatever is written down as done here is followed in the apps. It is once for all that one transaction
     /// does, but for each whose name or address is another one.
     pub(crate) async fn follow(&mut self, event: &Event) -> Result<()> {
@@ -270,10 +314,20 @@ impl Tx<InOrganization> {
                 ShouldBe::HaveNone
             }
         };
+        let had = sqlx::query_scalar(
+            "SELECT account_id FROM accounts_once_known
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3 ORDER BY account_id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
         let found = ToSettle {
             with,
             should,
             known: known_account(&row, member)?,
+            had,
             unsure_since: row.try_get("unsure_since")?,
             waits: row.try_get("waits")?,
             wanted: row.try_get("wanted")?,
@@ -436,7 +490,10 @@ impl Store {
                     LEFT JOIN may ON may.id = m.id
                     LEFT JOIN app_accounts k
                         ON k.organization_id = $1 AND k.app_id = $2 AND k.membership_id = m.id
-                    WHERE m.organization_id = $1 AND (may.id IS NOT NULL OR k.membership_id IS NOT NULL)),
+                    WHERE m.organization_id = $1 AND (may.id IS NOT NULL OR k.membership_id IS NOT NULL
+                        -- Whoever had an account when the app was connected before, which is looked for once.
+                        OR m.id IN (SELECT membership_id FROM accounts_once_known
+                            WHERE organization_id = $1 AND app_id = $2))),
                 differ AS MATERIALIZED (
                     SELECT id, has, is_on AND (address_said OR NOT has) AS is_queued FROM people
                     WHERE is_known AND id = ANY ($3)
@@ -446,7 +503,8 @@ impl Store {
                                 WHEN seen ->> 'should' = 'stays' THEN seen_at < now() - interval '1 day'
                                 ELSE seen ->> 'should' IS DISTINCT FROM 'have_none' END
                                 OR (seen ->> 'wanted')::bigint IS DISTINCT FROM wanted
-                            ELSE has END),
+                            -- Otherwise they have the app, or had an account.
+                            ELSE true END),
                 counted AS (
                     INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, wanted)
                     SELECT $1, $2, id, 1 FROM differ ORDER BY id
@@ -508,6 +566,20 @@ impl Store {
         members: &[MembershipId],
     ) -> Result<BTreeSet<MembershipId>> {
         self.in_organization(owner, |tx| tx.who_has_without(app, members))
+            .await
+    }
+
+    /// Whether somebody still has the app without this organization who has to do with this account: one of these members, or
+    /// whoever an address in it is of, other than the one whose account it is to be.
+    pub async fn is_still_used(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        own: MembershipId,
+        members: &[MembershipId],
+        account: &[String],
+    ) -> Result<bool> {
+        self.in_organization(owner, |tx| tx.is_still_used(app, own, members, account))
             .await
     }
 

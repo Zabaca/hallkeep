@@ -26,6 +26,8 @@ pub struct ToSettle {
     pub with: OwnConnection,
     pub should: ShouldBe,
     pub known: KnownAccount,
+    /// The app's ids of the accounts that were known as theirs when it was connected before.
+    pub had: Vec<String>,
     /// Since when an account was to be made for them of which nobody has heard whether it was.
     pub unsure_since: Option<OffsetDateTime>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.

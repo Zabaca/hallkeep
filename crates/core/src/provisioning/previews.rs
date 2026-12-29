@@ -98,6 +98,8 @@ impl Part {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToRead {
     pub known: KnownAccount,
+    /// The app's ids of the accounts that were known as theirs when it was connected before.
+    pub had: Vec<String>,
     pub side: Side,
     pub name: String,
     pub given_name: Option<String>,

@@ -1,6 +1,6 @@
 //! Somebody can open the app no more here, and still has it through another organization: it is the same account.
 
-use hallkeep_core::provisioning::{Closing as Closes, Part, ProvisioningFailure, YesTo};
+use hallkeep_core::provisioning::{Closing as Closes, Kind, Part, ProvisioningFailure, YesTo};
 
 use super::leaving::is_open;
 use super::yes::one;
@@ -540,4 +540,231 @@ async fn an_account_stays_until_the_other_organization_is_removed_for_good() {
         assert!(!is_there, "{what}");
     }
     assert!(said.iter().all(|one| *one == said[0]), "{said:?}");
+}
+
+/// Refusal R40. The account that is known as Robin's has Kim's address by now, and Kim has the app elsewhere. No yes deletes
+/// it or writes Robin's address into it, whether Kim belongs here or not, and also when Kim gets the app only after the
+/// yes. The question says that somebody still uses it, and names nobody who is not here.
+#[tokio::test]
+async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it() {
+    for (robin_leaves, comes_after_the_yes, kim_is_here) in [
+        (true, false, true),
+        (true, true, true),
+        (false, false, true),
+        (false, true, true),
+        (true, false, false),
+        (true, true, false),
+        (false, false, false),
+        (false, true, false),
+    ] {
+        let what = format!("{robin_leaves} {comes_after_the_yes} {kim_is_here}");
+        let (peer, world, robins) = robins_is_kims(robin_leaves, kim_is_here).await;
+        if !comes_after_the_yes {
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+        }
+        world.wants().await;
+        world.hours(&peer).await;
+        let before = one(&peer, &robins).await;
+        let robins_question = async || {
+            let mut asked = world.asked().await.into_iter();
+            asked.find(|one| one.member.name == "member")
+        };
+        let asked = robins_question().await.unwrap();
+        let named: Vec<_> = asked.beside.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(
+            named,
+            if kim_is_here { vec!["shared"] } else { vec![] },
+            "{what}"
+        );
+        assert_eq!(asked.is_still_used, !comes_after_the_yes, "{what}");
+        let said = world.yes_to(&[&asked]).await;
+        if comes_after_the_yes {
+            assert_eq!(said, Ok(()), "{what}");
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+        } else {
+            assert_eq!(said, Err(ProvisioningFailure::StillUsed.into()), "{what}");
+        }
+        world.hours(&peer).await;
+        assert_eq!(one(&peer, &robins).await, before, "{what}");
+        let asked = robins_question().await.unwrap();
+        assert!(asked.is_still_used, "{what}");
+        // Nobody uses it any more, and the same yes counts.
+        world.loses_it_elsewhere().await;
+        let asked = robins_question().await.unwrap();
+        assert!(!asked.is_still_used, "{what}");
+        world.yes_to(&[&asked]).await.unwrap();
+        world.hours(&peer).await;
+        let after = peer
+            .all()
+            .await
+            .into_iter()
+            .find(|one| one["id"] == robins.as_str());
+        let address = after.as_ref().map(address);
+        assert_eq!(
+            address,
+            (!robin_leaves).then(|| "member-a@example.com".to_owned()),
+            "{what}"
+        );
+    }
+}
+
+/// Robin's account has nothing of Robin in it but our id, and is Kim's by its address. Kim has had no app here.
+async fn robins_is_kims(robin_leaves: bool, kim_is_here: bool) -> (StandIn, World, String) {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.closing(Closes::Delete).await;
+    world.leaves(&world.fixture.a.shared).await;
+    world
+        .run("DELETE FROM jobs WHERE kind <> 'find_accounts'; DELETE FROM app_accounts")
+        .await;
+    world.hours(&peer).await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    world.is_open_elsewhere(Through::AnotherOrganization).await;
+    if !kim_is_here {
+        world.kim_leaves(false).await;
+    }
+    let to = json!({ "userName": KIM, "displayName": "shared", "emails": [{ "value": KIM }] });
+    peer.alter(&robins, to).await;
+    if robin_leaves {
+        world.leaves(world.robin()).await;
+    }
+    (peer, world, robins)
+}
+
+/// Refusal R40. Kim's address was once said to be in Robin's account as well, so nobody would be asked. The account is
+/// neither deleted nor turned off by itself while Kim uses it, also when Kim gets the app right before the request.
+#[tokio::test]
+async fn an_account_with_the_address_of_somebody_who_uses_it_is_not_closed_unasked() {
+    for (closing, comes_right_before) in [
+        (Closes::Delete, false),
+        (Closes::Delete, true),
+        (Closes::Deactivate, false),
+        (Closes::Deactivate, true),
+    ] {
+        let what = format!("{closing:?} {comes_right_before}");
+        let (peer, world, robins) = robins_is_kims(true, false).await;
+        world.closing(closing).await;
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET known_as = known_as || ARRAY['{KIM}'] WHERE account_id = '{robins}'"
+            ))
+            .await;
+        if !comes_right_before {
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+        }
+        world.looks().await;
+        world.does_kind(&peer, "find_accounts").await;
+        let before = one(&peer, &robins).await;
+        let has_come = AtomicBool::new(!comes_right_before);
+        let way = Way::new(&peer, async |now, method| {
+            assert_eq!(method, Method::Get, "{what}");
+            if now == 1 && !has_come.swap(true, Ordering::Relaxed) {
+                world.has_it_elsewhere(Through::AnotherOrganization).await;
+            }
+            None
+        });
+        world.does_kind(&way, "close_account").await;
+        assert!(has_come.load(Ordering::Relaxed), "{what}");
+        assert_eq!(one(&peer, &robins).await, before, "{what}");
+        let asked = world.asked().await;
+        assert_eq!(asked.len(), 1, "{what}");
+        assert!(asked[0].is_still_used, "{what}");
+        assert_eq!(
+            world.yes_to(&[&asked[0]]).await,
+            Err(ProvisioningFailure::StillUsed.into()),
+            "{what}"
+        );
+        world.loses_it_elsewhere().await;
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        world.hours(&peer).await;
+        let all = peer.all().await;
+        let left = all.iter().find(|one| one["id"] == robins.as_str());
+        assert!(left.is_none_or(|one| one["active"] == false), "{what}");
+    }
+}
+
+/// Refusal R40. The app is connected anew while an account stays, or after somebody left. Whose it was is known by its number
+/// alone, and it is not forgotten: it is in the preview, stays for as long as before, and is then closed, or asked about
+/// where nothing in it says whose it is.
+#[tokio::test]
+async fn whose_account_stays_is_looked_after_when_the_app_is_connected_anew() {
+    for (quirks, closing) in [
+        (KEEPS_NO_ID, Closes::Deactivate),
+        (KEEPS_NO_ID, Closes::Delete),
+        (STRICT, Closes::Deactivate),
+        (STRICT, Closes::Delete),
+    ] {
+        for is_used in [true, false] {
+            let what = format!("{:?} {closing:?} {is_used}", quirks.external_ids);
+            let (peer, world, id) = all_have_one(quirks, closing).await;
+            world.is_open_elsewhere(Through::AnotherOrganization).await;
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            world.kim_leaves(false).await;
+            world.hours(&peer).await;
+            let app = Ref::Id(world.fixture.a.app);
+            let gone = world
+                .store()
+                .remove_provisioning(&world.by, &app, None)
+                .await;
+            gone.unwrap();
+            world
+                .connect(ConnectionChange {
+                    address: Some(peer.address()),
+                    ways: Some(peer_ways(&quirks)),
+                    closing: Some(closing),
+                    ..world.token()
+                })
+                .await;
+            if !is_used {
+                world.loses_it_elsewhere().await;
+            }
+            let preview = world.reads(&peer).await;
+            let kims = world.says(preview).await.into_iter();
+            let kims: Vec<_> = kims.filter(|(name, _)| name == "shared").collect();
+            assert_eq!(kims.len(), 1, "{what}");
+            assert_eq!(kims[0].1 == Kind::Stays, is_used, "{what} {kims:?}");
+            assert!(is_used || kims[0].1.is_of_an_open_one(), "{what} {kims:?}");
+            world.agrees(preview, Part::Usual).await;
+            world.hours(&peer).await;
+            if is_used {
+                assert!(is_open(&peer, &id).await, "{what}");
+                assert_eq!(world.asked().await, [], "{what}");
+                world.loses_it_elsewhere().await;
+                world.is_a_day_later().await;
+                world.hours(&peer).await;
+            }
+            let there = peer
+                .all()
+                .await
+                .into_iter()
+                .find(|one| one["id"] == id.as_str());
+            let is_open = there.is_some_and(|one| one["active"] == true);
+            let asked = world.asked().await;
+            let is_asked = asked.iter().any(|one| one.member.name == "shared");
+            assert_eq!(is_open, is_asked, "{what}");
+            // Nothing says any more that the address in it is theirs, so it is not deleted without a word.
+            let is_unsure =
+                quirks.external_ids == ExternalIds::NotKept || closing == Closes::Delete;
+            assert_eq!(is_asked, is_unsure, "{what}");
+            for one in asked.iter().filter(|one| one.member.name == "shared") {
+                assert!(!one.is_still_used, "{what}");
+                if one.answer.is_some() {
+                    world.yes_to(&[one]).await.unwrap();
+                } else {
+                    // Nothing in it says whose it is, so it is closed in the app.
+                    assert_eq!(quirks.external_ids, ExternalIds::NotKept, "{what}");
+                    peer.alter(&id, json!({ "active": false })).await;
+                    world.wants().await;
+                }
+            }
+            world.hours(&peer).await;
+            let there = peer
+                .all()
+                .await
+                .into_iter()
+                .find(|one| one["id"] == id.as_str());
+            assert!(there.is_none_or(|one| one["active"] == false), "{what}");
+            assert_eq!(world.asked().await, [], "{what}");
+        }
+    }
 }

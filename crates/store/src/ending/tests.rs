@@ -1081,6 +1081,7 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "oidc::app_request_refused",
             "oidc::app_worked",
             // Whether somebody still has an app, so that their account there stays: a yes or no, and never through whom.
+            "settling::is_still_used",
             "settling::read_to_settle",
             "settling::who_has_without",
             "signin::turned_away",

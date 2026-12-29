@@ -67,7 +67,8 @@ fn worked_out(
             person.clone_from(&theirs);
             said.insert(person.id, theirs);
         }
-        asked.extend(leaving::asked(person, before, is_free));
+        let had = by_id.get(&person.id).map_or(&[][..], |one| &one.had);
+        asked.extend(leaving::asked(person, before, had, is_free));
         asked_here.extend(asked_about(person, before, is_free));
     }
     let unsure = || NotDone::doubt(Fault::NotSure);
@@ -268,7 +269,7 @@ impl<S: Sends> Accounts<'_, S> {
             let known = person(&one.known, Should::HaveNone);
             let before = waits_of(one.waits.as_deref());
             let theirs = told(one).unwrap_or_else(|| known.clone());
-            all.extend(leaving::asked(&theirs, before.as_ref(), |_| true));
+            all.extend(leaving::asked(&theirs, before.as_ref(), &one.had, |_| true));
             all.extend(asked_about(&theirs, before.as_ref(), |_| true));
             all.push(known);
         }

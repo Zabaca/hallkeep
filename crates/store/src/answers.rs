@@ -20,6 +20,7 @@ use crate::Store;
 use crate::called::{Called, if_name_in, name_in};
 use crate::error::{Error, Result};
 use crate::manage::each;
+use crate::scope::{InOrganization, Tx};
 use crate::settling::waits_about;
 
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
@@ -131,17 +132,38 @@ fn question(row: &PgRow) -> Result<Question> {
     })
 }
 
+impl Tx<InOrganization> {
+    /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
+    /// theirs, so of `own` it is asked only when they are to have none.
+    async fn is_question_of_one_still_used(
+        self,
+        app: AppId,
+        row: &PgRow,
+        asked: &Question,
+    ) -> Result<(Self, bool)> {
+        let own = MembershipId::from_uuid(row.try_get("membership_id")?);
+        let is_out: bool = row.try_get("is_out")?;
+        let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
+        let members: Vec<_> = others.chain(is_out.then_some(own)).collect();
+        let account = row.try_get::<Option<Json<Account>>, _>("account")?;
+        let addresses = account.map(|Json(one)| one.addresses.into_iter().chain([one.user_name]));
+        let addresses: Vec<_> = addresses.into_iter().flatten().collect();
+        self.is_still_used(app, own, &members, &addresses).await
+    }
+}
+
+#[derive(Deserialize)]
+struct Account {
+    id: String,
+    name: Option<String>,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    addresses: Vec<String>,
+}
+
 /// The account that it is about, for whoever says yes to it. `Waits` of the crate `scim` has it so.
 fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
-    #[derive(Deserialize)]
-    struct Account {
-        id: String,
-        name: Option<String>,
-        #[serde(default)]
-        user_name: String,
-        #[serde(default)]
-        addresses: Vec<String>,
-    }
     let Json(Account {
         id,
         name,
@@ -192,9 +214,14 @@ impl Store {
                 .map(|row| row.try_get("membership_id"))
                 .collect::<Result<_, _>>()?;
             let mut lost = tx.what_took(app, &ids).await?;
-            let mut read = |row: &PgRow| -> Result<Waiting> {
+            let mut all = Vec::with_capacity(rows.len());
+            for row in &rows {
                 let question = question(row)?;
-                Ok(Waiting {
+                let (back, is_still_used) = tx
+                    .is_question_of_one_still_used(app, row, &question)
+                    .await?;
+                tx = back;
+                all.push(Waiting {
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
@@ -205,11 +232,11 @@ impl Store {
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
                     beside: question.beside,
+                    is_still_used,
                     read: question.read,
                     waits: row.try_get("waits")?,
-                })
-            };
-            let all = rows.iter().map(&mut read).collect::<Result<_>>()?;
+                });
+            }
             Ok((tx, all))
         })
         .await
@@ -280,13 +307,12 @@ impl Store {
             .fetch_all(tx.connection())
             .await?;
             let mut all = Vec::with_capacity(rows.len());
-            let mut out = Vec::new();
+            let mut is_used = false;
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
-                if row.try_get("is_out")? {
-                    out.push(id);
-                }
                 let asked = question(row)?;
+                let (back, one_is) = tx.is_question_of_one_still_used(app, row, &asked).await?;
+                (tx, is_used) = (back, is_used || one_is);
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
                 let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
                 let member = Named {
@@ -318,14 +344,7 @@ impl Store {
             if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            // Whoever is to be out, and whoever had the account. Those who can open the app here get what is theirs.
-            let had = all.iter().filter_map(|(_, _, event, _)| match event {
-                Event::AccountAnswered { had_by, .. } => had_by.as_ref().map(|one| one.id),
-                _ => None,
-            });
-            let had = had.chain(out).collect::<Vec<_>>();
-            let (mut tx, still_have) = tx.who_has_without(app, &had).await?;
-            if !still_have.is_empty() {
+            if is_used {
                 return Err(ProvisioningFailure::StillUsed.into());
             }
             sqlx::query(

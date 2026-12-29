@@ -775,9 +775,18 @@ async fn whose_an_account_was_outlives_the_connection() {
             world.hours(&peer).await;
         };
         anew().await;
-        let asked = world.asked().await;
+        let (asked, leavers): (Vec<_>, Vec<_>) = world
+            .asked()
+            .await
+            .into_iter()
+            .partition(|one| one.member.name == "admin");
         assert_eq!(asked.len(), 1, "{what} {asked:?}");
-        assert_eq!(asked[0].member.name, "admin", "{what}");
+        // That it is open is said of whoever left as well, with the admin's name where a yes would close it.
+        for one in &leavers {
+            assert_eq!(one.member.name, "member", "{what}");
+            let names_the_admin = one.beside.iter().any(|one| one.name == "admin");
+            assert!(one.answer.is_none() || names_the_admin, "{what} {one:?}");
+        }
         assert_eq!(asked[0].had_by.as_ref().unwrap().name, "member", "{what}");
         let refused = hallkeep_core::NotAllowed::AboveOwnRole;
         assert_eq!(world.yes_to(&[&asked[0]]).await, Err(refused.into()));
