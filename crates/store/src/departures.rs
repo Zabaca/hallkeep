@@ -11,7 +11,7 @@ use hallkeep_core::{
     Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, FileNames,
     GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept, Named,
     Part, Permission, PersonId, ReportLine, Reported, RequestLeft, RoleChange, SignInsLeft, Thing,
-    Through, Tick, Ticking,
+    Through, Tick, TickedLine, Ticking,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -804,9 +804,7 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let Some(what) = report.ticked(line) else {
-            return Ok(Ticking::NoSuchLine);
-        };
+        let what = TickedLine::from(line);
         let member = report.person.clone();
         let (now, event) = if done {
             let by = self.called(actor).await?;
@@ -1933,6 +1931,11 @@ mod tests {
         let refused = store.tick(&auditor, me, &line, false).await;
         assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
         assert_eq!(ticked_in_the_log(&fixture).await, "departure_ticked agent");
+        // The line is kept by its id alone, with nothing that the report says beside it.
+        let said =
+            "SELECT (details -> 'line')::text FROM audit_log WHERE kind = 'departure_ticked'";
+        let id = format!(r#"{{"app": "{}", "kind": "app"}}"#, a.app);
+        assert_eq!(fixture.database.value(said).await, id);
     }
 
     #[tokio::test]

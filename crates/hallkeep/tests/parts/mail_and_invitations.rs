@@ -86,7 +86,7 @@ DELETE /api/v1/organizations/{organization}/mail                          change
         ("address_given_up", r#"{ "address": "a@example.com" }"#),
         (
             "departure_ticked",
-            r#"{ "member": { "id": "{id}", "name": "Robin" }, "line": { "kind": "invitation", "invitation": { "id": "{id}", "address": "sam@example.com" } } }"#,
+            r#"{ "member": { "id": "{id}", "name": "Robin" }, "line": { "kind": "invitation", "invitation": "{id}" } }"#,
         ),
         (
             "departure_unticked",

@@ -38,12 +38,12 @@ impl Certificate {
 
     /// SHA-256 over that form, by which people tell one from another.
     pub fn fingerprint(&self) -> [u8; 32] {
-        let mut fingerprint = [0; 32];
-        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, self.der());
-        for (at, byte) in fingerprint.iter_mut().zip(digest.as_ref()) {
-            *at = *byte;
-        }
-        fingerprint
+        sha256(self.der())
+    }
+
+    /// SHA-256 over its public key. A certificate that was made anew with the key it had has the same.
+    pub fn key(&self) -> Result<[u8; 32], Refusal> {
+        library::public_key(&self.0).map(|key| sha256(&key))
     }
 
     /// The form that the settings of most apps ask for.
@@ -55,6 +55,15 @@ impl Certificate {
     pub fn ends(&self) -> Result<OffsetDateTime, Refusal> {
         library::ends(&self.0)
     }
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut hash = [0; 32];
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes);
+    for (at, byte) in hash.iter_mut().zip(digest.as_ref()) {
+        *at = *byte;
+    }
+    hash
 }
 
 impl fmt::Debug for Certificate {

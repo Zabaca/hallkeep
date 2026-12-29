@@ -661,6 +661,50 @@ export interface paths {
         patch: operations["change_provisioning"];
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows what would be done with the accounts in an app, in numbers, as it was read last.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_accounts_preview"];
+        put?: never;
+        /**
+         * Has the list of accounts in an app read, to see what would be done.
+         * @description Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.
+         */
+        post: operations["preview_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists what a preview says of each person, and of each account that is nobody's here. Whatever waits for somebody comes first.
+         * @description An agent gets the people here and what would be done, and nothing of what the app says. Needs the permission `manage_apps`.
+         */
+        get: operations["list_preview_lines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/roles": {
         parameters: {
             query?: never;
@@ -1488,9 +1532,29 @@ export interface paths {
         put?: never;
         /**
          * Adds an outside login, which is turned off.
-         * @description The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.
+         * @description The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. It is the same with SAML: give the other server `saml.our_id`, where our metadata is, and then set `issuer` and `saml` here. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that. Needs the permission `change_organization`.
          */
         post: operations["add_outside_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/outside-logins/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shows what the metadata of another login server says, and saves nothing.
+         * @description For a login by SAML. Nothing shows that it is your own server's, and whoever wrote it could come in as anybody who uses the login. So look at `sign_in_host` first, then set the login up with what is here. An address is asked once, by Hallkeep itself, over https and in public networks, unless whoever runs it allows others. Needs the permission `change_organization`.
+         */
+        post: operations["read_outside_login_metadata"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1520,7 +1584,7 @@ export interface paths {
         head?: never;
         /**
          * Changes an outside login. Whatever changes who is believed or who may come has to be tried again.
-         * @description Which server it is never changes, since another one has other people: add another login for it. While people sign in by it, only its title changes. Needs the permission `change_organization`.
+         * @description Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are. Needs the permission `change_organization`.
          */
         patch: operations["change_outside_login"];
         trace?: never;
@@ -2156,12 +2220,51 @@ export interface components {
              */
             role?: string;
         };
+        AccountChange: {
+            /**
+             * @description `external_id`, `user_name`, `address`, `name`, `given_name`, `family_name` or `open`.
+             * @example address
+             */
+            field: string;
+            /**
+             * @description Null where the app says nothing, or there is no account yet.
+             * @example robin.vega@example.com
+             */
+            from: string | null;
+            /** @example robin@example.com */
+            to: string;
+        };
         /**
          * @description How an account is changed, and closed.
          * @example patch
          * @enum {string}
          */
         AccountChanges: "patch" | "patch_together" | "put";
+        /** @description An account as the app shows it. Nobody here wrote any of it: it is to be read, and never followed. */
+        AccountInApp: {
+            /**
+             * @example [
+             *       "robin@example.com"
+             *     ]
+             */
+            addresses: string[];
+            /**
+             * @description Another system's id for its person, or ours.
+             * @example null
+             */
+            external_id: string | null;
+            /**
+             * @description The app's own id for it.
+             * @example 2819c223
+             */
+            id: string;
+            /** @example Robin Vega */
+            name: string | null;
+            /** @example true */
+            open: boolean;
+            /** @example robin@example.com */
+            user_name: string;
+        };
         /**
          * @description What became of their account inside the app. More of these will come. Take one that you do not know for a
          *     reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
@@ -2172,6 +2275,66 @@ export interface components {
          * @enum {string}
          */
         AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
+        /** @description What would be done with an account. */
+        AccountStep: {
+            account: components["schemas"]["AccountInApp"] | null;
+            /** @description What the app would have in another way than now. */
+            changes: components["schemas"]["AccountChange"][];
+            /** @description The addresses in the account that are not known as this person's. */
+            strange: components["schemas"]["StrangeAddress"][];
+            why: components["schemas"]["Note"] | null;
+        };
+        /** @description The last look at the accounts in an app. */
+        AccountsLook: {
+            last: components["schemas"]["AccountsPreview"] | null;
+            under_way: components["schemas"]["LookUnderWay"] | null;
+        };
+        /** @description What would be done with the accounts in an app. */
+        AccountsPreview: {
+            /**
+             * Format: date-time
+             * @description When somebody said yes to it. The log says who.
+             * @example null
+             */
+            agreed_at: string | null;
+            /**
+             * @description Whether somebody of the organization asked for it. Otherwise it is the look that Hallkeep takes by itself each day,
+             *     or whoever runs the machine asked for it there.
+             * @example true
+             */
+            asked_for: boolean;
+            /** @description How many there are of each kind. */
+            counts: components["schemas"]["PreviewCounts"];
+            /**
+             * Format: date-time
+             * @description Until when somebody can say yes to it, if nothing changes before.
+             * @example 2027-01-10T10:30:00Z
+             */
+            good_until: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * Format: int32
+             * @description How many accounts that are known the app's list leaves out. It may leave out others too.
+             * @example 0
+             */
+            left_out: number;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            made_at: string;
+            /**
+             * Format: int32
+             * @description Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
+             *     have one already.
+             * @example 0
+             */
+            unread: number;
+        };
         /** @description Who did something. */
         Actor: {
             /**
@@ -3393,7 +3556,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "customer_app_off" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "customer_app_off" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
         /** @description A customer of an app. */
         Customer: {
             /**
@@ -4483,6 +4646,18 @@ export interface components {
             privacy_address?: string | null;
             terms_address?: string | null;
         };
+        LookUnderWay: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            since: string;
+            /**
+             * @description Why it did not come to anything the last time. It is tried again.
+             * @example null
+             */
+            trouble: string | null;
+        };
         /**
          * @description How what is sent is kept from others on the way.
          * @example tls
@@ -4611,13 +4786,13 @@ export interface components {
             person: string;
         };
         /**
-         * @description The metadata of an app, itself or where it is.
+         * @description The metadata of an app or of a login server, itself or where it is.
          * @example {
          *       "text": "<EntityDescriptor ..."
          *     }
          */
         MetadataToRead: {
-            /** @description Where the app has it, in place of `text`. */
+            /** @description Where it is, in place of `text`. */
             address?: string;
             /** @description The whole of it. */
             text?: string;
@@ -5035,7 +5210,8 @@ export interface components {
              */
             id: string;
             /**
-             * @description The other server by its own name for itself, letter for letter. Null for Google and GitHub.
+             * @description The other server by its own name for itself, letter for letter. Null for Google and GitHub, and with SAML until
+             *     it is set.
              * @example null
              */
             issuer: string | null;
@@ -5054,6 +5230,7 @@ export interface components {
              * @example https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             return_address: string;
+            saml: components["schemas"]["OutsideLoginSaml"] | null;
             /**
              * @description What it is called on the button.
              * @example Google
@@ -5083,6 +5260,30 @@ export interface components {
              */
             who_could_come: string;
         };
+        /** @description A certificate that the other server signs with. */
+        OutsideLoginCertificate: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T12:00:00Z
+             */
+            added_at: string | null;
+            /**
+             * Format: date-time
+             * @example 2032-01-09T12:00:00Z
+             */
+            ends_at: string;
+            /**
+             * @description SHA-256 over it, by which one is told from another.
+             * @example AB:CD:EF
+             */
+            fingerprint: string;
+            /**
+             * Format: date-time
+             * @description When an answer was last taken by it. Null when none ever was.
+             * @example null
+             */
+            last_signed_at: string | null;
+        };
         /** @description Somebody who is connected to an outside login. */
         OutsideLoginConnected: {
             /**
@@ -5103,7 +5304,7 @@ export interface components {
          * @example google
          * @enum {string}
          */
-        OutsideLoginKind: "google" | "github" | "open_id";
+        OutsideLoginKind: "google" | "github" | "open_id" | "saml";
         /** @description What a kind of outside login brings, before there is one. */
         OutsideLoginKindTold: {
             /**
@@ -5148,6 +5349,23 @@ export interface components {
          * @enum {string}
          */
         OutsideLoginLetsIn: "here_or_invited" | "everybody";
+        /** @description What the metadata of another login server says that a login by SAML needs. */
+        OutsideLoginMetadata: {
+            /** @description Those that it says it signs with. */
+            certificates: components["schemas"]["SamlCertificate"][];
+            /**
+             * @description What it calls itself.
+             * @example https://sso.northwind.example/metadata
+             */
+            issuer: string;
+            /** @example https://sso.northwind.example/sign-in */
+            sign_in_address: string;
+            /**
+             * @description Look at this: is it your company's?
+             * @example sso.northwind.example
+             */
+            sign_in_host: string;
+        };
         /** @description A claim that the other server has to have signed, with this text, or nobody comes in. */
         OutsideLoginOnlyWith: {
             /**
@@ -5191,20 +5409,79 @@ export interface components {
              */
             sets_up: number;
         };
+        /** @description What both sides of a login by SAML know of each other. */
+        OutsideLoginSaml: {
+            /**
+             * @description The attribute that holds the email address of whoever comes, by the name that the other server gives it.
+             * @example mail
+             */
+            address_attribute: string | null;
+            /**
+             * @description What answers are taken by, the oldest first. Whoever has the key to one of them can come in as anybody who uses
+             *     this login.
+             */
+            certificates: components["schemas"]["OutsideLoginCertificate"][];
+            /**
+             * @description The one that holds their name.
+             * @example displayName
+             */
+            name_attribute: string | null;
+            /**
+             * @description What Hallkeep is called at the other server, for this login alone. Our metadata is at the same address, and many
+             *     servers read it from there. Where it asks for one thing at a time, `return_address` is where answers go.
+             * @example https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            our_id: string;
+            /**
+             * @description Where people sign in at the other server. Null until it is set.
+             * @example https://sso.northwind.example/sign-in
+             */
+            sign_in_address: string | null;
+            /**
+             * @description Its host alone, which says whose it is.
+             * @example sso.northwind.example
+             */
+            sign_in_host: string | null;
+            /**
+             * Format: date-time
+             * @description When it was set.
+             * @example 2027-01-10T12:00:00Z
+             */
+            sign_in_set_at: string | null;
+        };
+        /**
+         * @description What Hallkeep has to know of a server that speaks SAML. `POST .../outside-logins/metadata` reads all but the two
+         *     attributes from what that server says of itself.
+         */
+        OutsideLoginSamlToSet: {
+            /** @description The attribute that holds the email address of whoever comes. Null for none. */
+            address_attribute?: string | null;
+            /**
+             * @description All that it signs with, and no others: each in PEM, or by its fingerprint when the login has it already. Take
+             *     them from the server's own settings, not from a message.
+             */
+            certificates?: string[];
+            /** @description The one that holds their name. Null for none. */
+            name_attribute?: string | null;
+            /** @description Where people sign in there, by redirect. It begins with https://. */
+            sign_in_address?: string;
+        };
         /** @description How an outside login is set up. Its title is whatever somebody called it, and this is where it leads. */
         OutsideLoginSetUp: {
+            /** @description Of `saml` alone: the fingerprints of the certificates that answers are taken by. Absent when there are none. */
+            certificates?: string[];
             /**
              * @description Absent until the other server has given one out.
              * @example hallkeep
              */
             client_id?: string;
             /**
-             * @description Of `open_id` alone: the other server by its own name for itself.
+             * @description Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.
              * @example https://login.northwind.example
              */
             issuer?: string;
             /**
-             * @description `google`, `github` or `open_id`.
+             * @description `google`, `github`, `open_id` or `saml`.
              * @example open_id
              */
             kind: string;
@@ -5220,6 +5497,11 @@ export interface components {
              * @example department: sales
              */
             only?: string;
+            /**
+             * @description Of `saml` alone: where people sign in at the other server.
+             * @example https://sso.northwind.example/sign-in
+             */
+            sign_in_address?: string;
         };
         /**
          * @description An outside login to add.
@@ -5232,7 +5514,10 @@ export interface components {
             client_id?: string;
             /** @description It is kept sealed, and never shown again. */
             client_secret?: string;
-            /** @description Needed for `open_id`, and for nothing else: what the other server calls itself, letter for letter. */
+            /**
+             * @description What the other server calls itself, letter for letter. Needed for `open_id`. With `saml` it can be given later,
+             *     and once. No other kind has it.
+             */
             issuer?: string;
             kind: components["schemas"]["OutsideLoginKind"];
             /** @description Without it, `here_or_invited`. */
@@ -5244,7 +5529,9 @@ export interface components {
             only_domain?: string;
             /** @description Another server only. */
             only_with?: components["schemas"]["OutsideLoginOnlyWith"];
-            /** @description What it is called on the button. Without it, the server's name. */
+            /** @description For `saml` alone. */
+            saml?: components["schemas"]["OutsideLoginSamlToSet"];
+            /** @description What it is called on the button. Without it, the server's name. Needed for `saml`. */
             title?: string;
         };
         /**
@@ -5258,10 +5545,14 @@ export interface components {
             client_id?: string;
             /** @description It is kept sealed, and never shown again. */
             client_secret?: string;
+            /** @description For `saml` alone, and once: what the other server calls itself, letter for letter. */
+            issuer?: string;
             lets_in?: components["schemas"]["OutsideLoginLetsIn"];
             /** @description Google only. Null opens it to everybody with a Google account. */
             only_domain?: string | null;
             only_with?: components["schemas"]["OutsideLoginOnlyWith"] | null;
+            /** @description For `saml` alone. */
+            saml?: components["schemas"]["OutsideLoginSamlToSet"];
             title?: string;
         };
         /**
@@ -5809,6 +6100,96 @@ export interface components {
             title: string;
             /** @description Everyone who is put in, taken out or given something. */
             who: components["schemas"]["WhoShown"][];
+        };
+        /** @description How many there are of each kind. */
+        PreviewCounts: {
+            /**
+             * Format: int32
+             * @example 6
+             */
+            asks: number;
+            /**
+             * Format: int32
+             * @example 2
+             */
+            change: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            delete: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            delete_at_once: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            fits: number;
+            /**
+             * Format: int32
+             * @example 3
+             */
+            make: number;
+            /**
+             * Format: int32
+             * @example 41
+             */
+            match: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            not_told: number;
+            /**
+             * Format: int32
+             * @example 12
+             */
+            of_nobody: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            of_others: number;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            stays: number;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            turn_off: number;
+        };
+        /**
+         * @description What one line of a preview is about.
+         * @example asks
+         * @enum {string}
+         */
+        PreviewKind: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+        PreviewLine: {
+            /**
+             * @description Theirs here.
+             * @example robin@example.com
+             */
+            address: string | null;
+            kind: components["schemas"]["PreviewKind"];
+            /** @description Others here whom it has to do with, such as those with the same address. */
+            others: components["schemas"]["Who"][];
+            person: components["schemas"]["Who"] | null;
+            step: components["schemas"]["AccountStep"] | null;
+        };
+        /** @description Part of a list. */
+        PreviewLineList: {
+            items: components["schemas"]["PreviewLine"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
         };
         /**
          * Problem
@@ -6806,6 +7187,21 @@ export interface components {
          * @enum {string}
          */
         StepName: "request" | "signed_in" | "app" | "membership" | "access" | "rules" | "answered" | "fetched" | "renewed" | "signed_out";
+        /** @description An address in an account that is not known as its person's. */
+        StrangeAddress: {
+            /**
+             * @description Where the account has no address at all, its user name or its name.
+             * @example office@example.com
+             */
+            address: string;
+            /**
+             * @description Whether somebody is invited by it.
+             * @example false
+             */
+            invited: boolean;
+            /** @description Others here who have it. */
+            of: components["schemas"]["Who"][];
+        };
         TemplateBlank: {
             /** @example https://grafana.example.com */
             example: string;
@@ -6894,20 +7290,22 @@ export interface components {
             line: string | null;
             ticked: components["schemas"]["Tick"] | null;
         };
-        TickedInvitation: {
-            address: string;
-            /** Format: uuid */
-            id: string;
-        };
-        /** @description What a line of a report on somebody who left is about. */
+        /** @description Which line of a report on somebody who left was ticked, by its id alone. */
         TickedLine: {
-            /** @description The agent whose key is to be made anew. */
-            agent?: components["schemas"]["Who"];
-            app?: components["schemas"]["Short"];
+            /** Format: uuid */
+            app?: string;
             /** @description The configuration file that named them. */
             file?: string;
-            /** @description The invitation to be sent again. */
-            invitation?: components["schemas"]["TickedInvitation"];
+            /**
+             * Format: uuid
+             * @description The invitation that was to be sent again.
+             */
+            invitation?: string;
+            /**
+             * Format: uuid
+             * @description The key that was to be made anew.
+             */
+            key?: string;
             /**
              * @description `app`, `key`, `invitation` or `file`.
              * @example app
@@ -7196,6 +7594,9 @@ export interface components {
          *     | `sign_in_again` | 403 | This takes a sign-in from the last minutes |
          *     | `for_people` | 403 | Only a person can do this |
          *     | `other_apps` | 403 | The key is for other apps |
+         *     | `has_to_keep_apart` | 409 | The app has to keep its customers apart |
+         *     | `nobody_says_yes` | 409 | There would be nobody to say yes |
+         *     | `made_by_signing_up` | 409 | The organization was made by signing up |
          *     | `own_request` | 403 | Nobody answers what they asked for themselves |
          *     | `saml_key_not_found` | 404 | There is no such key for SAML here |
          *     | `saml_key_exists` | 409 | There is a second key for SAML already |
@@ -12770,6 +13171,290 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_accounts_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "last": {
+                     *         "agreed_at": null,
+                     *         "asked_for": true,
+                     *         "counts": {
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
+                     *         "good_until": "2027-01-10T10:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "left_out": 0,
+                     *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "unread": 0
+                     *       },
+                     *       "under_way": {
+                     *         "since": "2027-01-10T09:30:00Z",
+                     *         "trouble": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsLook"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    preview_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "last": {
+                     *         "agreed_at": null,
+                     *         "asked_for": true,
+                     *         "counts": {
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
+                     *         "good_until": "2027-01-10T10:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "left_out": 0,
+                     *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "unread": 0
+                     *       },
+                     *       "under_way": {
+                     *         "since": "2027-01-10T09:30:00Z",
+                     *         "trouble": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsLook"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_preview_lines: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only the lines of this kind, as the preview counts them.
+                 * @example make
+                 */
+                kind?: "asks" | "delete" | "delete_at_once" | "make" | "match" | "change" | "turn_off" | "fits" | "not_told" | "stays" | "of_others" | "of_nobody";
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of a preview of the accounts in an app. */
+                preview: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "address": "robin@example.com",
+                     *           "kind": "asks",
+                     *           "others": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ],
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "step": {
+                     *             "account": {
+                     *               "addresses": [
+                     *                 "robin@example.com"
+                     *               ],
+                     *               "external_id": null,
+                     *               "id": "2819c223",
+                     *               "name": "Robin Vega",
+                     *               "open": true,
+                     *               "user_name": "robin@example.com"
+                     *             },
+                     *             "changes": [
+                     *               {
+                     *                 "field": "address",
+                     *                 "from": "robin.vega@example.com",
+                     *                 "to": "robin@example.com"
+                     *               }
+                     *             ],
+                     *             "strange": [
+                     *               {
+                     *                 "address": "office@example.com",
+                     *                 "invited": false,
+                     *                 "of": [
+                     *                   {
+                     *                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                     "name": "Robin Vega"
+                     *                   }
+                     *                 ]
+                     *               }
+                     *             ],
+                     *             "why": {
+                     *               "code": "nobody_has_access",
+                     *               "detail": "Nobody can open this app yet.",
+                     *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           }
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PreviewLineList"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -18633,6 +19318,22 @@ export interface operations {
                      *             "is": "sales"
                      *           },
                      *           "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "saml": {
+                     *             "address_attribute": "mail",
+                     *             "certificates": [
+                     *               {
+                     *                 "added_at": "2027-01-10T12:00:00Z",
+                     *                 "ends_at": "2032-01-09T12:00:00Z",
+                     *                 "fingerprint": "AB:CD:EF",
+                     *                 "last_signed_at": null
+                     *               }
+                     *             ],
+                     *             "name_attribute": "displayName",
+                     *             "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *             "sign_in_host": "sso.northwind.example",
+                     *             "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *           },
                      *           "title": "Google",
                      *           "tried_at": "2027-01-10T12:00:00Z",
                      *           "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -18714,6 +19415,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -18757,6 +19474,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -18765,6 +19498,122 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["OutsideLogin"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    read_outside_login_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "text": "<EntityDescriptor ..."
+                 *     }
+                 */
+                "application/json": components["schemas"]["MetadataToRead"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "certificates": [
+                     *         {
+                     *           "ends_at": "2032-01-09T12:00:00Z",
+                     *           "fingerprint": "AB:CD:EF",
+                     *           "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+                     *         }
+                     *       ],
+                     *       "issuer": "https://sso.northwind.example/metadata",
+                     *       "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *       "sign_in_host": "sso.northwind.example"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OutsideLoginMetadata"];
                 };
             };
             /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
@@ -18886,6 +19735,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -18947,6 +19812,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -19092,6 +19973,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -19319,6 +20216,22 @@ export interface operations {
                      *         "is": "sales"
                      *       },
                      *       "return_address": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "saml": {
+                     *         "address_attribute": "mail",
+                     *         "certificates": [
+                     *           {
+                     *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "ends_at": "2032-01-09T12:00:00Z",
+                     *             "fingerprint": "AB:CD:EF",
+                     *             "last_signed_at": null
+                     *           }
+                     *         ],
+                     *         "name_attribute": "displayName",
+                     *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "sign_in_address": "https://sso.northwind.example/sign-in",
+                     *         "sign_in_host": "sso.northwind.example",
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

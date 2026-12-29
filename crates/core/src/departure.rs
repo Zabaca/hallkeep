@@ -9,7 +9,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyId, KeyLowered, Maker,
-    MembershipId, Mention, Named, Role, Storage, TickedLine,
+    MembershipId, Mention, Named, Role, Storage,
 };
 
 /// How long the tokens work that an app is given. One that checks them by itself takes the last of somebody
@@ -77,32 +77,6 @@ impl Departure {
             .chain(invitations.map(|one| ReportLine::Invitation(one.id)))
             .chain(files.map(|one| ReportLine::File(one.file.clone())))
             .collect()
-    }
-
-    /// What a line is, in the words of the report. None when it names nothing of it, but for a file, which can
-    /// be gone from it since it was ticked.
-    pub fn ticked(&self, line: &ReportLine) -> Option<TickedLine> {
-        match line {
-            ReportLine::App(id) => {
-                let app = self.apps.iter().find(|one| one.app.id == *id)?;
-                Some(TickedLine::App {
-                    app: app.app.clone(),
-                })
-            }
-            ReportLine::Key(id) => {
-                let key = self.keys.iter().find(|one| one.id == *id)?;
-                Some(TickedLine::Key {
-                    agent: key.agent.clone(),
-                })
-            }
-            ReportLine::Invitation(id) => {
-                let one = self.invitations.iter().find(|one| one.id == *id)?;
-                Some(TickedLine::Invitation {
-                    invitation: one.clone(),
-                })
-            }
-            ReportLine::File(file) => Some(TickedLine::File { file: file.clone() }),
-        }
     }
 }
 

@@ -6,7 +6,7 @@ import { useAction } from "../lib/use-action.ts";
 import type { Departure } from "./departure.ts";
 import { words } from "./Left.words.ts";
 import { makerOf } from "./maker.ts";
-import { moment } from "./moment.ts";
+import { useSaid } from "./use-opened-to-print.ts";
 
 /** What a line of the report is ticked by, and whether it is. */
 type Tickable = Pick<Departure["keys"][number], "line" | "ticked">;
@@ -28,6 +28,7 @@ export const Done = ({
   const api = useApi();
   const organization = useOrganization();
   const { busy, problem, run } = useAction();
+  const { onPaper, when } = useSaid();
   // What was just asked for is shown at once, until the report says what became of it.
   const [asked, setAsked] = useState(false);
   const { line, ticked } = of;
@@ -35,7 +36,10 @@ export const Done = ({
   const by =
     ticked === null
       ? undefined
-      : words.done.by(makerOf(organization, ticked.by) ?? words.done.somebody, moment(ticked.at));
+      : words.done.by(
+          makerOf(organization, ticked.by, onPaper) ?? words.done.somebody,
+          when(ticked.at),
+        );
   if (!organization.may("manage_people") || report.kept_until === null) {
     return by === undefined ? null : <p className="soft">{by}</p>;
   }

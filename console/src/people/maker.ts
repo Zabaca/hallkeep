@@ -6,8 +6,9 @@ import { words } from "./Left.words.ts";
 export const makerOf = (
   organization: Organization,
   by: NonNullable<Departure["by"]>,
+  onPaper: boolean,
 ): string | undefined => {
-  if (by.id === organization.caller.id) return words.you;
+  if (!onPaper && by.id === organization.caller.id) return words.you;
   if (by.kind === "operator") return words.operator;
   return by.name ?? undefined;
 };

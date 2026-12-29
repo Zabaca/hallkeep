@@ -646,3 +646,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A customer's SAML login: a certificate over 16 kB is refused in the database's words and not by its field | Look at the size in `api` | ticket 45, PR 259 |
 | A customer's SAML login: words of the API. "Can be set up and tried" and `try_address` before there is a try; `found_at` speaks of a client ID; "people are known by it" where nobody is connected; `server_missing` names three things when one is missing; an unusable address in metadata gets the general fix; the log says `sign_in_address` as it is | With 45f, which writes the guide | ticket 45, PR 259 |
 | A customer's SAML login: an issuer may have letters that look like others; the host beside it cannot | None: the host is what is shown first | ticket 45, PR 259 |
+| Signing up as a customer of one's own: a sign-up whose copy dies in the middle, while the setting is changed in that moment, holds up signing in for up to 5 s where connections are few | A shorter limit for that lock | ticket 41, PR 263 |
+| Turning an app off lets those through who are at the last button of signing up | The lock of the setting for `apps` too | ticket 41, PR 263 |
+| Signing up as a customer of one's own: "about 50 in a day" holds when they come spread over the day; 25 when all come at once | Half a sentence in the ticket and on the page | ticket 41, PR 263 |
+| No test notices when whoever signs up takes the lock alone and not shared (slower, not wrong) | A test with two at once | ticket 41, PR 263 |
+| An app's maker is not told that somebody had the app before, where they were ended at a customer that has itself ended since, or in the app's own organization | Read the report of an ended organization too | ticket 41, PR 263 |
+| Nobody can add an address of their own under "how you sign in" | An address with its digits, on one's own page | ticket 41, PR 263 |

@@ -515,3 +515,23 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **In its last round** (the address that goes from one to the next, and the time of the answer): over 979 pairs, an address that is known only to another organization took longer than one that nobody has in 472 and 513 of them, and in 491 and 492 with a customer made for the app. 13 guards were taken out one at a time, and each made a test fail. That as much is asked where nobody has the address is held by no test, only by that trial.
 
 **Known:** an address that somebody showed before 0076 and has changed since is not in it. An address that only the jobs of 33 wrote into an account is not either: that account is known by its number. When the organization that they came through is removed for good, what the app was told there is forgotten, until it is told again through another.
+
+## Result of 33e-1b
+
+**There is:** the name that an app from another login server has for somebody, and three routes at `/apps/{app}/provisioning/preview`. GET has the last look in numbers, POST has the app's list read, `/{preview}/lines` shows each person and each account that is nobody's here, all of them or of one kind. Nothing is done in an app by them. Who waits, the yes to a whole preview and the yes by name are 33e-1c, with the four conditions that the lead has for them.
+
+`Previews` in `core` is what the store did already. `AppSetup::step` turns what is kept of a step into what is shown, so the API still knows no protocol.
+
+**Decided here** (the first by the lead, with 33d)
+
+- **The name that an app hears at sign-in, where it is another one than the address, stands in `userName`,** and the address in `emails`. The app finds people by it, so it is looked for by that as well, and an account that has nothing else of theirs waits for a person. The name by which the app finds somebody else is as strange in an account as an address of theirs. Whoever has left is found by it no more. It is written down before the app is told it, as an address is.
+- **What an app says of people takes `manage_apps`,** also to read: the lines. The numbers take `read`. An agent gets who it is and what would be done, and nothing of what the app wrote.
+- **Everybody whom a line names** comes with their name (`others`), and not as an id inside what the app said.
+- **An account that can be somebody else's** (`StillUsed::Unsure`) stands in a preview as one that a person is asked about, and its reason says that they may still use it, that it is only turned off, and that Hallkeep does not delete it. A yes to the whole does not cover it. It is asked of each account that would be closed, in a transaction of its own.
+- **The night's look is told from one that somebody asked for** (`asked_for`), without saying who. One that whoever runs the machine asks for there is kept like the night's.
+- **One place is one, however its address is written:** with letters as numbers, with small or large ones in those, with a dot after the host, or with a slash too many. Which host a token was given for is asked as before.
+- **A list goes on where it stopped** by the place of the last line, and one that is no place is refused.
+
+**Tried:** 32 guards were taken out one at a time. 27 made a test fail, and for the other five there is a test now.
+
+**Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1c there is no way to give one, which the connection itself says.

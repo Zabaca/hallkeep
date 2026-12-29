@@ -48,6 +48,9 @@ pub struct Somebody {
     /// it to be theirs is not asked, so nothing here tells an organization more than it wrote itself. None for
     /// somebody who has left, whom an address leads to nothing any more.
     pub address: Option<String>,
+    /// What this app hears as their name when they sign in, where that is not their address. None for somebody who has
+    /// left, as with the address.
+    pub called: Option<String>,
     /// The app's id of the account that is known as theirs.
     pub account: Option<String>,
     pub known_as: Vec<String>,
@@ -68,6 +71,7 @@ impl fmt::Debug for Somebody {
 pub struct Everybody {
     all: Vec<Somebody>,
     by_address: HashMap<String, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
     by_account: HashMap<String, Vec<usize>>,
     by_had: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
@@ -92,6 +96,10 @@ impl Everybody {
 
     fn of(all: Vec<Somebody>) -> Self {
         let by_address = places(&all, |one| compared(one.address.as_ref()?));
+        let by_name = places(&all, |one| {
+            let name = one.called.as_ref()?;
+            Some(compared(name).unwrap_or_else(|| name.to_lowercase()))
+        });
         let by_account = places(&all, |one| one.account.clone());
         let by_had = places(&all, |one| one.had.clone());
         let by_id = places(&all, |one| match one.who {
@@ -103,6 +111,7 @@ impl Everybody {
             give_away,
             all,
             by_address,
+            by_name,
             by_account,
             by_had,
             by_id,
@@ -132,6 +141,11 @@ impl Everybody {
     /// Whoever has this address, which is in the form of [`compared`].
     pub fn with_address(&self, address: &str) -> impl Iterator<Item = &Somebody> {
         self.at(self.by_address.get(address))
+    }
+
+    /// Whom the app takes for this one at sign-in. A name that is no address is in small letters.
+    pub fn with_name(&self, name: &str) -> impl Iterator<Item = &Somebody> {
+        self.at(self.by_name.get(name))
     }
 
     /// Whose account this was the last time that anything was kept of it.

@@ -217,6 +217,11 @@ codes! {
 
     // 18
 
+    // 41
+    HasToKeepApart "has_to_keep_apart" CONFLICT "The app has to keep its customers apart",
+    NobodySaysYes "nobody_says_yes" CONFLICT "There would be nobody to say yes",
+    MadeBySigningUp "made_by_signing_up" CONFLICT "The organization was made by signing up",
+
     // 25b
     OwnRequest "own_request" FORBIDDEN "Nobody answers what they asked for themselves",
 
@@ -911,6 +916,7 @@ impl From<Failure> for Problem {
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
             Failure::OutsideLogin(why) => why.into(),
+            Failure::SignUp(why) => why.into(),
         }
     }
 }
@@ -949,6 +955,9 @@ impl IntoResponse for Problem {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::InvitationFailure;
+    use time::Duration;
+
     use super::*;
 
     /// A key does not help whoever is signed in, and a sign-in does not help an agent.
@@ -966,5 +975,25 @@ mod tests {
         assert!(refused().fix.starts_with("Ask for a key"));
         let other = || Problem::not_permitted(Role::Member, Permission::ManageApps);
         assert_eq!(other().for_a_person().detail, other().detail);
+    }
+
+    /// Whoever owns an organization that they made by signing up did nothing wrong when the others have used up what
+    /// there is, so that is said, with when to try again and what helps until then.
+    #[test]
+    fn a_letter_that_is_held_back_says_when_the_next_can_go() {
+        let of = |why| Problem::from(Failure::Invitation(why));
+        let all = of(InvitationFailure::TooManyLettersOfAll(Duration::seconds(
+            172,
+        )));
+        assert_eq!(all.retry_after, Some(173));
+        for part in ["Nothing is wrong", "Nobody was invited", "in 3 minutes."] {
+            assert!(all.detail.contains(part), "{part}: {}", all.detail);
+        }
+        let own = of(InvitationFailure::TooManyLettersOfOwn(125));
+        assert!(own.detail.contains("125 letters"), "{}", own.detail);
+        for one in [all, own] {
+            assert_eq!(one.code, Code::TooManyLetters);
+            assert!(one.fix.contains("hand_me_the_link"), "{}", one.fix);
+        }
     }
 }
