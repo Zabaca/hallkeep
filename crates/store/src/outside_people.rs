@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, Connected, ConnectedAccount, Event,
-    FullySignedIn, MeansVersion, MembershipId, Named, OrganizationId, OutsideAccount,
+    FullySignedIn, MeansVersion, MembershipId, Named, NobodyCame, OrganizationId, OutsideAccount,
     OutsideButton, OutsideLogin, OutsideLoginFailure, OutsideLoginId, OutsidePeople, OutsideWay,
     PersonId, Place, UNKNOWN_LASTS, UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
 };
@@ -61,16 +61,22 @@ impl Store {
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
                 format!(
-                    "SELECT organization_id, id, title::text AS title FROM outside_logins
-                    WHERE organization_id = '{id}' AND disabled_at IS NULL ORDER BY id"
+                    "SELECT l.organization_id, l.id, l.title::text AS title, o.title::text AS place
+                    FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();
             for row in tx.of_each_organization(&organizations, shown).await? {
-                let Called(title) = row.try_get("title")?;
+                let (Called(title), Called(place)) = (row.try_get("title")?, row.try_get("place")?);
                 let login = OutsideLoginId::from_uuid(row.try_get("id")?);
                 let of = buttons.entry(row.try_get("organization_id")?);
-                of.or_default().push(OutsideButton { login, title });
+                let button = OutsideButton {
+                    login,
+                    title,
+                    place,
+                };
+                of.or_default().push(button);
             }
             let of = |of: &WhoseLogins| Some((*of, buttons.get(&whose(of)?)?.clone()));
             let found = asked.iter().filter_map(of).collect();
@@ -380,7 +386,7 @@ impl OutsidePeople for Store {
     async fn outside_login_failed(
         &self,
         login: OutsideLogin,
-        why: &str,
+        why: &NobodyCame,
         reference: &str,
         from: Option<CameFrom>,
     ) -> Result<()> {
@@ -404,7 +410,8 @@ impl OutsidePeople for Store {
             if let Some(Called(name)) = title {
                 let event = Event::OutsideLoginFailed {
                     login: Named { id: login.id, name },
-                    why: why.to_owned(),
+                    why: why.fault.clone(),
+                    brought_by_browser: why.brought_by_browser,
                 };
                 tx.record_for(None, reference, &event).await?;
             }
@@ -956,6 +963,18 @@ mod tests {
             Connected::Done
         );
         assert_eq!(whose(store, a.outside, "0042").await, Some(found));
+
+        // By no statement of theirs does one come back while the login is off.
+        let off = "UPDATE outside_people SET login_id = NULL; UPDATE outside_logins SET disabled_at = now()";
+        fixture.database.run(off).await;
+        let again = store.as_person(found, |mut tx| async move {
+            let sql = format!("UPDATE outside_people SET login_id = '{}'", a.outside.id);
+            let done = tx.connection().execute(AssertSqlSafe(sql)).await;
+            done.map_err(Error::from)?;
+            Ok::<_, Error>((tx, ()))
+        });
+        let state = "42501".to_owned();
+        assert_eq!(again.await, Err(Error::Refused { state }));
     }
 
     /// Refusal R60: in this version nobody turns a login on but by SQL, as somebody who runs the database. Nothing

@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    BegunSignIn, Connected, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginId,
-    OutsideWay, PendingRequest, Proven, Session, SignInRefusal, SignedInBy, Try, UnknownAccount,
-    WhoseLogins,
+    BegunSignIn, Connected, NobodyCame, OutsideAccount, OutsideButton, OutsideLogin,
+    OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal, SignedInBy, Try,
+    UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
@@ -28,7 +28,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::means::{FRESH_FOR, fresh_to_change, who_is_fresh};
-use crate::outside::{Known, Others, browser, said, whole};
+use crate::outside::{Known, NotSaid, Others, browser, said, whole};
 use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -113,6 +113,9 @@ struct Came {
     address: Option<String>,
     /// By what they tell the account from another of theirs.
     called: String,
+    /// The name there, beside an address.
+    #[serde(default)]
+    name: Option<String>,
     /// The other server gives an address, and does not say that they have shown it there.
     #[serde(default)]
     is_unverified: bool,
@@ -129,7 +132,11 @@ impl Came {
         let name = claims.name.as_ref().map(|name| name.as_they_say().clone());
         let subject = said.who().subject().to_owned();
         Ok(Self {
-            called: address.clone().or(name).unwrap_or_else(|| subject.clone()),
+            called: address
+                .clone()
+                .or_else(|| name.clone())
+                .unwrap_or_else(|| subject.clone()),
+            name: name.filter(|_| address.is_some()),
             issuer: said.who().issuer().to_owned(),
             subject,
             address,
@@ -171,6 +178,7 @@ struct UnknownPage {
     login: String,
     place: String,
     called: String,
+    name_there: Option<String>,
     is_unverified: bool,
     /// The way there again, for another account.
     another: String,
@@ -185,6 +193,7 @@ struct ConnectPage {
     login: String,
     place: String,
     called: String,
+    name_there: Option<String>,
     is_unverified: bool,
     /// Who would be signed in by it.
     name: String,
@@ -294,12 +303,13 @@ async fn not_in<S: Storage>(
     here: &Here,
     way: &OutsideWay,
     going: &Going,
-    fault: Fault,
+    why: NotSaid,
 ) -> Result<Response, Problem> {
+    let fault = why.fault;
     let (login, place) = (&way.login.settings.title, &way.place);
     let (title, detail) = match (fault.whose(), fault) {
         (Whose::Ours, _) => return Err(Problem::failed(fault)),
-        (_, Fault::NotAgreed | Fault::TheyRefused) => (
+        (_, Fault::NotAgreed) => (
             format!("Nothing was sent from {login}"),
             "You said no there, or closed the page.".to_owned(),
         ),
@@ -318,13 +328,18 @@ async fn not_in<S: Storage>(
             "Your account is fine. An admin can mend it.".to_owned(),
         ),
     };
-    let reference = if fault.whose() == Whose::Person {
+    // That they were refused can be the login's fault, and an admin has to find it.
+    let reference = if fault.whose() == Whose::Person && fault != Fault::TheyRefused {
         None
     } else {
         let reference = new_reference().map_err(Problem::failed)?;
+        let why = NobodyCame {
+            fault: fault.name(),
+            brought_by_browser: why.brought_by_browser,
+        };
         let failed = app
             .storage
-            .outside_login_failed(way.proves(), &fault.name(), &reference, here.from)
+            .outside_login_failed(way.proves(), &why, &reference, here.from)
             .await;
         failed.map_err(Problem::stored::<S>)?;
         Some(reference)
@@ -366,7 +381,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
         browser: here.browser(),
         asked: Asked::of(asked),
     };
-    let failed = |fault| not_in(&app, &here, &way, &going, fault);
+    let failed = |fault| not_in(&app, &here, &way, &going, NotSaid::from(fault));
     let used = match whole(&app, &here, way.organization, &way.login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault).await,
@@ -423,7 +438,7 @@ pub async fn comes<S: Storage, O: Sends>(
     let Some(there) = here.as_browser(going.browser) else {
         return over(here, Fault::AnotherBrowser);
     };
-    let failed = |fault| not_in(app, here, &way, &going, fault);
+    let failed = |why| not_in(app, here, &way, &going, why);
     let Some(Ok(used)) = whole(app, here, way.organization, &way.login)? else {
         return over(here, Fault::Over);
     };
@@ -439,7 +454,7 @@ pub async fn comes<S: Storage, O: Sends>(
     .await?;
     let said = match said {
         Ok(said) => said,
-        Err(fault) => return failed(fault).await,
+        Err(why) => return failed(why).await,
     };
     let account = OutsideAccount {
         issuer: said.who().issuer().to_owned(),
@@ -450,7 +465,7 @@ pub async fn comes<S: Storage, O: Sends>(
     let Some((person, version)) = known.map_err(Problem::stored::<S>)? else {
         return match Came::of(&said, going.clone()) {
             Ok(came) => waits(app, here, login, &came).await,
-            Err(fault) => failed(fault).await,
+            Err(fault) => failed(fault.into()).await,
         };
     };
     let by = SignedInBy::OutsideLogin(login);
@@ -563,6 +578,7 @@ async fn account<S: Storage>(
             login,
             place,
             called: is.came.called,
+            name_there: is.came.name,
             is_unverified: is.came.is_unverified,
             another: format!("{again}{and}another=1"),
         });
@@ -576,6 +592,7 @@ async fn account<S: Storage>(
         login,
         place,
         called: is.came.called,
+        name_there: is.came.name,
         is_unverified: is.came.is_unverified,
         belongs: belongs_to.any(|row| row.organization == is.way.organization),
         name: means.name,

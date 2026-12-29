@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use hallkeep_core::{
-    Invitations, Mention, NewInvitation, NewLink, Organizations, OutsideLoginId, PendingRequest,
-    Role, Sessions, SignedInBy, Visitor, Waiting,
+    CameFrom, Invitations, Mention, NewInvitation, NewLink, NobodyCame, Organizations,
+    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, Role, Sessions, SignedInBy,
+    Visitor, Waiting,
 };
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use crate::outside_try::{All, Browser, Does, ISSUER, Page, THEIRS, add, cookie, leads_nowhere};
 
@@ -163,7 +165,11 @@ async fn an_account_signs_in_whoever_connected_it_and_no_address_does() {
     let came = comes(&all, &one, "one", ADDRESS).await;
     let (at, page) = unknown(&all, &one, &came).await;
     // Both sides, before the yes.
-    for told in [ADDRESS, "Connect this People account to member-a?"] {
+    for told in [
+        ADDRESS,
+        "Robin &#60;Vega&#62;",
+        "Connect this People account to member-a?",
+    ] {
         assert!(page.body.contains(told), "{told}: {}", page.body);
     }
     assert_eq!(connected(&all).await, "");
@@ -711,9 +717,12 @@ async fn a_sign_in_page_shows_the_logins_of_one_organization() {
     };
     assert!(!page("").await.contains("/outside/go/"));
     let of_a = page(&format!("?through={}", a.organization)).await;
-    assert!(of_a.contains("Go on with People"), "{of_a}");
+    let button =
+        |login, of| format!("<span>Go on with {login}<small>The login of {of}</small></span></a>");
+    assert!(of_a.contains(&button("People", "Organization a")), "{of_a}");
     let of_b = page(&format!("?through={}", b.organization)).await;
-    assert!(!of_b.contains("People") && of_b.contains("Go on with Google"));
+    assert!(!of_b.contains("People"), "{of_b}");
+    assert!(of_b.contains(&button("Google", "Organization b")), "{of_b}");
     // Not where somebody changes how they sign in.
     let own = format!("?through={}&then=passkey", a.organization);
     assert!(!page(&own).await.contains("/outside/go/"));
@@ -799,6 +808,77 @@ async fn what_goes_wrong_is_told_and_the_admins_find_it() {
     let came = comes(&all, &browser, "theirs", ADDRESS).await;
     let (_, page) = unknown(&all, &browser, &came).await;
     assert!(page.body.contains("Robin &#60;Vega&#62;"), "{}", page.body);
+}
+
+/// Somebody whom the other server turns away does not read that they said no, and an admin finds it. What a browser says
+/// that the server answered is written down as that, since anybody can write it.
+#[tokio::test]
+async fn whoever_is_turned_away_there_does_not_read_that_they_said_no() {
+    let all = start().await;
+    let browser = stranger();
+    let last = async || {
+        let last =
+            "SELECT concat(details->>'why', ' ', details->>'brought_by_browser', ' ', reference)
+            FROM audit_log WHERE kind = 'outside_login_failed' ORDER BY id DESC LIMIT 1";
+        all.fixture.database.value(last).await
+    };
+    let holds = async |page: &Page, expected: &str| {
+        assert_eq!(page.status, 400, "{}", page.body);
+        assert!(!page.body.contains("You said no"), "{}", page.body);
+        let last = last().await;
+        let (is, number) = last.rsplit_once(' ').unwrap();
+        assert_eq!(is, expected);
+        assert!(page.body.contains(number), "{number}: {}", page.body);
+    };
+    all.theirs.now(Does::RefusesWhatWeAsk);
+    let page = comes(&all, &browser, "theirs", ADDRESS).await;
+    holds(&page, "they_refused ").await;
+    for (error, fault) in [
+        ("invalid_scope", "they_refused"),
+        ("unauthorized_client", "client_refused"),
+    ] {
+        let query = leaves(&all, &browser).await;
+        let (_, state) = query.split_once("state=").unwrap();
+        let page = all
+            .returns(&browser, &format!("error={error}&state={state}"))
+            .await;
+        holds(&page, &format!("{fault} true")).await;
+    }
+    // Nor is another server's name in the address that server's own word.
+    let query = leaves(&all, &browser).await;
+    let query = query.replace("login.northwind", "another");
+    let page = all.returns(&browser, &query).await;
+    holds(&page, "another_name true").await;
+}
+
+/// However often somebody goes round, what the admins read has an end.
+#[tokio::test]
+async fn only_so_many_faults_of_a_server_are_written_down() {
+    const MOST: usize = 300;
+    let all = Arc::new(start().await);
+    all.theirs.now(Does::AnswersNothing);
+    let mut told = JoinSet::new();
+    for n in 0..MOST + 40 {
+        let all = all.clone();
+        told.spawn(async move {
+            let login = &all.login;
+            let why = NobodyCame {
+                fault: "no_answer".to_owned(),
+                brought_by_browser: false,
+            };
+            let login = OutsideLogin::of(all.by.organization(), login.id, Uuid::nil());
+            let from = CameFrom([192, 0, 2, 1].into());
+            let store = &all.fixture.store;
+            let reference = format!("{n:08}");
+            let noted = store.outside_login_failed(login, &why, &reference, Some(from));
+            noted.await.unwrap();
+        });
+    }
+    told.join_all().await;
+    let count = noted(&all, "outside_login_failed").await;
+    let count: usize = count.parse().unwrap();
+    // One more has room every ten seconds.
+    assert!((MOST..MOST + 10).contains(&count), "{count}");
 }
 
 /// Refusal R60: whoever comes by it has shown nothing of their own just now, and their proof goes with the login.

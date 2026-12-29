@@ -32,6 +32,8 @@ pub enum WhoseLogins {
 pub struct OutsideButton {
     pub login: OutsideLoginId,
     pub title: String,
+    /// The title of the organization that it belongs to.
+    pub place: String,
 }
 
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
@@ -146,6 +148,15 @@ impl ConnectedAccount {
     }
 }
 
+/// Why nobody came in by an outside login, for its admins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NobodyCame {
+    /// The name of the fault in the crate for outside logins.
+    pub fault: String,
+    /// The browser says so, and not the other server to us.
+    pub brought_by_browser: bool,
+}
+
 /// What came of connecting an account to somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connected {
@@ -234,7 +245,7 @@ pub trait OutsidePeople: Storage {
     fn outside_login_failed(
         &self,
         login: OutsideLogin,
-        why: &str,
+        why: &NobodyCame,
         reference: &str,
         from: Option<CameFrom>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;

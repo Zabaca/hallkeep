@@ -704,6 +704,9 @@ pub enum Event {
         login: Named<OutsideLoginId>,
         /// The name of the fault in the crate for outside logins.
         why: String,
+        /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        brought_by_browser: bool,
     },
 }
 
@@ -2088,11 +2091,23 @@ mod tests {
             ),
             (
                 Event::OutsideLoginFailed {
-                    login: google,
+                    login: google.clone(),
                     why: "client_refused".to_owned(),
+                    brought_by_browser: false,
                 },
                 json!({
                     "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google,
+                    why: "client_refused".to_owned(),
+                    brought_by_browser: true,
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                    "brought_by_browser": true,
                 }),
             ),
             (
