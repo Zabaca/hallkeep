@@ -58,8 +58,8 @@ CREATE POLICY maker_reads ON apps FOR SELECT USING (scope_purpose() = 'maker' AN
 
 -- Every id that the app has had a customer by, and whose it was last. An id is not free for another customer
 -- because the one that had it was given another, closed the app, or ended: the app finds its customer by it, and
--- with it all that it keeps of them. Nothing of the customer is kept here but which it was: what it is called is
--- read while it is there, and once it is removed `organization_ends` says since when.
+-- with it all that it keeps of them. Nothing of the customer is kept here but which it was: what it was called is
+-- read where its yes told it, and of one that is removed for good only that it is gone is said.
 CREATE TABLE app_their_ids (
     organization_id uuid NOT NULL,
     app_id uuid NOT NULL,

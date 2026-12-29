@@ -788,13 +788,10 @@ fn day(at: OffsetDateTime) -> String {
 
 /// Who had an id before, with the title as `name` writes it.
 pub(crate) fn whose(had: &HadBy, name: impl Fn(&str) -> String) -> String {
-    match (&had.title, had.gone_since) {
-        (Some(title), _) => format!("the customer {}", name(title)),
-        (None, Some(at)) => format!(
-            "a customer that is gone since {}",
-            day(at.to_offset(UtcOffset::UTC))
-        ),
-        (None, None) => "another customer".to_owned(),
+    match &had.title {
+        Some(title) => format!("the customer {}", name(title)),
+        None if had.gone => "a customer that is gone for good".to_owned(),
+        None => "a customer from before".to_owned(),
     }
 }
 

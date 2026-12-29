@@ -234,16 +234,13 @@ pub struct NewCustomer {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HadBy {
     pub customer: OrganizationId,
-    /// None as it is written down, and once it is removed for good.
+    /// What it was called when its yes was told (ADR 0002), and not what it calls itself now. None as it is
+    /// written down, once it is removed for good, and when nothing here says it any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// When it ended, of one that is removed for good.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "time::serde::rfc3339::option"
-    )]
-    pub gone_since: Option<OffsetDateTime>,
+    /// It is removed for good.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 impl HadBy {
@@ -252,7 +249,7 @@ impl HadBy {
         Self {
             customer,
             title: None,
-            gone_since: None,
+            gone: false,
         }
     }
 }
