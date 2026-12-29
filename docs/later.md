@@ -561,3 +561,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A file that adds 350 to 500 apps with SAML at once can end after 8 s, since each app reads the rows of all others | Read them once for the whole plan | PR 218 |
 | Whether somebody still uses an account is answered slower for an address that somebody has shown than for nobody's (6.2 against 4.3 ms inside the program, a debug build; not measured through the API) | Measure through the API when 33e-1b has its route | PR 223 |
 | Taking out somebody's name: where two memberships of an organization hold one address, taking one out also blanks that address in older log entries about the other | By the membership and not by the address | 34e |
+| Connecting an outside account that was taken off somebody else says "This account signs somebody else in here", though it signs in nobody | Say that it was somebody else's here, with part 4 | PR 221 |
