@@ -193,6 +193,7 @@ const Report = ({ report }: { report: Departure }) => {
     <>
       <div className="stack-tight">
         {at !== null && <p className="soft">{words.ended(moment(at), who)}</p>}
+        {report.due !== null && <p className="soft">{words.onDate(moment(report.due))}</p>}
         {unread !== undefined && (
           <p>
             <b>{unread}</b>

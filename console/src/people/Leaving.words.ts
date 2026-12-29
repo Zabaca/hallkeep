@@ -43,6 +43,13 @@ const them = {
   },
   ask: (name: string) => `End ${name}'s membership now?`,
   yes: (name: string) => `Yes, end ${name}'s membership`,
+  askOn: (name: string) => `Set a date on which ${name}'s membership ends?`,
+  endsThen: "What ends then",
+  today: "This is what they have today. What they get until then ends too.",
+  until:
+    "Until then nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
+  /** Whoever has a role reads people and the log, and so also their own date. */
+  sees: (name: string, role: string) => `${name} is ${role} here and can see this date.`,
 };
 
 /**
@@ -86,16 +93,34 @@ const you: typeof them = {
   },
   ask: () => "End your membership now?",
   yes: () => "Yes, end my membership",
+  askOn: () => "Set a date on which your membership ends?",
+  endsThen: "What ends then",
+  today: "This is what you have today. What you get until then ends too.",
+  until:
+    "Until then nothing of yours changes. The end begins then, and takes longer where many leave at one moment.",
+  sees: () => "",
 };
 
 export const words = {
   kind: "Leaving",
+  when: "When",
+  now: "Now",
+  on: "On a date",
+  day: "Date",
+  clock: "Time",
+  noDay: "Choose the day.",
+  noClock: "Choose the time.",
+  zone: (zone: string) => `In your time zone, ${zone}.`,
+  set: "Set the date",
+  setting: "Setting it…",
+  roles: { owner: "an owner", admin: "an admin", helper: "a helper", auditor: "an auditor" },
   them,
   you,
   /** The one line that says how much ends: "Ends at once: their membership, 3 apps, 1 group". */
   summary: (
     first: string,
     of: { apps: number; groups: number; roles: number; keys: number; invitations: number },
+    later = false,
   ) => {
     const parts = [
       first,
@@ -105,7 +130,8 @@ export const words = {
       of.keys === 0 ? undefined : count(of.keys, "key", "keys"),
       of.invitations === 0 ? undefined : count(of.invitations, "invitation", "invitations"),
     ];
-    return `Ends at once: ${parts.filter((part) => part !== undefined).join(", ")}`;
+    const when = later ? "Ends then" : "Ends at once";
+    return `${when}: ${parts.filter((part) => part !== undefined).join(", ")}`;
   },
   self: "You lose this console and these apps at once, and only an admin who is still here can invite you back.",
   above: "Only someone with their role or a higher one can end their membership.",
