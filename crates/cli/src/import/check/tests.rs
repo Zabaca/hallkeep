@@ -90,6 +90,7 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
             .collect(),
         groups: vec![clinic],
         apps: BTreeMap::from([("wiki".to_owned(), addresses(opens))]),
+        known: BTreeMap::new(),
     }
 }
 
@@ -107,8 +108,51 @@ fn what_is_the_same_is_said_to_be() {
     let said = words(&answer);
     assert!(said.contains("wiki: 2 people can open it in both."));
     assert!(said.contains("There is no difference."));
-    // It has to be known before the first app is moved.
-    assert!(said.contains("for somebody new"));
+    // One that is only a link knows nobody, so nothing is said of ids.
+    assert!(!said.contains("somebody new") && !said.contains("again"));
+    assert_eq!(answer["notes"], json!([]));
+}
+
+/// It has to be known before an app is moved, and is not said when all of them are known again.
+#[test]
+fn whom_an_app_takes_for_somebody_new_is_named() {
+    let mut there = there();
+    let host = "wiki.example.com".to_owned();
+    there.0.apps.get_mut(&wiki()).unwrap().connection = Connection::FrontCheck { host };
+    let kept_for = |known: &[i64]| {
+        let mut here = here(&[1, 2, 3, 4], &[1, 2]);
+        here.known.insert("wiki".to_owned(), addresses(known));
+        let answer = answer(&there, &here);
+        // Who can open it is the same in both all the while, but nobody held the ids against those of today.
+        assert_eq!(answer["same"], false);
+        let said = words(&answer);
+        assert!(!said.contains("There is no difference") && !said.contains("again"));
+        assert!(said.contains("No difference was found, but not all could be compared"));
+        assert!(said.contains("Whether an id that is kept is still the one that authentik tells"));
+        let known = answer["apps"][0]["ids_kept"].as_u64().unwrap();
+        (
+            known,
+            names(&answer, "/apps/0/new_to_it"),
+            words(&answer),
+            answer,
+        )
+    };
+    let (known, new, said, answer) = kept_for(&[1]);
+    assert_eq!((known, &*new), (1, &["person2@example.com".to_owned()][..]));
+    assert!(said.contains(
+        "Of 1 of them an id is kept. These would start from nothing in it: person2@example.com"
+    ));
+    assert!(said.contains("hallkeep import authentik people"), "{said}");
+    assert_eq!(answer["notes"][0]["code"], "ids_are_not_kept");
+    let (known, new, said, answer) = kept_for(&[1, 2]);
+    assert_eq!((known, new.len()), (2, 0));
+    assert!(said.contains("An id is kept of all of them.") && !said.contains("somebody new"));
+    assert_eq!(answer["notes"], json!([]));
+    // One that is not here yet has no ids either.
+    let mut here = here(&[1, 2, 3, 4], &[]);
+    here.apps.clear();
+    let answer = self::answer(&there, &here);
+    assert_eq!(answer["notes"][0]["code"], "ids_are_not_kept");
 }
 
 /// The one thing that must never be, with why, and never lost among the rest.

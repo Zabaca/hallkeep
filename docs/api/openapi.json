@@ -5441,12 +5441,18 @@
           },
           {
             "properties": {
+              "known_before": {
+                "description": "Whether the app knew them before it came here, by an id from another login server that is kept for them.\nIt takes whoever has none for somebody new when they first come from here.",
+                "example": false,
+                "type": "boolean"
+              },
               "person": {
                 "$ref": "#/components/schemas/Who"
               }
             },
             "required": [
-              "person"
+              "person",
+              "known_before"
             ],
             "type": "object"
           }
@@ -12164,6 +12170,7 @@
                           "role": null
                         }
                       ],
+                      "known_before": false,
                       "opens": true,
                       "person": {
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

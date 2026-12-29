@@ -488,6 +488,7 @@ const HELD: &[(&str, Held)] = &[
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     ("waiting::app_owners", Together(&[OWNER])),

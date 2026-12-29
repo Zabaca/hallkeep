@@ -4257,6 +4257,12 @@ export interface components {
         };
         /** @description Whether a person can open an app. */
         PersonOpening: components["schemas"]["OpeningAnswer"] & {
+            /**
+             * @description Whether the app knew them before it came here, by an id from another login server that is kept for them.
+             *     It takes whoever has none for somebody new when they first come from here.
+             * @example false
+             */
+            known_before: boolean;
             person: components["schemas"]["Who"];
         };
         /** @description Part of a list. */
@@ -9429,6 +9435,7 @@ export interface operations {
                      *               "role": null
                      *             }
                      *           ],
+                     *           "known_before": false,
                      *           "opens": true,
                      *           "person": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
