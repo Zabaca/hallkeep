@@ -368,7 +368,7 @@ The pages for an app where each makes an organization of their own, and what the
 
 0061 is the index by which an invitation is found, by address and app: among 100,000 that are open it takes under 0.1 ms.
 
-**Chosen here:** how many somebody has made already is said to whoever is new only at the last button, and to whoever is signed in on the page before it. Only the invitation to the first owner carries an app until 42d is there, so a colleague who is invited by hand is not offered that one first yet.
+**Chosen here:** how many somebody has made already is said to whoever is new only at the last button, and to whoever is signed in on the page before it. Only the invitation to a customer's first owner and those by the app's key carry the app. A colleague whom an admin there invites by hand is not offered that one first yet, and has the letter.
 
 **Checked with:** the tests at R57, and 19 deciding lines broken by hand, each of which turns a test red.
 

@@ -2,9 +2,10 @@
 //! one (refusal R52). The way back in for the app itself is judged by `core`.
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, Actor, AppId, Approval, Customer, CustomerOpening, CustomerRow,
-    Customers, Entry, Event, Failure, FullySignedIn, GoesInto, HadBy, Holder, InvitationFailure,
-    InvitationId, InvitedThere, InvitedTo, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
+    Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
+    Approval, Customer, CustomerOpening, CustomerRow, CustomerSeen, Customers, Entry, Event,
+    Failure, ForCustomer, FullySignedIn, GoesInto, HadBy, Holder, InvitationFailure, InvitationId,
+    InvitedThere, InvitedTo, InvitesToApp, KeyId, Listed, MOST_OWN_CUSTOMERS, Made, MembershipId,
     Mention, Named, NewCustomer, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Ref,
     Role, RoleId, Rules, ShownCode, SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through,
     ToSignUp, WhoSignsUp, waits_for_most,
@@ -18,7 +19,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Holder as AddressOf, Settles, To, Used, WithApp};
-use crate::manage::{listed, mention, missing, rows_of};
+use crate::manage::{id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{Anywhere, AsPerson, InOrganization, Maker, System, Tx};
 use crate::sign_ups::rules_in;
 use crate::tries::hash_of_address;
@@ -46,6 +47,87 @@ struct ForApp {
 }
 
 impl Customers for Store {
+    async fn app_the_key_names(
+        &self,
+        owner: OrganizationId,
+        key: KeyId,
+        app: &Ref<AppId>,
+    ) -> Result<Option<AppId>> {
+        self.in_organization(owner, |mut tx| async move {
+            let (id, name) = id_and_name(app, AppId::as_uuid);
+            let found: Option<Uuid> = sqlx::query_scalar(
+                "SELECT a.id FROM keys k
+                JOIN key_apps n ON n.organization_id = $1 AND n.key_id = k.id
+                JOIN apps a ON a.organization_id = $1 AND a.id = n.app_id
+                WHERE k.organization_id = $1 AND k.id = $2 AND k.only_named_apps
+                    AND (a.id = $3 OR a.name = $4)",
+            )
+            .bind(tx.organization())
+            .bind(key.as_uuid())
+            .bind(id)
+            .bind(name)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, found.map(AppId::from_uuid)))
+        })
+        .await
+    }
+
+    async fn seen_by_app(&self, by: &ActingForApp) -> Result<CustomerSeen> {
+        self.at_one_moment(by.customer(), |mut tx| async move {
+            let seen = tx.seen_by_app(by.app()).await?;
+            Ok((tx, seen))
+        })
+        .await
+    }
+
+    async fn people_of_app(
+        &self,
+        by: &ActingForApp,
+        page: Page<MembershipId>,
+        now: OffsetDateTime,
+    ) -> Result<AppPeople> {
+        self.at_one_moment(by.customer(), |tx| async move {
+            tx.people_of_app(by, &page, now).await
+        })
+        .await
+    }
+
+    async fn invite_to_app(
+        &self,
+        by: &ActingForApp,
+        new: &InvitesToApp,
+        now: OffsetDateTime,
+    ) -> Result<AppInvitation> {
+        let needs = [ForCustomer::InviteMembers, ForCustomer::ChangeAccess];
+        self.change_for_app(by, false, &needs, |tx, app| async move {
+            tx.invite_to_app(by, app, new, self.letters_a_day, now)
+                .await
+        })
+        .await
+    }
+
+    async fn give_app(
+        &self,
+        by: &ActingForApp,
+        to: MembershipId,
+        role: Option<&Ref<RoleId>>,
+    ) -> Result<AppPerson> {
+        let needs = [ForCustomer::ChangeAccess];
+        self.change_for_app(by, false, &needs, |tx, app| async move {
+            tx.give_app(by, app, to, role).await
+        })
+        .await
+    }
+
+    async fn take_app(&self, by: &ActingForApp, from: MembershipId) -> Result<()> {
+        let needs = [ForCustomer::ChangeAccess];
+        self.change_for_app(by, true, &needs, |tx, app| async move {
+            tx.take_app(app, from).await
+        })
+        .await
+    }
+
     async fn customer_row(
         &self,
         owner: OrganizationId,
@@ -841,6 +923,7 @@ impl Tx<InOrganization> {
                 app: app.app.id,
                 role: None,
             }),
+            by_app: None,
         };
         let invitation = InvitationId::new();
         // Nobody there has invited them, and it stands by itself. Of its letters none is counted yet.
@@ -875,6 +958,7 @@ impl Tx<InOrganization> {
             groups: Vec::new(),
             by_hand: new.link.letter.is_none(),
             handed: new.link.handed,
+            by_app: None,
         };
         if new.link.handed {
             // This much of it is the maker's own: whoever has the link gets in there as the owner.
@@ -887,8 +971,8 @@ impl Tx<InOrganization> {
 
     /// Each customer counts its own letters and begins at none. So whoever makes one after the other would write to
     /// as many people as they like, through the mail server of the installation. Those that signed up by themselves
-    /// do not count.
-    async fn may_write_to_more_customers(
+    /// do not count. The invitations that the app's keys send at its customers do.
+    pub(crate) async fn may_write_to_more_customers(
         &mut self,
         letters_a_day: i64,
         now: OffsetDateTime,
@@ -903,7 +987,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn customers_made(&mut self, now: OffsetDateTime) -> Result<i64> {
         let made = sqlx::query_scalar(
             "SELECT count(*) FROM audit_log WHERE organization_id = $1
-                AND kind = 'organization_made' AND actor <> 'system' AND at > $2",
+                AND kind IN ('organization_made', 'customer_invited') AND actor <> 'system' AND at > $2",
         )
         .bind(self.organization())
         .bind(now - Duration::DAY)
@@ -1075,8 +1159,8 @@ impl Tx<InOrganization> {
     /// What an address brings here that somebody new has shown to be theirs. Only they may be told.
     ///
     /// An invitation that is open for it counts, and is taken by signing up: so there is no moment in which the
-    /// first owner of a customer becomes a plain member of it. Not one from before somebody left with the address,
-    /// or with another one while this was theirs as well.
+    /// first owner of a customer becomes a plain member of it. Not one that does not bring back whoever left with
+    /// the address, or with another one while this was theirs as well ([`Used::brings_back`]).
     pub(crate) async fn brought_by(
         mut self,
         address: &str,
@@ -1108,7 +1192,7 @@ impl Tx<InOrganization> {
         }
         let (tx, invitation) = tx.invited_at(address, brings, now).await?;
         let brought = match (invitation, left) {
-            (Some(used), left) if left.is_none_or(|left| used.created_at > left) => {
+            (Some(used), left) if left.is_none_or(|left| used.brings_back(left)) => {
                 ByAddress::Invited(used)
             }
             (_, Some(_)) => ByAddress::WasThere,
@@ -1266,6 +1350,7 @@ impl Tx<InOrganization> {
                 app: app.app.clone(),
                 to: Holder::Person(member.clone()),
                 role: None,
+                by_app: None,
             };
             tx.record(Actor::System, &given).await?;
         }
@@ -1366,6 +1451,14 @@ impl Tx<AsPerson> {
     }
 }
 
+#[cfg(test)]
+fn rand_hash() -> String {
+    let one = uuid::Uuid::now_v7().as_simple().to_string();
+    let other = uuid::Uuid::now_v7().as_simple().to_string();
+    // The end of each is drawn by chance.
+    format!("{}{other}", one.chars().rev().collect::<String>())
+}
+
 /// This part's share of the changes that [`crate::changes`] makes.
 #[cfg(test)]
 pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
@@ -1427,6 +1520,70 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         Err(error) => Err(error),
     };
     walk.did("sign_up", done).await;
+    at_customer(walk, stands_no_more).await;
+}
+
+/// What an app's own key does at a customer of it (ticket 42). The customer is the organization that the walk
+/// is about, so that its line is the one that fills, and the app is the other one's. The key is good when `core`
+/// lets it in, and where whoever makes the other changes stands no more, it has ended by the time of each change.
+#[cfg(test)]
+async fn at_customer(walk: &mut crate::changes::Walk<'_>, ended: bool) {
+    let (store, side, maker) = (walk.store, walk.side, &walk.fixture.b);
+    let now = OffsetDateTime::now_utc();
+    let (agent, key) = (hallkeep_core::AgentId::new(), KeyId::new());
+    // By hand, since no change can be made where the line is full. A new one each time: whoever walks a second
+    // time finds the first one's still there.
+    let hash = rand_hash();
+    let sql = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO agents (id, organization_id, name, role_id)
+        VALUES ('{agent}', '{org}', 'walked-{short}', '{admin}');
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, only_named_apps)
+        VALUES ('{key}', '{org}', '{agent}', decode('{hash}', 'hex'), now() + interval '1 day', true);
+        INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ('{org}', '{key}', '{app}');
+        UPDATE app_organizations SET served_name = 'walked', served_title = 'Walked'
+            WHERE organization_id = '{org}' AND app_id = '{app}' AND served_organization_id = '{customer}';
+        DELETE FROM access WHERE organization_id = '{customer}' AND app_id = '{app}';
+        INSERT INTO access (organization_id, id, app_id, membership_id)
+        VALUES ('{customer}', gen_random_uuid(), '{app}', '{taken}')",
+        short = hash.chars().take(12).collect::<String>(),
+        org = maker.organization,
+        app = maker.app,
+        agent = agent.as_uuid(),
+        admin = maker.roles.admin.as_uuid(),
+        key = key.as_uuid(),
+        customer = side.organization,
+        taken = side.shared.membership.as_uuid(),
+    );
+    walk.prepare(sql).await;
+    let mut bytes = [0; 32];
+    for (byte, two) in bytes.iter_mut().zip(hash.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(two).unwrap(), 16).unwrap();
+    }
+    let at = hallkeep_core::decide_for_customer(store, bytes, maker.app, side.organization, now);
+    let by = at.await.unwrap().unwrap();
+    if ended {
+        let end = format!(
+            "UPDATE keys SET ended_at = now() WHERE id = '{}'",
+            key.as_uuid()
+        );
+        walk.prepare(end).await;
+    }
+    let invite = hallkeep_core::InvitesToApp {
+        address: "walked@example.com".to_owned(),
+        role: None,
+        link: hallkeep_core::NewLink {
+            hash: [72; 32],
+            letter: None,
+            handed: false,
+        },
+    };
+    let done = store.invite_to_app(&by, &invite, now).await;
+    walk.did("invite_to_app", done).await;
+    let done = store.give_app(&by, side.member.membership, None).await;
+    walk.did("give_app", done).await;
+    let done = store.take_app(&by, side.shared.membership).await;
+    walk.did("take_app", done).await;
 }
 
 #[cfg(test)]

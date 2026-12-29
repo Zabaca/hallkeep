@@ -102,6 +102,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Where another organization here connects the same app at the same address, a person is asked before an account of somebody who left is turned off, and it is never deleted | Now and then a question that would not have been needed | 33 |
 | When a leaver's name is taken out, a hash of the address that an app was told stays with another organization that they still belong to; nobody there can read it | Their address is not forgotten everywhere at once | 34 |
 | "Each a customer of their own" cannot be turned on in an organization that was itself made by signing up | A customer cannot resell the app to customers of its own | 41 |
+| Whoever connects an app that makes accounts is asked once whether its workspace belongs to this organization alone. Until somebody says so, each account of a leaver waits for a person, and none is deleted | One question more while connecting; whoever skips it answers for each leaver | 33 |
+| A login of a customer that leads to Google by SAML cannot be called "Google", since people would take it for Google's own button | They have to find another name for it | 44 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

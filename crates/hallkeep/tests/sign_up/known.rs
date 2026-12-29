@@ -164,6 +164,7 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
         "Sign up to Notes as Robin Vega?",
         "Customers of Notes will show <b class=\"address\">robin@example.com</b> as yours.",
         "Northwind Dental sees who here uses Notes.",
+        "The server of Notes may invite people here, and give and take access to Notes.",
         "I am not Robin Vega",
     ] {
         assert!(page.body.contains(says), "{says}: {}", page.body);

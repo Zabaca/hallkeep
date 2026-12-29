@@ -280,7 +280,6 @@ async fn whoever_was_ended_at_a_customer_does_not_come_back_by_signing_up() {
             UPDATE invitations SET used_at = NULL, revoked_at = NULL",
         )
         .await;
-    let who = there.who_is_in().await;
     assert_eq!(there.offered(&by, B).await, None);
     let came = known(store, app, &there.to(), &by, B).await;
     assert_eq!(came, Ok(SignedUp::HasLeft));

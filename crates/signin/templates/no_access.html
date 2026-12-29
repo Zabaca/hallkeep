@@ -10,10 +10,10 @@
 {% when Some(ToThem::SignUp { at }) %}<div class="stack"><a class="b yes" href="{{ at }}">Sign up to {{ app }}</a></div>
 {% if self.can_ask() %}<p>Or ask an admin to open it to you.</p>
 {% endif %}{% when _ %}{% endmatch %}{% if let Some(admins) = self.whom_they_ask() %}<div class="stack"><p>"Ask for access" asks the admins of {{ admins }}. They see it if they can open {{ app }} to you.</p></div>
-{% endif %}{% include "asking.html" %}<div class="stack">
+{% endif %}{% include "asking.html" %}{% include "outside_buttons.html" %}<div class="stack">
 {% if let NoAccess::Next(next, address) = why %}<a class="b yes" href="{{ address }}">{{ NoAccess::words(next).button }}</a>
 <a class="b" href="{{ frame.issuer }}/apps">Go to my apps</a>
-{% else %}<a class="b{% if !self.can_ask() && !self.leads_on() %} yes{% endif %}" href="{{ frame.issuer }}/apps">Go to my apps</a>
+{% else %}<a class="b{% if !self.can_ask() && !self.leads_on() && outside.is_empty() %} yes{% endif %}" href="{{ frame.issuer }}/apps">Go to my apps</a>
 {% endif %}<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="request" value="{{ request }}"><button class="b">Sign in as someone else</button></form>
 </div>
 {% endblock %}

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use askama::Template;
 use axum::extract::rejection::FormRejection;
@@ -18,7 +19,7 @@ use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, BegunOutside, BegunTry, Failure, LetsIn, OrganizationId, OutsideLoginFailure,
+    Acting, BegunOutside, BegunTry, CameFrom, Failure, LetsIn, OrganizationId, OutsideLoginFailure,
     OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, Permission, Try, outside_returns_to,
     outside_tried_at,
 };
@@ -29,8 +30,7 @@ use hallkeep_outside::{
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use url::Url;
 use uuid::Uuid;
 
@@ -38,21 +38,19 @@ use crate::approvals::{path_of, stored_or_missing};
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
+use crate::turns::{Asker, Turns, WAITS};
 use crate::{App, Storage, coming};
 
 const AT: &str = "/outside/try";
 
-/// How many questions to other servers are on their way at once, and how many of them for one organization. So whoever
-/// comes to one whose server is slow takes no turn away from the people of others.
-const AT_ONCE: usize = 50;
-const AT_ONCE_FOR_ONE: usize = 10;
 /// How many servers are remembered at once. One more takes the place of another, which is asked again when somebody
 /// comes by it.
 const MOST_KNOWN: usize = 100;
-/// How long somebody waits for their turn.
-const WAITS: std::time::Duration = std::time::Duration::from_secs(3);
-/// How long all of the questions of one step may take together, which is less than a request may.
-const LASTS: std::time::Duration = std::time::Duration::from_secs(12);
+/// How long what a server says of itself is remembered, and how long that it did not answer.
+const KNOWN_FOR: Duration = Duration::from_secs(60 * 60);
+const SILENT_FOR: Duration = Duration::from_secs(10);
+/// How long all of the questions of one step may take together.
+const LASTS: Duration = Duration::from_secs(12);
 
 /// Said alike of a login that is another organization's, of one that does not exist, and to whoever may not.
 static NOT_TO_TRY: Told = Told {
@@ -87,38 +85,9 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
         .layer(Extension(Arc::new(Others {
             sends,
             servers: Mutex::default(),
-            turns: Turns::new(AT_ONCE),
+            looks: Mutex::default(),
+            turns: Turns::default(),
         })))
-}
-
-struct Turns {
-    all: Arc<Semaphore>,
-    /// Those of each organization that somebody asks or waits for now.
-    of_one: Mutex<HashMap<OrganizationId, Arc<Semaphore>>>,
-}
-
-impl Turns {
-    fn new(at_once: usize) -> Self {
-        Self {
-            all: Arc::new(Semaphore::new(at_once)),
-            of_one: Mutex::default(),
-        }
-    }
-
-    /// None when it did not come in time. Whoever waits for one of their organization's takes none of all others'.
-    async fn wait(&self, of: OrganizationId) -> Option<[OwnedSemaphorePermit; 2]> {
-        let own = {
-            let mut of_one = self.of_one.lock().unwrap_or_else(PoisonError::into_inner);
-            of_one.retain(|_, turns| Arc::strong_count(turns) > 1);
-            let new = || Arc::new(Semaphore::new(AT_ONCE_FOR_ONE));
-            of_one.entry(of).or_insert_with(new).clone()
-        };
-        let both = async {
-            let own = own.acquire_owned().await.ok()?;
-            Some([own, self.all.clone().acquire_owned().await.ok()?])
-        };
-        timeout(WAITS, both).await.ok().flatten()
-    }
 }
 
 /// A login as it is set up, and whose it is.
@@ -126,60 +95,137 @@ impl Turns {
 pub struct Known<'a> {
     pub organization: OrganizationId,
     pub settings: &'a OutsideLoginSettings,
+    /// Whoever comes by it.
+    pub from: Option<CameFrom>,
+    /// It is an admin's try, for which its server is always asked.
+    pub is_tried: bool,
+}
+
+impl Known<'_> {
+    fn asker(&self) -> Asker {
+        Asker::of(self.organization, self.from)
+    }
 }
 
 /// The servers of the outside logins, as this copy knows them.
 pub struct Others<O> {
     sends: O,
-    /// What each says of itself, by the version of the login that it was asked for. It is the same for everybody, and
-    /// counts for an hour.
-    servers: Mutex<HashMap<OutsideLoginId, (i64, Server)>>,
+    /// What each says of itself, which is the same for everybody.
+    servers: Mutex<HashMap<OutsideLoginId, Seen>>,
+    /// The logins whose servers are looked up now.
+    looks: Mutex<HashMap<OutsideLoginId, Arc<tokio::sync::Mutex<()>>>>,
     turns: Turns,
 }
 
+/// What is known of a server, for the login as it was set up then.
+struct Seen {
+    version: i64,
+    /// When it was last looked up.
+    at: Instant,
+    is: Is,
+}
+
+enum Is {
+    There(Server),
+    /// It was there, and gave no answer to the last code.
+    Doubted(Server),
+    Silent,
+}
+
 impl<O: Sends> Others<O> {
+    /// Somebody of the organization came in from there. That the other server knew them is not enough: at many of them
+    /// anybody can have an account.
+    pub fn let_in(&self, of: Known<'_>) {
+        self.turns.answered(of.asker(), true);
+    }
+
     /// What is known of the login's server, asked for where it is not known or too old. Nobody has to be asked for a
-    /// login that was looked up within the hour, so it takes no turn.
+    /// login that was looked up within the hour, so it takes no turn. One look at a time is enough for everybody, and
+    /// **a server that did not answer is not asked again for a moment**: whoever comes to it hears so at once, and
+    /// takes no turn from the people of others.
     pub async fn server(
         &self,
         of: Known<'_>,
         login: &Login,
         now: OffsetDateTime,
     ) -> Result<Result<Server, NotFound>, Problem> {
-        if let Some(known) = self.known(of.settings, now) {
-            return Ok(Ok(known));
+        if let Some(seen) = self.seen(of, now) {
+            return Ok(seen);
         }
-        let found = self.asks(of.organization, login.look_up(&self.sends, now));
+        let looks = {
+            let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+            looks.retain(|_, look| Arc::strong_count(look) > 1);
+            looks.entry(of.settings.id).or_default().clone()
+        };
+        let Ok(_look) = timeout(WAITS + LASTS, looks.lock()).await else {
+            return Err((&BUSY).into());
+        };
+        // Somebody else had a look meanwhile.
+        if let Some(seen) = self.seen(of, now) {
+            return Ok(seen);
+        }
+        let found = self.asks(of.asker(), login.look_up(&self.sends, now));
         let found = found.await?;
-        if let Ok(server) = &found {
-            self.keep(of.settings, server.clone(), now);
+        match &found {
+            Ok(server) => self.keep(of.settings, Is::There(server.clone()), Some(Instant::now())),
+            Err(not) if not.fault == Fault::NoAnswer => {
+                self.keep(of.settings, Is::Silent, Some(Instant::now()));
+            }
+            Err(_) => {}
         }
         Ok(found)
     }
 
-    fn known(&self, login: &OutsideLoginSettings, now: OffsetDateTime) -> Option<Server> {
+    /// None when somebody has to look.
+    fn seen(&self, of: Known<'_>, now: OffsetDateTime) -> Option<Result<Server, NotFound>> {
         let servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
-        let (version, server) = servers.get(&login.id)?;
-        (*version == login.version && !server.is_stale(now)).then(|| server.clone())
+        let seen = servers.get(&of.settings.id)?;
+        let is_new = seen.at.elapsed() < SILENT_FOR;
+        match &seen.is {
+            _ if seen.version != of.settings.version => None,
+            Is::There(server) if !server.is_stale(now) => Some(Ok(server.clone())),
+            Is::Doubted(server) if is_new && !server.is_stale(now) => Some(Ok(server.clone())),
+            Is::Silent if is_new && !of.is_tried => Some(Err(Fault::NoAnswer.into())),
+            _ => None,
+        }
     }
 
-    fn keep(&self, login: &OutsideLoginSettings, server: Server, now: OffsetDateTime) {
+    /// `looked` is when it was looked up, unless that is as it was.
+    fn keep(&self, login: &OutsideLoginSettings, is: Is, looked: Option<Instant>) {
         let mut servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
-        servers.retain(|_, (_, server)| !server.is_stale(now));
+        let before = servers.get(&login.id).map(|seen| seen.at);
+        let at = looked.or(before).unwrap_or_else(Instant::now);
+        servers.retain(|_, seen| seen.at.elapsed() < KNOWN_FOR);
         if servers.len() >= MOST_KNOWN && !servers.contains_key(&login.id) {
             let one = servers.keys().next().copied();
             one.and_then(|one| servers.remove(&one));
         }
-        servers.insert(login.id, (login.version, server));
+        let version = login.version;
+        servers.insert(login.id, Seen { version, at, is });
+    }
+
+    /// A code was not answered. What anybody brings can be the reason, so that alone says nothing of others: whoever
+    /// comes next has the server looked up again, if that was not just done. GitHub's cannot be looked up.
+    fn doubt(&self, login: &OutsideLoginSettings, used: &Login, server: Server) {
+        if *used.kind() == Kind::GitHub {
+            return self.keep(login, Is::Silent, Some(Instant::now()));
+        }
+        let mut servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = servers.get_mut(&login.id);
+        if let Some(seen) = seen.filter(|seen| seen.version == login.version)
+            && matches!(seen.is, Is::There(_))
+        {
+            seen.is = Is::Doubted(server);
+        }
     }
 
     /// Asks when it is its turn, and holds nothing of the database meanwhile.
     async fn asks<T, E: From<Fault>>(
         &self,
-        of: OrganizationId,
+        by: Asker,
         question: impl Future<Output = Result<T, E>>,
     ) -> Result<Result<T, E>, Problem> {
-        let Some(_turn) = self.turns.wait(of).await else {
+        let Some(_turn) = self.turns.wait(by).await else {
             return Err((&BUSY).into());
         };
         let answer = timeout(LASTS, question).await;
@@ -335,10 +381,12 @@ impl<S: Storage> App<S> {
     }
 }
 
-fn of_theirs<'a>(by: &Acting, login: &'a OutsideLoginToTry) -> Known<'a> {
+fn of_theirs<'a>(here: &Here, by: &Acting, login: &'a OutsideLoginToTry) -> Known<'a> {
     Known {
         organization: by.organization(),
         settings: &login.settings,
+        from: here.from,
+        is_tried: true,
     }
 }
 
@@ -369,7 +417,11 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         Some(Err(fault)) => Some(Err(NotFound::from(*fault))),
         Some(Ok(used)) => {
             let now = OffsetDateTime::now_utc();
-            Some(others.server(of_theirs(&by, &login), used, now).await?)
+            Some(
+                others
+                    .server(of_theirs(&here, &by, &login), used, now)
+                    .await?,
+            )
         }
     };
     let settings = login.settings;
@@ -434,7 +486,10 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let id = login.settings.id;
-    let server = match others.server(of_theirs(&by, &login), &used, now).await? {
+    let server = match others
+        .server(of_theirs(&here, &by, &login), &used, now)
+        .await?
+    {
         Ok(server) => server,
         Err(not) => return failed(not.fault),
     };
@@ -557,7 +612,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let opened = app.ring.open(&place, &Sealed::from_bytes(begun.sealed));
     let opened = opened.map_err(Problem::failed)?;
     let text = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
-    let of = of_theirs(&by, &login);
+    let of = of_theirs(here, &by, &login);
     let said = said(here, others, of, &used, text, returned, now).await?;
     let said = said.map_err(|why| why.fault);
     let came = said.and_then(|said| Came::of(&said, &login.settings));
@@ -626,31 +681,82 @@ pub async fn said<O: Sends>(
         }
     };
     let finished = came.finish(&others.sends, &mut server, now);
-    let said = others.asks(of.organization, finished).await;
+    let said = others.asks(of.asker(), finished).await?;
     // Also after a fault: it knows when it was last asked for its keys.
-    others.keep(of.settings, server, now);
-    Ok(said?.map_err(NotSaid::from))
+    match &said {
+        Err(Fault::NoAnswer) => others.doubt(of.settings, used, server),
+        _ => others.keep(of.settings, Is::There(server), None),
+    }
+    if said.as_ref().is_err_and(is_a_no) {
+        others.turns.answered(of.asker(), false);
+    }
+    Ok(said.map_err(NotSaid::from))
+}
+
+/// What the other server said to a code, by the fault that came of asking. It is a no only where it does not take that
+/// code. How a login is set up, and what is wrong with that server, says nothing of whoever came.
+fn is_a_no(fault: &Fault) -> bool {
+    matches!(fault, Fault::Over | Fault::TheyRefused)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use serde_json::json;
+
+    use hallkeep_core::OutsideKind;
+
     use super::*;
 
-    struct Nobody;
-    impl Sends for Nobody {
+    /// Answers as it is told to, and counts how often it was asked.
+    #[derive(Default)]
+    struct Theirs {
+        is_there: AtomicBool,
+        asked: AtomicUsize,
+    }
+
+    impl Sends for Theirs {
         async fn send(
             &self,
-            _: hallkeep_outside::Request,
+            question: hallkeep_outside::Request,
         ) -> Result<hallkeep_outside::Answer, hallkeep_outside::NotSent> {
-            Err(hallkeep_outside::NotSent::NoAnswer)
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if !self.is_there.load(Ordering::SeqCst) {
+                tokio::time::sleep(LASTS).await;
+                return Err(hallkeep_outside::NotSent::NoAnswer);
+            }
+            let said = match question.address.path() {
+                "/keys" => {
+                    let point = "A".repeat(43);
+                    json!({ "keys": [{ "kty": "EC", "crv": "P-256", "kid": "a", "x": point, "y": point }] })
+                }
+                _ => json!({
+                    "issuer": "https://login.northwind.example",
+                    "authorization_endpoint": "https://login.northwind.example/authorize",
+                    "token_endpoint": "https://login.northwind.example/token",
+                    "jwks_uri": "https://login.northwind.example/keys",
+                    "id_token_signing_alg_values_supported": ["ES256"],
+                }),
+            };
+            Ok(hallkeep_outside::Answer {
+                status: 200,
+                body: said.to_string().into_bytes().into(),
+            })
         }
     }
 
-    fn others(at_once: usize) -> Others<Nobody> {
+    type Asks = Others<Theirs>;
+
+    fn others(is_there: bool) -> Asks {
         Others {
-            sends: Nobody,
+            sends: Theirs {
+                is_there: AtomicBool::new(is_there),
+                asked: AtomicUsize::new(0),
+            },
             servers: Mutex::default(),
-            turns: Turns::new(at_once),
+            looks: Mutex::default(),
+            turns: Turns::default(),
         }
     }
 
@@ -658,91 +764,224 @@ mod tests {
         Known {
             organization: OrganizationId::new(),
             settings,
+            from: None,
+            is_tried: false,
         }
     }
 
-    /// Only one at a time asks here, and whoever waits too long is told so.
-    #[tokio::test(start_paused = true)]
-    async fn whoever_gets_no_turn_is_told_that_many_are_there() {
-        let others = others(1);
-        let never = std::future::pending::<Result<(), Fault>>;
-        let (one, another) = (OrganizationId::new(), OrganizationId::new());
-        let (first, second) =
-            tokio::join!(others.asks(one, never()), others.asks(another, never()));
-        // One that never answers has an end too.
-        assert_eq!(first.unwrap(), Err(Fault::NoAnswer));
-        assert_eq!(second.unwrap_err(), Problem::from(&BUSY));
-        assert_eq!(others.turns.all.available_permits(), 1);
-    }
-
-    /// The server of one organization never answers, and more of its people come than get a turn. Nobody of another
-    /// waits for them.
-    #[tokio::test(start_paused = true)]
-    async fn a_slow_server_holds_up_nobody_of_another_organization() {
-        let others = Arc::new(others(AT_ONCE));
-        let (slow, quick) = (OrganizationId::new(), OrganizationId::new());
-        let mut waiting = tokio::task::JoinSet::new();
-        for _ in 0..2 * AT_ONCE {
-            let others = others.clone();
-            let never = std::future::pending::<Result<(), Fault>>();
-            waiting.spawn(async move { others.asks(slow, never).await });
-        }
-        // Until all of them wait.
-        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        let begun = tokio::time::Instant::now();
-        for _ in 0..AT_ONCE {
-            let answers = std::future::ready(Ok::<_, Fault>(()));
-            assert_eq!(others.asks(quick, answers).await.unwrap(), Ok(()));
-        }
-        assert_eq!(begun.elapsed(), std::time::Duration::ZERO);
-        let told = waiting.join_all().await;
-        let asked = told.iter().filter(|told| told.is_ok()).count();
-        assert_eq!(asked, AT_ONCE_FOR_ONE);
-        // Nothing is kept of whoever is not there any more.
-        let last = others.asks(quick, std::future::ready(Ok::<_, Fault>(())));
-        last.await.unwrap().unwrap();
-        assert_eq!(others.turns.of_one.lock().unwrap().len(), 1);
-    }
-
-    /// Refusal R54: at most so many are remembered, each for the version of the login that it was asked for.
-    #[tokio::test]
-    async fn only_so_many_servers_are_remembered() {
-        // GitHub is not asked what it is.
-        let others = others(1);
+    fn set_up(kind: OutsideKind) -> (OutsideLoginSettings, Login) {
         let now = OffsetDateTime::now_utc();
         let back = Url::parse("https://login.example.com/outside/back").unwrap();
-        let login = Login::new(Kind::GitHub, "us", Secret::new("secret"), back).unwrap();
-        let mut settings = OutsideLoginSettings::new(
-            OutsideLoginId::new(),
-            hallkeep_core::OutsideKind::GitHub,
-            now,
-        );
+        let of = Kind::of(&kind, None).unwrap();
+        let used = Login::new(of, "us", Secret::new("secret"), back);
+        let settings = OutsideLoginSettings::new(OutsideLoginId::new(), kind, now);
+        (settings, used.unwrap())
+    }
+
+    fn northwinds() -> (OutsideLoginSettings, Login) {
+        set_up(OutsideKind::OpenId {
+            issuer: "https://login.northwind.example".to_owned(),
+        })
+    }
+
+    async fn looks(others: &Asks, of: Known<'_>, used: &Login) -> Result<Server, Fault> {
+        let found = others.server(of, used, OffsetDateTime::now_utc()).await;
+        found.unwrap().map_err(|not| not.fault)
+    }
+
+    impl Asks {
+        /// How often the server was asked since this was last read.
+        fn asked(&self) -> usize {
+            self.sends.asked.swap(0, Ordering::SeqCst)
+        }
+    }
+
+    /// Many come at once to a server that never answers. It is asked once, by one turn, and whoever comes a moment later
+    /// hears at once that it does not answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_server_is_asked_once_in_a_while() {
+        let others = others(false);
+        let (mut settings, used) = northwinds();
+        let begun = Instant::now();
+        let many = (0..60).map(|_| looks(&others, of(&settings), &used));
+        let told = futures_util::future::join_all(many).await;
+        assert!(told.iter().all(|told| matches!(told, Err(Fault::NoAnswer))));
+        assert_eq!((others.asked(), begun.elapsed()), (1, LASTS));
+        assert!(looks(&others, of(&settings), &used).await.is_err());
+        assert_eq!((others.asked(), begun.elapsed()), (0, LASTS));
+
+        // An admin who tries it has it asked, and so does whoever comes after a change. It is there again.
+        others.sends.is_there.store(true, Ordering::SeqCst);
+        settings.version += 1;
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 2);
+        settings.version -= 1;
+        others.keep(&settings, Is::Silent, Some(Instant::now()));
+        assert!(looks(&others, of(&settings), &used).await.is_err());
+        let tries = Known {
+            is_tried: true,
+            ..of(&settings)
+        };
+        looks(&others, tries, &used).await.unwrap();
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 2);
+
+        others.keep(&settings, Is::Silent, Some(Instant::now()));
+        tokio::time::sleep(SILENT_FOR).await;
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 2);
+    }
+
+    /// Whoever comes back can bring a code to which that server has no answer, and to all others it has. It is looked up
+    /// again then, once in a while, and nobody is told that it does not answer.
+    #[tokio::test(start_paused = true)]
+    async fn one_code_without_an_answer_says_nothing_of_others() {
+        let others = others(true);
+        let (settings, used) = northwinds();
+        let server = looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 2);
+        others.doubt(&settings, &used, server.clone());
+        looks(&others, of(&settings), &used).await.unwrap();
+        // It was looked up a moment ago.
+        assert_eq!(others.asked(), 0);
+        tokio::time::sleep(SILENT_FOR).await;
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 2);
+        // Now it is away, which the look finds.
+        others.sends.is_there.store(false, Ordering::SeqCst);
+        tokio::time::sleep(SILENT_FOR).await;
+        others.doubt(&settings, &used, server.clone());
+        assert!(looks(&others, of(&settings), &used).await.is_err());
+        assert_eq!(others.asked(), 1);
+        // One more code that was on its way does not say that it is there.
+        others.doubt(&settings, &used, server);
+        assert!(looks(&others, of(&settings), &used).await.is_err());
+        assert_eq!(others.asked(), 0);
+    }
+
+    /// GitHub has nothing to look up, so a code without an answer has to do.
+    #[tokio::test(start_paused = true)]
+    async fn github_is_silent_when_it_does_not_answer_a_code() {
+        let others = others(false);
+        let (settings, used) = set_up(OutsideKind::GitHub);
+        let server = looks(&others, of(&settings), &used).await.unwrap();
+        others.doubt(&settings, &used, server);
+        assert!(looks(&others, of(&settings), &used).await.is_err());
+        tokio::time::sleep(SILENT_FOR).await;
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 0);
+    }
+
+    /// Refusal R54: at most so many are remembered, each for the version of the login that it was asked for, and for an
+    /// hour.
+    #[tokio::test(start_paused = true)]
+    async fn only_so_many_servers_are_remembered() {
+        let others = others(true);
+        let (mut settings, used) = northwinds();
         for _ in 0..3 * MOST_KNOWN {
             settings.id = OutsideLoginId::new();
-            others
-                .server(of(&settings), &login, now)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(others.known(&settings, now).is_some());
+            looks(&others, of(&settings), &used).await.unwrap();
         }
-        assert_eq!(others.servers.lock().unwrap().len(), MOST_KNOWN);
+        let known = || others.servers.lock().unwrap().len();
+        assert_eq!(known(), MOST_KNOWN);
+        others.asked();
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!(others.asked(), 0);
+        let later = OffsetDateTime::now_utc() + time::Duration::hours(1);
+        others
+            .server(of(&settings), &used, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((others.asked(), known()), (2, MOST_KNOWN));
+        tokio::time::sleep(KNOWN_FOR).await;
         settings.version += 1;
-        assert!(others.known(&settings, now).is_none());
-        others
-            .server(of(&settings), &login, now)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(others.servers.lock().unwrap().len(), MOST_KNOWN);
-        // An hour later nothing of it counts, and the next one clears it away.
-        let later = now + time::Duration::hours(1);
-        assert!(others.known(&settings, later).is_none());
-        others
-            .server(of(&settings), &login, later)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(others.servers.lock().unwrap().len(), 1);
+        looks(&others, of(&settings), &used).await.unwrap();
+        assert_eq!((others.asked(), known()), (2, 1));
+        assert!(others.looks.lock().unwrap().len() <= 1);
+    }
+
+    #[test]
+    fn only_a_code_that_is_not_taken_is_a_no() {
+        for fault in [Fault::Over, Fault::TheyRefused] {
+            assert!(is_a_no(&fault), "{fault}");
+        }
+        for fault in [
+            Fault::NotAgreed,
+            Fault::NoAnswer,
+            Fault::ClientRefused,
+            Fault::ReturnAddressRefused,
+            Fault::NotForThisAccount,
+            Fault::NotSigned,
+        ] {
+            assert!(!is_a_no(&fault), "{fault}");
+        }
+    }
+
+    /// Whoever gets no turn is told so, and one that never answers has an end too.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_gets_no_turn_is_told_that_many_are_there() {
+        let others = others(true);
+        let by = Asker::of(OrganizationId::new(), None);
+        others.turns.answered(by, true);
+        let never = std::future::pending::<Result<(), Fault>>;
+        let all = futures_util::future::join_all((0..11).map(|_| others.asks(by, never()))).await;
+        let (told, busy): (Vec<_>, Vec<_>) = all.into_iter().partition(Result::is_ok);
+        assert_eq!((told.len(), busy.len()), (10, 1));
+        assert!(
+            told.into_iter()
+                .all(|told| told.unwrap() == Err(Fault::NoAnswer))
+        );
+        assert_eq!(
+            busy.into_iter().next().unwrap().unwrap_err(),
+            Problem::from(&BUSY)
+        );
+    }
+
+    /// Whoever reads a host on a button is led there, however the issuer is written. One that a browser reads as
+    /// another host is not set up at all.
+    #[test]
+    fn a_host_that_is_shown_is_the_one_that_is_asked() {
+        let mut set_up = 0;
+        for (issuer, fits) in [
+            ("https://login.northwind.example", true),
+            ("https://login.northwind.example:8443/of/people", true),
+            (
+                "https://login.northwind.example/https://accounts.google.com",
+                true,
+            ),
+            ("https:evil.example/x://login.northwind.example", false),
+            ("https:/evil.example/x://accounts.google.com", false),
+            (r"https:\\evil.example\x://accounts.google.com", false),
+            (r"https://evil.example\accounts", false),
+            ("https:///evil.example/people", false),
+            ("https:evil.example/people", false),
+            ("HTTPS://evil.example/people", false),
+            ("https://EVIL.example/people", false),
+            ("https://evil%2eexample/people", false),
+            ("https://ev\u{ec}l.example/people", false),
+            ("https://login.northwind.example@evil.example/people", false),
+            (
+                "https://login.northwind.example:443@evil.example/people",
+                false,
+            ),
+        ] {
+            let kind = Kind::OpenId {
+                issuer: issuer.to_owned(),
+                only: None,
+            };
+            let returns_to = Url::parse("https://login.example.com/outside/back/a").unwrap();
+            let login = Login::new(kind, "hallkeep", Secret::new("secret"), returns_to);
+            assert_eq!(login.is_ok(), fits, "{issuer}");
+            if fits {
+                let shown = OutsideKind::OpenId {
+                    issuer: issuer.to_owned(),
+                };
+                let asked = Url::parse(issuer).unwrap();
+                assert_eq!(shown.host(), asked.host_str(), "{issuer}");
+                set_up += 1;
+            }
+        }
+        assert_eq!(set_up, 3);
     }
 }

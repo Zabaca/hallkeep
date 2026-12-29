@@ -34,6 +34,7 @@ mod access;
 mod approvals;
 mod apps;
 mod asking;
+mod at_customer;
 mod caller;
 mod customers;
 mod departures;
@@ -197,6 +198,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         known_again::routes(),
         sign_ups::routes(),
         customers::routes(),
+        at_customer::routes(),
         front_check::routes(),
         looks::routes(),
         plans::routes(),
