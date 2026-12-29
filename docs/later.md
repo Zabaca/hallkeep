@@ -499,3 +499,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The address of a look's picture carries the organization's id, so whoever sees the page can read when it was made | Nothing secret; an id of its own if a customer asks | PR 220 |
 | A customer's signed answer with two confirmations, the first expired and for another request, the second good and ours, is refused as too old, since `asked()` takes the first. Safe, and the reason is wrong | Look at all of them | PR 219 |
 | Provisioning: at an app whose list says less of an account than the account itself does, a yes to the preview never deletes, it asks the same again; a yes by name ends it | Read each by its number for the preview as well | PR 215 |
+| The console's list of apps says "Nobody can use it" where people of another organization can; the app's certificate page says "Nobody of Northwind Dental" | The same words | 32g-5 |
