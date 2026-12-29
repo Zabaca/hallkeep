@@ -27,6 +27,10 @@ pub struct Ids<'a> {
     pub by: (MoveId, [u8; 32]),
     pub agreed: &'a MoveList,
     pub now: &'a MoveList,
+    /// So many are here with a sign-in name that is not what they sign in with there. Some are gone from there.
+    pub other_logins: usize,
+    /// So many have one there that they wrote themselves.
+    pub wrote_logins: usize,
 }
 
 pub struct AtApp<'a> {
@@ -42,6 +46,9 @@ pub struct AtApp<'a> {
     none: Option<WhyNone>,
     /// Those of whom none is kept.
     not: Vec<Named>,
+    /// Of so many it is told a sign-in name that is not the one there.
+    other_logins: usize,
+    wrote_logins: usize,
     /// Those of whom one is kept that is not, or not surely, the one that authentik tells today.
     otherwise: Vec<KeptOtherwise>,
     compare: Vec<(&'a PersonComes, &'a str)>,
@@ -142,6 +149,8 @@ impl<'a> Ids<'a> {
             }
         }
         not.sort_by(Named::in_order);
+        let mut told = self.now.told_logins().map(|one| &one.app);
+        let is_told = app.tells_login || told.any(|one| *one == app.app);
         let mut compare: Vec<_> = Vec::new();
         let others: BTreeSet<&str> = otherwise.iter().map(|one| one.person.as_str()).collect();
         for person in who.iter().filter(|person| !others.contains(*person)) {
@@ -166,6 +175,8 @@ impl<'a> Ids<'a> {
             new,
             none,
             not,
+            other_logins: if is_told { self.other_logins } else { 0 },
+            wrote_logins: if is_told { self.wrote_logins } else { 0 },
             otherwise,
             compare,
         })
@@ -195,9 +206,11 @@ impl<'a> Ids<'a> {
         let to_keep = to_keep
             .filter(|(who, _)| !looked.kept.contains(*who) && !refused.contains_key(*who))
             .map(|(who, one)| (who.clone(), one.clone()));
-        let to_keep: Vec<_> = to_keep.collect();
+        let (together, others): (Vec<_>, Vec<_>) =
+            to_keep.partition(|(who, _)| looked.together.contains(who));
         let mut new = 0;
-        for portion in to_keep.chunks(AT_ONCE) {
+        let together = (!together.is_empty()).then_some(&together[..]);
+        for portion in together.into_iter().chain(others.chunks(AT_ONCE)) {
             let mut portion: BTreeMap<String, IdAtApp> = portion.iter().cloned().collect();
             // Somebody can have opened it since the look. They are left out, and the others are kept.
             while !portion.is_empty() {
@@ -271,7 +284,13 @@ fn none_was_to_come(app: &AppComes) -> Option<Tried> {
 }
 
 /// What to do about an id that is another by now.
-const PUT_RIGHT: &str = "If it was changed there by mistake, change it back. Otherwise nobody can change it here yet, and the app stays with authentik.";
+fn put_right(one: &KeptOtherwise) -> &'static str {
+    if one.told {
+        "The app was told of them by it already, so it stays. Change it back there, or join the two in the app itself."
+    } else {
+        "No app was told of them by it. If the one there is right, ask an owner anew, with the same command without --move: the next yes puts it right, where nobody else keeps it."
+    }
+}
 
 impl AtApp<'_> {
     pub fn json(&self) -> Value {
@@ -281,9 +300,9 @@ impl AtApp<'_> {
         let otherwise = self.otherwise.iter().map(|one| {
             json!({
                 "name": one.name, "address": one.address, "id": one.id_here,
-                "id_there": one.id_there, "now_of": one.now_of,
+                "id_there": one.id_there, "now_of": one.now_of, "told": one.told,
                 "code": if one.is_wrong() { "kept_otherwise" } else { "kept_not_compared" },
-                "fix": one.is_wrong().then_some(PUT_RIGHT),
+                "fix": one.is_wrong().then(|| put_right(one)),
             })
         });
         let mut said = json!({
@@ -293,6 +312,8 @@ impl AtApp<'_> {
             "kept": self.kept,
             "kept_before": self.kept.saturating_sub(self.new),
             "kept_otherwise": otherwise.collect::<Vec<_>>(),
+            "told_another_sign_in_name": self.other_logins,
+            "told_sign_in_name_they_wrote": self.wrote_logins,
             "not_kept": self.not.iter().map(Named::json).collect::<Vec<_>>(),
             "compare": compare.collect::<Vec<_>>(),
         });
@@ -315,11 +336,23 @@ impl AtApp<'_> {
                 "{called}: no more ids are kept than the {} from before, of {}. {why} {fix}\n  Whoever has none it takes for somebody new.",
                 self.kept, self.of
             ),
-            None if self.otherwise.is_empty() => {
+            None if self.otherwise.is_empty() && self.other_logins + self.wrote_logins == 0 => {
                 format!("{called}: it knows {} of {} again.", self.kept, self.of)
             }
             None => format!("{called}: an id is kept of {} of {}.", self.kept, self.of),
         };
+        if self.wrote_logins > 0 {
+            said += &format!(
+                "\nIt is also told a sign-in name, and {} theirs themselves, as said above. Before you switch this app, look whether it is their own.",
+                many(self.wrote_logins, "person wrote", "people wrote")
+            );
+        }
+        if self.other_logins > 0 {
+            said += &format!(
+                "\nIt is also told a sign-in name, and {} here with one that is not what they sign in with there, as said above. Where it is not their own, do not switch this app: with another person's they could find that person's things.",
+                many(self.other_logins, "person is", "people are")
+            );
+        }
         if !wrong.is_empty() {
             said += &format!(
                 "\n{} by another id than authentik tells it today. Do not switch this app: they could find somebody else's things in it, or none.",
@@ -333,8 +366,8 @@ impl AtApp<'_> {
                 if let Some(now) = &one.now_of {
                     said += &format!(". There {} is {now} by now", one.id_here);
                 }
+                said += &format!(". {}", put_right(one));
             }
-            said += &format!("\n  {PUT_RIGHT}");
         }
         if !open.is_empty() {
             said += &format!(

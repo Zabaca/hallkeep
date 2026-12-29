@@ -101,7 +101,15 @@ It reads authentik once more and holds each person against what the owner read. 
 
 **If it is broken off,** by the machine, the network or a database, give the same command again. Whoever has come is here whole, the rest follows, and nobody comes twice. After the day it takes a new page and a new yes, and whoever has come stays.
 
-**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names is told that one. The page asks the owner to look at it, and the command names them. Both name also whoever came before and stays behind this time, is disabled, or is gone from authentik: an app is told of them too, until they are ended here. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
+**If they have another sign-in name there by the next page,** the owner reads both, and with the yes they have that one here too. It takes the place of the one with which they came once you give the command. If the one here is the right one, the owner does not say yes: give it to them again in authentik, and have the list read again.
+
+The one with which they came stays, and an app that is told sign-in names is told that one:
+- **if such an app was told it already,** because they opened the app from here or have an account in it from here. It keeps their things under it, so it stays for good.
+- **if somebody else here has the new one, or nearly the same,** and keeps it. That can also be somebody who was ended here.
+- **if they can change theirs in authentik themselves.** Turn that off first.
+- **if they came before and stay behind this time, are disabled, or are gone from authentik.** Settle the first in authentik, and end whoever left here too.
+
+The page asks the owner to look at each of them, and the command names them. If the one that stays is not their own, do not switch an app that is told sign-in names: with another person's they could find that person's things.
 
 **The files** in the folder are those of step 3, with those in them of whom the owner read, and who are here. It never writes over a file that is there with something else in it, and says which those are.
 
@@ -133,12 +141,15 @@ An app has each person's things under an id that authentik gave it. **Until that
 hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90
 ```
 
-It passes over whoever has come, and asks authentik again what it tells each app of each person. What is still as the owner read it is kept, **for good:** an id at an app cannot be changed or given to anybody else afterwards. If it is broken off, or if you bring more apps later the same day, give it again. After the day it takes a new page and a new yes, and what was kept stays.
+It passes over whoever has come, and asks authentik again what it tells each app of each person. What is still as the owner read it is kept. As soon as somebody opens the app from here, or has an account in it from here, their id is **for good:** it cannot be changed or given to anybody else afterwards. Until then a new page and a new yes put it right. If it is broken off, or if you bring more apps later the same day, give it again. After the day it takes a new page and a new yes, and what was kept stays.
 
 | It says | What it means |
 |---|---|
 | **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
-| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise it cannot be put right here yet, and the app stays with authentik |
+| **It is also told a sign-in name, and 2 people are here with one that is not what they sign in with there** | The ids are right, and the app can still take somebody for another person by that name. Each of them is named above it, with why and what to do, and whoever is disabled in authentik or gone from it under a heading of their own. **Do not switch this app** where the name here is not their own |
+| **It is also told a sign-in name, and 1 person wrote theirs themselves** | By authentik's log, and it is the one that they have today: a name that an admin gave them since does not count. An owner read it with their name and said yes to it. **Look whether it is their own before you switch this app:** with somebody else's they could find that person's things |
+| **Of 3 people nobody can say whether they wrote the sign-in name themselves** | They are older than authentik's log, or it does not tell. It says where they are named: on the page that the owner read, or on a new one. **Look at them before you switch an app that is told sign-in names** |
+| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise make a new page, with the same command without `--move`: its yes puts right whatever the app was not told yet. What it was told stays, and then the app stays with authentik, or you join the two in the app |
 | **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |
 | **Not here yet** | Its file was not applied. Apply it, and give the command again |
 | **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
@@ -147,7 +158,7 @@ Whoever opened the app from here before their id was kept is somebody new to it 
 
 If days go by between this and the switch, make a new page right before it, with the same command without `--move`. The page names whoever has another id by then than the one that is kept.
 
-An app that was told what people sign in as (`preferred_username`) goes on being told it, for those who came with it. It is the name with which they came: if they get another one in authentik later, the app is not told that one, and gets no id for them from a later run.
+An app that was told what people sign in as (`preferred_username`) goes on being told it, for those who came with it. If they get another one in authentik later, a new page and a new yes bring it here, but not once an app was told the one before.
 
 ## 5. Before you move an app
 

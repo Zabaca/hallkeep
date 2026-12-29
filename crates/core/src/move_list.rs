@@ -43,13 +43,39 @@ pub struct PersonComes {
     pub address_here: Option<String>,
     /// What they sign in as there.
     pub login: String,
-    /// What they signed in as there when they came before, and it is another by now. It stays: an app that is told
-    /// what they signed in as is told this one.
-    pub login_here: Option<String>,
+    /// What they signed in as there when they came before, when it is another by now.
+    pub login_here: Option<LoginHere>,
     /// What apps can know them by, by the kind of id. Only the kinds that some app uses.
     pub ids: BTreeMap<String, String>,
     pub comes_in: ComesIn,
     pub here: HereAlready,
+}
+
+/// An app that is told what somebody signs in as is told the one here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginHere {
+    pub login: String,
+    /// None when an owner's yes puts the one there in its place.
+    pub stays: Option<WhyLoginStays>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyLoginStays {
+    /// These apps were told it here, and keep under it what the person has in them.
+    Told(Vec<AppHere>),
+    /// Somebody else has the one there, or one that reads the same, and keeps it.
+    Taken,
+    /// They can change the one there themselves.
+    TheyWriteIt,
+}
+
+/// An app by the names that it has here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppHere {
+    /// None when it was removed.
+    pub name: Option<String>,
+    pub title: String,
 }
 
 /// Their password does not end by itself while no other owner counts as able to get in.
@@ -310,6 +336,8 @@ pub struct ChangedThere {
     pub before: Vec<String>,
     /// Those who come and wrote what they sign in as there themselves, or of whom nobody can tell.
     pub logins: BTreeSet<String>,
+    /// Those among them of whom the log there says that they did.
+    pub wrote_logins: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,6 +392,10 @@ pub struct KeptOtherwise {
     pub id_there: Option<String>,
     /// Of whom authentik tells the app today what is kept here for them.
     pub now_of: Option<String>,
+    /// The app was told of them by it already, so it stays.
+    pub told: bool,
+    /// The next yes puts the one of today in its place.
+    pub put_right: bool,
 }
 
 impl KeptOtherwise {
@@ -385,6 +417,31 @@ pub struct KeptId {
     pub called: String,
     /// Whether they are still a member.
     pub is_here: bool,
+    /// Whether the app was told of them by it.
+    pub told: bool,
+}
+
+/// Each of these wants something that only one can have, beside whoever has it now, if it is somebody else. It is
+/// free once that one lets go of it, and they do so only for what they want themselves. The answer is who cannot
+/// have it: whoever waits for somebody who stays as they are, and whoever waits for one of those. Two who want
+/// what the other has can both have it.
+pub fn who_waits_in_vain<K: Ord + Copy>(wants: &BTreeMap<K, Option<K>>) -> BTreeSet<K> {
+    let waits = wants.iter();
+    let waits: BTreeMap<K, K> = waits
+        .filter_map(|(one, holder)| Some(((*holder)?, *one)))
+        .collect();
+    let mut next: Vec<K> = waits
+        .iter()
+        .filter(|(holder, _)| !wants.contains_key(holder))
+        .map(|(_, one)| *one)
+        .collect();
+    let mut in_vain = BTreeSet::new();
+    while let Some(one) = next.pop() {
+        if in_vain.insert(one) {
+            next.extend(waits.get(&one));
+        }
+    }
+    in_vain
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,7 +473,7 @@ pub enum WhyNoId {
     Invalid,
     /// It is made of something that they can write there, or wrote at some time. So it may be somebody else's.
     Written,
-    /// The app is told what they sign in as, and they came before with another. It would be told that one.
+    /// The app is told what they sign in as, and they came before with another that stays. It would be told that one.
     CameWithAnotherLogin,
     /// It is kept here for somebody else.
     KeptForAnother,
@@ -534,6 +591,21 @@ impl IdsOf {
     }
 }
 
+impl PersonComes {
+    fn is_known_here_to(&self, app: &AppComes) -> bool {
+        let stays = self
+            .login_here
+            .as_ref()
+            .and_then(|here| here.stays.as_ref());
+        match stays {
+            Some(WhyLoginStays::Told(apps)) => {
+                app.name.is_some() && apps.iter().any(|one| one.name == app.name)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl MoveList {
     /// An app is told of everybody who came, also of whoever stays behind this time or is there no more.
     pub fn set_came_before(&mut self, came: Vec<CameFromThere>) {
@@ -556,27 +628,43 @@ impl MoveList {
         self.came_before = others.collect();
     }
 
-    /// Holds the ids that are kept here against those of today. Whoever has one starts from nothing in no app, and
-    /// nobody gets one that somebody else has.
+    /// Holds the ids that are kept here against those of today. The next yes puts right what no app was told.
+    /// Whoever has one starts from nothing in no app, and nobody gets one that somebody else keeps.
     pub fn set_ids_here(&mut self, kept: &[KeptId]) {
         for at in 0..self.apps.len() {
             let Some(app) = self.apps.get(at) else { break };
-            let otherwise = self.kept_otherwise(app, kept);
+            let mut otherwise = self.kept_otherwise(app, kept);
             let here = kept
                 .iter()
                 .filter(|one| Some(&one.app) == app.name.as_ref());
             let mut have = BTreeSet::new();
             let mut taken = BTreeMap::new();
+            let mut told = BTreeSet::new();
             for one in here {
                 have.extend(one.id_there.as_deref());
                 taken.insert(one.called.to_ascii_lowercase(), one.id_there.as_deref());
+                if one.told {
+                    told.insert(one.id_there.as_deref());
+                }
             }
-            let ids = self.ids_of(app).into_iter();
-            let without = ids.filter(|(person, id)| {
-                let whose = taken.get(&id.to_ascii_lowercase());
-                !have.contains(person) && whose.is_some()
+            // Those who would get another one than they have, or a first one, each with who has it now.
+            let wants = self.ids_of(app).into_iter().filter_map(|(person, id)| {
+                let holder = taken.get(&id.to_ascii_lowercase()).copied();
+                let gets = holder != Some(Some(person)) && !told.contains(&Some(person));
+                gets.then_some((Some(person), holder))
             });
-            let without: Vec<_> = without.map(|(person, _)| person.to_owned()).collect();
+            // Whoever did not come from there is one among them who wants nothing.
+            let wants: BTreeMap<Option<&str>, _> = wants.collect();
+            let in_vain = who_waits_in_vain(&wants);
+            let gets = |person: &str| {
+                wants.contains_key(&Some(person)) && !in_vain.contains(&Some(person))
+            };
+            for one in &mut otherwise {
+                one.put_right = gets(&one.person);
+            }
+            let without = in_vain.iter().filter_map(|one| *one);
+            let without = without.filter(|person| !have.contains(person));
+            let without: Vec<_> = without.map(ToOwned::to_owned).collect();
             let known = app.without.keys().filter(|one| have.contains(one.as_str()));
             let known: Vec<_> = known.cloned().collect();
             if let Some(app) = self.apps.get_mut(at) {
@@ -629,6 +717,8 @@ impl MoveList {
                 id_here: one.called.clone(),
                 id_there: there.map(ToOwned::to_owned),
                 now_of: now_of.map(|one| one.name.clone()),
+                told: one.told,
+                put_right: false,
             })
         });
         let mut otherwise: Vec<_> = otherwise.collect();
@@ -638,7 +728,7 @@ impl MoveList {
 
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 3;
+    pub const PAGE: u16 = 4;
 
     /// Those that are told what people sign in as there, or of which that is not settled yet.
     pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {
@@ -648,6 +738,24 @@ impl MoveList {
             .filter(move |app| app.tells_login || unsettled.contains(&app.ids))
     }
 
+    /// Whether an app is told of somebody who is here another sign-in name than theirs there, also after a yes to this
+    /// list. Whoever is there no more counts: nobody can hold theirs against anything.
+    pub fn is_told_another_login(&self, app: &AppComes) -> bool {
+        let mut here = self.people.values();
+        let stays =
+            |one: &PersonComes| one.login_here.as_ref().is_some_and(|it| it.stays.is_some());
+        app.tells_login && (!self.came_before.is_empty() || here.any(stays))
+    }
+
+    /// Who opened this app from here already, or has an account in it from here, by a sign-in name that is another
+    /// at the old login by now. It goes on knowing them by the one here.
+    pub fn knows_by_the_one_here<'a>(
+        &'a self,
+        app: &'a AppComes,
+    ) -> impl Iterator<Item = &'a PersonComes> {
+        self.people.values().filter(|one| one.is_known_here_to(app))
+    }
+
     /// Who would find nothing any more in an app that they can open today.
     pub fn who_loses<'a>(
         &'a self,
@@ -655,7 +763,8 @@ impl MoveList {
     ) -> impl Iterator<Item = (&'a PersonComes, WhyNoId)> {
         let loses = app.without.iter();
         let loses = loses.filter(|(person, _)| !app.lose_nothing.contains(*person));
-        loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)))
+        let loses = loses.filter_map(|(person, why)| Some((self.people.get(person)?, *why)));
+        loses.filter(|(person, _)| !person.is_known_here_to(app))
     }
 
     /// As whom an app knows each of those who come, by their ids there.
@@ -684,6 +793,8 @@ impl MoveList {
 pub struct AskedAbout {
     pub id_there: String,
     pub login: String,
+    /// They can change it themselves.
+    pub writes_login: bool,
     pub address: String,
 }
 
@@ -695,8 +806,8 @@ pub enum Meets {
         already: HereAlready,
         /// The address that this organization has of them.
         address: String,
-        /// What they signed in as there when they came before.
-        login: Option<String>,
+        /// What they signed in as there when they came before, when it is another by now.
+        login: Option<LoginHere>,
     },
     Stays(WhyStays),
 }

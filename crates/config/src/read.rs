@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, SamlCertificate,
     SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted, WantedAccess, WantedApp,
-    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
+    WantedAppRole, WantedFrontCheck, WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization,
     WantedPerson, WantedRole, WantedRules, WantedSaml, Who, mail_address,
 };
 use toml::Spanned;
@@ -1034,9 +1034,30 @@ impl<'t> Reader<'t> {
             name,
             title: self.title(&mut part, "title"),
             audit_kept_days: self.number(&mut part, "audit_kept_days"),
+            look: self.look(&mut part, "organization.look").map(Box::new),
         };
         self.done(part);
         wanted
+    }
+
+    fn look(&mut self, of: &mut Part<'_>, section: &'static str) -> Option<WantedLook> {
+        let mut part = self.table(of, "look", section)?;
+        let mut said = |name, rule| self.or_none(&mut part, name, rule).map(|one| one.is);
+        let colour = said("colour", values::colour);
+        let line = said("line", values::look_line);
+        let help_address = said("help_address", values::link_address);
+        let terms_address = said("terms_address", values::link_address);
+        let privacy_address = said("privacy_address", values::link_address);
+        let spot = part.spot;
+        self.done(part);
+        Some(WantedLook {
+            spot,
+            colour,
+            line,
+            help_address,
+            terms_address,
+            privacy_address,
+        })
     }
 
     fn rules(&mut self, mut part: Part<'_>) -> WantedRules {
@@ -1197,6 +1218,7 @@ impl<'t> Reader<'t> {
             unknown_secret: [0; 32],
             roles: self.app_roles(&mut part),
             access: self.access(&mut part),
+            look: self.look(&mut part, "apps.*.look").map(Box::new),
             front_check,
             saml,
             of_template,

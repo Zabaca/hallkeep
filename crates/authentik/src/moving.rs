@@ -245,6 +245,8 @@ pub enum ByLog {
 pub struct Wrote {
     /// What they sign in as there.
     pub login: ByLog,
+    /// Whether the one that they have now is one that they saved. Somebody else can have put it right since.
+    pub has_login_they_wrote: bool,
     pub address: ByLog,
     /// The attribute `upn`.
     pub upn: ByLog,
