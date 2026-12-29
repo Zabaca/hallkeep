@@ -14,9 +14,11 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept, OfApp,
     OrganizationId, PendingRequest, PersonId, Reason, Refused, SamlApp, SamlKeys, SamlOpened,
-    SamlOpening, Session, decide_access, saml_signs_in_at,
+    SamlOpening, Session, decide_access, outside_saml_answers_at, outside_saml_id,
+    saml_signs_in_at,
 };
 use hallkeep_keys::{Cookies, TokenKind, new_answer_id, new_reference};
+use hallkeep_saml::outside::Ours;
 use hallkeep_saml::{AnswerAt, Asked, Ids, NoAnswer, Posted, Refusal, Sent, Signer, WhyNot};
 use hallkeep_visits::{By, Choosing, Failed, GoOn, Return, redirect, set_cookie};
 use time::OffsetDateTime;
@@ -57,8 +59,31 @@ pub async fn describe<S: Storage, P: Pages>(
         if let Some(why) = left_out {
             tracing::warn!("the metadata of an organization has one certificate less: {why}");
         }
-        const KIND: HeaderValue = HeaderValue::from_static("application/samlmetadata+xml");
-        Ok(([(header::CONTENT_TYPE, KIND)], document).into_response())
+        Ok(metadata_of(document))
+    };
+    visiting.show(answer.await, &headers)
+}
+
+fn metadata_of(document: String) -> Response {
+    const KIND: HeaderValue = HeaderValue::from_static("application/samlmetadata+xml");
+    ([(header::CONTENT_TYPE, KIND)], document).into_response()
+}
+
+/// What an organization's own login server has to know of us, for one outside login. There is nothing in it but the
+/// address that was asked for, so nobody learns whether there is such a login, and no row is read for it.
+pub async fn describe_us<S: Storage, P: Pages>(
+    State(visiting): State<Visiting<S, P>>,
+    Path(login): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let answer = async {
+        let login = login.parse().map_err(|_| PageProblem::NotFound)?;
+        let issuer = visiting.issuer().await?;
+        let ours = Ours {
+            id: &outside_saml_id(&issuer, login),
+            back_to: &outside_saml_answers_at(&issuer, login),
+        };
+        Ok(metadata_of(ours.write().map_err(Failed::new)?))
     };
     visiting.show(answer.await, &headers)
 }

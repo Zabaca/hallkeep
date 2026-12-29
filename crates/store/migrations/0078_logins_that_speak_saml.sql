@@ -101,9 +101,12 @@ CREATE TABLE outside_certificates (
     organization_id uuid NOT NULL,
     login_id uuid NOT NULL,
     by_saml boolean NOT NULL DEFAULT true CHECK (by_saml),
-    -- Of all of it.
-    fingerprint sha256 NOT NULL,
     certificate bytea NOT NULL CHECK (octet_length(certificate) BETWEEN 1 AND 16384),
+    -- What it is called by is what it is.
+    fingerprint sha256 NOT NULL GENERATED ALWAYS AS (sha256(certificate)) STORED,
+    -- Of its public key alone. A server can make its certificate anew with the key that it had, and then whoever has
+    -- that key comes in by either.
+    key_hash sha256 NOT NULL,
     ends_at timestamptz NOT NULL,
     -- Whoever added it, as with the address of the login.
     added_at timestamptz NOT NULL DEFAULT now(),
@@ -116,8 +119,7 @@ CREATE TABLE outside_certificates (
         ON DELETE CASCADE,
     FOREIGN KEY (organization_id, added_by_membership) REFERENCES memberships (organization_id, id),
     FOREIGN KEY (organization_id, added_by_agent) REFERENCES agents (organization_id, id),
-    CHECK (added_by_membership IS NULL OR added_by_agent IS NULL),
-    CHECK (fingerprint = sha256(certificate))
+    CHECK (added_by_membership IS NULL OR added_by_agent IS NULL)
 );
 CREATE INDEX outside_certificates_added_by_membership ON outside_certificates (organization_id, added_by_membership);
 CREATE INDEX outside_certificates_added_by_agent ON outside_certificates (organization_id, added_by_agent);
@@ -128,7 +130,9 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         NEW.added_at := now();
         NEW.last_signed_at := NULL;
-    ELSIF to_jsonb(NEW) - 'last_signed_at' <> to_jsonb(OLD) - 'last_signed_at' THEN
+    -- The fingerprint is empty while a row is being written.
+    ELSIF to_jsonb(NEW) - '{last_signed_at,fingerprint}'::text[]
+        <> to_jsonb(OLD) - '{last_signed_at,fingerprint}'::text[] THEN
         RAISE EXCEPTION 'of a certificate only when it last signed changes' USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;

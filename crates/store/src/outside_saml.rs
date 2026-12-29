@@ -81,16 +81,12 @@ async fn no_kind_of_login_has_what_is_anothers() {
     assert_eq!(does(&fixture, of, everybody).await, Ok(1));
 
     // A certificate and what was signed by it is of a login by SAML alone.
-    let certificate = "INSERT INTO outside_certificates (organization_id, login_id, by_saml, fingerprint, certificate, ends_at)
+    let certificate = "INSERT INTO outside_certificates (organization_id, login_id, by_saml, key_hash, certificate, ends_at)
         SELECT organization_id, id, BY, sha256('x'::bytea), 'x', now() FROM outside_logins WHERE NOT by_saml";
     for (by, state) in [("true", POINTS_NOWHERE), ("false", CHECK)] {
         let sql = certificate.replace("BY", by);
         assert_eq!(does(&fixture, of, &sql).await, refused(state));
     }
-    // What it is called by is what it is.
-    let other = "INSERT INTO outside_certificates (organization_id, login_id, fingerprint, certificate, ends_at)
-        SELECT organization_id, id, sha256('y'::bytea), 'x', now() FROM outside_logins WHERE by_saml";
-    assert_eq!(does(&fixture, of, other).await, refused(CHECK));
 }
 
 /// People are known by the issuer: whoever could change it would take them over.
@@ -164,7 +160,7 @@ async fn nobody_writes_another_time_or_name_beside_what_was_set() {
     assert_eq!(database.value(&address).await, "true");
 
     let certificate = "INSERT INTO outside_certificates
-            (organization_id, login_id, fingerprint, certificate, ends_at, added_at, last_signed_at)
+            (organization_id, login_id, key_hash, certificate, ends_at, added_at, last_signed_at)
         SELECT organization_id, id, sha256('x'::bytea), 'x', now(), '2026-01-01', now()
         FROM outside_logins WHERE by_saml";
     assert_eq!(does(&fixture, of, certificate).await, Ok(1));
@@ -178,10 +174,8 @@ async fn nobody_writes_another_time_or_name_beside_what_was_set() {
         ("added_at = now()", refused(TRIGGER)),
         ("ends_at = now()", refused(TRIGGER)),
         ("added_by_membership = NULL, last_signed_at = NULL", Ok(2)),
-        (
-            "certificate = 'z', fingerprint = sha256('z'::bytea)",
-            refused(TRIGGER),
-        ),
+        ("certificate = 'z'", refused(TRIGGER)),
+        ("key_hash = sha256('z'::bytea)", refused(TRIGGER)),
     ] {
         let sql = format!("UPDATE outside_certificates SET {set}");
         assert_eq!(does(&fixture, of, &sql).await, answer, "{set}");
@@ -215,7 +209,7 @@ async fn a_certificate_changes_no_edition_and_takes_away_that_it_was_tried() {
         format!("SELECT version FROM outside_logins WHERE by_saml AND organization_id = '{of}'");
     let tried = "UPDATE outside_logins SET tried_at = now() WHERE by_saml";
     for change in [
-        "INSERT INTO outside_certificates (organization_id, login_id, fingerprint, certificate, ends_at)
+        "INSERT INTO outside_certificates (organization_id, login_id, key_hash, certificate, ends_at)
             SELECT organization_id, id, sha256('x'::bytea), 'x', now() FROM outside_logins WHERE by_saml",
         "DELETE FROM outside_certificates WHERE certificate = 'x'",
     ] {

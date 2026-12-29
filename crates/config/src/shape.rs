@@ -825,6 +825,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Only a person who goes there and back shows whether another login server fits, and its secret is in no file. So it is set up and tried by hand.",
     ),
     ("change_outside_login", "As for adding one."),
+    ("read_outside_login_metadata", "It only looks."),
     ("remove_outside_login", "As for adding one."),
     (
         "turn_off_outside_login",

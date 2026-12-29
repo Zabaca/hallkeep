@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 
 use crate::{
     NewSamlKey, OrganizationId, SamlAddress, SamlApp, SamlCertificate, SamlConnection, SamlKeyId,
-    SamlKeys, SamlNameAsked,
+    SamlKeys, SamlNameAsked, TheirCertificate, TheirSaml, TheirSamlChange,
 };
 
 pub trait SamlSetup: Send + Sync {
@@ -48,6 +48,19 @@ pub trait SamlSetup: Send + Sync {
     /// What the metadata of an app says, or why it says nothing that can be used.
     fn read(&self, metadata: &str) -> Result<SamlMetadata, String>;
 
+    /// A certificate that an organization's own login server signs with.
+    fn their_certificate(&self, text: &str) -> Result<TheirCertificate, String>;
+
+    /// One that was kept, as people copy it.
+    fn certificate_text(&self, der: &[u8]) -> Result<SamlCertificateText, String>;
+
+    /// What of this no login at such a server could be used with. What is not said is no fault, since most of it is
+    /// known only later.
+    fn unfit_of_theirs(&self, sent: &TheirSamlChange) -> Vec<SamlUnfit>;
+
+    /// What the metadata of an organization's own login server says, or why it says nothing that can be used.
+    fn read_theirs(&self, metadata: &str) -> Result<TheirSaml, String>;
+
     /// The metadata that is at an address, or why there is none.
     fn fetch<'a>(
         &'a self,
@@ -66,7 +79,7 @@ pub struct SamlCertificateText {
 /// Why an app cannot be set up like this, and which of its settings it is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamlUnfit {
-    /// As in [`SamlConnection`].
+    /// As in [`SamlConnection`], or as the log names what changes of an outside login.
     pub field: &'static str,
     pub detail: String,
 }

@@ -104,6 +104,11 @@ pub fn web_address(value: &Value) -> Read<String> {
     held(value, values::web_address)
 }
 
+/// One that people are sent to, with nothing in it that a browser reads in another way than it looks.
+pub fn link_address(value: &Value) -> Read<String> {
+    held(value, values::link_address)
+}
+
 #[cfg(test)]
 mod tests {
     use hallkeep_core::GroupId;

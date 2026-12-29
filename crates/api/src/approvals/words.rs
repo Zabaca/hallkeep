@@ -8,8 +8,9 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, Permission, Risk, Role, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder,
-    SamlNameHeld, SamlSetUp, by_others, day_and_time, saml_place,
+    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount, SamlAppBefore,
+    SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time, host_in,
+    saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -1353,6 +1354,23 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Change what everyone here needs to sign in. {}",
             settings::say(changes)
         ),
+        // Whoever says yes says whose word is taken for who somebody is.
+        Event::OutsideLoginAdded { login, set_up } if set_up.kind == "saml" => format!(
+            "Add the outside login {}, turned off, which leads to {} by SAML. {}",
+            quoted(&login.name),
+            quoted(log::where_to(set_up)),
+            by_saml(set_up)
+        ),
+        Event::OutsideLoginChanged {
+            login,
+            changes,
+            set_up,
+        } if set_up.kind == "saml" => format!(
+            "Change the outside login {}. {} After that: {}",
+            quoted(&login.name),
+            settings::say(changes),
+            by_saml(set_up)
+        ),
         Event::OutsideLoginTurnedOff {
             login,
             set_up,
@@ -1712,6 +1730,27 @@ fn will(event: &Event, known: &[Known]) -> String {
         // Nobody asks for these, and one that comes later is still told.
         other => format!("It {}.", by_others(&log::did(other))),
     }
+}
+
+/// Where a login by SAML sends people, and whoever has which keys comes in by it.
+fn by_saml(set_up: &OutsideLoginNoted) -> String {
+    let leads = set_up.sign_in_address.as_ref().map_or_else(
+        || "It sends nobody anywhere yet.".to_owned(),
+        |address| {
+            format!(
+                "It sends people to {} to sign in, to the address {}.",
+                quoted(host_in(address)),
+                quoted(address)
+            )
+        },
+    );
+    if set_up.certificates.is_empty() {
+        return format!("{leads} It takes no answers yet.");
+    }
+    format!(
+        "{leads} Whoever has the key to one of these certificates could come in as anybody who uses it: {}.",
+        set_up.certificates.join(", ")
+    )
 }
 
 pub(crate) fn a(role: Role) -> &'static str {
