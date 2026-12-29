@@ -5329,7 +5329,7 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         };
         next = format!("&after={after}");
     }
-    assert!(each.len() > 2);
+    assert!(each.len() == 2);
     assert_eq!(
         (&json!(each), &whole["next"]),
         (&whole["items"], &Value::Null)
