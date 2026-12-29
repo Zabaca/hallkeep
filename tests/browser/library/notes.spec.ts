@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, Page, TestInfo } from "@playwright/test";
 import { Device } from "../device.ts";
-import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
+import { expect, type Hallkeep, listen, setUp, test } from "../hallkeep.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const folder = `${root}examples/app`;
@@ -149,6 +149,9 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
 
     const unread = { data: "{}", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" } };
     expect((await ana.context().request.post(`${notes.url}${lakeside}`, unread)).status()).toBe(400);
+    const file = { multipart: { text: { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") } }, headers: { "sec-fetch-site": "same-origin" } };
+    expect((await ana.context().request.post(`${notes.url}${lakeside}`, file)).status()).toBe(400);
+    for (const path of ["/", lakeside]) expect((await ana.context().request.head(`${notes.url}${path}`)).status()).toBe(200);
 
     // What was typed is not lost when it cannot be kept.
     await text(ana).evaluate((field) => field.removeAttribute("maxlength"));
@@ -198,7 +201,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     // The API goes by the token's organization, and by the role that Hallkeep says now.
     const api = async (method: string, path: string, token: string) => {
       const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-      const body = method === "POST" ? JSON.stringify({ text: "By the API" }) : null;
+      const body = method === "POST" ? JSON.stringify({ text: "By the API </script>" }) : null;
       return (await fetch(`${notes.url}/api${path}`, { method, headers, body })).status;
     };
     const names = await hallkeep.database`SELECT id, name FROM organizations`;
@@ -217,6 +220,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     // from then on the page knows it too.
     await ana.goto(`${notes.url}${lakeside}`);
     await expect(remove(ana)).toHaveCount(2);
+    await expect(ana.getByRole("button", { name: "Remove the note: The oven is" })).toHaveCount(1);
     hallkeep.manage("lakeside-bakery");
     await hallkeep.agentsWaitForNobody();
     hallkeep.run("group", "remove-member", "editors", "--person", "ana@example.com");
@@ -228,6 +232,41 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     expect(await sends(ana, lakeside, { text: "Sent anyway" })).toBe(403);
     expect(await api("POST", lakeside, baker)).toBe(403);
     await expect(ana.locator("li")).toHaveCount(2);
+
+    // The page with React is of one customer. When somebody comes back to it after going over in another tab,
+    // it is covered, and what they typed is there again once they are back.
+    const complaints: string[] = [];
+    const tab = await ana.context().newPage();
+    listen(tab, complaints);
+    const comesBack = () => tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const goesTo = async (title: string) => {
+      await ana.goto(notes.url);
+      await ana.getByRole("button", { name: "Change organization" }).click();
+      await ana.getByRole("link", { name: `Open it in ${title}` }).click();
+      await expect(ana.getByRole("heading", { name: `Notes of ${title}` })).toBeVisible();
+    };
+    await tab.goto(`${notes.url}${lakeside}`);
+    await tab.getByRole("link", { name: "Search them" }).click();
+    await tab.getByLabel("Words in a note").fill("OVEN");
+    await expect(tab.getByRole("status")).toHaveText("1 note");
+    await expect(tab.getByText("The oven is <b>off</b> on Friday")).toBeVisible();
+    await expect(tab.getByRole("link", { name: "Back to the notes" })).toBeVisible();
+    await goesTo("Harbor Books");
+    await comesBack();
+    await expect(tab.getByRole("alert")).toContainText("This page is of Lakeside Bakery.");
+    await expect(tab.getByRole("main").getByRole("heading", { name: "You are at Harbor Books" })).toBeFocused();
+    await expect(tab.getByText("The oven is")).toBeHidden();
+    // What is under the cover is not told of the other customer.
+    await expect(tab.locator("h1", { hasText: "Search" })).toHaveText("Search the notes of Lakeside Bakery");
+    await goesTo("Lakeside Bakery");
+    await comesBack();
+    await expect(tab.getByRole("alert")).toHaveCount(0);
+    await expect(tab.getByText("The oven is")).toBeVisible();
+    await expect(tab.getByLabel("Words in a note")).toHaveValue("OVEN");
+    await goesTo("Harbor Books");
+    await comesBack();
+    await tab.getByRole("button", { name: "Go back to Lakeside Bakery" }).click();
+    await expect(tab.getByRole("heading", { name: "Search the notes of Lakeside Bakery" })).toBeVisible();
 
     // Theo loses his while Hallkeep struggles: nothing is done, no page has the old role, and once it is well
     // again he reads.
@@ -257,6 +296,15 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
         return ana.getByRole("link", { name: "Sign in" }).count();
       })
       .toBe(1);
+    // And nothing is left of the page that she had open.
+    await comesBack();
+    await expect(tab.getByRole("alert")).toContainText("You are signed out");
+    await expect(tab.getByText("The oven is")).toHaveCount(0);
+    // An address of one customer leads back to that one, and Hallkeep does not ask which.
+    await ana.goto(`${notes.url}${harbor}`);
+    await ana.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(ana.getByRole("heading", { name: "Notes of Harbor Books" })).toBeVisible();
+    expect(complaints).toEqual([]);
     // And Theo out of Hallkeep, by signing out in Notes.
     await theo.goto(notes.url);
     await theo.getByRole("button", { name: "Sign out" }).click();
