@@ -99,6 +99,13 @@ const TABLES: &[(&str, &[&str])] = &[
 ];
 const ITS_OWN: &[&str] = &["organization_id"];
 
+/// Somebody of an organization that was brought back, whose address is somebody else's since it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddressWent {
+    pub name: String,
+    pub address: String,
+}
+
 /// Only whoever is there in person: no key has this, whatever its role, and so no app's program either.
 fn may_end(by: &Acting, role: Role) -> bool {
     matches!(by.through(), Through::Session { .. } | Through::Machine) && role == Role::Owner
@@ -227,6 +234,37 @@ impl Store {
             tx.record(by.actor(), &event).await?;
             tx.turn_on_again(by, ended_at).await?;
             Ok((tx.anywhere(), Some(organization)))
+        })
+        .await
+    }
+
+    /// Who of an organization that is back has an address that somebody else has shown to be theirs since it ended:
+    /// they themselves, most often, who belonged nowhere else and began anew elsewhere.
+    ///
+    /// Only for whoever is at the machine, who can read whose an address is already. It tells of people elsewhere, so
+    /// nothing that an organization asks for may call it: a test holds that.
+    pub async fn whose_address_went(
+        &self,
+        id: OrganizationId,
+        ended_at: OffsetDateTime,
+    ) -> Result<Vec<AddressWent>> {
+        self.system(System::Operator, |mut tx| async move {
+            let went: Vec<(String, String)> = sqlx::query_as(
+                "SELECT m.name::text, e.address::text FROM memberships m
+                JOIN person_emails e ON e.person_id = m.person_id
+                WHERE m.organization_id = $1 AND m.ended_at IS NULL
+                    AND e.verified_at IS NULL AND e.given_up_at IS NULL
+                    AND EXISTS (SELECT FROM person_emails o WHERE o.address_key = e.address_key
+                        AND o.person_id <> e.person_id AND o.verified_at >= $2)
+                ORDER BY m.name, e.address_key, m.id",
+            )
+            .bind(id.as_uuid())
+            .bind(ended_at)
+            .fetch_all(tx.connection())
+            .await?;
+            let went = went.into_iter();
+            let went = went.map(|(name, address)| AddressWent { name, address });
+            Ok((tx, went.collect()))
         })
         .await
     }

@@ -131,7 +131,7 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<EndedShown>(),
             end,
         )
-        .more("Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards.")
+        .more("Only an owner who signed in within the last 15 minutes ends it, and never a key. From that moment nobody signs in through it or to an app of it, and every key and invitation of it stops. For 30 days whoever runs Hallkeep can bring it back. Whoever belongs only to this one, and meanwhile signs up or is invited elsewhere with the same address, begins there as somebody new, and the address is then not theirs here any more. Then all that it had is removed for good, its audit log included. So take that out before, with \"GET /api/v1/organizations/{organization}/audit-log/export\" and \"hallkeep export\": nobody reads it here afterwards.")
         .takes::<OrganizationToEnd>(),
     ]
 }

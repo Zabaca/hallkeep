@@ -855,3 +855,170 @@ async fn a_person_who_may_no_more_is_told_what_helps_a_person() {
     assert!(fix.starts_with("Sign in again"), "{fix}");
     assert!(!fix.contains("key"), "{fix}");
 }
+
+/// With a second app, Wiki, which has customers of its own. Gives the short name of their organization.
+async fn with_wiki(place: &mut Place) -> String {
+    place
+        .run(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT md5('wiki')::uuid, o.id, i.id, 'wiki', 'Wiki' FROM organizations o, issuers i
+                WHERE o.name = 'northwind-dental';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, organization_id FROM apps WHERE name = 'wiki';
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                SELECT organization_id, id, id, '{https://notes.example.com/callback}' FROM apps
+                WHERE name = 'wiki'",
+        )
+        .await;
+    let sign_up = format!("{HERE}/apps/wiki/sign-up");
+    let on = place.owner.post(&sign_up, &json!({ "owner": OPS })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    let theirs = "SELECT name FROM organizations WHERE title = 'Customers of Wiki'";
+    place.value(theirs).await
+}
+
+/// Signs up to an app with digits alone, and is in it.
+async fn signs_up_to(place: &Place, app: &str, address: &str, before: usize) -> Browser {
+    let mut browser = place.server.browser();
+    let app = place.value(&format!("SELECT md5('{app}')::uuid")).await;
+    let sign_in = browser.get(&request_of(&app)).await.onward();
+    let to = sign_in.replace("/sign-in?", "/sign-up?");
+    let to = browser.fill_in(&to, &[("address", address)]).await.onward();
+    let digits = place.digits(address, before).await;
+    let name = browser.fill_in(&to, &[("code", &digits)]).await.onward();
+    assert!(name.contains("/name?request="), "{name}");
+    let on = browser.fill_in(&name, &[("name", "Robin New")]).await;
+    assert!(Place::is_opened(&mut browser, &on.onward()).await);
+    browser
+}
+
+/// The same moment for the database and for this machine, whose clocks need not agree to the second.
+const ENDED_A_MINUTE_AGO: &str = "SET session_replication_role = replica;
+    UPDATE organization_ends SET ended_at = ended_at - interval '1 minute'";
+
+/// Robin belonged only to the organization that ended, and signed up elsewhere before it came back. Whoever brings
+/// it back is told, and has what gives Robin the address again.
+#[tokio::test]
+async fn whoever_began_anew_elsewhere_is_named_when_their_organization_is_back() {
+    const ROBIN: &str = "robin.new@example.com";
+    let mut place = Place::open().await;
+    let theirs = with_wiki(&mut place).await;
+    let theirs = theirs.as_str();
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    let was =
+        "SELECT m.person_id FROM memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.title = 'Customers of Wiki' AND m.address = 'robin.new@example.com'";
+    let mut first = signs_up_to(&place, "wiki", ROBIN, 0).await;
+    let mut kim = signs_up_to(&place, "wiki", KIM, 0).await;
+    let was = place.value(was).await;
+
+    // Before the end, whoever ends it reads that this can come about.
+    let (good, said) = command(&["end-organization", theirs]);
+    assert!(
+        !good && said.contains("begins there as somebody new"),
+        "{said}"
+    );
+    assert!(command(&["end-organization", theirs, "--yes"]).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    signs_up_to(&place, "notes", ROBIN, 1).await;
+
+    let (good, said) = command(&["end-organization", theirs, "--take-back"]);
+    assert!(good, "{said}");
+    assert!(said.contains("1 person of it"), "{said}");
+    assert!(said.contains("Robin New, robin.new@example.com"), "{said}");
+    assert!(!said.contains(KIM), "{said}");
+    assert!(
+        said.contains("But for who is named below, whoever was signed in"),
+        "{said}"
+    );
+    let cost = said.find("is then without it").unwrap();
+    let vouches = [
+        format!("hallkeep vouch {ROBIN} --take-back"),
+        format!("hallkeep vouch {ROBIN} --organization {theirs} --yes"),
+    ];
+    for vouch in &vouches {
+        assert!(cost < said.find(vouch.as_str()).unwrap(), "{said}");
+    }
+    // What it says of them and of the others is so.
+    assert_ne!(first.get("/api/v1/me").await.status, 200);
+    assert_eq!(kim.get("/api/v1/me").await.status, 200);
+
+    // The two commands as they are printed, and Robin is again who they were.
+    for vouch in &vouches {
+        let words: Vec<_> = vouch.split(' ').skip(1).collect();
+        let (good, said) = command(&words);
+        assert!(good, "{said}");
+    }
+    let mut last = place.server.browser();
+    let page = last.fill_in("/sign-in/code", &[("address", ROBIN)]).await;
+    let digits = place.digits(ROBIN, 2).await;
+    let page = last.fill_in(&page.onward(), &[("code", &digits)]).await;
+    assert_eq!(page.status, 303, "{}", page.body);
+    let who =
+        "SELECT person_id FROM sessions WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1";
+    assert_eq!(place.value(who).await, was);
+}
+
+/// Nobody is named for whom nothing went, and a program reads who it is as well. The organization is back also when
+/// it cannot be found out, and then that is said.
+#[tokio::test]
+async fn whoever_brings_one_back_is_told_when_nobody_began_anew_and_when_that_is_not_known() {
+    const ROBIN: &str = "robin.new@example.com";
+    let mut place = Place::open().await;
+    let theirs = with_wiki(&mut place).await;
+    let theirs = theirs.as_str();
+    let command = |more: &[&str]| support::run(&place.server.database, more);
+    signs_up_to(&place, "wiki", ROBIN, 0).await;
+    let end = ["end-organization", theirs, "--yes"];
+    let back = ["end-organization", theirs, "--take-back"];
+    let back_json = ["end-organization", theirs, "--take-back", "--json"];
+    let read = |said: &str| serde_json::from_str::<serde_json::Value>(said).unwrap();
+
+    assert!(command(&end).0);
+    let (good, said) = command(&back);
+    assert!(
+        good && said.contains("still is where that has not run out"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("vouch") && !said.contains("But for"),
+        "{said}"
+    );
+    assert!(command(&end).0);
+    let (good, said) = command(&back_json);
+    assert!(good, "{said}");
+    assert_eq!(read(&said)["address_went"], json!([]), "{said}");
+
+    assert!(command(&end).0);
+    place.run(ENDED_A_MINUTE_AGO).await;
+    signs_up_to(&place, "notes", ROBIN, 1).await;
+    let (good, said) = command(&back_json);
+    assert!(good, "{said}");
+    let gone = json!([{ "name": "Robin New", "address": ROBIN }]);
+    assert_eq!(read(&said)["address_went"], gone, "{said}");
+
+    // Refusal: it does not say that nobody did when it could not look.
+    let hidden = "ALTER TABLE person_emails RENAME COLUMN verified_at TO hidden";
+    let shown = "ALTER TABLE person_emails RENAME COLUMN hidden TO verified_at";
+    for (asks, says) in [
+        (&back[..], "could not be looked up"),
+        (&back_json[..], "address_went"),
+    ] {
+        assert!(command(&end).0);
+        place.run(hidden).await;
+        let (good, said) = command(asks);
+        place.run(shown).await;
+        assert!(good && said.contains(says), "{said}");
+        if asks.contains(&"--json") {
+            assert!(read(&said)["address_went"].is_null(), "{said}");
+            assert!(read(&said)["not_looked"].is_string(), "{said}");
+        } else {
+            assert!(
+                said.contains("--take-back") && !said.contains("still is"),
+                "{said}"
+            );
+        }
+        let ended = "SELECT count(*) FROM organization_ends WHERE taken_back_at IS NULL";
+        assert_eq!(place.value(ended).await, "0");
+    }
+}

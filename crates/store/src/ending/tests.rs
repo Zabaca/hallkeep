@@ -2,13 +2,14 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use hallkeep_core::{
     ApprovalFailure, CustomerRow, Customers, Decision, Failure, Holder, Invitations, KeyStorage,
-    Management, NewKey, NotAllowed, Organizations, SamlLogins, SignsUpTo, decide_access,
+    Management, NewKey, NotAllowed, Organizations, PersonId, SamlLogins, SignsUpTo, decide_access,
     decide_again, decide_fully_signed_in, decide_inside, decide_key,
 };
 use sqlx::Executor;
 use time::Duration;
 
 use super::*;
+use crate::Vouched;
 use crate::changes::{functions_with, in_all_files};
 use crate::error::Error;
 use crate::manage::tests::{agent, inside};
@@ -1081,4 +1082,84 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "tries::note_one",
         ]
     );
+}
+
+/// Whose address is somebody else's since the end, and nobody whom that does not concern.
+#[tokio::test]
+async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let went = async |since| {
+        let went = store.whose_address_went(a.organization, since).await;
+        let went = went.unwrap().into_iter();
+        went.map(|one| one.address).collect::<Vec<_>>()
+    };
+    let since = now() - time::Duration::days(3);
+    let none: Vec<String> = Vec::new();
+    // Each address with who is in the organization, whether it still counts as theirs, and since when it is another's.
+    let gives = |address: &str, person: PersonId, counts: bool| {
+        format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), '{}', '{address}', {});",
+            person.as_uuid(),
+            if counts { "now()" } else { "NULL" }
+        )
+    };
+    let takes = |address: &str, ago: &str| {
+        format!(
+            "INSERT INTO people (id, name) VALUES (md5('{address}')::uuid, 'New');
+            INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), md5('{address}')::uuid, '{address}', now() - interval '{ago}');"
+        )
+    };
+    let (member, admin) = (a.member.person, a.admin.person);
+    let theirs = [
+        // Not the address that the organization shows, and written otherwise.
+        gives("Went@example.com", member, false),
+        takes("went@example.com", "1 day"),
+        // Another's before the end.
+        gives("long-ago@example.com", member, false),
+        takes("long-ago@example.com", "4 days"),
+        // Nobody else has shown it.
+        gives("nobodys@example.com", admin, false),
+        gives("still@example.com", admin, true),
+        // They said themselves that it is not theirs.
+        gives("given-up@example.com", admin, false),
+        takes("given-up@example.com", "1 day"),
+        "UPDATE person_emails SET given = false, given_up_at = now() WHERE address = 'given-up@example.com'
+            AND verified_at IS NULL;"
+            .to_owned(),
+        // Of another organization.
+        gives("elsewhere@example.com", fixture.b.member.person, false),
+        takes("elsewhere@example.com", "1 day"),
+    ];
+    database.run(theirs.concat()).await;
+    assert_eq!(went(since).await, ["Went@example.com"]);
+    assert_eq!(went(now()).await, none);
+
+    // What the command names gives it back, although the organization does not show this address.
+    let new = format!(
+        "INSERT INTO memberships (id, organization_id, person_id, name, address)
+        VALUES (gen_random_uuid(), '{}', md5('went@example.com')::uuid, 'New', 'went@example.com')",
+        fixture.b.organization
+    );
+    database.run(new).await;
+    let name = name_of(&fixture, a).await;
+    let taken = store.take_back_address("Went@example.com", now()).await;
+    assert_eq!(taken.unwrap().unwrap().name, "New");
+    let vouched = store.vouch("Went@example.com", Some(&name), true, now());
+    let vouched = vouched.await.unwrap();
+    assert!(matches!(vouched, Vouched::Now(..)), "{vouched:?}");
+    assert_eq!(went(since).await, none);
+
+    database.run("UPDATE person_emails SET verified_at = now() WHERE address = 'long-ago@example.com' AND verified_at IS NOT NULL").await;
+    assert_eq!(went(since).await, ["long-ago@example.com"]);
+    // Nobody who has left.
+    let left = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+        a.member.membership
+    );
+    database.run(left).await;
+    assert_eq!(went(since).await, none);
 }
