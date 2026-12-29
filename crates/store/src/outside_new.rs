@@ -508,9 +508,39 @@ pub(crate) mod tests {
         other.id = Uuid::now_v7();
         let wrong = store.digits_to_join_were_right(&other, shown, now).await;
         assert_eq!(wrong, Ok(None));
+        let elsewhere = ShownCode {
+            browser: [9; 32],
+            ..shown
+        };
+        let wrong = store.digits_to_join_were_right(&unknown, elsewhere, now);
+        assert_eq!(wrong.await, Ok(None));
+        let late = now + time::Duration::minutes(11);
+        let wrong = store.digits_to_join_were_right(&unknown, shown, late);
+        assert_eq!(wrong.await, Ok(None));
+
+        // Those of an account that waits in another browser, brought here with all that belongs to them.
+        let mut theirs = unknown.clone();
+        (theirs.id, theirs.browser) = (Uuid::now_v7(), [9; 32]);
+        let kept = store.keep_unknown_account(&theirs, None, now).await;
+        kept.unwrap();
+        let brought = shows(&fixture, &theirs, "robin@example.com").await;
+        for code in [elsewhere, brought] {
+            let done = joins(store, &unknown, "kims", JoinsBy::Digits(code)).await;
+            assert_eq!(done, Ok(Err(StaysOut::NotShown)));
+        }
+        let mut moved = unknown.clone();
+        moved.browser = [9; 32];
+        let done = joins(store, &moved, "kims", JoinsBy::Digits(shown)).await;
+        assert_eq!(done, Ok(Err(StaysOut::Over)));
+        let over = "UPDATE outside_begun SET expires_at = now() WHERE what = 'unknown'";
+        fixture.database.run(over).await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        assert_eq!(done, Ok(Err(StaysOut::Over)));
+
         // Whoever comes again in this browser begins anew, and the digits went with what they came with.
         came(store, login).await;
-        let left = "SELECT count(*) FROM email_codes WHERE purpose = 'join'";
+        let left = "SELECT count(*) FROM email_codes WHERE account_id = ";
+        let left = format!("{left}'{}'", unknown.id);
         assert_eq!(fixture.database.value(left).await, "0");
     }
 }
