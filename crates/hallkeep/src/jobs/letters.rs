@@ -1,7 +1,12 @@
 //! Sending the letter that is sealed with a job (ticket 13).
 
-use hallkeep_core::{Job, Mailing, OWN_SERVER_GONE, OrganizationId, OwnMailServer, Whose};
-use hallkeep_keys::{KeyRing, OpenError, Sealed, mail_password_place, open_letter};
+use hallkeep_core::{
+    Invitations, Job, LetterLook, Mail, Mailing, OWN_SERVER_GONE, OrganizationId, OwnMailServer,
+    Whose, could_be_a_link,
+};
+use hallkeep_keys::{
+    KeyRing, OpenError, Sealed, TokenHash, TokenKind, mail_password_place, open_letter,
+};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
@@ -24,7 +29,30 @@ pub async fn send(with: &With, job: &Job) -> Result<(), NotDone> {
     is_needed(with, job, true).await?;
     // It opens again with the right key ring, or it never does and is given up with the rest.
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
-    Ok(with.mailer.send(&mail).await?)
+    Ok(with.mailer.send(&looking(with, mail).await?).await?)
+}
+
+/// The letter of an invitation looks as the page that its link leads to, and is told so by the read that
+/// tells that page. No other letter that waits here is of anybody's look.
+async fn looking(with: &With, mut mail: Mail) -> Result<Mail, NotDone> {
+    let link = mail.link.as_ref();
+    let token = link.and_then(|(_, address)| address.rsplit_once("/invitation/"));
+    let hash =
+        token.and_then(|(_, token)| TokenHash::of_presented(TokenKind::Invitation, token).ok());
+    let Some(hash) = hash else {
+        return Ok(mail);
+    };
+    let now = OffsetDateTime::now_utc();
+    let invited = with.store.invited(*hash.as_bytes(), now).await;
+    let invited = invited.map_err(NotDone::silence)?;
+    mail.look = invited.map(|invited| {
+        let owner = invited.shown.owner;
+        LetterLook {
+            title: Some(owner).filter(|title| !could_be_a_link(title)),
+            colour: invited.shown.look.colour,
+        }
+    });
+    Ok(mail)
 }
 
 /// Through the organization's own mail server and never through the installation's, also when its own was
@@ -37,6 +65,7 @@ pub async fn send_own(with: &With, job: &Job, organization: OrganizationId) -> R
     is_needed(with, job, own.server.login.is_none()).await?;
     let own = opened(&with.ring, organization, own).map_err(NotDone::silence)?;
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
+    let mail = looking(with, mail).await?;
     Ok(with.mailer.send_through(&own, &mail, PATIENT).await?)
 }
 
