@@ -3,7 +3,9 @@
 // the two steps are. What goes wrong is said on the page, beside the field it is about.
 
 const form = document.querySelector("form[data-passkey]");
-const button = form.querySelector("button");
+// Where there is a way without a passkey too, the button for one says so by its name. The other sends the form.
+const besides = form.querySelector("button[name=passkey]");
+const button = besides ?? form.querySelector("button");
 const trouble = form.querySelector(".trouble");
 const { passkey, issuer, steps, form: token } = form.dataset;
 let busy = false;
@@ -196,6 +198,7 @@ function check() {
 }
 
 form.addEventListener("submit", async (event) => {
+  if (besides && event.submitter !== besides && !busy) return;
   event.preventDefault();
   if (busy) return;
   busy = true;

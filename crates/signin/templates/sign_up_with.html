@@ -1,0 +1,13 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}{% if choices.is_empty() %}First show that an address is yours{% else %}Which address is it?{% endif %}{% endblock %}
+{% block question %}{% if choices.is_empty() %}First show that an address is yours{% else %}Which address is it?{% endif %}{% endblock %}
+{% block note %}You have not signed up yet.{% endblock %}
+{% block answer %}
+{% if choices.is_empty() %}<p class="big">Whoever signs up to {{ takes.app.title }} has an address that a code has shown to be theirs. You have none yet. Have a code sent to yours, and come back here.</p>
+<div class="stack"><a class="b yes" href="{{ shows }}">Go to how I sign in</a></div>
+{% else %}<p class="big">{{ takes.into_title }} will show the one that you choose as yours, and none of the others.</p>
+<div class="stack">
+{% for (address, to) in &choices %}<a class="b" href="{{ to }}">{{ address }}</a>
+{% endfor %}</div>
+{% endif %}{% endblock %}

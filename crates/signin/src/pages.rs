@@ -610,8 +610,10 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
-    /// The app takes people whom nobody invited, and does not know them.
-    pub takes_new: bool,
+    /// What an app that takes people whom nobody invited is to them.
+    pub takes_people: Option<ToThem>,
+    /// The titles of all that they belong to, whose admins asking goes to. None where the app named one.
+    pub asks_in: Vec<String>,
     /// Whether they asked for it and were given access, so that it is something else that is missing.
     pub said_yes: bool,
     /// What the app will not be told, once it opens.
@@ -676,7 +678,48 @@ pub struct YesPage {
     pub opens_at: String,
 }
 
+impl ToThem {
+    pub fn leads_on(&self) -> bool {
+        matches!(self, Self::InTheirOwnWay { .. } | Self::SignUp { .. })
+    }
+}
+
+/// How somebody whom nobody invited gets into an app that takes people, by who they are.
+pub enum ToThem {
+    /// Said to every session that has no sign-in of its own, whoever they are.
+    InTheirOwnWay {
+        at: String,
+    },
+    SignUp {
+        at: String,
+    },
+    /// Only by the word of an admin of the organization that the app is from.
+    ByOwner {
+        title: String,
+    },
+    /// They belong where people come into.
+    BelongsThere {
+        title: String,
+    },
+    /// They did.
+    WasThere {
+        title: String,
+    },
+}
+
 impl NoAccessPage {
+    /// Whose admins they ask, said where they cannot sign up. Not whether the app is open there.
+    fn whom_they_ask(&self) -> Option<String> {
+        let is_said = self.takes_people.is_some() && !self.leads_on() && self.can_ask();
+        (is_said && !self.asks_in.is_empty()).then(|| listed(&self.asks_in))
+    }
+
+    /// Whether another button than the one to ask leads on.
+    fn leads_on(&self) -> bool {
+        let to_them = self.takes_people.as_ref();
+        to_them.is_some_and(ToThem::leads_on)
+    }
+
     /// Whether the button to ask is here, which then is the one that leads on.
     fn can_ask(&self) -> bool {
         self.asks.iter().any(|ask| ask.may)
@@ -810,6 +853,7 @@ mod tests {
 
     fn page(apps: usize, places: &[(&str, Role)]) -> AppsPage {
         let place = |(organization, role): &(&str, Role)| HomePlace {
+            id: hallkeep_core::OrganizationId::new(),
             organization: (*organization).to_owned(),
             role: *role,
         };
@@ -878,7 +922,7 @@ mod tests {
                 assert!(inside.contains(trouble), "{path:?}");
             }
         }
-        assert_eq!(found, 7);
+        assert_eq!(found, 9);
     }
 
     /// A template with all that it includes.
