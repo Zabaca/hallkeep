@@ -271,6 +271,8 @@ const BACK_TO: &str = "https://login.example.com/outside/7/answer";
 const EMAIL: &str = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
 const PERSISTENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
 const DS: &str = "http://www.w3.org/2000/09/xmldsig#";
+const SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
+const SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const RSA: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 
@@ -350,15 +352,39 @@ impl Assertion {
         )
     }
 
-    fn signed(&self, (algorithm, sign): Signs<'_>) -> String {
-        let hashed = STANDARD.encode(digest(&SHA256, self.text("").as_bytes()));
+    fn signed(&self, signs: Signs<'_>) -> String {
+        self.signed_in_form(signs, EXCLUSIVE, Some(EXCLUSIVE))
+    }
+
+    /// Signed in the forms of these names: of the list of what is signed, and of the assertion. Without a name
+    /// for that one it is the inclusive one.
+    fn signed_in_form(
+        &self,
+        (algorithm, sign): Signs<'_>,
+        of_list: &str,
+        of_assertion: Option<&str>,
+    ) -> String {
+        // The inclusive one has every namespace that is declared around it, whether or not it is used.
+        let around = format!(r#" xmlns:saml="{SAML}" xmlns:samlp="{SAMLP}""#);
+        let mut hashed = self.text("");
+        if of_assertion != Some(EXCLUSIVE) {
+            hashed = hashed.replacen(&format!(r#" xmlns:saml="{SAML}""#), &around, 1);
+        }
+        let hashed = STANDARD.encode(digest(&SHA256, hashed.as_bytes()));
+        let step = |name: &str| format!(r#"<ds:Transform Algorithm="{name}"></ds:Transform>"#);
+        let steps = step(&format!("{DS}enveloped-signature"))
+            + &of_assertion.map_or_else(String::new, step);
         let info = |declares: &str| {
             format!(
-                r##"<ds:SignedInfo{declares}><ds:CanonicalizationMethod Algorithm="{EXCLUSIVE}"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="{algorithm}"></ds:SignatureMethod><ds:Reference URI="#{id}"><ds:Transforms><ds:Transform Algorithm="{DS}enveloped-signature"></ds:Transform><ds:Transform Algorithm="{EXCLUSIVE}"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>{hashed}</ds:DigestValue></ds:Reference></ds:SignedInfo>"##,
+                r##"<ds:SignedInfo{declares}><ds:CanonicalizationMethod Algorithm="{of_list}"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="{algorithm}"></ds:SignatureMethod><ds:Reference URI="#{id}"><ds:Transforms>{steps}</ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>{hashed}</ds:DigestValue></ds:Reference></ds:SignedInfo>"##,
                 id = self.id,
             )
         };
-        let value = STANDARD.encode(sign(info(&format!(r#" xmlns:ds="{DS}""#)).as_bytes()));
+        let mut declares = format!(r#" xmlns:ds="{DS}""#);
+        if of_list != EXCLUSIVE {
+            declares += &around;
+        }
+        let value = STANDARD.encode(sign(info(&declares).as_bytes()));
         self.text(&format!(
             r#"<ds:Signature xmlns:ds="{DS}">{}<ds:SignatureValue>{value}</ds:SignatureValue></ds:Signature>"#,
             info("")
@@ -654,6 +680,33 @@ fn only_a_way_of_signing_that_we_know_is_taken() {
     // Under the name of the other one it is a wrong signature.
     let answer = around(&robin().signed((RSA, &pss)));
     assert_eq!(read(&posted(&answer)).err(), Some(Fault::NotSigned));
+}
+
+/// The inclusive form takes in what is declared around the signed part, where anybody can write. The signatures
+/// here are good ones in that form.
+#[test]
+fn a_signature_over_the_inclusive_form_is_refused_with_what_to_set() {
+    let inclusive = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+    let commented = format!("{inclusive}#WithComments");
+    let newer = "http://www.w3.org/2006/12/xml-c14n11";
+    let sign = |over: &[u8]| rsa(&KEY, &RSA_PKCS1_SHA256, over);
+    let refused = |of_list, of_assertion| {
+        let assertion = robin().signed_in_form((RSA, &sign), of_list, of_assertion);
+        read(&posted(&around(&assertion))).err()
+    };
+    assert_eq!(refused(EXCLUSIVE, Some(EXCLUSIVE)), None);
+    let forms = [inclusive, &commented, newer].map(|other| {
+        [
+            refused(other, Some(EXCLUSIVE)),
+            refused(EXCLUSIVE, Some(other)),
+            refused(other, Some(other)),
+            refused(other, None),
+        ]
+    });
+    assert_eq!(forms, [[Some(Fault::UnfitSignature); 4]; 3]);
+    assert_eq!(refused(EXCLUSIVE, None), Some(Fault::UnfitSignature));
+    let words = Fault::UnfitSignature.to_string();
+    assert!(words.contains("exclusive canonicalization"));
 }
 
 #[test]

@@ -82,6 +82,8 @@ Built 2026-12-29: `outside` in `crates/saml`, with nothing that calls it yet. It
 
 "certificate" and "signature" are one refusal of ours: telling them apart would ask the certificate in the message.
 
-**Not taken, and honest servers that it meets:** an answer in which any attribute holds XML in place of text, such as Shibboleth's `eduPersonTargetedID`. The library reads no such value. The refusal says to leave it out.
+**A reader tried it with 312 answers of their own,** made and signed by three scripts of theirs, and with four million that a program put together at random from 20 honest ones. Of those 510,688 were taken, and nothing came out of any that was not signed.
+
+**Not taken, and honest servers that it meets:** one that signs over the inclusive form of XML, which the refusal names, and an answer in which any attribute holds XML in place of text, such as Shibboleth's `eduPersonTargetedID`. The library reads no such value. The refusal says to leave it out.
 
 **Left:** everything under "What is accepted" that needs a database or a browser, the weekly job, the eight-hour run, and the night run of the fuzzers, which the repository does not have yet for any target.

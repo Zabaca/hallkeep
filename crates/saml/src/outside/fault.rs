@@ -32,7 +32,7 @@ pub enum Fault {
     )]
     NotSigned,
     #[error(
-        "The answer is signed in a way that is no longer safe, or that Hallkeep does not know. Set the other server to RSA or ECDSA with SHA-256, over the whole assertion."
+        "The answer is signed in a way that is no longer safe, or that Hallkeep does not know. Set the other server to RSA or ECDSA with SHA-256, over the whole assertion, and to exclusive canonicalization (exc-c14n)."
     )]
     UnfitSignature,
     #[error(
