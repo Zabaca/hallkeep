@@ -65,6 +65,8 @@ export const commandOf = (requests: readonly Request[]): string | undefined => {
   if (only?.method !== "POST" || app === undefined) return undefined;
   const { person, was = [] } = (only.body ?? {}) as { person?: unknown; was?: unknown };
   if (typeof person !== "string" || !isStrings(was)) return undefined;
+  // Short names and ids of ours. Anything else would be read by a shell in its own way.
+  if (![app, person, ...was].every((one) => /^[a-z0-9][a-z0-9-]*$/.test(one))) return undefined;
   const had = was.map((one) => ` --was ${one}`).join("");
   return `hallkeep saml give-id ${app} --person ${person} --id-there ID${had}`;
 };

@@ -73,5 +73,7 @@ test("whose a name is, is said by a command", () => {
   expect(people({ person: "0193", id_there: "{id}" })).toBe(
     "hallkeep saml give-id wiki --person 0193 --id-there ID",
   );
+  expect(people({ person: "0193; ls", id_there: "{id}" })).toBeUndefined();
+  expect(people({ person: "0193", id_there: "{id}", was: ["$(ls)"] })).toBeUndefined();
   expect(commandOf([request("POST", "/access", { app: "wiki", person: "0193" })])).toBeUndefined();
 });
