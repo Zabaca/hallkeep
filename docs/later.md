@@ -537,3 +537,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The library: when giving back the sign-in that is left hangs, whoever goes over to another customer waits 10 s | Give it back behind them | PR 229 |
 | Signing up: whoever has many /48s of IPv6 counts as many sites (26 use up the letters of one app, 83 those of all) | Count by the network's owner, if it is ever seen | PR 224 |
 | Signing in by SAML takes longer with the number of apps with SAML that the organization has or had: 2.7 ms with 100, 8 with 1,000, 23 with 5,000 | A column with the folded addresses and an index on it, if anybody has thousands | PR 218 |
+| The page for signing up by a link does not say whose customer somebody becomes | Say the app's organization on it, by 43b's line | PR 214 |
