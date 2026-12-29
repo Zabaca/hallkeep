@@ -422,11 +422,11 @@ async fn several_leave(server: &Server, people: &[String], on: Option<&str>, yes
     }
     if !yes {
         let mut would = Vec::new();
-        for (at, id) in ids.iter().enumerate() {
+        for (at, (id, person)) in ids.iter().zip(people).enumerate() {
             match server.ask(before(id)).await {
                 Ok(report) => would.push(report),
                 Err(problem) if is_about_the_one(&problem) => {
-                    faults.push(problem.as_fault(&format!("people[{at}]"), &people[at]));
+                    faults.push(problem.as_fault(&format!("people[{at}]"), person));
                 }
                 Err(problem) => return Err(problem),
             }

@@ -2089,7 +2089,7 @@ async fn several_leave<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "Send fewer at once, and the rest after that.",
         ));
     }
-    let (mut found, mut faults) = (Vec::<(usize, Value)>::new(), Vec::new());
+    let (mut found, mut faults) = (Vec::<(usize, &String, Value)>::new(), Vec::new());
     for (at, named) in sent.people.iter().enumerate() {
         let whom = one_person(asks, named).await.and_then(|whom| {
             if text(&whom, "/ended_at").is_empty() {
@@ -2106,16 +2106,16 @@ async fn several_leave<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             Ok(whom)
                 if found
                     .iter()
-                    .any(|(_, one)| text(one, "/id") == text(&whom, "/id")) => {}
-            Ok(whom) => found.push((at, whom)),
+                    .any(|(_, _, one)| text(one, "/id") == text(&whom, "/id")) => {}
+            Ok(whom) => found.push((at, named, whom)),
             Err(refused) => of_one(&mut faults, at, named, refused)?,
         }
     }
     if !faults.is_empty() {
         return Err(none_of_them(faults));
     }
-    let ids: Vec<&str> = found.iter().map(|(_, one)| text(one, "/id")).collect();
-    let people = || found.iter().map(|(_, one)| person(one));
+    let ids: Vec<&str> = found.iter().map(|(_, _, one)| text(one, "/id")).collect();
+    let people = || found.iter().map(|(_, _, one)| person(one));
     if let Some(on) = &sent.on {
         let ask = Ask::put(["leaving"], json!({ "people": ids, "at": on }));
         let Answer { said, warning } = change(asks, ask).await?;
@@ -2132,12 +2132,12 @@ async fn several_leave<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     }
     // It is refused with the same words as the end would be.
     let mut before = Vec::new();
-    for (at, one) in &found {
+    for (at, named, one) in &found {
         let ask_before =
             Ask::get(["people", text(one, "/id"), "departure"]).with("before", Some("true"));
         match ask(asks, ask_before).await {
             Ok(report) => before.push(report),
-            Err(refused) => of_one(&mut faults, *at, &sent.people[*at], refused)?,
+            Err(refused) => of_one(&mut faults, *at, named, refused)?,
         }
     }
     if !faults.is_empty() {
