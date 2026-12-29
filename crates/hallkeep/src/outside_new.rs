@@ -264,7 +264,7 @@ async fn who_has_an_address_is_said_only_to_whoever_shows_it() {
     let before = people(&all).await;
     let mut told = Vec::new();
     for (address, status, says) in [
-        ("member-a@example.com", 409, "You are here already"),
+        ("member-a@example.com", 409, "You sign in here already"),
         (
             "ended-a@example.com",
             409,
@@ -482,7 +482,7 @@ async fn whoever_is_known_and_invited_joins_as_who_they_are() {
     let (at, page) = goes_invited(&all, &browser, &link, "theirs").await;
     let page = joins(&all, &browser, location(&page)).await;
     assert_eq!(page.status, 409, "{}", page.body);
-    assert!(page.body.contains("You are here already"));
+    assert!(page.body.contains("You sign in here already"));
     let form = format!("form={}", field(&page.body, "form"));
     let sign_in = format!("{at}/sign-in");
     let sent = all.asks(&browser, &sign_in, Some(form)).await;
@@ -504,6 +504,80 @@ async fn whoever_is_known_and_invited_joins_as_who_they_are() {
     }
     assert_eq!(page.status, 200, "{}", page.body);
     assert!(page.body.contains("Join Organization a"), "{}", page.body);
+}
+
+fn form_of(page: &Page) -> String {
+    format!("form={}", field(&page.body, "form"))
+}
+
+/// Whoever had nothing but the login, was ended and is invited again does what the page that turns the account away
+/// says: they come back as who they were by a code to their address, where somebody here takes codes, and as somebody
+/// new by the link anywhere.
+#[tokio::test]
+async fn whoever_had_only_the_login_and_is_invited_back_comes_in_as_the_page_says() {
+    for takes_codes in [true, false] {
+        let all = start().await;
+        let methods = if takes_codes { r#", "email_code""# } else { "" };
+        let rules = format!(
+            r#"UPDATE organizations SET rules = '{{"methods": ["passkey", "outside_login"{methods}], "second_step": false}}'"#
+        );
+        change(&all, &rules).await;
+        let browser = stranger();
+        let at = new(&all, &browser, "kims", ADDRESS).await;
+        let to = shows(&all, &browser, &at, NEW).await;
+        let kim = who(&all, &joins(&all, &browser, &to).await).await;
+        let member = format!("SELECT id FROM memberships WHERE address = '{NEW}'");
+        let member = all.fixture.database.value(member).await;
+        let end = hallkeep_store::testing::end_membership;
+        let member = hallkeep_core::MembershipId::from_uuid(member.parse().unwrap());
+        end(&all.fixture.store, &all.by, member).await.unwrap();
+
+        let link = invited(&all, NEW, true).await;
+        let browser = stranger();
+        let came = comes(&all, &stranger(), "kims", ADDRESS).await;
+        assert_eq!(came.status, 403, "{}", came.body);
+        let says = "I am new here, or cannot sign in that way any more";
+        assert!(came.body.contains(says), "{}", came.body);
+        let by_code = came
+            .body
+            .contains("Sign in there by a code to your email address");
+        assert_eq!(by_code, takes_codes, "{}", came.body);
+        let page = all.asks(&browser, &link, None).await;
+        assert!(
+            page.body.contains(&format!("{link}?new\">{says}</a>")),
+            "{}",
+            page.body
+        );
+        let new = all.asks(&browser, &format!("{link}?new"), None).await;
+        assert!(new.body.contains("Make your passkey"), "{}", new.body);
+
+        // What the first button leads to has no outside login, and a code only where somebody here takes one.
+        let form = format!("form={}", field(&page.body, "form"));
+        let sent = all
+            .asks(&browser, &format!("{link}/sign-in"), Some(form))
+            .await;
+        let page = all.asks(&browser, location(&sent), None).await;
+        assert!(!page.body.contains("/outside/go/"), "{}", page.body);
+        assert_eq!(
+            page.body.contains("/sign-in/code?"),
+            takes_codes,
+            "{}",
+            page.body
+        );
+        if !takes_codes {
+            continue;
+        }
+        let (_, request) = location(&sent).split_once("request=").unwrap();
+        let form = format!("{}&request={request}&address={NEW}", form_of(&page));
+        let asked = all.asks(&browser, "/sign-in/code", Some(form)).await;
+        let (to, _) = location(&asked).split_once('?').unwrap();
+        let code = to.rsplit('/').next().unwrap();
+        // The letter is written by a job.
+        let right = digits(&all, code).await;
+        let form = format!("{}&request={request}&code={right}", form_of(&page));
+        let shown = all.asks(&browser, to, Some(form)).await;
+        assert_eq!(who(&all, &shown).await, kim, "{}", shown.body);
+    }
 }
 
 /// Refusal R60: an invitation counts at its own organization's login, once, and not after it was taken back.

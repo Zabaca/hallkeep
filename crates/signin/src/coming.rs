@@ -509,25 +509,33 @@ pub async fn comes<S: Storage, O: Sends>(
             let reference = new_reference().map_err(Problem::failed)?;
             let noted = app.storage.outside_login_refused(login, person, &reference);
             noted.await.map_err(Problem::stored::<S>)?;
-            let page = belongs_no_more(here, &way.place, &going, Some(reference));
+            let page = belongs_no_more(app, here, &way.place, &going, Some(reference));
             show_as(StatusCode::FORBIDDEN, &page)
         }
         why => Err(app.no_session(here, person, why).await?),
     }
 }
 
-/// For whoever belonged there, and does not any more.
-fn belongs_no_more(
+/// For whoever belonged there, and does not any more. The account does not bring them back, also with an invitation, so
+/// it says what does.
+fn belongs_no_more<S: Storage>(
+    app: &App<S>,
     here: &Here,
     place: &str,
     going: &Going,
     reference: Option<String>,
 ) -> NotInPage {
+    let sign_in = if app.sends_mail && here.site.takes.email_code {
+        "Sign in there by a code to your email address, or with what else you had here. If you cannot,"
+    } else {
+        "Sign in there with what you had here besides this account. If that was nothing,"
+    };
     NotInPage {
         frame: Frame::of(here),
         title: format!("You do not belong to {place} any more"),
-        detail: "If that is wrong, ask an admin there to invite you. Then sign in with a passkey, a password or a code sent to your email address, and join. This account alone does not bring you back."
-            .to_owned(),
+        detail: format!(
+            "If that is wrong, ask an admin there to invite you, and open the link of that invitation. {sign_in} choose \"I am new here, or cannot sign in that way any more\" and make a passkey."
+        ),
         reference,
         again: None,
         another_way: going.another_way(here),

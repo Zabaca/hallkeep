@@ -114,6 +114,7 @@ struct KnownPage {
     frame: Frame,
     at: String,
     login: String,
+    place: String,
     called: String,
 }
 
@@ -188,7 +189,7 @@ impl Waiting {
     }
 
     /// The page that says why somebody does not join. All of it is said only of what they have shown to be theirs.
-    fn stays_out(&self, why: StaysOut) -> Result<Response, Problem> {
+    fn stays_out<S: Storage>(&self, app: &App<S>, why: StaysOut) -> Result<Response, Problem> {
         let told = match why {
             StaysOut::Over => &ACCOUNT_OVER,
             StaysOut::NotShown => &NOT_SHOWN,
@@ -201,12 +202,14 @@ impl Waiting {
                     frame: Frame::of(&self.here),
                     at: self.here.link(&self.path()),
                     login: self.way.login.settings.title.clone(),
+                    place: self.way.place.clone(),
                     called: self.came.called.clone(),
                 };
                 return show_as(StatusCode::CONFLICT, &page);
             }
             StaysOut::HasLeft => {
-                let page = belongs_no_more(&self.here, &self.way.place, &self.came.going, None);
+                let page =
+                    belongs_no_more(app, &self.here, &self.way.place, &self.came.going, None);
                 return show_as(StatusCode::FORBIDDEN, &page);
             }
         };
@@ -423,7 +426,7 @@ async fn page_to_join<S: Storage>(
     let is = waiting(app, here, id).await?;
     match may_join(app, &is, code).await? {
         Ok((_, page)) => show(&page),
-        Err(why) => is.stays_out(why),
+        Err(why) => is.stays_out(app, why),
     }
 }
 
@@ -463,7 +466,7 @@ async fn joins<S: Storage>(
     let is = waiting(app, here, id).await?;
     let (by, page) = match may_join(app, &is, code).await? {
         Ok(may) => may,
-        Err(why) => return is.stays_out(why),
+        Err(why) => return is.stays_out(app, why),
     };
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
@@ -500,7 +503,7 @@ async fn joins<S: Storage>(
         )
         .await?;
     if let Err(why) = done {
-        return is.stays_out(why);
+        return is.stays_out(app, why);
     }
     // Nobody new has lost anything.
     let version = MeansVersion::default();

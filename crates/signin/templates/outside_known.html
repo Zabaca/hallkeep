@@ -1,9 +1,9 @@
 {% extends "door.html" %}
 {% block script %}{% endblock %}
-{% block title %}You are here already{% endblock %}
-{% block question %}You are here already{% endblock %}
+{% block title %}You sign in here already{% endblock %}
+{% block question %}You sign in here already{% endblock %}
 {% block note %}Nobody was signed in, and nothing was changed.{% endblock %}
 {% block answer %}
-<p class="big">Sign in once with what you have. Then you can connect your {{ login }} account <b class="address"><bdi>{{ called }}</bdi></b>.</p>
+<p class="big">Sign in once with what you have. If you belong to {{ place }}, you can connect your {{ login }} account <b class="address"><bdi>{{ called }}</bdi></b> after that. If not, an invitation from there lets you join.</p>
 <form class="stack" method="post" action="{{ at }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Sign in</button></form>
 {% endblock %}
