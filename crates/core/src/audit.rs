@@ -9,9 +9,9 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, PlanId, PreviewId, Proven,
-    Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp,
-    SignInRefusal, SignedInBy,
+    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
+    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
+    SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -646,10 +646,13 @@ pub enum Event {
     /// It is turned off, and brings in nobody.
     OutsideLoginAdded {
         login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
     },
     OutsideLoginChanged {
         login: Named<OutsideLoginId>,
         changes: Vec<Change>,
+        /// As it is with them.
+        set_up: OutsideLoginNoted,
     },
     /// Whoever did this went there and came back, with the login as it is set up now. It signed nobody in.
     OutsideLoginTried {
@@ -657,6 +660,7 @@ pub enum Event {
     },
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
     },
 }
 
@@ -1080,6 +1084,24 @@ mod tests {
             name: "Google".to_owned(),
         };
         let named_google = json!({ "id": id, "name": "Google" });
+        let bare = OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        let whole = OutsideLoginNoted {
+            kind: "open_id".to_owned(),
+            issuer: Some("https://login.example.com".to_owned()),
+            client_id: Some("hallkeep".to_owned()),
+            only: Some("department: sales".to_owned()),
+            lets_in: "everybody".to_owned(),
+        };
+        let told_whole = json!({
+            "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
+            "only": "department: sales", "lets_in": "everybody",
+        });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
             field: "saml.person_id".to_owned(),
@@ -1913,8 +1935,12 @@ mod tests {
             (
                 Event::OutsideLoginAdded {
                     login: google.clone(),
+                    set_up: bare,
                 },
-                json!({ "kind": "outside_login_added", "login": named_google }),
+                json!({
+                    "kind": "outside_login_added", "login": named_google,
+                    "set_up": { "kind": "google", "lets_in": "here_or_invited" },
+                }),
             ),
             (
                 Event::OutsideLoginChanged {
@@ -1924,10 +1950,12 @@ mod tests {
                         from: String::new(),
                         to: "given".to_owned(),
                     }],
+                    set_up: whole.clone(),
                 },
                 json!({
                     "kind": "outside_login_changed", "login": named_google,
                     "changes": [{ "field": "client_secret", "from": "", "to": "given" }],
+                    "set_up": told_whole,
                 }),
             ),
             (
@@ -1937,8 +1965,11 @@ mod tests {
                 json!({ "kind": "outside_login_tried", "login": named_google }),
             ),
             (
-                Event::OutsideLoginRemoved { login: google },
-                json!({ "kind": "outside_login_removed", "login": named_google }),
+                Event::OutsideLoginRemoved {
+                    login: google,
+                    set_up: whole,
+                },
+                json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
             ),
             (
                 Event::SignUpTurnedOn {
@@ -2092,7 +2123,10 @@ mod tests {
                     "back": false, "since": "2027-01-10T12:00:00Z" }),
             ),
             ("saml_key_ended", json!({ "key": id })),
-            ("outside_login_removed", json!({ "login": named })),
+            (
+                "outside_login_removed",
+                json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
+            ),
         ] {
             assert!(ends(kind, told), "{kind}");
         }

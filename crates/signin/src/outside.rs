@@ -18,8 +18,8 @@ use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, BegunTry, Failure, LetsIn, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
-    OutsideLoginToTry, Permission, Try, outside_returns_to, outside_tried_at,
+    Acting, BegunTry, Failure, LetsIn, OutsideKind, OutsideLoginFailure, OutsideLoginId,
+    OutsideLoginSettings, OutsideLoginToTry, Permission, Try, outside_returns_to, outside_tried_at,
 };
 use hallkeep_keys::{Sealed, outside_begun_place, outside_secret_place};
 use hallkeep_outside::{
@@ -43,6 +43,9 @@ const AT: &str = "/outside/try";
 
 /// How many questions to other servers are on their way at once.
 const AT_ONCE: usize = 50;
+/// How many servers are remembered at once. One more takes the place of another, which is asked again when somebody
+/// comes by it.
+const MOST_KNOWN: usize = 100;
 /// How long somebody waits for their turn.
 const WAITS: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long all of the questions of one step may take together, which is less than a request may.
@@ -80,8 +83,9 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
 /// The servers of the outside logins, as this copy knows them.
 struct Others<O> {
     sends: O,
-    /// What each says of itself. It is the same for everybody, and counts for an hour.
-    servers: Mutex<HashMap<OutsideLoginId, Server>>,
+    /// What each says of itself, by the version of the login that it was asked for. It is the same for everybody, and
+    /// counts for an hour.
+    servers: Mutex<HashMap<OutsideLoginId, (i64, Server)>>,
     turns: Semaphore,
 }
 
@@ -90,30 +94,34 @@ impl<O: Sends> Others<O> {
     /// login that was looked up within the hour, so it takes no turn.
     async fn server(
         &self,
-        id: OutsideLoginId,
+        settings: &OutsideLoginSettings,
         login: &Login,
         now: OffsetDateTime,
     ) -> Result<Result<Server, NotFound>, Problem> {
-        if let Some(known) = self.known(id, now) {
+        if let Some(known) = self.known(settings, now) {
             return Ok(Ok(known));
         }
         let found = self.asks(login.look_up(&self.sends, now)).await?;
         if let Ok(server) = &found {
-            self.keep(id, server.clone(), now);
+            self.keep(settings, server.clone(), now);
         }
         Ok(found)
     }
 
-    fn known(&self, id: OutsideLoginId, now: OffsetDateTime) -> Option<Server> {
+    fn known(&self, login: &OutsideLoginSettings, now: OffsetDateTime) -> Option<Server> {
         let servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = servers.get(&id).filter(|server| !server.is_stale(now));
-        known.cloned()
+        let (version, server) = servers.get(&login.id)?;
+        (*version == login.version && !server.is_stale(now)).then(|| server.clone())
     }
 
-    fn keep(&self, id: OutsideLoginId, server: Server, now: OffsetDateTime) {
+    fn keep(&self, login: &OutsideLoginSettings, server: Server, now: OffsetDateTime) {
         let mut servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
-        servers.retain(|_, server| !server.is_stale(now));
-        servers.insert(id, server);
+        servers.retain(|_, (_, server)| !server.is_stale(now));
+        if servers.len() >= MOST_KNOWN && !servers.contains_key(&login.id) {
+            let one = servers.keys().next().copied();
+            one.and_then(|one| servers.remove(&one));
+        }
+        servers.insert(login.id, (login.version, server));
     }
 
     /// Asks when it is its turn, and holds nothing of the database meanwhile.
@@ -136,6 +144,8 @@ struct Trouble {
     detail: String,
     /// The issuer that the server says it is, when that is another one.
     names: Option<String>,
+    /// The issuer as an admin entered it, where the server was not found by it.
+    entered: Option<String>,
 }
 
 impl Trouble {
@@ -152,6 +162,7 @@ impl Trouble {
             whose,
             detail: fault.to_string(),
             names: None,
+            entered: None,
         }
     }
 }
@@ -299,7 +310,7 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         Some(Err(fault)) => Some(Err(NotFound::from(*fault))),
         Some(Ok(used)) => {
             let now = OffsetDateTime::now_utc();
-            Some(others.server(login.settings.id, used, now).await?)
+            Some(others.server(&login.settings, used, now).await?)
         }
     };
     let settings = login.settings;
@@ -316,6 +327,10 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         whoever_runs_it: WHOEVER_RUNS_IT,
         title: settings.title,
     };
+    let entered = match settings.kind {
+        OutsideKind::OpenId { issuer } => Some(issuer),
+        OutsideKind::Google | OutsideKind::GitHub => None,
+    };
     match found {
         None => {}
         Some(Ok(server)) => {
@@ -325,6 +340,7 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         Some(Err(not)) => {
             page.trouble = Some(Trouble {
                 names: not.names.map(|names| names.as_they_say().clone()),
+                entered,
                 ..Trouble::of(not.fault)
             });
         }
@@ -362,7 +378,7 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let id = login.settings.id;
-    let server = match others.server(id, &used, now).await? {
+    let server = match others.server(&login.settings, &used, now).await? {
         Ok(server) => server,
         Err(not) => return failed(not.fault),
     };
@@ -479,7 +495,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
         Ok(kept) => kept,
         Err(fault) => return failed(fault),
     };
-    let mut server = match others.server(begun.login, &used, now).await? {
+    let mut server = match others.server(&login.settings, &used, now).await? {
         Ok(server) => server,
         Err(not) => return failed(not.fault),
     };
@@ -491,7 +507,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
         .asks(came.finish(&others.sends, &mut server, now))
         .await;
     // Also after a fault: it knows when it was last asked for its keys.
-    others.keep(begun.login, server, now);
+    others.keep(&login.settings, server, now);
     let came = said?.and_then(|said| Came::of(&said, &login.settings));
     let came = match came {
         Ok(came) => came,
@@ -540,5 +556,57 @@ mod tests {
         assert_eq!(first.unwrap(), Err(Fault::NoAnswer));
         assert_eq!(second.unwrap_err(), Problem::from(&BUSY));
         assert_eq!(others.turns.available_permits(), 1);
+    }
+
+    /// Refusal R54: at most so many are remembered, each for the version of the login that it was asked for.
+    #[tokio::test]
+    async fn only_so_many_servers_are_remembered() {
+        /// GitHub is not asked what it is.
+        struct Nobody;
+        impl Sends for Nobody {
+            async fn send(
+                &self,
+                _: hallkeep_outside::Request,
+            ) -> Result<hallkeep_outside::Answer, hallkeep_outside::NotSent> {
+                Err(hallkeep_outside::NotSent::NoAnswer)
+            }
+        }
+        let others = Others {
+            sends: Nobody,
+            servers: Mutex::default(),
+            turns: Semaphore::new(1),
+        };
+        let now = OffsetDateTime::now_utc();
+        let back = Url::parse("https://login.example.com/outside/back").unwrap();
+        let login = Login::new(Kind::GitHub, "us", Secret::new("secret"), back).unwrap();
+        let mut settings =
+            OutsideLoginSettings::new(OutsideLoginId::new(), OutsideKind::GitHub, now);
+        for _ in 0..3 * MOST_KNOWN {
+            settings.id = OutsideLoginId::new();
+            others
+                .server(&settings, &login, now)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(others.known(&settings, now).is_some());
+        }
+        assert_eq!(others.servers.lock().unwrap().len(), MOST_KNOWN);
+        settings.version += 1;
+        assert!(others.known(&settings, now).is_none());
+        others
+            .server(&settings, &login, now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(others.servers.lock().unwrap().len(), MOST_KNOWN);
+        // An hour later nothing of it counts, and the next one clears it away.
+        let later = now + time::Duration::hours(1);
+        assert!(others.known(&settings, later).is_none());
+        others
+            .server(&settings, &login, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(others.servers.lock().unwrap().len(), 1);
     }
 }

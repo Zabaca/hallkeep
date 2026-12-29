@@ -89,6 +89,7 @@ impl OutsideLogins for Store {
             tx.save_outside_login(&login, &new.set).await?;
             let event = Event::OutsideLoginAdded {
                 login: named(&login),
+                set_up: (&login).into(),
             };
             tx.record(by.actor(), &event).await?;
             let login = tx.outside_login(login.id).await?;
@@ -116,6 +117,7 @@ impl OutsideLogins for Store {
             let event = Event::OutsideLoginChanged {
                 login: was,
                 changes,
+                set_up: (&is).into(),
             };
             tx.record(by.actor(), &event).await?;
             let is = tx.outside_login(login).await?;
@@ -138,7 +140,10 @@ impl OutsideLogins for Store {
                 .bind(login.as_uuid())
                 .execute(tx.connection())
                 .await?;
-            let event = Event::OutsideLoginRemoved { login: named(&was) };
+            let event = Event::OutsideLoginRemoved {
+                login: named(&was),
+                set_up: (&was).into(),
+            };
             tx.record(by.actor(), &event).await?;
             // It was never on, so nobody came in by it.
             Ok((tx, (), Ended::no_access()))

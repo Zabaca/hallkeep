@@ -296,7 +296,11 @@ Built 2026-12-28: an owner or an admin adds a login by the API, enters its retur
 - **Which server it is never changes.** So the page of one that calls itself something else says to add another login.
 - **`believes_others` comes with part 2.** In part 1 nothing would wait: a login that is off believes nobody, by section 4.
 - **Everything that was begun names its version of the login.** The page looks before it asks the other server, and the store looks once more as it writes down that it was tried.
-- **The document of a server counts an hour in each copy.** Whoever mends something there and tries again within the hour can still read the old fault for keys and addresses that were found, but never for one that was not found: only what was found is kept.
+- **The document of a server counts an hour in each copy.** Whoever mends something there and tries again within the hour can still read the old fault for keys and addresses that were found, but never for one that was not found: only what was found is kept. At most 100 servers are remembered in a copy.
+
+- **The log says where a login leads,** at adding, at every change and at removing: `set_up` has the kind, the issuer, the client ID, what it is narrowed by and whom it lets in, and the sentence names the server. The title is whatever somebody called it.
+- **A server that is not found is shown by its issuer as it was entered,** before anything is said of whoever runs it.
+- **What is known of a server counts for one version of the login.** After a change it is asked anew.
 
 **Checked with:** a server made up in the test, through the pages and the database, that signs with another key, answers another sign-in, speaks to another app or for another server, refuses the secret, or answers nothing. The first test compares every table before and after. Broken by hand, one at a time, and each seen by a test: a session begun by a try, no look at who set off, at which login's address they came back, and at the version.
 

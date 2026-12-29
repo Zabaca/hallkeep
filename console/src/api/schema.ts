@@ -2646,6 +2646,8 @@ export interface components {
             scopes?: string[];
             /** @description What the app sent that was wrong. It is cut, and never a secret, a code or a token. */
             sent?: string | null;
+            /** @description How the outside login is set up, after a change as it is with it. Of one that was removed, how it was. */
+            set_up?: components["schemas"]["OutsideLoginSetUp"];
             /**
              * Format: uuid
              * @description The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that
@@ -4146,6 +4148,34 @@ export interface components {
             claim: string;
             /** @example sales */
             is: string;
+        };
+        /** @description How an outside login is set up. Its title is whatever somebody called it, and this is where it leads. */
+        OutsideLoginSetUp: {
+            /**
+             * @description Absent until the other server has given one out.
+             * @example hallkeep
+             */
+            client_id?: string;
+            /**
+             * @description Of `open_id` alone: the other server by its own name for itself.
+             * @example https://login.northwind.example
+             */
+            issuer?: string;
+            /**
+             * @description `google`, `github` or `open_id`.
+             * @example open_id
+             */
+            kind: string;
+            /**
+             * @description `here_or_invited` or `everybody`.
+             * @example here_or_invited
+             */
+            lets_in: string;
+            /**
+             * @description The claim that it is narrowed by, with what it has to say. Absent when it is open to everybody there.
+             * @example department: sales
+             */
+            only?: string;
         };
         /**
          * @description An outside login to add.

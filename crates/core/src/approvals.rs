@@ -656,7 +656,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
-            Self::OutsideLoginAdded { login } => Some(login.id.as_uuid()),
+            Self::OutsideLoginAdded { login, .. } => Some(login.id.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -1677,6 +1677,13 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let at_google = || crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
         let google = || Named {
             id: crate::OutsideLoginId::new(),
             name: "Google".to_owned(),
@@ -1737,8 +1744,22 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
-            (Event::OutsideLoginAdded { login: google() }, None, admin),
-            (Event::OutsideLoginRemoved { login: google() }, None, admin),
+            (
+                Event::OutsideLoginAdded {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2241,7 +2262,14 @@ mod tests {
             name: "Google".to_owned(),
         };
         let id = login.id.as_uuid();
-        assert_eq!(Event::OutsideLoginAdded { login }.made(), Some(id));
+        let set_up = crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

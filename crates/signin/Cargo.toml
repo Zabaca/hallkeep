@@ -25,6 +25,9 @@ url.workspace = true
 uuid.workspace = true
 webauthn-rs.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
 
