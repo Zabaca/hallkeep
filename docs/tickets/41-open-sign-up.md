@@ -232,13 +232,16 @@ A script is slowed by the network it comes from, by the domain that it bought an
 | The same from one network | 5, then a minute that doubles, 15 at most | no |
 | Letters from one network | 300, one each 10 s | yes |
 | One domain from one network | 120, one each 10 minutes | yes |
-| One app from one network | 125, one each 14 minutes; 20 while more than half of the app's are used | no |
+| One app from one network | 125, one each 14 minutes | no |
+| One app from one site (a /48 of IPv6, or one address of IPv4) | 20 while more than half of the app's are used, one each 14 minutes | no |
 | One app | 1,000, one each 90 s | no |
-| All apps | 3,000, one each 30 s | no |
+| All apps from one site | 20 while more than half of all are used, one each 5 minutes | no |
+| All apps | 3,000, one each 30 s; an app that has no more than 100 open is not held back by it | no |
 | The last button, one network | 50, two a second | yes |
 | The last button, one domain from everywhere | 500, one a minute | only when they joined |
+| The last button, one mailbox, somebody new | 5, one a day | only when they joined |
 
-The three of the app go by the operator's number, 1,000 if nothing is said.
+Those of the app and of all apps go by the operator's number, 1,000 if nothing is said.
 
 **Decided while building**
 
@@ -249,8 +252,12 @@ The three of the app go by the operator's number, 1,000 if nothing is said.
 - **Letters to people who sign up have a quarter of the places** while others wait, and all that others leave. The order was that they never go before a code of somebody known. With none at all, a flood of codes would have kept everybody new out for as long as it lasts, and a quarter costs those who sign in a third more time at most.
 - **A throwaway address is refused before anything is counted or looked up,** and the page says that this kind is given up soon, not that no letter comes: a few on the list pass letters on. Whoever is signed in and invited is let in with it, since an admin chose that address. The page for an address says the same to all, invited or not: whoever is invited opens the link in that letter.
 - **A line for a whole ending** (`com`, `co.uk`) is refused at the start, in the shipped list by a test, and a file may begin with a byte order mark.
+- **A site counts only while few letters are left** (after two readers, 2026-12-29). One proposal was to count all networks of a /48 as one for every letter, the other to do so only while more than half is used. It is the second: phone networks give each phone a network of its own, so the phones of many people who have nothing to do with each other can be one site. Measured with 29 and with 90 networks of one site at five apps: it has 500 letters at each of three apps and none at the others, and an office elsewhere gets its 20. The first would have stopped it at 125.
+- **An app with little open is spared** when all apps together have no letters left, so a flood of one organization's apps does not shut another's. Its letters are counted all the same, so the others wait longer for theirs. That costs the mail server a tenth of an app's number for each such app, and at most as much again as all have.
+- **One mailbox makes five people, then one a day,** counted at the last button and given back when they did not get in. Whoever is invited or signed in does not count.
+- **Whether one app or all are used up** is told on no page, since it says that others here are flooded: one text, one code (`sign_up_held`). The log has them apart. The seconds until the next can go out still differ.
 
-**Whom it still hits by mistake:** more than 120 people with one company's addresses behind one address on one morning. They read when to try again, and that another network helps. An operator can name the domain among the shared ones. The last button takes two a second from one network after the first 50, so an office that presses faster reads "Try again in a moment" and keeps its digits.
+**Whom it still hits by mistake:** a site that has used more than its 20 while an app is short waits until the app is not, so of phones that share one some read that many are signing up from where they are. More than 120 people with one company's addresses behind one address on one morning. They read when to try again, and that another network helps. An operator can name the domain among the shared ones. The last button takes two a second from one network after the first 50, so an office that presses faster reads "Try again in a moment" and keeps its digits.
 
 **Measured:** 125 each of an address that is new, known, invited and ended took 50, 52, 53 and 53 ms in the middle (debug build, a busy Mac).
 
