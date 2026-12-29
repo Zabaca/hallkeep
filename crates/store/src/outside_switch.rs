@@ -258,7 +258,7 @@ impl Tx<InOrganization> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         ApprovalFailure, Approvals, Asked, Failure, OnlyIf, OutsideLogin, OutsideLoginChange,
         OutsideLoginNoted, OutsideLogins, Over, Risk, Role, Yes,
@@ -279,7 +279,16 @@ mod tests {
     }
 
     /// The rules take a passkey and an outside login, and everybody has been here for long.
-    async fn begin() -> Fixture {
+    pub(crate) async fn number(fixture: &Fixture, sql: &str) -> i64 {
+        let mut db = fixture.database.superuser().await;
+        let found = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .fetch_one(&mut db)
+            .await;
+        fixture.database.keep(db).await;
+        found.unwrap()
+    }
+
+    pub(crate) async fn begin() -> Fixture {
         let fixture = Fixture::create().await;
         rules(&fixture, r#"["outside_login", "passkey"]"#).await;
         let long_ago = "DELETE FROM outside_people;
@@ -293,7 +302,12 @@ mod tests {
         fixture.database.run(rules).await;
     }
 
-    async fn connect(fixture: &Fixture, side: &Side, member: &Member, login: OutsideLogin) {
+    pub(crate) async fn connect(
+        fixture: &Fixture,
+        side: &Side,
+        member: &Member,
+        login: OutsideLogin,
+    ) {
         let sql = format!(
             "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
                 VALUES (gen_random_uuid(), '{}', '{}', '{}', 'https://accounts.google.com',
@@ -303,7 +317,7 @@ mod tests {
         fixture.database.run(sql).await;
     }
 
-    async fn make_owner(fixture: &Fixture, side: &Side, member: &Member) {
+    pub(crate) async fn make_owner(fixture: &Fixture, side: &Side, member: &Member) {
         let sql = format!(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
             side.organization, member.membership, side.roles.owner
@@ -723,8 +737,10 @@ mod tests {
             .turn_off_outside_login(&owner, login, &[], now())
             .await;
         assert!(!OutsideLoginNoted::from(&off.unwrap()).on);
-        assert_eq!(remove().await, failed(OutsideLoginFailure::WasUsed));
-        fixture.database.run("DELETE FROM outside_people").await;
+        // Off, it goes with people connected. Each account stays written down without it, so that whoever is ended
+        // later is known by it still.
         assert_eq!(remove().await, Ok::<_, Error>(()));
+        let kept = "SELECT count(*) FROM outside_people WHERE login_id IS NULL";
+        assert_eq!(number(&fixture, kept).await, 1);
     }
 }

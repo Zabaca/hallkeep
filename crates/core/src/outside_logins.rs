@@ -495,8 +495,10 @@ pub enum OutsideLoginFailure {
     SameServer,
     /// People come in by it, so it is turned off before anything but its title changes.
     IsOn,
-    /// Somebody is connected by it, or an agent that it let in goes on.
-    WasUsed,
+    /// The member has no such account, or no more.
+    NoSuchAccount,
+    /// Somebody's own is theirs to take off, on their own page.
+    OwnAccount,
     /// Somebody is connected by it, so whoever could sign for its server could come in as them.
     IsConnected,
     /// Without it no owner could come in any more.
@@ -562,6 +564,17 @@ impl fmt::Debug for BegunTry {
     }
 }
 
+/// An account at another server that somebody here is known by, and whoever may change the organization reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberAccount {
+    pub id: Uuid,
+    /// None once they took it off, or the login was removed. It lets nobody in then, and nobody else can connect it.
+    pub login: Option<Named<OutsideLoginId>>,
+    pub issuer: String,
+    pub address: Option<String>,
+    pub connected_at: OffsetDateTime,
+}
+
 /// An organization's outside logins, as the store keeps them. All of it takes the right to change the
 /// organization, but for reading the settings.
 pub trait OutsideLogins: Storage {
@@ -613,6 +626,24 @@ pub trait OutsideLogins: Storage {
         login: OutsideLoginId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<WhoCameBy, Self::Error>> + Send;
+
+    /// The accounts of somebody who belongs here, also those that are taken off.
+    fn outside_accounts_of(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+    ) -> impl Future<Output = Result<Vec<MemberAccount>, Self::Error>> + Send;
+
+    /// For one that was somebody else's all along. It belongs to nobody from then on, and whoever signed in by it
+    /// as this person is out. Only of somebody who belongs here: of whoever was ended it stays, or they would come
+    /// back as somebody new.
+    fn remove_outside_account(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        account: Uuid,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<MemberAccount, Self::Error>> + Send;
 
     /// The login with its secret, for somebody who may change it.
     fn outside_login_to_try(
