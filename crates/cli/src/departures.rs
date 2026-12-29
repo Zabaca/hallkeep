@@ -481,7 +481,9 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
         let before = departure(&report);
         assert!(before.starts_with("This is what ends when Ana Duarte (ana@example.com) leaves.\n\nThe key that you use goes back to Ana Duarte, so it stops working with this."), "{before}");
         assert!(
-            before.contains("wiki  not in the log  own     open; its proxy will turn those sign-ins away"),
+            before.contains(
+                "wiki  not in the log  own     open; its proxy will turn those sign-ins away"
+            ),
             "{before}"
         );
         assert!(before.contains("They have the roles admin."), "{before}");
