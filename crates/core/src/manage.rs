@@ -162,6 +162,8 @@ pub struct App {
     pub launch_address: Option<String>,
     /// Whether it cannot do without a first and a last name. Nobody is kept out by it: see [`Lacking`].
     pub needs_full_name: bool,
+    /// The name of the template that it was made from. It is told and never decides anything.
+    pub template: Option<String>,
     pub connection: AppConnection,
 }
 
@@ -223,6 +225,8 @@ pub struct NewApp {
     pub outlasts_sign_out: bool,
     pub tell_sign_out_address: Option<String>,
     pub needs_full_name: bool,
+    /// The name of the template that it was made from. It is told and never decides anything.
+    pub template: Option<String>,
 }
 
 /// What to change of an app. What is None stays as it is, and `Some(None)` takes an address away.
@@ -867,6 +871,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection: AppConnection::Oidc(OidcConnection {
                 client_id: "wiki".to_owned(),
                 public: false,

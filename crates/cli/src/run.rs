@@ -502,6 +502,10 @@ pub(crate) fn app_shown(app: &Value) -> String {
         ("Needs first and last name", yes("/needs_full_name")),
         ("Access given", text(app, "/grants")),
     ];
+    let template = text(app, "/template");
+    if !template.is_empty() {
+        about.push(("Made from template", template));
+    }
     let opens = or_not("/launch_address");
     if app.get("saml").is_some_and(|saml| !saml.is_null()) {
         // From the page with a person's apps it is opened with an answer that nobody asked for.
