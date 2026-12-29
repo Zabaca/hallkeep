@@ -902,6 +902,8 @@ noscript .trouble {
   color-scheme: light;
   background: var(--ground);
   border: 1px solid var(--rule);
+  /* Also where the colours are forced, or both grounds would be one. */
+  forced-color-adjust: none;
 }
 .shown.on-dark {
   color-scheme: dark;

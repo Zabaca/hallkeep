@@ -178,6 +178,14 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
         expect(grounds, `${width}`).toEqual(["light", "dark"]);
         expect((await one.boundingBox())?.width, `${width}`).toBeCloseTo(240, 0);
       }
+      // Also for whoever has a screen that forces its own colours.
+      await page.emulateMedia({ forcedColors: "active" });
+      const forced = await then
+        .locator("xpath=ancestor::dd")
+        .locator(".shown")
+        .evaluateAll((all) => all.map((box) => getComputedStyle(box).backgroundColor));
+      expect(new Set(forced).size, `${width}, colours forced`).toBe(2);
+      await page.emulateMedia({ forcedColors: "none" });
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
       await shot(page, `approval-${width}`);
     }
