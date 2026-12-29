@@ -958,7 +958,11 @@ async fn lines<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 impl LineShown {
     fn of(line: ShownLine, told: &dyn AppSetup) -> Self {
-        let can_be_anothers = line.can_be_anothers;
+        let whose = if line.is_still_used {
+            Some(is_somebody_elses())
+        } else {
+            line.can_be_anothers.then(can_be_somebody_elses)
+        };
         Self {
             address: line.address,
             kind: line.kind.into(),
@@ -967,7 +971,7 @@ impl LineShown {
                 .and_then(|kept| told.step(&kept))
                 .map(|step| StepShown::of(step, line.member.iter().chain(&line.others)))
                 .map(|step| StepShown {
-                    why: can_be_anothers.then(can_be_somebody_elses).or(step.why),
+                    why: whose.or(step.why),
                     ..step
                 }),
             person: line.member.map(person),
@@ -1019,6 +1023,15 @@ impl StepShown {
             why: step.why.map(why),
         }
     }
+}
+
+/// Why an account of somebody who left stays as it is, whatever anybody says.
+fn is_somebody_elses() -> Note {
+    Note::new(
+        "still_used",
+        "An address in this account is somebody else's, who still uses the app. Hallkeep leaves the account as it is.",
+        "Look in the app whose it is. If it has to be closed all the same, that can only be done there.",
+    )
 }
 
 /// Why an account of somebody who left is only turned off, and by a person's word.

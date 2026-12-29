@@ -1063,6 +1063,15 @@ async fn an_account_with_the_address_of_somebody_who_uses_it_is_not_closed_unask
             Err(ProvisioningFailure::StillUsed(vec![asked[0].member.id]).into()),
             "{what}"
         );
+        let preview = world.reads(&peer).await;
+        let of_whom = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
+        let lines = world.lines(preview).await;
+        let line = lines.iter().find(of_whom).unwrap();
+        assert_eq!(
+            (line.kind, line.is_still_used, line.can_be_anothers),
+            (Kind::Asks, true, false),
+            "{what}"
+        );
         world.loses_it_elsewhere().await;
         world.yes_to(&[&asked[0]]).await.unwrap();
         world.hours(&peer).await;

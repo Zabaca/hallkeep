@@ -124,6 +124,9 @@ pub struct Line {
     /// Whether the account can be somebody else's who still uses it ([`StillUsed::Unsure`](super::StillUsed::Unsure)), so
     /// that a person is asked first.
     pub can_be_anothers: bool,
+    /// Whether somebody else who still uses the app has an address in it ([`StillUsed::Yes`](super::StillUsed::Yes)), so
+    /// that nothing is done with it.
+    pub is_still_used: bool,
 }
 
 /// All that was worked out from one reading of an app's list.
@@ -181,6 +184,8 @@ pub struct ShownLine {
     pub others: Vec<Named<MembershipId>>,
     /// As in [`Line::can_be_anothers`].
     pub can_be_anothers: bool,
+    /// As in [`Line::is_still_used`].
+    pub is_still_used: bool,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
 }

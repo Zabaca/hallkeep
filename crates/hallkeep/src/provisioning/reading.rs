@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use hallkeep_core::provisioning::{
-    Everybody, Kind, Line, NewPreview, OwnConnection, Side, State, Stopped, ToRead,
+    Everybody, Kind, Line, NewPreview, OwnConnection, Side, State, StillUsed, Stopped, ToRead,
 };
 use hallkeep_core::{Job, MembershipId};
 use hallkeep_scim::{AccountId, App, Fault, Listing, Person, Profile, Sends, Should, Step, Waits};
@@ -14,8 +14,8 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use super::{
-    Accounts, Stop, asked_about, has_none, is_still_asked, is_waiting, later, leaving, now,
-    of_the_app, person, waits_of,
+    Accounts, Stop, Touched, asked_about, beside, has_none, is_still_asked, is_waiting, later,
+    leaving, now, of_the_app, person, turned_off_if, waits_of,
 };
 use crate::jobs::NotDone;
 
@@ -124,6 +124,7 @@ fn worked_out(
             kind,
             step: Some(serde_json::to_string(step).map_err(NotDone::silence)?),
             can_be_anothers: false,
+            is_still_used: false,
         });
     }
     for one in people.iter().filter(|one| told(one).is_none()) {
@@ -132,6 +133,7 @@ fn worked_out(
             kind: Kind::NotTold,
             step: None,
             can_be_anothers: false,
+            is_still_used: false,
         });
     }
     for account in &preview.not_known {
@@ -145,6 +147,7 @@ fn worked_out(
             },
             step: Some(json!({ "account": account, "of": of }).to_string()),
             can_be_anothers: false,
+            is_still_used: false,
         });
     }
     let left_out = preview.left_out.iter();
@@ -239,19 +242,31 @@ impl<S: Sends> Accounts<'_, S> {
             if still_have.contains(&id) {
                 line.kind = Kind::Stays;
             } else if line.kind != Kind::Asks {
-                self.mark_as_unsure(id, line).await?;
+                self.mark_whose_it_can_be(id, line).await?;
             }
         }
         Ok(())
     }
 
-    /// An account that can be somebody else's is not closed before a person has said so, and not deleted.
-    async fn mark_as_unsure(&self, id: MembershipId, line: &mut Line) -> Result<(), NotDone> {
+    /// An account that can be somebody else's is not closed before a person has said so, and not deleted. One that somebody
+    /// else still uses is left as it is, also after a yes.
+    async fn mark_whose_it_can_be(&self, id: MembershipId, line: &mut Line) -> Result<(), NotDone> {
         let step = line.step.as_deref().map(serde_json::from_str::<Step>);
         let Some(step) = step.transpose().map_err(NotDone::silence)? else {
             return Ok(());
         };
-        let (now, is_unsure) = self.or_turned_off(id, step.clone()).await?;
+        let Step::Close { account, .. } = &step else {
+            return Ok(());
+        };
+        let is_used = self
+            .still_used(&Touched::new(id, account, beside(&step)))
+            .await?;
+        if is_used == StillUsed::Yes {
+            line.kind = Kind::Asks;
+            line.is_still_used = true;
+            return Ok(());
+        }
+        let (now, is_unsure) = turned_off_if(is_used, step.clone());
         if now != step {
             line.step = Some(serde_json::to_string(&now).map_err(NotDone::silence)?);
             line.kind = now.kind();

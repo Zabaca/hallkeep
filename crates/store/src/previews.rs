@@ -159,9 +159,9 @@ impl Tx<InOrganization> {
                 "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
                 SELECT $1, $2, ($3 + n - 1)::integer, member,
                     jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb,
-                        'can_be_anothers', can_be_anothers)
-                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::boolean[]) WITH ORDINALITY
-                    AS each (member, kind, should, step, can_be_anothers, n)",
+                        'can_be_anothers', can_be_anothers, 'is_still_used', is_still_used)
+                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::boolean[], $9::boolean[]) WITH ORDINALITY
+                    AS each (member, kind, should, step, can_be_anothers, is_still_used, n)",
             )
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -171,6 +171,7 @@ impl Tx<InOrganization> {
             .bind(each(some, |line| line.member.map(|(_, side)| side.as_str())))
             .bind(each(some, |line| line.step.as_deref()))
             .bind(each(some, |line| line.can_be_anothers))
+            .bind(each(some, |line| line.is_still_used))
             .execute(self.connection())
             .await?;
         }
@@ -353,6 +354,7 @@ impl Previews for Store {
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
                     coalesce((s.step -> 'can_be_anothers')::boolean, false) AS can_be_anothers,
+                    coalesce((s.step -> 'is_still_used')::boolean, false) AS is_still_used,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -388,6 +390,7 @@ impl Previews for Store {
                     // A later version has others. Whoever does not know what it is has to look.
                     kind: kind.unwrap_or(Kind::Asks),
                     can_be_anothers: row.try_get("can_be_anothers")?,
+                    is_still_used: row.try_get("is_still_used")?,
                     step: row.try_get("step")?,
                 })
             };

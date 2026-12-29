@@ -5356,7 +5356,12 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(unsure).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "can_be_anothers");
+    let used = "UPDATE provisioning_steps SET step = step || '{ \"is_still_used\": true }'";
+    api.fixture.database.run(used).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "still_used");
     let told = api.get(&lines, &agent).await;
+    assert!(!told.text.contains("still_used"), "{}", told.text);
     assert!(!told.text.contains("can_be_anothers"), "{}", told.text);
     for theirs in ["office@example.com", "robin@example.com", "strange"] {
         assert!(!told.text.contains(theirs), "{}", told.text);

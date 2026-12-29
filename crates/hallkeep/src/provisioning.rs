@@ -863,17 +863,8 @@ impl<S: Sends> Accounts<'_, S> {
             return Ok((step, false));
         };
         let touched = Touched::new(own, account, beside(&step));
-        if self.still_used(&touched).await? != StillUsed::Unsure {
-            return Ok((step, false));
-        }
-        if !account.is_open {
-            return Ok((Step::Nothing, false));
-        }
-        let mut step = step;
-        if let Step::Close { how, .. } = &mut step {
-            *how = Closing::Deactivate;
-        }
-        Ok((step, true))
+        let is_used = self.still_used(&touched).await?;
+        Ok(turned_off_if(is_used, step))
     }
 
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
@@ -1004,6 +995,21 @@ impl<S: Sends> Accounts<'_, S> {
         }
         Ok(None)
     }
+}
+
+/// What [`Accounts::or_turned_off`] gives, where it is known whether somebody still uses the account that is closed.
+fn turned_off_if(is_used: StillUsed, mut step: Step) -> (Step, bool) {
+    let Step::Close { account, how, .. } = &mut step else {
+        return (step, false);
+    };
+    if is_used != StillUsed::Unsure {
+        return (step, false);
+    }
+    if !account.is_open {
+        return (Step::Nothing, false);
+    }
+    *how = Closing::Deactivate;
+    (step, true)
 }
 
 /// An account that is closed, or is somebody's from now on, and who else has to do with it.
