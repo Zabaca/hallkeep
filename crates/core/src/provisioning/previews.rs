@@ -197,8 +197,8 @@ pub trait Previews: Storage {
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<Look, Self::Error>> + Send;
 
-    /// The lines of a preview from this place on, of this kind alone if one is given. An agent gets those of the people here, without what the app has of
-    /// them, and of all other accounts no more than how many there are.
+    /// The lines of a preview from this place on, of this kind alone if one is given. An agent gets those of the people
+    /// here, without what the app has of them, and of all other accounts no more than how many there are.
     fn preview_lines(
         &self,
         by: &Acting,
