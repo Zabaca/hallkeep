@@ -253,11 +253,26 @@ async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone
         world.yes_to(&[question]).await.unwrap();
         for _ in 0..3 {
             world.hours(&peer).await;
-            world.is_a_day_later().await;
+            world.wants().await;
             assert!(is_there().await, "{what}");
             assert!(!is_open(&peer, &id).await, "{what}");
             assert_eq!(world.asked().await.len(), 0, "{what}");
         }
+        // Also where it was turned off to be deleted by another yes, before anybody knew.
+        let waits = question.waits.as_ref().unwrap();
+        let waits = waits.replace("\"is_open\": true", "\"is_open\": false");
+        let waits = waits.replace("\"deactivate\"", "\"delete\"");
+        assert!(waits.contains("\"is_open\": false") && waits.contains("\"delete\""));
+        world
+            .run(&format!(
+                "UPDATE app_accounts SET waits = '{waits}', waits_since = now() WHERE account_id = '{id}'"
+            ))
+            .await;
+        assert_eq!(world.asked().await.len(), 1, "{what}");
+        world.wants().await;
+        world.hours(&peer).await;
+        assert!(is_there().await, "{what}");
+        assert_eq!(world.asked().await.len(), 0, "{what}");
     }
 }
 

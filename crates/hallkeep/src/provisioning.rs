@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -592,7 +593,7 @@ impl<S: Sends> Accounts<'_, S> {
             person.clone_from(theirs);
         }
         let asked = leaving::asked(&person, before, &to.had, is_free);
-        let mut found = app.look_up(self.sends, &person, &among, now()).await?;
+        let mut found = apart(|| app.look_up(self.sends, &person, &among, now())).await?;
         if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
             found = Step::Nothing;
         }
@@ -600,18 +601,18 @@ impl<S: Sends> Accounts<'_, S> {
         if has_none(&found)
             && let Some(asked) = asked_about(&person, before, is_free)
         {
-            let there = app.look_up(self.sends, &asked, &among, now()).await?;
+            let there = apart(|| app.look_up(self.sends, &asked, &among, now())).await?;
             if is_still_asked(&there) {
                 (found, person) = (there, asked);
             }
         }
         // Of an account that cannot be told from that of whoever had their address before.
         let mut is_unsure;
-        (found, is_unsure) = self.or_turned_off(&person, found).await?;
+        (found, is_unsure) = apart(|| self.or_turned_off(&person, found)).await?;
         let mut others = Vec::new();
         for one in &asked {
-            let step = app.look_at(self.sends, one, &among, now()).await?;
-            let (step, _) = self.or_turned_off(one, step).await?;
+            let step = apart(|| app.look_at(self.sends, one, &among, now())).await?;
+            let (step, _) = apart(|| self.or_turned_off(one, step)).await?;
             if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
                 others.push((id, step));
             }
@@ -626,7 +627,7 @@ impl<S: Sends> Accounts<'_, S> {
                 .into_iter()
                 .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
             person = only.unwrap_or(person);
-            (found, is_unsure) = self.or_turned_off(&person, found).await?;
+            (found, is_unsure) = apart(|| self.or_turned_off(&person, found)).await?;
         }
         if is_unsure {
             app = app.turning_off();
@@ -658,9 +659,7 @@ impl<S: Sends> Accounts<'_, S> {
             && person.should != Should::HaveNone
         {
             let everybody = everybody(Instant::now()).await?;
-            let taken = self
-                .take_over(&app, to, &person, seen, &everybody, None)
-                .await?;
+            let taken = apart(|| self.take_over(&app, to, &person, seen, &everybody, None)).await?;
             return settled(Some(&taken), None);
         }
         if let Some((from, seen)) = agreed.and_then(handed_over)
@@ -743,13 +742,13 @@ impl<S: Sends> Accounts<'_, S> {
         };
         let mut question = None;
         let taken = if turns_off {
-            let asks = self.turn_off(&app, &sends, &person, &step, &among).await;
+            let asks = apart(|| self.turn_off(&app, &sends, &person, &step, &among)).await;
             asks.map(|asks| {
                 question = Some(asks).filter(|asks| *asks != Step::Nothing);
                 None
             })
         } else {
-            match app.take(&sends, &person, &step, now()).await {
+            match apart(|| app.take(&sends, &person, &step, now())).await {
                 Err(Fault::Different) if is_agreed => Err(Stop::NotAsAgreed),
                 taken => taken.map(|taken| taken.account).map_err(Stop::from),
             }
@@ -846,11 +845,11 @@ impl<S: Sends> Accounts<'_, S> {
             has_id_of_ours: touched.has_id_of_ours,
             addresses: &touched.addresses,
         };
-        let is_used = self
-            .store
-            .still_used(of.0, of.1, touched.own, &touched.others, &account)
-            .await;
-        Ok(is_used.map_err(NotDone::silence)?)
+        let is_used = apart(|| {
+            self.store
+                .still_used(of.0, of.1, touched.own, &touched.others, &account)
+        });
+        Ok(is_used.await.map_err(NotDone::silence)?)
     }
 
     /// The step, and whether the account that it closes may be that of somebody who had this person's address before and
@@ -1111,6 +1110,12 @@ impl<S: Sends> Sends for AsRead<'_, S> {
         }
         self.accounts.sends.send(request).await
     }
+}
+
+/// The work on the heap, and begun there: all that it holds between two requests is a lot for the stack of whoever waits
+/// for it.
+fn apart<F: Future>(begin: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(begin())
 }
 
 fn can_come_late() -> NotDone {
