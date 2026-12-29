@@ -368,7 +368,7 @@ Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off,
 
 - **No name stands beside "has nothing else".** Section 5 names the owner among them. What somebody has to sign in with is theirs (ticket 24), so it is counted, and whoever joined within seven days or has not said that their address is theirs is counted apart.
 - **A new secret for one that is on is in 2b-2,** with everything else that takes an owner's word. Until then it is refused like any other change.
-- The agents are listed by the logins that stood behind a key. **Not listed:** a passkey that somebody added while they were in by the login, whom they invited, and what they changed. The audit log has it, and the text of the address says so.
+- The agents are listed by the logins that stood behind a key. **Not listed:** whom somebody invited while they were in by the login, and what they changed. The audit log has it, and the text of the address says so. A passkey is not among it, since adding one asks for means of one's own.
 
 **Not there yet**
 

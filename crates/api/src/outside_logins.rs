@@ -113,7 +113,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LetInShown>(),
             let_in,
         )
-        .more("It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have added a passkey, invited somebody or made them an admin: that is in the audit log."),
+        .more("It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have invited somebody or made them an admin: that is in the audit log."),
     ]
 }
 

@@ -1342,7 +1342,7 @@ export interface paths {
         };
         /**
          * Shows whom an outside login let in, and the agents that go on without it.
-         * @description It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have added a passkey, invited somebody or made them an admin: that is in the audit log. Needs the permission `change_organization`.
+         * @description It says the same while the login is on and when it is off. What else somebody has to sign in with is theirs, and only counted here. Whoever came in by it may also have invited somebody or made them an admin: that is in the audit log. Needs the permission `change_organization`.
          */
         get: operations["get_outside_login_let_in"];
         put?: never;
