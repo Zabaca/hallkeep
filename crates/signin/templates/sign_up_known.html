@@ -31,4 +31,4 @@
 <p><a href="{{ frame.issuer }}{{ asked.at("/sign-up") }}&amp;new">I have never signed in here</a></p>
 </details>
 {% endblock %}
-{% macro same() %}{% include "going.html" %}<input type="hidden" name="session" value="{{ session }}">{% if let Some((id, _)) = address %}<input type="hidden" name="with" value="{{ id }}">{% endif %}{% endmacro %}
+{% macro same() %}{% include "going.html" %}<input type="hidden" name="into" value="{{ comes_into.said }}"><input type="hidden" name="session" value="{{ session }}">{% if let Some((id, _)) = address %}<input type="hidden" name="with" value="{{ id }}">{% endif %}{% endmacro %}

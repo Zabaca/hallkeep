@@ -372,7 +372,9 @@ The pages for an app where each makes an organization of their own, and what the
 
 **Checked with:** the tests at R57, and 19 deciding lines broken by hand, each of which turns a test red.
 
-**Not checked:** the pages in a browser, on a phone and with a screen reader.
+The pages of somebody new were walked through in Chromium, at the width of a phone and of a desk, light and dark, with axe.
+
+**Not checked:** the page of somebody signed in who makes their own, in a browser; a screen reader; other browsers.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
