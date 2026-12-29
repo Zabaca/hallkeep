@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
@@ -17,6 +18,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
+use hallkeep_scim::Sends;
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -77,10 +79,44 @@ impl ReadsMetadata for Metadata {
     }
 }
 
+/// Apps that speak SCIM and have nobody in them, but for those whose host says something else. It counts what it is asked.
+struct Apps(Arc<AtomicUsize>);
+
+impl Sends for Apps {
+    async fn send(
+        &self,
+        request: hallkeep_scim::Request,
+    ) -> Result<hallkeep_scim::Answer, hallkeep_scim::NotSent> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let nobody = r#"{ "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"], "totalResults": 0, "Resources": [] }"#;
+        let (status, body) = match request.address.host_str().unwrap_or_default() {
+            "silent.example.com" => return Err(hallkeep_scim::NotSent::NoAnswer),
+            "stuck.example.com" => std::future::pending().await,
+            "slow.example.com" => {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                (200, nobody)
+            }
+            "busy.example.com" => (429, ""),
+            "elsewhere.example.com" => (302, ""),
+            "page.example.com" => (200, "<html>Welcome</html>"),
+            _ if request.authorization().ends_with("-refused") => (401, ""),
+            _ if request.authorization().ends_with("-reads") => (403, ""),
+            _ => (200, nobody),
+        };
+        Ok(hallkeep_scim::Answer {
+            status,
+            retry_after: None,
+            body: body.into(),
+        })
+    }
+}
+
 struct Api {
     fixture: Fixture,
     base: String,
     http: reqwest::Client,
+    /// How often an app was asked.
+    asked: Arc<AtomicUsize>,
 }
 
 /// How a request says who sends it.
@@ -179,7 +215,12 @@ impl Api {
             fixture.store.begin_saml(&by, &key, now).await.unwrap();
         }
         let store = fixture.store.clone();
-        let router = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml)).routes();
+        let asked = Arc::default();
+        let apps = hallkeep_scim::Setup {
+            sends: Apps(Arc::clone(&asked)),
+        };
+        let api = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml), Arc::new(apps));
+        let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -187,6 +228,7 @@ impl Api {
             fixture,
             base,
             http: reqwest::Client::new(),
+            asked,
         }
     }
 
@@ -5393,4 +5435,294 @@ async fn an_answer_to_an_offer_of_one_that_has_ended_does_not_tell_that_it_has()
     assert_eq!(answers(id).await, expected);
     assert_eq!(answers(id).await, expected);
     assert_eq!(api.get(&log, &theirs).await.good(), logged);
+}
+
+/// Refusal R40. An app is tried before it is connected, and what cannot be is neither sent anywhere nor written down: the
+/// address of some has a key in it.
+#[tokio::test]
+async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let person = api.console(a.admin.person).await;
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let gone = api.delete(&path, &person).await.good();
+    assert_eq!(
+        (&gone["state"], &gone["known"]),
+        (&json!("not_connected"), &json!(1))
+    );
+    assert_eq!(codes(&gone["notes"]), ["accounts_stay"]);
+    let none = api.get(&path, &person).await.good();
+    assert_eq!(none["connection"], Value::Null);
+    assert_eq!(none["version"], gone["version"]);
+    assert_eq!(codes(&none["notes"]), ["app_not_provisioned"]);
+    assert_eq!(
+        api.delete(&path, &person).await.problem(),
+        "app_not_provisioned"
+    );
+
+    let (good, token) = ("https://app.example.com/scim/v2", "sesame-opens-this");
+    let log = async || {
+        let log = api
+            .get(&format!("{HERE}/audit-log?limit=200"), &person)
+            .await;
+        log.text
+    };
+    let (before, mut said) = (log().await, Vec::new());
+    let long = format!("https://app.example.com/{}", "a".repeat(1024));
+    // Not one of these is asked for anything.
+    for address in [
+        "https://app.example.com/scim?key=sesame-opens-this",
+        "https://app.example.com/scim#sesame-opens-this",
+        "https://robin:sesame-opens-this@app.example.com/scim",
+        "http://app.example.com/scim",
+        "ftp://app.example.com/scim",
+        "app.example.com/scim",
+        "https://app.example.com/sc im",
+        "https://app.example.com/\u{a0}scim",
+        "",
+        &long,
+    ] {
+        let refused = api
+            .patch(
+                &path,
+                json!({ "address": address, "token": token }),
+                &person,
+            )
+            .await;
+        assert_eq!(refused.status, 422, "{address}: {}", refused.text);
+        assert_eq!(refused.json()["field"], "address", "{address}");
+        assert_eq!(refused.problem(), "request_wrong", "{address}");
+        said.push(refused.text);
+    }
+    for wrong in [
+        "",
+        "sesame opens",
+        "sesame\nopens",
+        "s\u{e9}same",
+        &"a".repeat(4097),
+    ] {
+        let refused = api
+            .patch(&path, json!({ "address": good, "token": wrong }), &person)
+            .await;
+        assert_eq!(refused.json()["field"], "token", "{wrong}");
+        assert_eq!(refused.problem(), "request_wrong", "{wrong}");
+    }
+    for (body, field) in [
+        (json!({}), "address"),
+        (json!({ "address": good }), "token"),
+        (json!({ "token": token }), "address"),
+        (
+            json!({ "address": good, "token": token, "closing": "remove" }),
+            "closing",
+        ),
+        (
+            json!({ "address": good, "token": token, "ways": { "changes": "post" } }),
+            "ways.changes",
+        ),
+    ] {
+        let refused = api.patch(&path, body.clone(), &person).await;
+        assert_eq!(refused.status, 422, "{body}");
+        assert_eq!(refused.json()["field"], field, "{body}");
+    }
+    assert_eq!(api.asked.load(Ordering::SeqCst), 0);
+    // These are asked, and do not let it in.
+    for (address, token, code, field) in [
+        (good, "sesame-refused", "request_wrong", json!("token")),
+        (good, "sesame-reads", "request_wrong", json!("token")),
+        (
+            "https://elsewhere.example.com/scim",
+            token,
+            "request_wrong",
+            json!("address"),
+        ),
+        (
+            "https://page.example.com/scim",
+            token,
+            "request_wrong",
+            json!("address"),
+        ),
+        (
+            "https://silent.example.com/scim",
+            token,
+            "app_does_not_answer",
+            Value::Null,
+        ),
+        (
+            "https://busy.example.com/scim",
+            token,
+            "app_does_not_answer",
+            Value::Null,
+        ),
+        (
+            "https://stuck.example.com/scim",
+            token,
+            "app_does_not_answer",
+            Value::Null,
+        ),
+    ] {
+        let refused = api
+            .patch(
+                &path,
+                json!({ "address": address, "token": token }),
+                &person,
+            )
+            .await;
+        assert_eq!(refused.json()["field"], field, "{address}");
+        assert_eq!(refused.problem(), code, "{address}");
+        assert!(
+            refused.text.contains("Nothing was saved"),
+            "{}",
+            refused.text
+        );
+        said.push(refused.text);
+    }
+    assert_eq!(api.asked.load(Ordering::SeqCst), 7);
+    assert_eq!(log().await, before);
+    assert_eq!(api.get(&path, &person).await.good(), none);
+
+    let new = json!({ "address": good, "token": token, "ways": { "changes": "put" } });
+    let made = api.patch(&path, new, &person).await;
+    said.push(made.text.clone());
+    let first = version(&made);
+    let made = made.good();
+    assert_eq!(made["state"], "setting_up");
+    assert_eq!(codes(&made["notes"]), ["provisioning_not_agreed"]);
+    let connection = &made["connection"];
+    assert_eq!(
+        (&connection["address"], &connection["closing"]),
+        (&json!(good), &json!("deactivate"))
+    );
+    assert_eq!(connection["puts_right"], false);
+    // What is left out stays, also of the ways.
+    let change = json!({ "puts_right": true, "ways": { "keeps_user_name": false } });
+    let changed = api.patch(&path, change, &person).await;
+    assert_eq!(changed.header("etag"), etag(first + 1));
+    let changed = changed.good()["connection"].clone();
+    assert_eq!(changed["ways"]["changes"], "put");
+    assert_eq!(changed["ways"]["keeps_user_name"], false);
+    assert_eq!(changed["address"], good);
+    // The token goes to no host but the one that it was given for, and an address is looked at without one too.
+    for (address, code) in [
+        ("https://evil.example.com/scim", "token_needed_again"),
+        (
+            "https://app.example.com/scim?key=sesame-opens-this",
+            "request_wrong",
+        ),
+    ] {
+        let refused = api
+            .patch(&path, json!({ "address": address }), &person)
+            .await;
+        assert_eq!(refused.problem(), code, "{address}");
+        said.push(refused.text);
+    }
+    assert_eq!(api.asked.load(Ordering::SeqCst), 8);
+    said.push(api.get(&path, &person).await.text);
+    said.push(log().await);
+    for said in said {
+        assert!(!said.contains("sesame"), "{said}");
+    }
+    let kept = "SELECT count(*) FROM provisioning WHERE position('sesame'::bytea in token) > 0";
+    assert_eq!(api.fixture.database.value(kept).await, "0");
+
+    // A token that was tried at one address is not saved with another one, which somebody gave it meanwhile.
+    let slow = json!({ "address": "https://slow.example.com/scim", "token": token });
+    api.patch(&path, slow, &person).await.good();
+    let meanwhile = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let other = json!({ "address": good, "token": "sesame-of-another" });
+        api.patch(&path, other, &person).await.good()
+    };
+    let late = json!({ "token": token });
+    let (late, now) = tokio::join!(api.patch(&path, late, &person), meanwhile);
+    assert_eq!(late.problem(), "version_old");
+    assert_eq!(api.get(&path, &person).await.good(), now);
+
+    // Whoever may not change this app has nobody asked, a key that is good for another app alone too.
+    let asked_before = api.asked.load(Ordering::SeqCst);
+    let robot = api.admin(a).await;
+    let give = json!({ "address": "https://elsewhere.example.com/scim", "token": token });
+    let told = api.patch(&path, give.clone(), &robot).await;
+    // It is told what a person is, in the words that are written here.
+    assert_eq!(told.problem(), "request_wrong");
+    assert!(!told.text.contains("302"), "{}", told.text);
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before + 1);
+    let another = "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+        SELECT gen_random_uuid(), organization_id, issuer_id, 'notes', 'Notes' FROM apps WHERE id = '{app}';
+        SET session_replication_role = replica;
+        UPDATE keys SET only_named_apps = true WHERE organization_id = '{organization}';
+        INSERT INTO key_apps (organization_id, key_id, app_id) SELECT k.organization_id, k.id, a.id
+            FROM keys k JOIN apps a ON a.organization_id = k.organization_id AND a.name = 'notes'
+            WHERE k.organization_id = '{organization}'";
+    let another = another.replace("{app}", &a.app.to_string());
+    let another = another.replace("{organization}", &a.organization.to_string());
+    api.fixture.database.run(another).await;
+    let narrow = api.patch(&path, give, &robot).await;
+    assert_eq!(narrow.problem(), "other_apps");
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before + 1);
+
+    // No more than so many are tried for one organization, and another one has its own.
+    let give = json!({ "token": token });
+    for _ in 0..3 {
+        api.patch(&path, give.clone(), &person).await.good();
+    }
+    let much = api.patch(&path, give.clone(), &person).await;
+    assert!(!much.header("retry-after").is_empty());
+    assert_eq!(much.problem(), "too_many_requests");
+    assert_eq!(api.asked.load(Ordering::SeqCst), 15);
+    let other = api.console(api.fixture.b.admin.person).await;
+    let theirs = path.replace("org-a", "org-b");
+    let theirs = api.patch(&theirs, give, &other).await;
+    assert_ne!(theirs.status, 429, "{}", theirs.text);
+}
+
+/// Refusal R40. A second app is not connected at the place of another one of the organization, which is named. Nobody is
+/// asked anything, and nothing says that somebody else has an app there.
+#[tokio::test]
+async fn two_apps_are_not_connected_at_one_place() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let sql = "SET session_replication_role = replica; UPDATE provisioning SET address = 'https://wiki.example.com/scim'";
+    api.fixture.database.run(sql).await;
+    let person = api.console(a.admin.person).await;
+    let agent = api.admin(a).await;
+    let second = json!({ "name": "second", "title": "Second",
+        "oidc": { "redirect_addresses": ["https://second.example.com/callback"] } });
+    api.post(&format!("{HERE}/apps"), second, &person)
+        .await
+        .good();
+    let path = format!("{HERE}/apps/second/provisioning");
+    let to = |address: &str| json!({ "address": address, "token": "sesame" });
+    // Where the wiki is, however the address is written.
+    for by in [&person, &agent] {
+        for address in [
+            "https://wiki.example.com/scim",
+            "https://WIKI.example.com:443/scim/",
+        ] {
+            let refused = api.patch(&path, to(address), by).await;
+            assert_eq!(
+                (refused.status, refused.problem()),
+                (409, "address_connected".into()),
+                "{address}"
+            );
+            assert!(refused.text.contains("\\\"wiki\\\""), "{}", refused.text);
+        }
+    }
+    assert_eq!(api.asked.load(Ordering::SeqCst), 0);
+    // Without a token no app is asked, and it is refused all the same.
+    api.patch(&path, to("https://wiki.example.com/other"), &person)
+        .await
+        .good();
+    let moved = json!({ "address": "https://wiki.example.com/scim" });
+    assert_eq!(
+        api.patch(&path, moved, &person).await.problem(),
+        "address_connected"
+    );
+    // The other organization has its app at the same place, which nobody here is told.
+    api.delete(&format!("{HERE}/apps/wiki/provisioning"), &person)
+        .await
+        .good();
+    let made = api
+        .patch(&path, to("https://wiki.example.com/scim"), &person)
+        .await;
+    assert_eq!(made.good()["state"], "setting_up");
 }

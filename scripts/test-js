@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
   rm -rf dist test/app/made
   bun run --silent build
   bun build test/app/worker.js --outfile test/app/made/worker.js --format esm --target browser >/dev/null
+  bun build test/app/page.tsx --outfile test/app/made/page.js --target browser --production >/dev/null
 )
 (
   cd examples/app
