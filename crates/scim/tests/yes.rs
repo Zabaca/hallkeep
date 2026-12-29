@@ -129,7 +129,7 @@ async fn a_yes_ends_when_nothing_in_the_account_is_theirs_any_more() {
             for (step, why) in [(&step, Fault::NotSure), (&close, Fault::Different)] {
                 assert_eq!(take(&app, &peer, &gone, step).await, Err(why));
             }
-            // Who should have one gets it only with another yes, and Kim is not kept from it.
+            // Who should have one gets it only with another yes. Kim gets it with one that names whom it is taken from.
             let again = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
             assert!(again.waits_for_a_person(), "{again:?}");
             let kim = has(KIM, "Kim Lee");
@@ -138,7 +138,9 @@ async fn a_yes_ends_when_nothing_in_the_account_is_theirs_any_more() {
                 both.steps[0].1,
                 Step::Unclear(Unclear::NoLongerFits(_))
             ));
-            assert!(both.steps[1].1.account().is_some() && both.steps[1].1.waits_for_a_person());
+            let (why, who, account) = whose(&both.steps[1].1);
+            assert_eq!((why, who), ("another", vec![gone.id.into()]));
+            assert_eq!(account, there.as_str().into());
             assert_eq!((peer.writes(), peer.all().await), (0, before));
         }
     }

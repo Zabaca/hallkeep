@@ -613,8 +613,8 @@ impl From<NotAllowed> for Problem {
             }
             NotAllowed::AboveOwnRole => Self::new(
                 Code::RoleAboveOwn,
-                "Nobody can hand out, change or take away a role above their own.",
-                "Choose a role up to your own, or ask someone who has the higher one.",
+                "Nobody can hand out, change or take away a role above their own, nor decide over what is somebody's who has a higher role, or had one when they left.",
+                "Choose a role up to your own, or ask someone who has the higher one. Where somebody left so long ago that the log no longer says which role they had, ask an owner.",
             ),
             NotAllowed::LastOwner => Self::new(
                 Code::LastOwner,

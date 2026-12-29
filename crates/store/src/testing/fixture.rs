@@ -312,6 +312,17 @@ impl Fixture {
         }
     }
 
+    /// Writes down of whoever was made to leave by a statement alone that they had the role member, as the store does
+    /// of everybody who leaves. Without it nobody can tell what they were.
+    pub async fn write_who_left(&self) {
+        let sql = "INSERT INTO audit_log (id, organization_id, kind, actor, details)
+            SELECT gen_random_uuid(), m.organization_id, 'membership_ended', 'system', jsonb_build_object(
+                'member', jsonb_build_object('id', m.id, 'name', m.name), 'roles', '[\"member\"]'::jsonb)
+            FROM memberships m WHERE m.ended_at IS NOT NULL AND NOT EXISTS (SELECT FROM audit_log l
+                WHERE l.kind = 'membership_ended' AND l.details -> 'member' ->> 'id' = m.id::text)";
+        self.database.run(sql).await;
+    }
+
     /// For a test of what agents do once they may.
     pub async fn agents_need_no_approval(&self) {
         let off = "UPDATE organizations SET agents_need_approval = false";
