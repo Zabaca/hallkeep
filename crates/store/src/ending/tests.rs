@@ -609,7 +609,8 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
         .await;
     let changed_by = "SET session_replication_role = replica;
         UPDATE memberships m SET changed_at = now(), changed_by_agent = NULL, changed_by_membership = (SELECT id FROM memberships o
-            WHERE o.organization_id = m.organization_id AND o.id <> m.id LIMIT 1)";
+            WHERE o.organization_id = m.organization_id AND o.id <> m.id LIMIT 1);
+        UPDATE app_person_ids SET told_at = now()";
     database.run(changed_by).await;
     let people = database.value("SELECT count(*) FROM people").await;
 

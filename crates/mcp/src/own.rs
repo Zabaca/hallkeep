@@ -143,6 +143,7 @@ const WORDS: &[&str] = &[
     "body_too_long",
     "body_unreadable",
     "both",
+    "brought_name_changed",
     "brought_password_ended",
     "by_hand",
     "callback",
