@@ -1096,8 +1096,13 @@ impl Asked {
 
     /// The gravest part of it, when one part is, and how many more things there are to tell.
     pub fn gravest(&self) -> (Option<&Event>, usize) {
-        let risky = self.events.iter();
         let gravest = self.risks.first();
+        // In which group somebody from outside is, what opens an app to one does not say. So it stands for none of
+        // them: neither they nor the app are named by it.
+        let says_whom = |event: &&Event| {
+            gravest != Some(&Risk::LetsInStranger) || event.whom_it_lets_in().is_some()
+        };
+        let risky = self.events.iter().filter(says_whom);
         let event = risky
             .filter(|event| self.risk_of(event).as_ref() == gravest)
             .min_by_key(|event| !Self::is_told_first(event));
@@ -2522,11 +2527,12 @@ mod tests {
         let person = |member: &Named<MembershipId>| given(Holder::Person(member.clone()));
         let to_group = given(Holder::Group(at(GroupId::new())));
         let outside = Some(Risk::LetsInStranger);
+        let put_in_kim = put_in(&kim);
         let of = [
             (put_in(&colleague), None),
             (person(&colleague), None),
             (to_group.clone(), outside),
-            (put_in(&kim), outside),
+            (put_in_kim.clone(), outside),
             (person(&kim), outside),
         ];
         let mut did = Did {
@@ -2575,7 +2581,14 @@ mod tests {
             assert_eq!(did.risk_of(event), *risk, "{event:?}");
             assert_eq!(asked.risk_of(event), *risk, "{event:?}");
         }
-        assert_eq!(asked.gravest(), (Some(&to_group), 2));
+        assert_eq!(asked.gravest(), (Some(&put_in_kim), 2));
+        // Which of these groups they are in is not said, so no app is named that they may not get.
+        let to_groups = Asked {
+            events: vec![put_in(&colleague), to_group],
+            ..asked
+        };
+        assert_eq!(to_groups.gravest(), (None, 0));
+        assert_eq!(to_groups.asked_for().app, None);
 
         // Where nobody can be named for it, it is asked about all the same.
         did.events = vec![put_in(&colleague)];

@@ -164,6 +164,20 @@ impl Place {
         self.server.database.value(&sql).await
     }
 
+    /// Somebody from outside, who belongs here from then on and waits.
+    async fn kim_signed_up(&self, kim: uuid::Uuid) {
+        let comes = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim New');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), md5('kim')::uuid, 'kim@new.example', now());
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said, is_stranger)
+                VALUES ('{kim}', '{}', md5('kim')::uuid, 'Kim New', 'kim@new.example', true, true)",
+            self.a.organization
+        );
+        self.server.database.run(&comes).await;
+    }
+
     async fn signed_in_before(&self, minutes: u8) {
         let sql = format!(
             "SET session_replication_role = replica;
@@ -192,21 +206,58 @@ async fn a_colleague_is_not_said_to_have_signed_up_from_outside() {
     }
 }
 
+/// Refusal: where somebody from outside gets an app by a group that they were in before, the button names no app, since
+/// it may be one that only colleagues get. Nor does the log.
+#[tokio::test]
+async fn an_app_that_only_colleagues_get_is_not_named_with_somebody_from_outside() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let kim = uuid::Uuid::max();
+    place.kim_signed_up(kim).await;
+    let group = json!({ "name": "zoo", "title": "Zoo" });
+    assert_eq!(place.post("/groups", group, &agent).await.status, 201);
+    let put = place.post("/groups/zoo/members", json!({ "person": kim }), &agent);
+    assert_eq!(put.await.status, 200);
+    let app = |name: &str, to: &str| {
+        format!(
+            "[apps.{name}]\ntitle = \"{name}\"\nredirect_addresses = [\"https://{name}.example.com/back\"]\naccess = [{{ to = \"{to}\" }}]\n"
+        )
+    };
+    let text = format!(
+        "[groups.team]\ntitle = \"Team\"\nmembers = [\"{}\"]\n{}{}",
+        place.a.member.membership,
+        app("lunch", "team"),
+        app("payroll", "zoo")
+    );
+    let file = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", file, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let path = place.post(&apply, json!({}), &agent).await.page();
+    let page = admin.get(&path).await.body;
+    let button = page.split_once("value=\"yes\">").unwrap().1;
+    let button = button.split("</button>").next().unwrap();
+    assert_eq!(
+        button,
+        "<button class=\"b yes\">Yes, let somebody in who signed up from outside, and more"
+    );
+    assert!(page.contains("Kim New"), "{page}");
+    let noted = "SELECT details ->> 'app' FROM audit_log
+        WHERE kind = 'approval_asked' AND details ->> 'what' = 'lets_in_stranger'";
+    let noted = format!("coalesce(({noted}), 'none')");
+    assert_eq!(
+        place.server.database.value(format!("SELECT {noted}")).await,
+        "none"
+    );
+    assert_eq!(answers(&mut admin, &path, "yes").await.status, 303);
+}
+
 async fn only_kim_came_from_outside(kim: uuid::Uuid) {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;
     let mut admin = place.signed_in(place.a.admin.person).await;
     let value = async |sql: &str| place.server.database.value(sql).await;
-    let comes = format!(
-        "SET session_replication_role = replica;
-        INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim New');
-        INSERT INTO person_emails (id, person_id, address, verified_at)
-            VALUES (gen_random_uuid(), md5('kim')::uuid, 'kim@new.example', now());
-        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said, is_stranger)
-            VALUES ('{kim}', '{}', md5('kim')::uuid, 'Kim New', 'kim@new.example', true, true)",
-        place.a.organization
-    );
-    place.server.database.run(&comes).await;
+    place.kim_signed_up(kim).await;
     let text = format!(
         "[groups.g]\ntitle = \"Colleagues\"\nmembers = [\"{}\", \"{kim}\"]\n\n[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\naccess = [{{ to = \"g\" }}]\n",
         place.a.member.membership
