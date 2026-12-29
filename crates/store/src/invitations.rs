@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::called::{Called, if_name_in};
+use crate::customers::ByAddress;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
@@ -121,6 +122,7 @@ impl Invitations for Store {
                 role: new.role,
                 groups: &groups,
                 with_app: None,
+                by_app: None,
             };
             let mut tx = tx
                 .make_invitation(
@@ -157,6 +159,7 @@ impl Invitations for Store {
                 role: was.role,
                 groups: &groups,
                 with_app,
+                by_app: None,
             };
             let id = InvitationId::new();
             let mut tx = tx
@@ -305,6 +308,15 @@ impl Invitations for Store {
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
             }
+            // Nor does the key's take in as somebody new whoever was ended here, as with signing up.
+            let mut tx = tx;
+            if used.by_app_key {
+                let brought;
+                (tx, brought) = tx.brought_by(&used.address, now).await?;
+                if matches!(brought, ByAddress::WasThere) {
+                    return Ok((tx.anywhere(), Accepted::LinkOver));
+                }
+            }
             let brings = Brings {
                 person: new.id,
                 name: &new.name,
@@ -350,8 +362,7 @@ impl Invitations for Store {
             let place = tx.place_of(person).await?;
             match place {
                 Some((_, None)) => return Ok((tx, Accepted::MemberAlready)),
-                // Whoever left could have seen it before, or made it.
-                Some((_, Some(last_ended_at))) if used.created_at <= last_ended_at => {
+                Some((_, Some(last_ended_at))) if !used.brings_back(last_ended_at) => {
                     return Ok((tx, Accepted::LinkOver));
                 }
                 _ => {}
@@ -418,6 +429,8 @@ pub(crate) struct To<'a> {
     pub role: Role,
     pub groups: &'a [GroupId],
     pub with_app: Option<WithApp>,
+    /// The app whose key invites, at a customer of it. Nobody there does then, and the limits hold all the same.
+    pub by_app: Option<Mention<AppId>>,
 }
 
 /// The app that who joins by an invitation has at once, and a role in it if it brings one (ticket 42).
@@ -436,9 +449,19 @@ pub(crate) struct Used {
     pub by_mail: bool,
     letter: Option<JobId>,
     pub created_at: OffsetDateTime,
-    /// Whoever wrote the address. Neither when that was whoever runs the machine.
+    /// Whoever wrote the address. Neither when that was whoever runs the machine, or an app's key.
     by_member: Option<Uuid>,
     by_agent: Option<Uuid>,
+    by_app_key: bool,
+}
+
+impl Used {
+    /// Whether it brings back somebody who was ended here at that time. None that an app's key made does: what
+    /// the organization took from somebody is not the app's to give back. Nor does one that is from before,
+    /// since whoever left could have seen it, or made it.
+    pub(crate) fn brings_back(&self, ended: OffsetDateTime) -> bool {
+        !self.by_app_key && self.created_at > ended
+    }
 }
 
 /// Who invited, as their row says it.
@@ -912,7 +935,7 @@ impl Tx<InOrganization> {
         letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<Self> {
-        let is_operator = through == Through::Machine;
+        let is_operator = through == Through::Machine && to.by_app.is_none();
         self.may_be_invited(to.address, now).await?;
         let by_mail = link
             .letter
@@ -937,9 +960,9 @@ impl Tx<InOrganization> {
         let made = sqlx::query(
             "INSERT INTO invitations (organization_id, id, address, name, role_id, token_hash,
                 expires_at, by_mail, letter_id, made_by_membership, made_by_agent, made_with,
-                counted, created_at, gives_app, gives_role)
+                counted, created_at, gives_app, gives_role, by_app_key)
             SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12, $13,
-                clock_timestamp(), $14, $15
+                clock_timestamp(), $14, $15, $16
             FROM roles WHERE organization_id = $1 AND app_id IS NULL AND key = $5",
         )
         .bind(self.organization())
@@ -957,6 +980,7 @@ impl Tx<InOrganization> {
         .bind(counted)
         .bind(to.with_app.map(|with| with.app.as_uuid()))
         .bind(to.with_app.and_then(|with| with.role).map(RoleId::as_uuid))
+        .bind(to.by_app.is_some())
         .execute(self.connection())
         .await?;
         if made.rows_affected() == 0 {
@@ -983,6 +1007,7 @@ impl Tx<InOrganization> {
             groups: made.groups,
             by_hand: link.letter.is_none(),
             handed: link.handed,
+            by_app: to.by_app.clone(),
         };
         if let Some(name) = to.name {
             self.watched.saw_named(name);
@@ -1267,7 +1292,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.by_mail,
                 i.letter_id, i.created_at, i.expires_at, i.made_by_membership, i.made_by_agent,
-                i.made_with
+                i.made_with, i.by_app_key
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
             WHERE i.organization_id = $1 AND i.token_hash = $2 AND i.used_at IS NULL
@@ -1292,6 +1317,7 @@ impl Tx<InOrganization> {
             created_at: row.try_get("created_at")?,
             by_member: row.try_get("made_by_membership")?,
             by_agent: row.try_get("made_by_agent")?,
+            by_app_key: row.try_get("by_app_key")?,
         };
         let by = self.stands(MadeBy::of(&row)?).await?;
         let by = by.role_for(used.created_at);
@@ -1439,15 +1465,19 @@ impl Tx<InOrganization> {
         let Some(app) = app.map(AppId::from_uuid) else {
             return Ok(None);
         };
-        self.give_with_invitation(app, app_role, member).await?;
+        self.give_with_invitation(app, app_role, member, None)
+            .await?;
         Ok(Some(app))
     }
 
-    async fn give_with_invitation(
+    /// Gives a member the app, unless they have it by their own name with this role already. `by_app` is the app
+    /// whose key does it.
+    pub(crate) async fn give_with_invitation(
         &mut self,
         app: AppId,
         role: Option<Uuid>,
         member: Named<MembershipId>,
+        by_app: Option<Mention<AppId>>,
     ) -> Result<()> {
         let given = sqlx::query(
             "INSERT INTO access (organization_id, id, app_id, membership_id, role_id)
@@ -1476,6 +1506,7 @@ impl Tx<InOrganization> {
             app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             to: GivenTo::Person(member),
             role: row.try_get("role")?,
+            by_app,
         };
         self.record(Actor::System, &event).await
     }

@@ -652,3 +652,17 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test notices when whoever signs up takes the lock alone and not shared (slower, not wrong) | A test with two at once | ticket 41, PR 263 |
 | An app's maker is not told that somebody had the app before, where they were ended at a customer that has itself ended since, or in the app's own organization | Read the report of an ended organization too | ticket 41, PR 263 |
 | Nobody can add an address of their own under "how you sign in" | An address with its digits, on one's own page | ticket 41, PR 263 |
+| An outside login: the page of "Connect" says "and this address" also where the account came without one | Leave it out then | ticket 44, PR 251 |
+| An outside login: an issuer with capitals in its host is refused in words that do not say what is wrong | Say that it is written small | ticket 44, PR 251 |
+| An outside login: no test notices when the page that offers one counts what was shown before the request | A case | ticket 44, PR 251 |
+| An outside login: on the first day of an office nobody counts as let in yet, so 60 people at one moment get 24 through and 36 are told to try again | Count it also when somebody connects their account | ticket 44, PR 251 |
+| An outside login: what a server calls somebody stays when a name is taken out, also where that is an address | Say so on the page that takes it out | ticket 44, PR 251 |
+| An outside login: the policies by which a name goes there do not ask for the 30 days themselves; the function does | The question in the policy too | ticket 44, PR 251 |
+| An outside login: titles that look like another one's by rarer letters are taken, and a few honest ones are refused; the true host always stands below | None before somebody meets it | ticket 44, PR 251 |
+| The app's own key at a customer: a yes that is given at the machine does not count as an admin's there, so what the key takes afterwards it cannot give back until an admin does | Clear the mark there too | ticket 42, PR 247 |
+| The app's own key at a customer: an invitation that it sent before new people had to wait there still lets in, and whoever turns the waiting on is not told how many are out; an address with one open is still answered as invited | Say the number at the switch | ticket 42, PR 247 |
+| The app's own key at a customer: the page of an invitation that no longer counts looks good, and only the press says that it is over | Ask it when the page is shown | ticket 42, PR 247 |
+| The app's own key at a customer: during an update an older copy does not know the mark of a key's invitation | None: it ends with the update | ticket 42, PR 247 |
+| Moving from authentik: an app with thousands of offers and hundreds of closings within a day cannot be checked for that day | Read the newest closings first, and stop at the first that counts | ticket 36, PR 256 |
+| Moving from authentik: where the clock of one copy runs ahead, a closing right after an offer was accepted is taken for an offer taken back, and the day of waiting is missing | Order by the transaction and not by the clock | ticket 36, PR 256 |
+| Moving from authentik: where some have an id and others not, "What Wiki knows people by is not copied" reads as if it were nobody's | "Not copied for 1 person" | ticket 36, PR 256 |

@@ -206,6 +206,8 @@ impl Tx<InOrganization> {
         let has = self
             .what_ends(of.through, &whom, Done::Ends, of.asked)
             .await?;
+        self.remember_taken(("membership", id.as_uuid(), None))
+            .await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
