@@ -356,6 +356,19 @@ The limit of the app's own organization on letters for more customers does not h
 
 **Checked with:** the tests at R52 and R57, and 46 deciding lines broken by hand, each of which turns a test red.
 
+## Part 5 on paper (2026-12-29)
+
+1. **Where:** a line on the app's page beside "How its sign-in looks", for whoever may manage apps, and a page of its own that it opens (`app-sign-up.<id>`), as the look has.
+2. **What the page says first:** who can sign up (nobody; anybody with an email address; only addresses at these domains), what they get (a place in *Customers of Notes*, not in the app's own organization, and Notes at once or after a yes), and what a flood costs: each new person takes a letter, and when many letters go out that nobody answers, nobody new can sign up for a while. Whoever is in signs in as always.
+3. **Off:** one button, **Let people sign up**, with the owner's address above it the first time, filled in with whoever presses. **On:** one button that stops it, which touches nobody who is in.
+4. **Under "Advanced", closed:** only addresses at these domains, and new people wait for a yes. Before it is turned on they can be chosen too, and go with the same press.
+5. **"Each a customer of their own"** has its place above the owner, and is not there until the API has it. What the API says and the page has no place for is named, and is never sent.
+6. **Two admins:** only what somebody changed is sent, held to the version of the app, which goes up with each change of sign-up as it does with one of the look. So the two routes that are there take `If-Match` and give a version. When one has turned it off meanwhile, a form of the other's that is still open does not turn it on again by being saved.
+7. **File:** `[apps.notes.sign_up]` with `open`, `domains` and `waits`. What it does not say stays. An export has it once anything was ever set, and has each app without it as before.
+8. **A file does not make the organization:** `open = true` where there is none is refused, with the command that does it once. The same where each makes their own, which takes somebody's word each time. A file never changes that setting.
+9. **What a plan lets in** is said in the plan, and waits for a person where an agent applies it, by the same entries of the log as by the API, also where agents do without. Turning it off goes at once. A plan that turns it on needs the mail server too.
+10. **Not in it:** the operator's limits and lists, who waits (which has its page), terms and privacy addresses (the look's).
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
