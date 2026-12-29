@@ -591,3 +591,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Taking access away (`crates/api/src/access.rs:81`) and some texts of the MCP server name SAML alone where an app that does not listen for sign-outs is told nothing either | The words that giving an app up has | PR 242 |
 | SAML: an app that is called by the address and gets the permanent id beside it is told an old id that is an address, and that one is not kept as told | Keep it too (`store/src/saml.rs`); a trial is there | `told-addresses` |
 | While a copy of the version before 0076 still runs, it keeps no address as told | Said in the notes of an update | `told-addresses` |
+| The console's view of a look shows the first step of a sign-in alone, and no button of an outside login | Show both, or say so beside it | ticket 43, part f |
