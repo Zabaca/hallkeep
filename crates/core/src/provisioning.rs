@@ -16,10 +16,12 @@ use crate::manage::Setter;
 use crate::saml::words;
 use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
 
+mod answers;
 mod everybody;
 mod previews;
 mod settling;
 
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, Read, Waiting, YesTo};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, SHOWN_FOR, ShownLine, ToRead, UnderWay,
@@ -439,6 +441,12 @@ pub enum ProvisioningFailure {
     /// What somebody says yes to is not what would be done by now: it is older than [`SHOWN_FOR`], got a yes before,
     /// or the connection or who can open the app has changed. It has to be read anew.
     PreviewOld,
+    /// The same for the accounts of some people: at least one of the questions is not the one that was read, or needs
+    /// no answer any more.
+    QuestionOld,
+    /// Somebody said yes to several at once that take one each: more than [`ANSWERED_AT_ONCE`], or not the same for
+    /// all, or one names somebody else here.
+    OneByOne,
 }
 
 /// The apps in which Hallkeep looks after accounts, as the store keeps them.

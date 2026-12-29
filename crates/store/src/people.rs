@@ -6,7 +6,7 @@ use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
     LINK_LASTS, Lacking, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
     MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
-    RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, plain_part,
+    RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, highest, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,7 +20,7 @@ use crate::called::{Called, name_in, name_part_in};
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
-use crate::manage::{mention, missing, rows_of, sorted};
+use crate::manage::{each, mention, missing, rows_of, sorted};
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
@@ -717,6 +717,21 @@ impl Tx<InOrganization> {
             .fetch_optional(self.connection())
             .await?;
         read(&row.ok_or(missing(Thing::Person))?)
+    }
+
+    /// The highest role that any of these people has.
+    pub(crate) async fn highest_of(&mut self, people: &[MembershipId]) -> Result<Role> {
+        let roles: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT r.key::text FROM membership_roles h
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE h.organization_id = $1 AND h.membership_id = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(each(people, |id| id.as_uuid()))
+        .fetch_all(self.connection())
+        .await?;
+        let roles = roles.iter().map(|name| role(name));
+        Ok(highest(&roles.collect::<Result<_, _>>()?))
     }
 
     /// Someone whose membership has not ended.
