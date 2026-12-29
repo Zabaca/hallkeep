@@ -111,6 +111,12 @@ impl Problem {
         self
     }
 
+    /// As one of several that are wrong, about `of` at this field.
+    pub(crate) fn as_fault(&self, field: &str, of: &str) -> Value {
+        let detail = format!("{}: {}", clean(of), self.text("detail"));
+        json!({ "field": field, "code": self.code, "detail": detail, "fix": self.text("fix") })
+    }
+
     /// Of a command that takes a name and an address as `--name` and `--address`.
     pub(crate) fn by_flags(self) -> Self {
         Self {
@@ -317,7 +323,13 @@ impl fmt::Display for Problem {
         let code = clean(&self.code);
         let file = self.text("file");
         if let Some(would) = self.said.get("would_end") {
-            write!(f, "{}\n\n", departure(would))?;
+            // One report, or one for each of several.
+            let each = would
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(would), Vec::as_slice);
+            for one in each {
+                write!(f, "{}\n\n", departure(one))?;
+            }
         }
         match faults {
             // As compilers say it, so that an editor finds the place.
@@ -424,6 +436,7 @@ fn given(field: &str) -> String {
         "host" => "--host",
         "address" => "The address",
         "groups" => "--group",
+        "people" => "Person",
         "send" => "--by-hand",
         "port" => "--port",
         "security" => "--security",
@@ -637,9 +650,6 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
-        ("POST", ["outside-logins", login, "turn-on"]) => {
-            format!("hallkeep outside-login turn-on {login}")
-        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }

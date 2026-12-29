@@ -2,7 +2,7 @@
 
 use time::{Duration, OffsetDateTime};
 
-use super::{KnownAccount, OwnConnection};
+use super::{KnownAccount, OwnConnection, YesTo};
 use crate::MembershipId;
 use crate::Profile;
 
@@ -28,6 +28,8 @@ pub struct ToSettle {
     pub known: KnownAccount,
     /// The app's ids of the accounts that were known as theirs when it was connected before.
     pub had: Vec<String>,
+    /// The address that the organization shows for them, also once they have left.
+    pub shown: String,
     /// Since when an account was to be made for them of which nobody has heard whether it was.
     pub unsure_since: Option<OffsetDateTime>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
@@ -110,15 +112,48 @@ pub struct AccountThere<'a> {
     pub addresses: &'a [String],
 }
 
-/// Whether somebody still uses an account in an app without this organization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether somebody still uses an account in an app without this organization. Of two answers the later one here counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StillUsed {
     No,
-    /// It cannot be told. The app was told an address in it of somebody who had that address before the one whose it is to
+    /// It cannot be told. Many customers of an app can have one address there, and then the token says whose accounts are
+    /// meant. Whether others have the same ones Hallkeep does not see, and does not say. So of whoever loses the app it is
+    /// asked, for as long as nobody has said that the workspace there is the organization's alone
+    /// ([`OwnConnection::own_workspace`](super::OwnConnection::own_workspace)). A person may turn it off. Nobody deletes it.
+    Perhaps,
+    /// It cannot be told either. The app was told an address in it of somebody who had that address before the one whose it is to
     /// be, or was, and it was not made for this one while the address was theirs. Our id in it says nothing: a yes writes
-    /// that into any account. A person may turn it off. Nobody deletes it.
+    /// that into any account. The same goes for it.
     Unsure,
     Yes,
+}
+
+impl StillUsed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::Perhaps => "perhaps",
+            Self::Unsure => "unsure",
+            Self::Yes => "yes",
+        }
+    }
+
+    /// None for a word of another version.
+    pub fn from_word(word: &str) -> Option<Self> {
+        let all = [Self::No, Self::Perhaps, Self::Unsure, Self::Yes];
+        all.into_iter().find(|one| one.as_str() == word)
+    }
+
+    /// Whether a question about the account takes no yes with this `answer`. Where it cannot be told, it is turned off by one
+    /// and not deleted.
+    pub fn takes_no(self, answer: Option<YesTo>) -> bool {
+        self == Self::Yes || self.is_unsure() && answer == Some(YesTo::Delete)
+    }
+
+    /// Whether a person has to say so before the account is turned off, and nobody deletes it.
+    pub fn is_unsure(self) -> bool {
+        matches!(self, Self::Perhaps | Self::Unsure)
+    }
 }
 
 /// How an account was found to be somebody's, by whoever asks nobody.
@@ -137,4 +172,28 @@ pub enum Found<'a> {
     HandedOver(&'a str, &'a [String], Option<&'a str>, MembershipId),
     /// It is there no more.
     Gone,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refusal R40. What cannot be told is turned off by a yes, and not deleted.
+    #[test]
+    fn what_cannot_be_told_is_deleted_by_no_yes() {
+        for (used, answer, takes_no) in [
+            (StillUsed::No, YesTo::Delete, false),
+            (StillUsed::Unsure, YesTo::Delete, true),
+            (StillUsed::Unsure, YesTo::TurnOff, false),
+            (StillUsed::Perhaps, YesTo::Delete, true),
+            (StillUsed::Perhaps, YesTo::TurnOff, false),
+            (StillUsed::Yes, YesTo::TurnOff, true),
+        ] {
+            assert_eq!(used.takes_no(Some(answer)), takes_no, "{used:?} {answer:?}");
+            assert_eq!(StillUsed::from_word(used.as_str()), Some(used));
+        }
+        assert!(StillUsed::Yes > StillUsed::Unsure && StillUsed::Perhaps > StillUsed::No);
+        // That it was somebody else's says more than that nobody can see it.
+        assert!(StillUsed::Unsure > StillUsed::Perhaps);
+    }
 }

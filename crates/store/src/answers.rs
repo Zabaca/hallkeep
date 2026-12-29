@@ -79,6 +79,12 @@ macro_rules! question {
         concat!(
             "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
+        -- Somebody works with it here, and is asked whether it is theirs. That is answered first.
+        WHEN jsonb_path_exists(waits, '$.**.close.how ? (@ == \"delete\")')
+            AND EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
+                AND g.membership_id <> k.membership_id AND g.seen ->> 'should' = 'have'
+                AND jsonb_path_exists(g.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+                    jsonb_path_query_array(k.waits, '$.**.close.account.id')))) THEN NULL
         WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
             waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
@@ -207,16 +213,6 @@ impl Tx<InOrganization> {
     }
 }
 
-/// Whether no yes counts to this question. Where it cannot be told whose the account was before, it can be turned off by one,
-/// and not deleted.
-fn takes_no_yes(asked: &Question, is_used: StillUsed) -> bool {
-    match is_used {
-        StillUsed::No => false,
-        StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
-        StillUsed::Yes => true,
-    }
-}
-
 #[derive(Deserialize)]
 struct Account {
     id: String,
@@ -285,9 +281,11 @@ impl Store {
                 let question = question(row)?;
                 let (back, is_used) = tx.asks_of_one_still_used(app, row, &question).await?;
                 tx = back;
+                let names_one = row
+                    .try_get::<Option<Json<Account>>, _>("account")?
+                    .is_some();
                 all.push(Waiting {
-                    is_still_used: takes_no_yes(&question, is_used),
-                    can_be_anothers: is_used == StillUsed::Unsure,
+                    used: Some(is_used).filter(|used| *used != StillUsed::No || names_one),
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
@@ -378,7 +376,7 @@ impl Store {
                 let asked = question(row)?;
                 let (back, is_used) = tx.asks_of_one_still_used(app, row, &asked).await?;
                 tx = back;
-                if takes_no_yes(&asked, is_used) {
+                if is_used.takes_no(asked.answer) {
                     still_used.push(id);
                 }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));

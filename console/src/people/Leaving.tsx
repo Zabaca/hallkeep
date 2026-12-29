@@ -11,10 +11,10 @@ import { ActionButton, Button } from "../kit/Button.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import "../kit/Waiting.css";
-import { byName } from "../lib/by-name.ts";
 import { leaveFor } from "../lib/leaving.ts";
 import { ProblemError } from "../lib/problem.ts";
-import { agentsOf, askersOf, type Departure, keepOnly, useDeparture } from "./departure.ts";
+import { type Departure, keepOnly, useDeparture } from "./departure.ts";
+import { endingOf, filesOf, momentOf } from "./ending.ts";
 import { words } from "./Leaving.words.ts";
 import { OnlyReport } from "./Left.tsx";
 import { unreadOf } from "./Left.words.ts";
@@ -122,37 +122,9 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
     it.roles.includes(role),
   );
 
-  const apps = byName(
-    report.apps.filter((app) => app.access.length > 0),
-    (app) => app.title,
-  ).map((app) => app.title);
-  const theirs = byName(
-    report.apps.filter((app) => app.account === "customer"),
-    (app) => app.title,
-  ).map((app) => app.title);
-  const groups = report.groups.map((group) => group.title);
-  const roles = report.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
-  const agents = agentsOf(report);
-  const asked = report.requests.length;
-  const sent = report.invitations.length;
-  const named = (inEffect: boolean) =>
-    report.files.filter((file) => file.in_effect === inEffect).map((file) => file.file);
+  const { lines, counts, agents } = endingOf(report, organization.title, text);
+  const named = (inEffect: boolean) => filesOf(report, inEffect);
   const unread = unreadOf(report);
-  const lines = [
-    text.membership(organization.title),
-    ...(groups.length === 0 ? [] : [text.groups(groups.length, shared.list(groups))]),
-    report.unread.includes("access")
-      ? text.appsUnread
-      : apps.length === 0
-        ? text.noApps
-        : text.apps(apps.length, shared.list(apps)),
-    text.signIns,
-    ...(theirs.length === 0 ? [] : [text.customer(shared.list(theirs))]),
-    ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
-    ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
-    ...(asked === 0 ? [] : [text.requests(asked, shared.list(askersOf(report)))]),
-    ...(sent === 0 ? [] : [text.invitations(sent)]),
-  ];
 
   const end = async () => {
     let value: Departure;
@@ -188,7 +160,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
       new ProblemError({ code: "value_missing", title, detail: "", field });
     if (day === "") throw missing("at", words.noDay);
     if (clock === "") throw missing("time", words.noClock);
-    const at = new Date(`${day}T${clock}`).toISOString();
+    const at = momentOf(day, clock);
     await api.put("/people/{person}/leaving", { person: it.id }, { at });
     await read.fresh().catch(() => undefined);
     show(thingId("person", it.id));
@@ -213,19 +185,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
       {self && !later && <p>{words.self}</p>}
       <div className="stack-tight">
         <details className="more">
-          <summary>
-            {words.summary(
-              voice.first,
-              {
-                apps: apps.length,
-                groups: groups.length,
-                roles: roles.length,
-                keys: report.keys.length,
-                invitations: sent,
-              },
-              later,
-            )}
-          </summary>
+          <summary>{words.summary(voice.first, counts, later)}</summary>
           <Lines label={later ? voice.endsThen : text.title}>
             {lines.map((line) => (
               <li key={line} className="outcome">

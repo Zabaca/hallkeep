@@ -306,6 +306,9 @@ pub struct KeptByApp {
     pub has_given_id: bool,
 }
 
+/// How many are ended, or given a date, in one go.
+pub const MOST_ENDED_AT_ONCE: usize = 50;
+
 /// Ending a membership, and what is told of it. The report is for whoever may read the audit log, and so for
 /// everyone who can end a membership.
 pub trait Departures: Storage {
@@ -316,6 +319,16 @@ pub trait Departures: Storage {
         id: MembershipId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Departure, Self::Error>> + Send;
+
+    /// Ends several as one change, each with a report of their own, in the order given. All or none: where one
+    /// cannot be ended, nothing is, and [`Failure::NotAll`](crate::Failure) names each such. Whoever does it is
+    /// not among others: they leave by themselves.
+    fn end_memberships(
+        &self,
+        by: &Acting,
+        ids: &[MembershipId],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<Departure>, Self::Error>> + Send;
 
     /// What that would do. It is refused as that would be, and changes nothing.
     fn before_leaving(

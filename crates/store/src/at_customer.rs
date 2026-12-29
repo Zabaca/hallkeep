@@ -1015,7 +1015,7 @@ mod tests {
             .await;
         invited.unwrap();
         let was_there = store.in_organization(there.id, |tx| async move {
-            let (tx, brought) = tx.brought_by(ADDRESS, now()).await?;
+            let (tx, brought) = tx.brought_by(ADDRESS, None, now()).await?;
             Ok((tx, matches!(brought, ByAddress::WasThere)))
         });
         assert!(was_there.await.unwrap());

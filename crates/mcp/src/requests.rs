@@ -203,6 +203,8 @@ fn known(request: &str) -> Option<String> {
             "give_role".to_owned()
         }
         ("DELETE", ["people", _]) => "person_leaves".to_owned(),
+        ("POST", ["departures"]) => "person_leaves with people and now".to_owned(),
+        ("PUT", ["leaving"]) => "person_leaves with people and on".to_owned(),
         ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
         ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
         ("GET", ["leaving"]) => shows("people"),
@@ -214,9 +216,6 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
-        ("POST", ["outside-logins", login, "turn-on"]) => {
-            format!("hallkeep outside-login turn-on {login}")
-        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }

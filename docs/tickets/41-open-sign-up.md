@@ -333,11 +333,11 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 ## Result of part 4a
 
-What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages, the API and the command are part 4b.
+What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages are part 4b-1, the API and the command part 4b-2.
 
 - **The setting is asked in the change that makes the organization,** and so are the domains. Before, the store made one whenever a page would have asked for it. Whoever changes the setting waits only for those who are signing up at that moment. All who come later wait behind the change, and find what it has set.
 - **Turning it on takes the maker's word that the app keeps its customers apart by `organization`.** Whoever was ended at one customer can make their own, and the app knows them by the same id in both. The word is asked for each time that it is turned on, and the page of a yes shows it. A person always has to say yes to an agent that turns it on. Waiting for a yes cannot be turned on with it: nobody would be there to say it. What was set about that before does not hold meanwhile, and does again when it is turned back. The log and the page of a yes say so each time.
-- **The log of the app's organization says of a new customer whether whoever made it had the app before** at another customer that they left or were ended at: it was given to them there, by themselves or with a group, or they last opened it through there. Of somebody who only belonged there it says nothing. It does not say at which customer.
+- **The log of the app's organization says of a new customer whether whoever made it had the app before** at another customer that they left or were ended at: they could open it when their membership ended, or had opened it before. That is read from the report on their end, which stays for as long as the log is kept. Of somebody who only belonged there it says nothing. It says nothing either where that report could not be read or written in time, is older than that customer keeps its log, or where the customer itself has ended. So its silence does not say that they never had the app. It does not say at which customer.
 - **What such an organization makes is of its kind.** Every customer of an app of its own counts for the app that the first one came by. An organization like this cannot turn on that whoever signs up to its apps makes one of their own. They can go into one for all.
 - **The one organization for all is kept** when it is turned on. Nobody goes into it meanwhile, and it goes on when it is turned back. When it has ended, or is gone, that changes nothing for those who make their own.
 
@@ -348,13 +348,33 @@ What the store does where whoever signs up makes an organization of their own, a
 | Customers of one app that one person makes, or that are made with one address. Those that have ended count until they are removed, 30 days later | 10 |
 | Letters a day of all such customers of one app together, and of all that these have made | 1,000 |
 | Letters a day of one of them, to its own people and to the owners of customers that it makes | 125 |
-| Letters that each has when all together have none left. That holds while fewer than about 50 new customers use theirs in a day | 20 |
+| Letters that each has when all together have none left, only where somebody made it by signing up and not where one of these made it. That holds while fewer than about 50 new customers use theirs in a day, when they come spread over it. At one moment it is 25 | 20 |
 
 The limit of the app's own organization on letters for more customers does not hold for these. The letters count in `tries`, which is why it is 500 at once and one more each 173 seconds: in the worst day 1,000, and with those that each has always up to 1,500. An admin whose letter is held back reads that it is, when the next can go, and that the link can be passed on by hand.
 
-**Not there yet:** an open invitation to the same address, which is to be offered first. It needs 42c's `gives_app`. And whoever had the app at a customer that has closed it since is not told of as having had it.
+**Not there yet:** whoever had the app at a customer that has closed it since is not told of as having had it.
 
 **Checked with:** the tests at R52 and R57, and 46 deciding lines broken by hand, each of which turns a test red.
+
+## Result of part 4b-1
+
+The pages for an app where each makes an organization of their own, and what the store does behind them. **No route turns it on yet:** that is part 4b-2, with the API, the command and the maker's word.
+
+- **The last page asks what their organization is called,** beside their own name, and says that the app's organization sees that title and who there uses the app. Somebody who is signed in reads the same, with the address that it will show as theirs. Whoever has the app already can make one more, by a link of its own on the page that says so.
+- **Whoever is invited chooses first.** Whoever has shown an address that customers of the app have invited, with the app, reads of all of them on a page before the last one, up to ten with the oldest first, and "Make an organization of my own" stands beside them. None is the main button. Anybody can make an organization, call it as the app's own is called and invite whom they like. So each says that it is a customer of the app, and who invited, as far as the letter says it: a name that could be read as a link is left out, and by the app's key it is "through" the app. Above them stands that nobody has checked these names, who sees what, and to join only if they expected it. Where there are more than ten, the letters of the others are named. The page of the letter says the same of the name. Nothing of it is said before the address is shown to be theirs. An invitation lets in by nothing else: not by one without the app, one that is over, used or taken back, or one whose maker can invite no more, and not whoever was ended there and is signed in.
+- **The button says which organization the page named.** Where that is another one by then, since the setting has changed or the invitation is over, nothing is done and the page is shown again with a line that says so. A passkey that is made on the way holds to the same.
+- **An app that names an organization** gets nobody there by signing up, as before, and nobody makes their own in its place, since the app would turn them away. The page says that somebody there can invite them, and that whoever wants to start with one of their own opens the app from its first page.
+- **An app that is removed while somebody presses the last button** reads as one that is not open.
+
+0061 is the index by which an invitation is found, by address and app: among 100,000 that are open it takes under 0.1 ms.
+
+**Chosen here:** how many somebody has made already is said to whoever is new only at the last button, and to whoever is signed in on the page before it. Only the invitation to a customer's first owner and those by the app's key carry the app. A colleague whom an admin there invites by hand is not told of that one yet, and has the letter. Nor is it said who invited where an agent did, or whoever runs Hallkeep, as in the letter.
+
+**Checked with:** the tests at R57, and 31 deciding lines broken by hand, each of which turns a test red.
+
+The pages of somebody new were walked through in Chromium, at the width of a phone and of a desk, light and dark, with axe.
+
+**Not checked:** the page of somebody signed in who makes their own, in a browser; a screen reader; other browsers.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 

@@ -68,3 +68,21 @@ export const whatIsSet = (login: Login) =>
   ].flatMap(({ value, ...one }) =>
     value === null || value === undefined ? [] : [{ ...one, value }],
   );
+
+/*
+ * Two inputs that are one setting are one field, so that what somebody else saved of either is shown as theirs, and
+ * never comes to stand beside what this form had of the other.
+ */
+
+/** A claim and what it has to say. Empty when none is asked for. */
+export const claimOf = (claim: string, says: string): readonly string[] =>
+  claim === "" && says === "" ? [] : [claim, says];
+
+/** Whose accounts count at Google: one domain's, or everybody's, which is said in words that no domain reads like. */
+export const domainOf = (domain: string, everybody: boolean): readonly string[] => [
+  ...(domain === "" ? [] : [domain]),
+  ...(everybody ? [words.one.everybody] : []),
+];
+
+export const domainIn = (of: readonly string[]) =>
+  of.find((one) => one !== words.one.everybody) ?? "";

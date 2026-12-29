@@ -311,8 +311,18 @@ pub enum SignsUpTo {
     /// The one that the app takes people into, which was made for it and has kept it open. They are a plain member
     /// there, or what an open invitation says.
     Customer(OrganizationId),
+    /// Another customer of an app that has each make their own. Only by an invitation there that is open for the
+    /// address and brings the app.
+    Invited(OrganizationId),
     /// One that is made in the same step and has this title. They are its owner.
     New(String),
+}
+
+impl SignsUpTo {
+    /// The app that an invitation has to bring, where nothing else lets anybody in.
+    pub fn brings(&self, app: AppId) -> Option<AppId> {
+        matches!(self, Self::Invited(_)).then_some(app)
+    }
 }
 
 #[derive(Clone)]
