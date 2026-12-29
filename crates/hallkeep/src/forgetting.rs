@@ -35,7 +35,7 @@ pub async fn remove_name(
         let when = left.map_or_else(String::new, |at| format!(", gone since {at},"));
         let kept = store.name_kept(&by, member.id).await.map_err(coded)?;
         return Err(format!(
-            "This would take the name and the address of {} ({}){when} out of their membership in {}, the invitations that they accepted or were asked back with, the audit log and the reports, which say \"somebody who left\" from then on. {} Their name stays where they changed something for others themselves; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them stays up to about 30 days more. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed. Nothing was changed. It cannot be taken back. To do it, say --yes. [not_sure]",
+            "This would take the name and the address of {} ({}){when} out of their membership in {}, the invitations that they accepted or were asked back with, the audit log and the reports, which say \"somebody who left\" from then on. {} Their name stays where they changed something for others themselves; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them is itself kept up to about 30 days more; what the audit log says of it stays as long as the log does. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed. Nothing was changed. It cannot be taken back. To do it, say --yes. [not_sure]",
             member.name,
             member.address,
             organization.title,
