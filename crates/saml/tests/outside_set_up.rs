@@ -84,6 +84,23 @@ fn the_request_names_us_our_address_and_the_sign_in_that_is_kept() {
     assert!(document.contains(&format!(">{US}</")), "{document}");
 }
 
+/// Everybody who comes in is found by it, in an index that takes no more bytes than so many.
+#[test]
+fn what_a_server_calls_itself_has_an_end_in_bytes() {
+    let begins = "https://sso.example.com/";
+    let fits = format!("{begins}{}", "a".repeat(1024 - begins.len()));
+    let too_long = format!("{begins}{}", "\u{e9}".repeat(513));
+    for (them, is_taken) in [(&fits, true), (&too_long, false)] {
+        let mut set_up = set_up(SIGN_IN);
+        set_up.them = them;
+        let why = Login::new(set_up).err();
+        assert_eq!(why, (!is_taken).then_some(Fault::UnfitIssuer));
+        let said = usual().replacen(THEM, them, 1);
+        let why = Theirs::read(&said).err();
+        assert_eq!(why, (!is_taken).then_some(NotRead::UnfitIssuer));
+    }
+}
+
 /// Okta and Google turn a sign-in away that asks for another kind of name than is set there, and nobody looks at
 /// a signature or a `RelayState` of ours.
 #[test]

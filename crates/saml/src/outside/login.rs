@@ -52,7 +52,7 @@ impl Login {
             address_in,
             name_in,
         } = set_up;
-        if !text::is_entity_id(them) {
+        if !text::is_their_id(them) {
             return Err(Fault::UnfitIssuer);
         }
         if !is_own(us, back_to) {
