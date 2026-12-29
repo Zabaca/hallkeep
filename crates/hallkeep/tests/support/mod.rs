@@ -311,6 +311,20 @@ impl Server {
         }
     }
 
+    /// Turns the database into one that answers and takes no changes, as a copy of it that others write to does.
+    pub async fn only_reads(&self, only: bool) {
+        self.database
+            .run(format!(
+                "SET TRANSACTION READ WRITE;
+                DO $$ BEGIN
+                    EXECUTE format('ALTER DATABASE %I SET default_transaction_read_only = {only}', current_database());
+                END $$;
+                SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                    WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            ))
+            .await;
+    }
+
     /// What was logged since this was last asked. A request is logged before it is answered, so all
     /// that came before is there once a request of its own is.
     pub async fn logged(&self) -> String {

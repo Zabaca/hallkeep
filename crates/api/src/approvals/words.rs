@@ -69,6 +69,7 @@ pub fn title(asked: &Asked) -> String {
                 let who = count(asked.lose, "person", "people");
                 format!("Take access from {who}")
             }
+            Risk::LetsInStranger => "Let somebody in who signed up from outside".to_owned(),
             _ if asked.events.iter().any(opens) => "Open an app to another organization".to_owned(),
             _ => "Take access from another organization".to_owned(),
         };
@@ -139,6 +140,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         }
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
+        }
+        Event::SignUpTurnedOn { app, domains, .. } if !domains.is_empty() => {
+            format!(
+                "Let people of some domains sign up to {}",
+                short(&app.title)
+            )
         }
         Event::SignUpTurnedOn { app, .. } => {
             format!("Let anybody sign up to {}", short(&app.title))
@@ -285,6 +292,23 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Go back to the certificate for SAML from before".to_owned()
         }
         Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
+        Event::SignUpChanged { app, .. } => {
+            format!("Let more people sign up to {}", short(&app.title))
+        }
+        Event::AccessGiven {
+            app,
+            to: Holder::Person(one),
+            ..
+        } => format!(
+            "Let {} into {}, who signed up from outside",
+            member(one),
+            short(&app.title)
+        ),
+        Event::GroupMemberAdded { group, member: one } => format!(
+            "Put {} into the group {}, who signed up from outside",
+            member(one),
+            short(&group.title)
+        ),
         Event::SamlAppKeyChanged {
             app, back: true, ..
         } => format!(
@@ -645,7 +669,10 @@ fn were(number: usize) -> String {
 fn stands_out(known: &Known) -> bool {
     let came = known.came.as_ref().is_some_and(|came| {
         let by_agent = |by: &InvitedBy| by.by_agent || by.handed;
-        !came.shown || came.invited.as_ref().is_some_and(by_agent) || !came.like_them.is_empty()
+        !came.shown
+            || came.is_stranger
+            || came.invited.as_ref().is_some_and(by_agent)
+            || !came.like_them.is_empty()
     });
     came || !known.before.is_empty() || !known.was_at.is_empty()
 }
@@ -685,8 +712,15 @@ fn came(came: &Came) -> Vec<String> {
             };
             format!("{since}, invited by {by}{handed}")
         }
+        None if came.is_stranger => format!("{since}, by signing up from outside"),
         None => since,
     });
+    if came.is_stranger {
+        if came.shown {
+            said.push("has shown that this address is theirs".to_owned());
+        }
+        said.push("is somebody new, whom nobody here has let into an app yet".to_owned());
+    }
     said.extend(came.like_them.iter().map(|one| {
         let name = quoted(&one.was);
         match one.until {
@@ -752,6 +786,15 @@ fn is(known: &Known) -> Option<String> {
         ""
     };
     (!said.is_empty()).then(|| format!("{what} {}.{doubt}", listed(&said)))
+}
+
+/// Of which domains an address has to be, where that is said.
+fn at_one_of(domains: &[String]) -> String {
+    if domains.is_empty() {
+        return String::new();
+    }
+    let all: Vec<_> = domains.iter().map(|one| quoted(one)).collect();
+    format!(" at {}", settings::either(&all))
 }
 
 fn losers(asked: &Asked) -> String {
@@ -1388,10 +1431,26 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             other_one(to)
         ),
-        Event::SignUpTurnedOn { app, into } => format!(
-            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once. That includes people whose membership here you ended. They come as somebody new.",
+        Event::SignUpTurnedOn {
+            app,
+            into,
+            domains,
+            waits,
+        } => format!(
+            "Let anybody who has an email address{} sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app {}. That includes people whose membership here you ended. They come as somebody new.",
+            at_one_of(domains),
             of(app),
-            quoted(&into.title)
+            quoted(&into.title),
+            if *waits {
+                "once somebody there gives them access"
+            } else {
+                "at once"
+            }
+        ),
+        Event::SignUpChanged { app, changes } => format!(
+            "Change who can sign up to the app {}. {}",
+            of(app),
+            settings::say(changes)
         ),
         Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
         Event::OrganizationMade {
@@ -1925,6 +1984,7 @@ mod tests {
                     handed: false,
                 }),
                 shown,
+                is_stranger: false,
                 like_them: Vec::new(),
             }),
             ..known(KnownKind::Person)
@@ -1947,6 +2007,89 @@ mod tests {
         );
     }
 
+    /// They typed their own name, so the address that they have shown is what there is to go by.
+    #[test]
+    fn whoever_signed_up_is_told_of_with_the_address_that_they_showed() {
+        let new = Known {
+            before: Vec::new(),
+            at: vec!["robin@northwind.example".to_owned()],
+            came: Some(Came {
+                since: OffsetDateTime::UNIX_EPOCH,
+                invited: None,
+                shown: true,
+                is_stranger: true,
+                like_them: Vec::new(),
+            }),
+            name: "Robin Vega".to_owned(),
+            ..known(KnownKind::Person)
+        };
+        assert!(stands_out(&new));
+        let one = Named {
+            id: MembershipId::from_uuid(new.id),
+            name: new.name.clone(),
+        };
+        let lets_in = Asked {
+            known: vec![new],
+            risks: [Risk::LetsInStranger].into(),
+            ..asked(vec![Event::AccessGiven {
+                app: app("Wiki"),
+                to: Holder::Person(one),
+                role: None,
+            }])
+        };
+        assert_eq!(
+            title(&lets_in),
+            "Let \"Robin Vega\" (\"robin@northwind.example\") into \"Wiki\", who signed up from outside"
+        );
+        let said = says(&lets_in, &ops());
+        let who = "\"Robin Vega\" has the address \"robin@northwind.example\", belongs here since 1 January 1970, by signing up from outside, has shown that this address is theirs and is somebody new, whom nobody here has let into an app yet.";
+        assert!(said.iter().any(|one| one == who), "{said:?}");
+    }
+
+    #[test]
+    fn a_yes_to_strangers_says_of_which_domains_and_whether_they_wait() {
+        let into = Mention {
+            id: OrganizationId::new(),
+            name: "customer-1a2b".to_owned(),
+            title: "Customers of Wiki".to_owned(),
+        };
+        let mut on = asked(vec![Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into,
+            domains: vec!["a.example".to_owned(), "b.example".to_owned()],
+            waits: true,
+        }]);
+        on.risks = [Risk::OpensToOthers].into();
+        assert_eq!(title(&on), "Let people of some domains sign up to \"Wiki\"");
+        let said = says(&on, &ops());
+        assert!(
+            said[0].contains(" who has an email address at \"a.example\" or \"b.example\" sign up")
+        );
+        assert!(said[0].contains("can open the app once somebody there gives them access."));
+        assert!(!said[0].contains("at once"));
+
+        let change = |field: &str, from: &str, to: &str| Change {
+            field: field.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        let mut more = asked(vec![Event::SignUpChanged {
+            app: app("Wiki"),
+            changes: vec![
+                change(hallkeep_core::SIGN_UP_DOMAINS, "a.example", ""),
+                change(hallkeep_core::SIGN_UP_WAITS, "true", "false"),
+            ],
+        }]);
+        more.risks = [Risk::OpensToOthers].into();
+        assert_eq!(title(&more), "Let more people sign up to \"Wiki\"");
+        assert_eq!(
+            says(&more, &ops()),
+            [
+                "Change who can sign up to the app \"Wiki\" (wiki). Whoever has any address can sign up. Before: Only whoever has an address at \"a.example\". Whoever signs up can open it at once. Before: waits for a yes there before they can open it."
+            ]
+        );
+    }
+
     #[test]
     fn of_many_it_is_said_whom_to_look_at_first() {
         let person = |shown| Known {
@@ -1954,6 +2097,7 @@ mod tests {
                 since: OffsetDateTime::UNIX_EPOCH,
                 invited: None,
                 shown,
+                is_stranger: false,
                 like_them: Vec::new(),
             }),
             ..known(KnownKind::Person)
@@ -2558,6 +2702,8 @@ mod tests {
         let on = Event::SignUpTurnedOn {
             app: app("Wiki"),
             into,
+            domains: Vec::new(),
+            waits: false,
         };
         let strangers = "Let anybody who has an email address sign up to the app \"Wiki\" (wiki), whom nobody here has invited. They become members of the organization \"Customers of Wiki\" and can open the app at once. That includes people whose membership here you ended. They come as somebody new.";
         let mut first = asked(vec![made.clone(), on.clone()]);

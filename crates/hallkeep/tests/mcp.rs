@@ -1468,6 +1468,7 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
             (.., "colour") => vec!["%231a7f64"],
             (.., "called") => vec!["shared"],
             (.., "address" | "their_id") => vec!["guess@example.com"],
+            (.., "domain") => vec!["example.com"],
             (.., "reference") => vec!["YYXF-C7M2"],
             // What an app calls itself, compared with the apps here alone: an id that is somebody's address
             // finds the app that calls itself so, whoever's the address is.
@@ -1605,6 +1606,8 @@ fn about_a_person(
             "/api/v1/organizations/{organization}/apps/{app}/saml/people",
             &json!({ "person": person, "id_there": "guess-7" }),
         ),
+        // No key reaches it, and nobody but an owner, who is told the same of everybody who has not left.
+        ("delete", "/people/{person}/name") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")

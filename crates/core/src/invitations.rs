@@ -999,6 +999,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             ended_at: None,
             leaving: None,
+            name_removed_at: None,
             changed: None,
         };
         let same = MemberChange {

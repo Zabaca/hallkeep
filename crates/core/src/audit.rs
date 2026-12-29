@@ -222,9 +222,19 @@ pub enum Event {
     SignUpTurnedOn {
         app: Mention<AppId>,
         into: Mention<OrganizationId>,
+        /// What holds from then on. No domains means all of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        domains: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     SignUpTurnedOff {
         app: Mention<AppId>,
+    },
+    /// Who can sign up is another one, or whether they wait, while it is on.
+    SignUpChanged {
+        app: Mention<AppId>,
+        changes: Vec<Change>,
     },
     /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
     CustomerChanged {
@@ -288,6 +298,12 @@ pub enum Event {
         member: Named<MembershipId>,
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
+    },
+    /// The name and the address of somebody who had left were taken out of what the organization keeps.
+    NameRemoved {
+        member: Named<MembershipId>,
+        /// What apps call them stayed. Which names those are is not said.
+        stays: bool,
     },
 
     GroupAdded {
@@ -1058,7 +1074,10 @@ impl Event {
             | Self::RecoveryStopped { .. }
             // 41
             | Self::SignUpTurnedOff { .. } => true,
-            Self::SessionStarted { .. }
+
+            // It takes no way in: they left long ago.
+            Self::NameRemoved { .. }
+            | Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
             | Self::PasskeyAdded
@@ -1070,6 +1089,7 @@ impl Event {
             | Self::SignedUp { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::SignUpChanged { .. }
             | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
@@ -1164,6 +1184,7 @@ impl Event {
         "leave_date_set",
         "leave_date_taken_back",
         "leave_date_held",
+        "name_removed",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1273,6 +1294,7 @@ impl Event {
         "outside_login_failed",
         // 41
         "sign_up_turned_on",
+        "sign_up_changed",
         "sign_up_turned_off",
         // 42
         "customer_changed",
@@ -1599,6 +1621,13 @@ mod tests {
                     at: OffsetDateTime::UNIX_EPOCH,
                 },
                 json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::NameRemoved {
+                    member: member.clone(),
+                    stays: true,
+                },
+                json!({ "kind": "name_removed", "member": robin, "stays": true }),
             ),
             (
                 Event::GroupAdded {
@@ -2404,8 +2433,23 @@ mod tests {
                 Event::SignUpTurnedOn {
                     app: app.clone(),
                     into: organization(),
+                    domains: Vec::new(),
+                    waits: false,
                 },
                 json!({ "kind": "sign_up_turned_on", "app": wiki, "into": northwind }),
+            ),
+            (
+                Event::SignUpChanged {
+                    app: app.clone(),
+                    changes: vec![Change {
+                        field: "sign_up.waits".to_owned(),
+                        from: "false".to_owned(),
+                        to: "true".to_owned(),
+                    }],
+                },
+                json!({ "kind": "sign_up_changed", "app": wiki, "changes": [
+                    { "field": "sign_up.waits", "from": "false", "to": "true" },
+                ] }),
             ),
             (
                 Event::SignUpTurnedOff { app: app.clone() },
