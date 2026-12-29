@@ -2,10 +2,13 @@
 
 use std::pin::Pin;
 
-use hallkeep_core::provisioning::{AppSetup, Connection, Stopped, Untried};
+use hallkeep_core::provisioning::{
+    AccountTold, AppSetup, Connection, Differs, Puzzle, StepTold, Stopped, StrangeTold, Untried,
+};
+use serde::Deserialize;
 use time::OffsetDateTime;
 
-use crate::{App, Fault, Sends, Token};
+use crate::{App, AppAccount, By, Fault, Field, Profile, Sends, Step, Token, Unclear, Who};
 
 pub struct Setup<S> {
     pub sends: S,
@@ -33,6 +36,22 @@ impl<S: Sends + Send + Sync> AppSetup for Setup<S> {
             tried.map_err(untried)
         })
     }
+
+    fn step(&self, kept: &str) -> Option<StepTold> {
+        if let Ok(kept) = serde_json::from_str(kept) {
+            return Some(step(&kept));
+        }
+        // An account that is in nobody's step.
+        #[derive(Deserialize)]
+        struct There {
+            account: AppAccount,
+        }
+        let there: There = serde_json::from_str(kept).ok()?;
+        Some(StepTold {
+            account: Some(account(&there.account)),
+            ..StepTold::default()
+        })
+    }
 }
 
 fn untried(fault: Fault) -> Untried {
@@ -46,4 +65,90 @@ fn untried(fault: Fault) -> Untried {
         // Whatever else an app says to a question for one account is no answer of this protocol.
         _ => Untried::Stops(Stopped::NotScim),
     }
+}
+
+fn account(one: &AppAccount) -> AccountTold {
+    AccountTold {
+        id: one.id.as_str().to_owned(),
+        external_id: one.external_id.clone(),
+        name: one.name.clone(),
+        user_name: one.user_name.clone(),
+        addresses: one.addresses.clone(),
+        is_open: one.is_open,
+    }
+}
+
+fn step(step: &Step) -> StepTold {
+    let differs = |field, from, to: &str| Differs {
+        field,
+        from,
+        to: to.to_owned(),
+    };
+    let changes = match step {
+        Step::Make(profile) => {
+            let Profile { address, name, .. } = profile;
+            vec![
+                differs("name", None, name),
+                differs("address", None, address),
+                differs("user_name", None, profile.called()),
+            ]
+        }
+        Step::Change { differences, .. } => {
+            let each = differences.iter();
+            each.map(|one| differs(called(one.field), one.from.clone(), &one.to))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let strange = step.strange().iter().map(|one| StrangeTold {
+        address: one.address.clone(),
+        of: one
+            .of
+            .iter()
+            .filter_map(|who| match who {
+                Who::Member(id) => Some(*id),
+                Who::Invited(_) => None,
+            })
+            .collect(),
+        is_invited: one.of.iter().any(|who| matches!(who, Who::Invited(_))),
+    });
+    StepTold {
+        account: step.asks_about().map(account),
+        changes,
+        strange: strange.collect(),
+        why: why(step),
+    }
+}
+
+fn called(field: Field) -> &'static str {
+    match field {
+        Field::ExternalId => "external_id",
+        Field::UserName => "user_name",
+        Field::Address => "address",
+        Field::Name => "name",
+        Field::GivenName => "given_name",
+        Field::FamilyName => "family_name",
+        Field::Active => "open",
+    }
+}
+
+fn why(step: &Step) -> Option<Puzzle> {
+    Some(match step {
+        Step::Unclear(unclear) => match unclear {
+            Unclear::SeveralAccounts(all) => Puzzle::SeveralAccounts(all.len()),
+            Unclear::SeveralPeople { .. } => Puzzle::SeveralPeople,
+            Unclear::SomebodyElses { .. } => Puzzle::SomebodyElses,
+            Unclear::AnotherId(_) => Puzzle::AnotherId,
+            Unclear::NoLongerFits(_) => Puzzle::NoLongerFits,
+            Unclear::LeftOut => Puzzle::LeftOut,
+            Unclear::NoFullName => Puzzle::NoFullName,
+        },
+        _ if !step.strange().is_empty() => Puzzle::Strange,
+        Step::Matched { by, .. } | Step::Change { by, .. } | Step::Close { by, .. }
+            if *by == By::Address =>
+        {
+            Puzzle::ByAddress
+        }
+        _ => return None,
+    })
 }

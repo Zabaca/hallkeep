@@ -715,6 +715,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "remove_provisioning",
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
+    ("preview_accounts", "It only looks."),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (

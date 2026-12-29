@@ -24,7 +24,7 @@ These commits go straight to `main`. They name no person, company or host. A hol
 
 ## A wave
 
-1. Check the disk (`df -h /`): keep 80 GiB clear. When a slice is merged or a review ends, its worktree and `target` go in the same step; about six `target` folders stand at once. Never clear another project's files.
+1. Check the disk (`df -h /`): keep 80 GiB clear. When a slice is merged or a review ends, its worktree and `target` go in the same step, once `lsof +D <worktree>/target` or `pgrep -fl <worktree>/` shows nothing running there; about six `target` folders stand at once. Never clear another project's files.
 2. Land the contract on `main`: migrations, shared types, the route table, new dependencies. One builder does it, alone.
 3. Send up to four builders on tickets that own different files. Each ticket names the files it owns.
 4. Each builder opens a pull request. When it reports, send a reviewer who has not seen the builder's reasoning. Sign-in, keys, organization walls and SAML get two reviewers, who do not see each other's findings.

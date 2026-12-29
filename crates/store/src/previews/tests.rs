@@ -28,11 +28,13 @@ async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> Previ
         member: Some((one.known.member, one.side)),
         kind: kind(one.known.member),
         step: Some("{\"is\": \"a step\"}".to_owned()),
+        can_be_anothers: false,
     };
     let nobodys = Line {
         member: None,
         kind: Kind::OfNobody,
         step: Some("{\"account\": \"kim@example.org\"}".to_owned()),
+        can_be_anothers: false,
     };
     let new = NewPreview {
         print: [7; 32],
@@ -263,7 +265,7 @@ async fn an_agents_yes_waits_for_a_person_and_it_sees_nobody_from_elsewhere() {
     let agreed = "SELECT count(*) FROM provisioning WHERE agreed_at IS NOT NULL";
     assert_eq!(setup.value(agreed).await, "0");
 
-    let lines = store.preview_lines(&by, &setup.app, id, 0, 100).await;
+    let lines = store.preview_lines(&by, &setup.app, id, None, 0, 100).await;
     let lines = lines.unwrap();
     assert_eq!(lines[0].kind, Kind::Asks);
     assert!(
@@ -276,18 +278,18 @@ async fn an_agents_yes_waits_for_a_person_and_it_sees_nobody_from_elsewhere() {
     assert_eq!(last.counts[&Kind::OfNobody], 1);
     assert_eq!((last.unread, last.left_out), (2, 1));
     // A person sees whose they are, page by page.
-    let all = store.preview_lines(&setup.by, &setup.app, id, 0, 100);
+    let all = store.preview_lines(&setup.by, &setup.app, id, None, 0, 100);
     let all = all.await.unwrap();
     assert_eq!(all.len(), lines.len() + 1);
     assert!(all.iter().all(|line| line.step.is_some()));
     let last = all.last().unwrap();
     assert_eq!((last.kind, last.member.as_ref()), (Kind::OfNobody, None));
-    let rest = store.preview_lines(&setup.by, &setup.app, id, last.place, 1);
+    let rest = store.preview_lines(&setup.by, &setup.app, id, None, last.place, 1);
     assert_eq!(rest.await.unwrap(), std::slice::from_ref(last));
     // Not by the name of another app, and not from another organization.
     let there = inside(store, &setup.fixture.b, &setup.fixture.b.admin).await;
     let own = Ref::Id(setup.fixture.b.app);
-    let theirs = store.preview_lines(&there, &own, id, 0, 100);
+    let theirs = store.preview_lines(&there, &own, id, None, 0, 100);
     assert_eq!(theirs.await, Ok(Vec::new()));
 
     assert_eq!(store.ask_for_preview(&by, &setup.app).await, Ok(()));
@@ -394,6 +396,7 @@ async fn a_yes_for_twenty_thousand_is_in_time() {
         member,
         kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
         step: Some("{}".to_owned()),
+        can_be_anothers: false,
     };
     let theirs = there
         .iter()
@@ -514,7 +517,7 @@ async fn the_lines_of_a_preview_are_read_with_its_own_app() {
     let another = store.add_app(&setup.by, &app(), None, now()).await.unwrap();
     let another = Ref::Id(another.into_inner().id);
     let of = async |app: &Ref<AppId>| {
-        let lines = store.preview_lines(&setup.by, app, id, 0, 100).await;
+        let lines = store.preview_lines(&setup.by, app, id, None, 0, 100).await;
         lines.unwrap().len()
     };
     assert_ne!(of(&setup.app).await, 0);

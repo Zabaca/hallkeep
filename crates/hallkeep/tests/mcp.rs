@@ -95,6 +95,7 @@ impl Place {
             ("{invitation}", "invitations"),
             ("{outside_login}", "outside_logins"),
             ("{plan}", "plans"),
+            ("{preview}", "provisioning_previews"),
             ("{request}", "access_requests"),
         ] {
             if at.contains(part) {
@@ -1627,6 +1628,7 @@ fn about_a_person(
             "/apps/{app}/front-check"
             | "/apps/{app}/front-check/proxy-key"
             | "/apps/{app}/offers"
+            | "/apps/{app}/provisioning/preview"
             | "/apps/{app}/roles"
             | "/apps/{app}/secret"
             | "/keys/{key}/renew"

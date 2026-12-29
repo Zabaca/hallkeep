@@ -1,8 +1,10 @@
-//! What the API is handed to connect an app with (ticket 33e). What knows the protocol and what sends are elsewhere.
+//! What the API is handed to connect an app with, and to tell what is kept of the accounts in it (ticket 33e). What knows
+//! the protocol and what sends are elsewhere.
 
 use std::pin::Pin;
 
 use super::{Connection, Stopped};
+use crate::MembershipId;
 
 pub trait AppSetup: Send + Sync {
     /// Whether anything is ever sent to the address of this connection. The store does not know that, and what is saved
@@ -16,6 +18,9 @@ pub trait AppSetup: Send + Sync {
         connection: &'a Connection,
         token: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), Untried>> + Send + 'a>>;
+
+    /// A line of a preview, from the JSON that is kept. None for what another version wrote.
+    fn step(&self, kept: &str) -> Option<StepTold>;
 }
 
 /// Why an app cannot be connected like this.
@@ -31,4 +36,61 @@ pub enum Untried {
     Silent,
     /// It asks to wait.
     Busy,
+}
+
+/// An account as the app shows it. Nobody here wrote any of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountTold {
+    pub id: String,
+    pub external_id: Option<String>,
+    pub name: Option<String>,
+    pub user_name: String,
+    pub addresses: Vec<String>,
+    pub is_open: bool,
+}
+
+/// What would be done for somebody.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct StepTold {
+    pub account: Option<AccountTold>,
+    pub changes: Vec<Differs>,
+    /// The addresses in the account that are not known as theirs.
+    pub strange: Vec<StrangeTold>,
+    /// Why somebody has to look, where the kind does not say it.
+    pub why: Option<Puzzle>,
+}
+
+/// An address that is not known as theirs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StrangeTold {
+    pub address: String,
+    /// Others here whom the organization shows with it.
+    pub of: Vec<MembershipId>,
+    /// Whether somebody is invited by it.
+    pub is_invited: bool,
+}
+
+/// What the app would have in another way than now.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Differs {
+    pub field: &'static str,
+    /// None where the app says nothing, and for an account that is only made.
+    pub from: Option<String>,
+    pub to: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Puzzle {
+    /// So many accounts are theirs by an address or an id.
+    SeveralAccounts(usize),
+    SeveralPeople,
+    SomebodyElses,
+    AnotherId,
+    NoLongerFits,
+    LeftOut,
+    NoFullName,
+    /// Nothing but an address says that it is theirs.
+    ByAddress,
+    /// It has an address that is not known as theirs.
+    Strange,
 }
