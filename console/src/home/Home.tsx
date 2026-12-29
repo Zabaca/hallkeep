@@ -38,7 +38,8 @@ const WhoeverAnswers = () => (
     dates={useRead("/leaving", {})}
   />
 );
-const WhoeverReads = () => <Shown agents={useWaiting()} />;
+/** Whoever reads a date in the API reads it here, also one that is held. */
+const WhoeverReads = () => <Shown agents={useWaiting()} dates={useRead("/leaving", {})} />;
 
 /** What waits stands under the title, which then says how much does. */
 const Shown = ({
