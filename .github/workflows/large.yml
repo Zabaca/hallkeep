@@ -1,6 +1,7 @@
-# One night a week: does a call read more of a large database than it did? Rows are compared and not times, which
-# are others on every machine. What it makes and measures: scripts/large. The sweep (sweep.yml) starts it too, when
-# the timer has not come for a week. Actions are pinned by commit, as in touched.yml.
+# One night a week: does a call read more of a large database than it did, and does an organization with 100,000
+# people go once it has ended? Rows are compared and not times, which are others on every machine. What it makes and
+# measures: scripts/large. The sweep (sweep.yml) starts it too, when the timer has not come for a week. Actions are
+# pinned by commit, as in touched.yml.
 name: large
 
 on:
@@ -32,7 +33,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: rustup toolchain install
       - run: scripts/large make
-      - run: scripts/large check
+      - run: scripts/large check remove
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

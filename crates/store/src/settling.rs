@@ -46,6 +46,8 @@ fn is_followed(event: &Event) -> bool {
             | Event::AppOffered { .. }
             | Event::AppOfferAnswered { .. }
             | Event::MemberChanged { .. }
+            // All that waited ended with it, also what looks each hour.
+            | Event::OrganizationBroughtBack { .. }
     )
 }
 
