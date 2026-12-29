@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use common::*;
 use hallkeep_core::InvitationId;
-use hallkeep_core::provisioning::Somebody;
+use hallkeep_core::provisioning::{Part, Somebody};
 use hallkeep_scim::{
-    Again, Answer, App, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress,
+    AccountId, Again, Answer, App, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress,
     LONGEST_ANSWER, Listing, MOST_ACCOUNTS, Method, NotSent, Person, Preview, Request, Sends,
     Should, Step, Token, Unclear, Ways, Who,
 };
@@ -346,6 +346,89 @@ async fn an_account_that_is_somebody_elses_is_not_taken_over() {
     )
     .await;
     assert!(matches!(&steps[0], Step::Unclear(Unclear::SeveralAccounts(ids)) if ids.len() == 2));
+}
+
+/// The yes to a whole preview asks for no role above that of whoever looks after apps, since it gives nobody's account to
+/// another. Should it ever, it needs what the yes by name needs: a role that reaches everybody whom it is about.
+#[tokio::test]
+async fn a_yes_to_a_whole_preview_gives_nobodys_account_to_another() {
+    let (robin, kim) = (has(ROBIN, "Robin Vega"), has(KIM, "Kim Roy"));
+    let ids = [
+        None,
+        Some(id(&robin)),
+        Some(id(&kim)),
+        Some("else-7".to_owned()),
+    ];
+    let addresses: [&[&str]; 4] = [&[ROBIN], &[KIM], &[ROBIN, KIM], &[]];
+    let mut covered = 0;
+    for external_ids in [
+        ExternalIds::Kept,
+        ExternalIds::KeptAsMade,
+        ExternalIds::NotKept,
+    ] {
+        for (ours, addresses) in ids.iter().flat_map(|id| addresses.map(|all| (id, all))) {
+            for (is_known, is_gone, is_open) in
+                (0..8).map(|case| (case & 1 > 0, case & 2 > 0, case & 4 > 0))
+            {
+                let ways = Ways {
+                    external_ids,
+                    ..Ways::default()
+                };
+                let peer = StandIn::new(STRICT);
+                let emails: Vec<_> = addresses
+                    .iter()
+                    .map(|one| json!({ "value": one }))
+                    .collect();
+                let first = addresses.first().unwrap_or(&"nobody@example.com");
+                let more = json!({ "emails": emails, "active": is_open });
+                let mut there = with(account(first, "Some Body"), more);
+                if let Some(ours) = ours {
+                    there = with(there, json!({ "externalId": ours }));
+                }
+                let at = peer.put_there(there).await;
+                let mut robin = robin.clone();
+                if is_known {
+                    robin.account = Some(AccountId::try_from(at.clone()).unwrap());
+                    robin.known_as.push(ROBIN.to_owned());
+                }
+                if is_gone {
+                    robin = left(&robin);
+                }
+                let app = app(&peer, &ways, Closing::Deactivate);
+                let whole = preview(&app, &peer, &[robin.clone(), kim.clone()]).await;
+                let is_covered = |step: &&Step| {
+                    Part::ALL.iter().any(|part| part.covers(step.kind()))
+                        && step.asks_about().is_some()
+                };
+                let taken: Vec<_> = whole
+                    .steps
+                    .iter()
+                    .map(|(_, step)| step)
+                    .filter(is_covered)
+                    .collect();
+                assert!(taken.len() < 2, "{taken:?}");
+                for (whose, step) in &whole.steps {
+                    let Some(account) = step.asks_about().filter(|_| is_covered(&step)) else {
+                        continue;
+                    };
+                    covered += 1;
+                    let other = if *whose == robin.id { &kim } else { &robin };
+                    let case = format!(
+                        "{external_ids:?} {ours:?} {addresses:?} {is_known} {is_gone} {step:?}"
+                    );
+                    // Our own id of whoever gets it is in it, and no address but theirs: the app has given the number of
+                    // the account to another one since.
+                    let has_own = account.external_id == Some(whose.as_uuid().to_string())
+                        && external_ids != ExternalIds::NotKept;
+                    let is_known = other.account.as_ref() == Some(&account.id);
+                    assert!(!is_known || has_own && step.strange().is_empty(), "{case}");
+                    let is_theirs = account.external_id == Some(id(other));
+                    assert!(!is_theirs || external_ids == ExternalIds::NotKept, "{case}");
+                }
+            }
+        }
+    }
+    assert!(covered > 50, "{covered}");
 }
 
 /// Whoever left is closed by an id alone: an address may be somebody else's by now.
