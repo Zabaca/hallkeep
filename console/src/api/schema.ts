@@ -593,6 +593,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/people/known-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says whether an app would know people again who come from here, by what another login server tells it of them. Nothing is changed.
+         * @description Ask it before you switch an app from that login server to Hallkeep. "hallkeep import authentik check" does, for each who can open the app. What is kept is not told, only whether it is the same. Whoever opened the app through another organization alone gets the same answer as if they had not, because who belongs to that one is not told here. So where the app is open to others too, ask them, or look in the app. Needs the permission `manage_apps`.
+         */
+        post: operations["are_known_again"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/provisioning": {
         parameters: {
             query?: never;
@@ -2803,6 +2823,10 @@ export interface components {
              */
             more: number;
         };
+        AreKnownAgain: {
+            /** @description In the order in which they were sent. */
+            people: components["schemas"]["IsKnownAgain"][];
+        };
         /** @description Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address. */
         Asker: {
             /**
@@ -3945,6 +3969,21 @@ export interface components {
          * @enum {string}
          */
         InvitationState: "open" | "suspended" | "accepted" | "ended" | "expired";
+        IsKnownAgain: {
+            /**
+             * @description `same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none
+             *     is kept yet. `told_already`: the app was told another through this organization already, and that stays.
+             *     `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent
+             *     alone: `from_there`, they came from there, or `only_here`, they did not.
+             * @example same
+             */
+            known: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
+        };
         /** @description A key, without the secret itself. */
         Key: {
             agent: components["schemas"]["Who"];
@@ -6522,6 +6561,47 @@ export interface components {
              * @example invalid_request
              */
             error: string;
+        };
+        /**
+         * @description What the other login server tells the app of people today.
+         * @example {
+         *       "people": [
+         *         {
+         *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+         *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+         *           "sign_in_name": "robin"
+         *         }
+         *       ]
+         *     }
+         */
+        ToldThere: {
+            /** @description Up to 100 people. Ask again for more. */
+            people: components["schemas"]["ToldThereOf"][];
+        };
+        ToldThereOf: {
+            /**
+             * @description The id by which the app knows them there (`sub`). It goes with `person_there`.
+             * @example 5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69
+             */
+            id?: string;
+            /**
+             * Format: uuid
+             * @description Their id, from "people".
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
+            /**
+             * @description The id that the other login server itself has for whoever has their address there. Of an authentik it is the
+             *     `uuid`. Without this and `id` it is only said whether they came from there.
+             * @example c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32
+             */
+            person_there?: string;
+            /**
+             * @description The sign-in name that the app is told there (`preferred_username`), if it is told one.
+             * @example robin
+             */
+            sign_in_name?: string;
         };
         WasCalled: {
             /** Format: uuid */
@@ -11795,6 +11875,127 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["PersonOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    are_known_again: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "people": [
+                 *         {
+                 *           "id": "5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69",
+                 *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                 *           "person_there": "c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32",
+                 *           "sign_in_name": "robin"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["ToldThere"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "people": [
+                     *         {
+                     *           "known": "same",
+                     *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AreKnownAgain"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];

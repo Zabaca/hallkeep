@@ -329,6 +329,11 @@ impl Tx<InOrganization> {
         app: AppId,
     ) -> Result<()> {
         self.still_may(by, permission).await?;
+        self.key_is_for(by, app).await
+    }
+
+    /// Refuses a key that is good for other apps alone. It holds nothing, so it does for what only reads too.
+    pub(crate) async fn key_is_for(&mut self, by: &Acting, app: AppId) -> Result<()> {
         if let (Actor::Agent(_), Through::Key(key)) = (by.actor(), by.through())
             && let Who::Agent { apps, .. } = self.agent_with(key).await?
             && apps.is_some_and(|apps| !apps.contains(&app))

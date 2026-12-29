@@ -30,6 +30,15 @@ pub enum Exit {
     Waits = 9,
     /// Nothing was done, because something would go that nobody can make again.
     ForGood = 10,
+    /// Nothing is wrong with the command, and what it was asked about is not to be done yet.
+    NotYet = 11,
+}
+
+impl Exit {
+    /// Whether what is said is an answer, which goes to standard output, and no error.
+    pub const fn is_answer(self) -> bool {
+        matches!(self, Self::Waits | Self::NotYet)
+    }
 }
 
 pub const EXIT_CODES: &str = "\
@@ -45,10 +54,11 @@ Exit codes:
   8  Nothing was done. Try the same again later.
   9  A person has to allow it first. Nothing was done yet, and nothing is to be sent again.
   10 Nothing was done, because something would go that nobody can make again. The message says what.
+  11 The answer is not a yes: \"hallkeep import authentik check\" says not to switch an app, or does not know.
 
 With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
-something was done all the same, \"done\" in it says what. With 9 the object is on standard output, because it
-is no error.";
+something was done all the same, \"done\" in it says what. With 9 and 11 the object is on standard output,
+because it is no error.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -218,6 +228,18 @@ impl Problem {
         self
     }
 
+    /// The whole answer of a command that is asked whether to do something, when it is not a yes.
+    pub(crate) fn not_yet(answer: Value, words: String) -> Self {
+        Self {
+            exit: Exit::NotYet,
+            code: "not_yet".to_owned(),
+            said: answer,
+            sent: None,
+            by_flags: false,
+            below: Some(words),
+        }
+    }
+
     /// The server keeps the change until a person allows it. It is no error, and whoever asked still has to
     /// learn that it was not done.
     pub(crate) fn waits(mut said: Value) -> Self {
@@ -286,6 +308,9 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.exit == Exit::Waits {
             return self.told(f);
+        }
+        if let (Exit::NotYet, Some(words)) = (self.exit, &self.below) {
+            return f.write_str(words);
         }
         let faults = self.said.get("faults").and_then(Value::as_array);
         let faults = faults.map(Vec::as_slice).unwrap_or_default();

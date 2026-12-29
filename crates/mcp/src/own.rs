@@ -486,6 +486,7 @@ const WORDS: &[&str] = &[
     "person_left",
     "person_not_found",
     "person_not_told",
+    "person_there",
     "person_unclear",
     "picture",
     "picture_refused",
