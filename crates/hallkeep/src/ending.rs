@@ -9,7 +9,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::config::DatabaseSetting;
 use crate::links::open;
 
-fn coded(error: hallkeep_store::Error) -> String {
+pub(crate) fn coded(error: hallkeep_store::Error) -> String {
     format!("{error} [{}]", error.code())
 }
 
@@ -172,7 +172,7 @@ fn who_loses(others: usize) -> String {
     }
 }
 
-async fn named(store: &Store, name: &str) -> Result<Mention<OrganizationId>, String> {
+pub(crate) async fn named(store: &Store, name: &str) -> Result<Mention<OrganizationId>, String> {
     let all = store.organizations().await.map_err(coded)?;
     let one = all.into_iter().find(|one| one.name == name);
     one.ok_or_else(|| {

@@ -24,6 +24,7 @@ import {
 } from "./departure.ts";
 import { unreadOf, words } from "./Left.words.ts";
 import { until as afterUntil, moment } from "./moment.ts";
+import { NameOut } from "./NameOut.tsx";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
@@ -65,7 +66,9 @@ export const Left = ({ person }: { person: Person }) => {
           <p>{words.closed}</p>
         </>
       )}
-      <Back person={person} />
+      {/* With the address taken out there is nobody to write to. */}
+      {person.name_removed_at === null && <Back person={person} />}
+      <NameOut person={person} />
     </>
   );
 };
