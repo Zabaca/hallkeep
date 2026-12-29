@@ -3420,7 +3420,9 @@ async fn what_takes_too_long_is_told_with_what_this_question_can_leave_out() {
 #[tokio::test]
 async fn before_setup_the_api_says_so() {
     let api = Api::start().await;
-    api.fixture.database.run("TRUNCATE issuers CASCADE").await;
+    // Also the log, which nothing empties while its rules hold.
+    let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+    api.fixture.database.run(empties).await;
     let said = api.get("/api/v1/me", &As::Nobody).await;
     assert_eq!((said.status, said.problem().as_str()), (503, "not_set_up"));
 }

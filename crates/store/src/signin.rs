@@ -1523,7 +1523,9 @@ mod tests {
             R5 person app_refused f t, R5 person app_refused t f"
         );
         assert_eq!(store.is_set_up().await, Ok(true));
-        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        // Also the log, which nothing empties while its rules hold.
+        let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+        fixture.database.run(empties).await;
         assert_eq!(store.is_set_up().await, Ok(false));
     }
 

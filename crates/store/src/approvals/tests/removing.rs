@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 41] = [
+const SIDES: [(&str, Side); 42] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -485,6 +485,8 @@ const SIDES: [(&str, Side); 41] = [
     // A no to one of them still counts.
     ("offers_taken_back", Side::Stay),
     ("oidc_connections", Side::Again),
+    // A customer of it stays, and from then on is nobody's customer.
+    ("organizations", Side::Stay),
     ("pending_requests", Side::Stay),
     ("provisioning", Side::Again),
     // What was shown is worked out anew. Whose an account is by a yes to it is in `app_accounts`.
