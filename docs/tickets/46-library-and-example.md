@@ -152,4 +152,6 @@ Two readers: one tried to mix customers up, with an app written by the README al
 1. **A customer's owner does not see an app that was opened to them in their console:** "No apps yet". `GET .../apps` lists only those that belong to the organization. So who may open it is said with `hallkeep access` or the API alone, and the owner has to be told of the app's id.
 2. **The console lets somebody in to an app without asking for a role,** also where the app has roles.
 
+**Added after it, with a Hallkeep that struggles:** the test takes a role away while Hallkeep gives new tokens and does not say who somebody is. Nothing is removed, no page has the old role, and once Hallkeep is well the page has no form. This found that Notes told whoever had lost it altogether that they read; they are asked to sign in now.
+
 **Weak:** the notes and the sign-ins are in memory, so the example shows no database. The words and the comments say what a table needs.

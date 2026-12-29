@@ -45,7 +45,8 @@ async function at(organization: string, rest: string[], request: Request): Promi
   // Whoever changed over to another organization in another tab gets an error here, which `app` below
   // answers with a page. So nothing after this line is ever about another customer than the address says.
   const session = await hallkeep.session(request, { organization });
-  if (!session) return go(hallkeep.signInPath(paths.notes, { organization }));
+  const signIn = () => go(hallkeep.signInPath(paths.notes, { organization }));
+  if (!session) return signIn();
 
   // From here on by what Hallkeep says, and no more by the address.
   const here = session.organization.id;
@@ -69,7 +70,8 @@ async function at(organization: string, rest: string[], request: Request): Promi
   if (does === "POST notes/:note/remove") {
     // It cannot be undone, so Hallkeep is asked whether they still have the role at this moment.
     const now = await hallkeep.refresh(request, { organization });
-    if (!now?.hasRole("editor")) return mayNot(paths.notes);
+    if (!now) return signIn();
+    if (!now.hasRole("editor")) return mayNot(paths.notes);
     return notes.remove(here, rest[1] ?? "") ? go(paths.notes) : nothing(paths.notes);
   }
   return nothing(paths.notes);

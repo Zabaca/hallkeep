@@ -83,7 +83,7 @@ async function customer(name: string, title: string, runs: string, groupsOfAna: 
   await owner.change("/access", { app: app.id, group: "staff" });
   await owner.change("/access", { app: app.id, group: "editors", role: "editor" });
   const { items } = (await owner.look("/people")) as { items: { id: string }[] };
-  await owner.change("/groups/editors/members", { person: items[0]?.id });
+  for (const group of ["staff", "editors"]) await owner.change(`/groups/${group}/members`, { person: items[0]?.id });
   const ana = { name: "Ana Duarte", address: addressOf("Ana Duarte"), groups: groupsOfAna, send: false };
   const { link } = await owner.change("/invitations", ana);
   const does = groupsOfAna.includes("editors") ? "writes notes" : "reads notes";

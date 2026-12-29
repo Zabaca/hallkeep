@@ -4,7 +4,7 @@
 import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, Page, TestInfo } from "@playwright/test";
@@ -13,6 +13,18 @@ import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const folder = `${root}examples/app`;
+
+// Put in front of Notes by the test, which tells it when Hallkeep struggles: it still gives new tokens, and
+// does not say who somebody is by now.
+const STRUGGLES = `const real = globalThis.fetch;
+let struggles = false;
+globalThis.fetch = (url, init) =>
+  struggles && String(url).endsWith("/oauth/userinfo") ? Promise.resolve(new Response("busy", { status: 503 })) : real(url, init);
+process.on("SIGUSR2", () => {
+  struggles = !struggles;
+  console.log(struggles ? "struggles" : "well again");
+});
+`;
 
 /** Notes as `examples/app/try` starts it, and the links that it prints. */
 class Notes {
@@ -36,7 +48,9 @@ class Notes {
     const lines = (await readFile(file, "utf8")).trim().split("\n");
     const settings = Object.fromEntries(lines.map((line) => line.split(/=(.*)/s).slice(0, 2)));
 
-    const child = spawn("bun", [`--env-file=${file}`, "app.ts"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"] });
+    const before = info.outputPath("struggles.ts");
+    await writeFile(before, STRUGGLES);
+    const child = spawn("bun", [`--env-file=${file}`, "--preload", before, "app.ts"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"] });
     let wrong = "";
     child.stderr.on("data", (text) => {
       wrong += text;
@@ -51,6 +65,13 @@ class Notes {
   async stop() {
     this.process.kill("SIGTERM");
     await once(this.process, "exit");
+  }
+
+  /** Has Hallkeep struggle for Notes, or be well again. */
+  async turn() {
+    const said = once(this.process.stdout!, "data");
+    this.process.kill("SIGUSR2");
+    await said;
   }
 
   /** The links for a person, in the order of the customers. */
@@ -205,6 +226,25 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     expect(await api("POST", lakeside, baker)).toBe(403);
     await expect(ana.locator("li")).toHaveCount(2);
 
+    // Theo loses his while Hallkeep struggles: nothing is done, no page has the old role, and once it is well
+    // again he reads.
+    await theo.goto(`${notes.url}${harbor}`);
+    await text(theo).fill("New shelves on Monday");
+    await keep(theo).click();
+    await expect(remove(theo)).toHaveCount(1);
+    hallkeep.manage("harbor-books");
+    hallkeep.run("group", "remove-member", "editors", "--person", "theo@example.com");
+    await notes.turn();
+    await remove(theo).click();
+    await expect(theo.getByText("Hallkeep did not answer as it should")).toBeVisible();
+    for (let visit = 0; visit < 2; visit++) expect((await theo.goto(`${notes.url}${harbor}`))?.status()).toBe(503);
+    expect(await sends(theo, harbor, { text: "Sent meanwhile" })).toBe(503);
+    await notes.turn();
+    await theo.goto(`${notes.url}${harbor}`);
+    await expect(theo.locator("li")).toHaveCount(1);
+    await expect(theo.getByText("New shelves on Monday")).toBeVisible();
+    await expect(keep(theo)).toHaveCount(0);
+
     // Signed out in Hallkeep, she is out of Notes.
     await ana.goto(`${hallkeep.address}/apps`);
     await ana.getByRole("button", { name: "Sign out" }).click();
@@ -220,6 +260,18 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(theo.getByRole("link", { name: "Sign in" })).toBeVisible();
     await theo.goto(`${hallkeep.address}/apps`);
     await expect(theo.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+
+    // Whoever loses Notes altogether, and presses before Notes has heard of it, is asked to sign in, and not
+    // told that they read.
+    hallkeep.run("group", "add-member", "editors", "--person", "theo@example.com");
+    await theo.goto(notes.url);
+    await theo.getByRole("link", { name: "Sign in" }).click();
+    await theo.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(remove(theo)).toHaveCount(1);
+    await hallkeep.database`UPDATE oidc_connections SET tell_sign_out_address = NULL`;
+    for (const group of ["staff", "editors"]) hallkeep.run("group", "remove-member", group, "--person", "theo@example.com");
+    await remove(theo).click();
+    await expect(theo).toHaveURL((url) => url.origin === hallkeep.address);
   } finally {
     await notes.stop();
   }
