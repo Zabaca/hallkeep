@@ -5431,7 +5431,7 @@ export interface components {
             only_domain: string | null;
             only_with: components["schemas"]["OutsideLoginOnlyWith"] | null;
             /**
-             * @description What to enter at the other server before it gives out a client ID.
+             * @description What to enter at the other server before it gives out a client ID. With SAML, where it sends its answers.
              * @example https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             return_address: string;
@@ -5513,7 +5513,7 @@ export interface components {
         /** @description What a kind of outside login brings, before there is one. */
         OutsideLoginKindTold: {
             /**
-             * @description Where the client ID and the secret come from.
+             * @description Where the client ID and the secret come from, or with SAML what to enter there.
              * @example In the Google Cloud console, under Clients.
              */
             found_at: string;

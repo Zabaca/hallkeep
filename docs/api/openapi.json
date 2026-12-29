@@ -6503,7 +6503,7 @@
             ]
           },
           "return_address": {
-            "description": "What to enter at the other server before it gives out a client ID.",
+            "description": "What to enter at the other server before it gives out a client ID. With SAML, where it sends its answers.",
             "example": "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": "string"
           },
@@ -6649,7 +6649,7 @@
         "description": "What a kind of outside login brings, before there is one.",
         "properties": {
           "found_at": {
-            "description": "Where the client ID and the secret come from.",
+            "description": "Where the client ID and the secret come from, or with SAML what to enter there.",
             "example": "In the Google Cloud console, under Clients.",
             "type": "string"
           },
