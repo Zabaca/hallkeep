@@ -444,7 +444,7 @@ impl Tx<AsPerson> {
     }
 
     /// Each statement looks by itself whether the login stands, so that it cannot end between the look and the row.
-    async fn connect(
+    pub(crate) async fn connect(
         &mut self,
         login: OutsideLogin,
         account: &OutsideAccount,

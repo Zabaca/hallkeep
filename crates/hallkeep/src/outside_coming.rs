@@ -17,10 +17,10 @@ use uuid::Uuid;
 use crate::outside_try::{All, Browser, Does, ISSUER, Page, THEIRS, add, cookie, leads_nowhere};
 
 /// Everybody here has this address there, whoever they are.
-const ADDRESS: &str = "robin@northwind.example";
+pub const ADDRESS: &str = "robin@northwind.example";
 
 /// Turns it on for whoever may only be let in by it or by a passkey.
-async fn on(all: &All, login: OutsideLoginId) {
+pub async fn on(all: &All, login: OutsideLoginId) {
     let of = all.fixture.a.organization;
     let on = format!(
         "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{login}';
@@ -35,24 +35,24 @@ async fn start() -> All {
     all
 }
 
-fn stranger() -> Browser {
+pub fn stranger() -> Browser {
     Browser {
         known_by: cookie(TokenKind::Browser).0,
         session: None,
     }
 }
 
-fn way(login: OutsideLoginId) -> String {
+pub fn way(login: OutsideLoginId) -> String {
     format!("/outside/go/{login}")
 }
 
-fn location(page: &Page) -> &str {
+pub fn location(page: &Page) -> &str {
     assert_eq!(page.status, 303, "{}", page.body);
     page.headers["location"].to_str().unwrap()
 }
 
 /// Leaves by the link on the sign-in page, and gives what the other server sends them back with.
-async fn leaves(all: &All, browser: &Browser) -> String {
+pub async fn leaves(all: &All, browser: &Browser) -> String {
     leaves_by(all, browser, &way(all.login.id)).await
 }
 
@@ -62,14 +62,14 @@ async fn leaves_by(all: &All, browser: &Browser, path: &str) -> String {
 }
 
 /// Goes there and comes back as this account.
-async fn comes(all: &All, browser: &Browser, subject: &str, address: &str) -> Page {
+pub async fn comes(all: &All, browser: &Browser, subject: &str, address: &str) -> Page {
     all.theirs.is(subject, address);
     let query = leaves(all, browser).await;
     all.returns(browser, &query).await
 }
 
 /// The cookie of the session that a page gave.
-fn session_of(page: &Page) -> Option<String> {
+pub fn session_of(page: &Page) -> Option<String> {
     let name = cookie(TokenKind::Session).0;
     let name = name.split_once('=').unwrap().0;
     let set = page.headers.get_all("set-cookie").iter();
@@ -79,7 +79,7 @@ fn session_of(page: &Page) -> Option<String> {
 }
 
 /// Who is signed in with it.
-async fn who(all: &All, page: &Page) -> Option<String> {
+pub async fn who(all: &All, page: &Page) -> Option<String> {
     let session = session_of(page)?;
     let token = session.split_once('=').unwrap().1;
     let hash = TokenHash::of_presented(TokenKind::Session, token).unwrap();
@@ -91,7 +91,7 @@ async fn who(all: &All, page: &Page) -> Option<String> {
     Some(all.fixture.database.value(who).await)
 }
 
-fn field(body: &str, name: &str) -> String {
+pub fn field(body: &str, name: &str) -> String {
     let (_, value) = body
         .split_once(&format!("name=\"{name}\" value=\""))
         .unwrap_or_else(|| panic!("{name}: {body}"));
@@ -99,7 +99,7 @@ fn field(body: &str, name: &str) -> String {
 }
 
 /// Presses the button of a page about an account.
-async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
+pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
     let mut form = format!("form={}", field(body, "form"));
     if button == "connect" {
         form += &format!("&session={}", field(body, "session"));
@@ -109,7 +109,7 @@ async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str)
 }
 
 /// The page of an account that nobody here is known by, and its address.
-async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
+pub async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
     leads_nowhere(came);
     let at = location(came).to_owned();
     assert!(
@@ -122,14 +122,14 @@ async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
 }
 
 /// Connects an account to whoever is signed in in this browser.
-async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
+pub async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
     let came = comes(all, browser, subject, ADDRESS).await;
     let (at, page) = unknown(all, browser, &came).await;
     assert!(page.body.contains("Connect this People account to"));
     press(all, browser, &at, &page.body, "connect").await
 }
 
-async fn connected(all: &All) -> String {
+pub async fn connected(all: &All) -> String {
     let all_of =
         "SELECT coalesce(string_agg(subject || ' ' || person_id, ', ' ORDER BY subject), '')
         FROM outside_people WHERE issuer = 'https://login.northwind.example/of/people'";
@@ -137,7 +137,7 @@ async fn connected(all: &All) -> String {
 }
 
 /// How many entries of the log are of this kind.
-async fn noted(all: &All, kind: &str) -> String {
+pub async fn noted(all: &All, kind: &str) -> String {
     let count = format!("SELECT count(*) FROM audit_log WHERE kind = '{kind}'");
     all.fixture.database.value(count).await
 }

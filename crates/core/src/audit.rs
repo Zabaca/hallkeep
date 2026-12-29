@@ -215,6 +215,11 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+    /// Somebody whom nobody had invited came by an outside login that lets in everybody, and belongs here since.
+    JoinedByOutsideLogin {
+        member: Named<MembershipId>,
+        login: Named<OutsideLoginId>,
+    },
     /// Anybody can sign up to the app from then on, and belongs to this organization by it.
     SignUpTurnedOn {
         app: Mention<AppId>,
@@ -1052,6 +1057,7 @@ impl Event {
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::SignUpChanged { .. }
@@ -1241,6 +1247,7 @@ impl Event {
         "account_stays",
         // 40
         "signed_up",
+        "joined_by_outside_login",
         // 43
         "look_changed",
         "organization_ended",
@@ -2260,6 +2267,13 @@ mod tests {
                     app: app.clone(),
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
+            (
+                Event::JoinedByOutsideLogin {
+                    member: member.clone(),
+                    login: google.clone(),
+                },
+                json!({ "kind": "joined_by_outside_login", "member": robin, "login": named_google }),
             ),
             // 44
             (

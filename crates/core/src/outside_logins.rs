@@ -215,18 +215,24 @@ impl OutsideLoginSettings {
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.text("title", &mut self.title, &change.title);
+        // Some servers call the same person otherwise for each client. So whoever was ended would come as somebody that
+        // nobody knows, and everybody who comes is let in only once somebody has said so again.
+        let is_another = change.client_id.is_some()
+            && self.client_id.is_some()
+            && self.client_id != change.client_id
+            && matches!(self.kind, OutsideKind::OpenId { .. });
+        let lets_in = change
+            .lets_in
+            .or(is_another.then_some(LetsIn::HereOrInvited));
         let client_id = change.client_id.clone().map(Some);
         set.maybe("client_id", &mut self.client_id, &client_id);
         set.set("only", &mut self.only, change.only.as_ref(), |only| {
             let only = only.as_ref();
             only.map_or_else(String::new, OnlyIf::in_a_line)
         });
-        set.set(
-            "lets_in",
-            &mut self.lets_in,
-            change.lets_in.as_ref(),
-            |who| who.as_str().to_owned(),
-        );
+        set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
+            who.as_str().to_owned()
+        });
         if change.secret.is_some() {
             // What it is does not go into a log, only that it was given.
             changes.push(Change {

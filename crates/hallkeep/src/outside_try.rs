@@ -230,6 +230,11 @@ pub struct All {
 
 impl All {
     pub async fn start() -> Self {
+        Self::start_where(false).await
+    }
+
+    /// The same where the installation has a mail server, or none.
+    pub async fn start_where(sends_mail: bool) -> Self {
         let fixture = Fixture::create().await;
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let theirs = Arc::new(Theirs::new());
@@ -262,7 +267,7 @@ impl All {
             Arc::default(),
             keys,
             ring.clone(),
-            false,
+            sends_mail,
             others,
         );
         let by = Acting::operator(fixture.a.organization);

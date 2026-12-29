@@ -427,10 +427,10 @@ pub(crate) struct WithApp {
 /// An invitation that somebody accepts.
 pub(crate) struct Used {
     id: InvitationId,
-    address: String,
+    pub address: String,
     pub name: Option<String>,
     pub role: Role,
-    by_mail: bool,
+    pub by_mail: bool,
     letter: Option<JobId>,
     pub created_at: OffsetDateTime,
     /// Whoever wrote the address. Neither when that was whoever runs the machine.
@@ -1193,7 +1193,10 @@ impl Tx<InOrganization> {
     /// An invitation by its link, with the time that it ends at, unless it was used or ended or whoever
     /// made it may not give this any more. That is judged at this moment, for the page as for
     /// whoever accepts it.
-    async fn invited(mut self, link: &[u8; 32]) -> Result<(Self, Option<(Used, OffsetDateTime)>)> {
+    pub(crate) async fn invited(
+        mut self,
+        link: &[u8; 32],
+    ) -> Result<(Self, Option<(Used, OffsetDateTime)>)> {
         let row = sqlx::query(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.by_mail,
                 i.letter_id, i.created_at, i.expires_at, i.made_by_membership, i.made_by_agent,
@@ -4271,6 +4274,7 @@ pub(crate) mod tests {
             purpose: CodeFor::SignIn,
             person: None,
             app: None,
+            account: None,
             sealed: vec![1],
         };
         let job = NewJob {

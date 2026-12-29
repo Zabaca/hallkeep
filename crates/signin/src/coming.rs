@@ -7,6 +7,8 @@
 //!
 //! Nothing below [`Came`] knows how the other server speaks.
 
+mod new;
+
 use askama::Template;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
@@ -73,6 +75,7 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/outside/account/{id}", get(account::<S>))
         .route("/outside/account/{id}/sign-in", post(sign_in::<S>))
         .route("/outside/account/{id}/connect", post(connect::<S>))
+        .merge(new::routes())
 }
 
 /// Where somebody was going when they left, and in which browser. An app's request can have a cookie of its own.
@@ -116,6 +119,9 @@ struct Came {
     /// The name there, beside an address.
     #[serde(default)]
     name: Option<String>,
+    /// The same, whether there is an address or not, to fill in for somebody new.
+    #[serde(default)]
+    name_there: Option<String>,
     /// The other server gives an address, and does not say that they have shown it there.
     #[serde(default)]
     is_unverified: bool,
@@ -136,7 +142,8 @@ impl Came {
                 .clone()
                 .or_else(|| name.clone())
                 .unwrap_or_else(|| subject.clone()),
-            name: name.filter(|_| address.is_some()),
+            name: name.clone().filter(|_| address.is_some()),
+            name_there: name,
             issuer: said.who().issuer().to_owned(),
             subject,
             address,
@@ -182,6 +189,8 @@ struct UnknownPage {
     is_unverified: bool,
     /// The way there again, for another account.
     another: String,
+    /// The login lets in people whom nobody here has heard of.
+    takes_new: bool,
 }
 
 /// Both sides, before the account is connected.
@@ -481,18 +490,28 @@ pub async fn comes<S: Storage, O: Sends>(
         SignInRefusal::OutsideLoginChanged => over(here, Fault::Over),
         SignInRefusal::NotAMember => {
             let reference = app.refused(Some(person), why).await?;
-            let place = &way.place;
-            let page = NotInPage {
-                frame: Frame::of(here),
-                title: format!("You do not belong to {place} any more"),
-                detail: "If that is wrong, ask an admin there to invite you.".to_owned(),
-                reference: Some(reference),
-                again: None,
-                another_way: going.another_way(here),
-            };
+            let page = belongs_no_more(here, &way.place, &going, Some(reference));
             show_as(StatusCode::FORBIDDEN, &page)
         }
         why => Err(app.no_session(here, person, why).await?),
+    }
+}
+
+/// For whoever belonged there, and does not any more.
+fn belongs_no_more(
+    here: &Here,
+    place: &str,
+    going: &Going,
+    reference: Option<String>,
+) -> NotInPage {
+    NotInPage {
+        frame: Frame::of(here),
+        title: format!("You do not belong to {place} any more"),
+        detail: "If that is wrong, ask an admin there to invite you. Then sign in as you did before you left, and join."
+            .to_owned(),
+        reference,
+        again: None,
+        another_way: going.another_way(here),
     }
 }
 
@@ -565,6 +584,10 @@ async fn account<S: Storage>(
     Part(id): Part<String>,
 ) -> Result<Response, Problem> {
     let is = waiting(&app, here, &id).await?;
+    // Whoever opened a link and went there from its page has said that they are new.
+    if let Some(to) = new::invited_way(&app, &is).await? {
+        return Ok(Redirect::to(&to).into_response());
+    }
     let fresh = who_is_fresh(&app, &is.here).await?;
     let (frame, at) = (Frame::of(&is.here), is.here.link(&is.path()));
     let login = is.way.login.settings.title.clone();
@@ -581,6 +604,7 @@ async fn account<S: Storage>(
             name_there: is.came.name,
             is_unverified: is.came.is_unverified,
             another: format!("{again}{and}another=1"),
+            takes_new: new::takes_new(&app, &is.way),
         });
     };
     let means = app.storage.own_means(session.person).await;

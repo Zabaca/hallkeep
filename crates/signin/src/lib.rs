@@ -18,7 +18,7 @@ use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    OutsideLogins, OutsidePeople, Sessions, SignIns, SignUps, Tries, Waiting,
+    OutsideLogins, OutsideNew, OutsidePeople, Sessions, SignIns, SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
@@ -83,6 +83,7 @@ pub trait Storage:
     + Moves
     + Asks
     + OutsideLogins
+    + OutsideNew
     + OutsidePeople
     + Clone
     + 'static
@@ -103,6 +104,7 @@ impl<S> Storage for S where
         + Moves
         + Asks
         + OutsideLogins
+        + OutsideNew
         + OutsidePeople
         + Clone
         + 'static

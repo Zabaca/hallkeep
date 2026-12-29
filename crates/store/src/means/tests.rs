@@ -142,6 +142,7 @@ fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
         purpose,
         person,
         app: None,
+        account: None,
         sealed: b"sealed".to_vec(),
     }
 }

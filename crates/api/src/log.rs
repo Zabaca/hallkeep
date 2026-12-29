@@ -1104,6 +1104,9 @@ pub fn did(event: &Event) -> String {
         }
         // Whoever did it is who joined.
         Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
+        Event::JoinedByOutsideLogin { login, .. } => {
+            format!("came by the outside login {} and joined", login.name)
+        }
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
         }

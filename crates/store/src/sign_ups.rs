@@ -478,6 +478,7 @@ mod tests {
                 purpose: CodeFor::SignUp,
                 person: None,
                 app: Some(self.fixture.a.app),
+                account: None,
                 sealed: b"sealed".to_vec(),
             };
             let job = JobId::new();

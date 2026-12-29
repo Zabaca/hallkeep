@@ -1,0 +1,335 @@
+//! Somebody new who comes by an organization's outside login, as rows (ticket 44, part 3, refusal R60).
+//!
+//! What the other server says of an address is looked at by nothing here. Somebody is known by the account, by the
+//! invitation whose link they hold, or by an address that they have shown by digits of ours.
+
+use hallkeep_core::{
+    Actor, Connected, Event, InvitedThere, JoinsBy, LetsIn, MayJoin, Method, Named, NewByAccount,
+    OrganizationId, OutsideAccount, OutsideNew, PersonId, ShownCode, StaysOut, UnknownAccount,
+};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::called::Called;
+use crate::customers::ByAddress;
+use crate::error::{Error, Result, Taken};
+use crate::invitations::{Brings, Used};
+use crate::scope::{InOrganization, System, Tx};
+use crate::sign_ups::{SHOWN_LASTS, rules_in};
+
+/// Whom an account and what came beside it bring here.
+struct Brought {
+    /// The title of the login.
+    login: String,
+    address: String,
+    /// It went there in a letter of ours, and what was in it came back.
+    has_shown: bool,
+    invited: Option<Used>,
+}
+
+impl OutsideNew for Store {
+    async fn digits_to_join_were_right(
+        &self,
+        unknown: &UnknownAccount,
+        code: ShownCode,
+        now: OffsetDateTime,
+    ) -> Result<Option<bool>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let is_first = sqlx::query_scalar(
+                "UPDATE email_codes SET shown_until = coalesce(shown_until, $5)
+                WHERE id = $1 AND browser_hash = $2 AND purpose = 'join' AND account_id = $3
+                    AND used_at IS NULL AND expires_at > $4
+                RETURNING shown_until = $5",
+            )
+            .bind(code.id)
+            .bind(code.browser.as_slice())
+            .bind(unknown.id)
+            .bind(now)
+            .bind(now + SHOWN_LASTS)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, is_first))
+        })
+        .await
+    }
+
+    async fn may_join_by_account(
+        &self,
+        unknown: &UnknownAccount,
+        account: &OutsideAccount,
+        by: JoinsBy,
+        now: OffsetDateTime,
+    ) -> Result<MayJoin> {
+        let here = unknown.login.organization();
+        let may = self.in_organization(here, |tx| async move {
+            let (tx, brought) = tx.brought_by_account(unknown, account, by, now).await?;
+            let may = match brought {
+                Ok(brought) => MayJoin::Yes {
+                    address: brought.address,
+                    invited: brought.invited.map(|used| InvitedThere {
+                        role: used.role,
+                        name: used.name,
+                    }),
+                },
+                Err(why) => MayJoin::No(why),
+            };
+            Ok((tx, may))
+        });
+        match may.await {
+            Err(Error::Ended) => Ok(MayJoin::No(StaysOut::Over)),
+            may => may,
+        }
+    }
+
+    async fn join_by_account(
+        &self,
+        unknown: &UnknownAccount,
+        new: &NewByAccount<'_>,
+        now: OffsetDateTime,
+    ) -> Result<std::result::Result<(), StaysOut>> {
+        let here = unknown.login.organization();
+        let turn = self.turn_to_sign_up(here).await?;
+        let joined = self.change_in(here, None, |mut tx| async move {
+            // Whoever ends a membership here, an invitation or the login waits, or was before this.
+            tx.hold().await?;
+            let (tx, joined) = tx.joins_by_account(unknown, new, now).await?;
+            let is_in = joined.is_ok();
+            Ok((if is_in { tx.anywhere() } else { tx.give_up() }, joined))
+        });
+        let joined = joined.await;
+        turn.done();
+        match joined {
+            // Somebody else has shown at the same moment that it is theirs.
+            Err(Error::Taken(Taken::Address)) => Ok(Err(StaysOut::IsKnown)),
+            Err(Error::Ended) => Ok(Err(StaysOut::Over)),
+            joined => joined,
+        }
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Looks at all that lets somebody new in, and changes nothing. Of an address that was not shown it says only what
+    /// the link of an invitation says too.
+    async fn brought_by_account(
+        mut self,
+        unknown: &UnknownAccount,
+        account: &OutsideAccount,
+        by: JoinsBy,
+        now: OffsetDateTime,
+    ) -> Result<(Self, std::result::Result<Brought, StaysOut>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let login: Option<(Called, String)> = sqlx::query_as(
+            "SELECT l.title::text, l.lets_in FROM outside_logins l
+            WHERE l.organization_id = $1 AND l.id = $2
+                AND outside_login_stands(l.id, $3, l.organization_id)",
+        )
+        .bind(self.organization())
+        .bind(unknown.login.id.as_uuid())
+        .bind(unknown.login.edition)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((Called(login), lets_in)) = login else {
+            return Ok((self, Err(StaysOut::Over)));
+        };
+        // Else they would belong here and get in nowhere: they have nothing but the account.
+        let rules = self.rules(None).await?.rules;
+        let is_open = LetsIn::from_name(&lets_in) == Some(LetsIn::Everybody);
+        if !rules.methods.contains(&Method::OutsideLogin)
+            || !(is_open || matches!(by, JoinsBy::Link { .. }))
+        {
+            return Ok((self, Err(StaysOut::NotOpen)));
+        }
+        let (link, code) = match by {
+            JoinsBy::Link { link, shown } => (Some(link), shown),
+            JoinsBy::Digits(shown) => (None, Some(shown)),
+        };
+        let mut waiting = self.enter(System::SignIn).await?;
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM outside_begun WHERE id = $1 AND what = 'unknown'
+                AND browser_hash = $2 AND edition = $3 AND expires_at > $4)",
+        )
+        .bind(unknown.id)
+        .bind(unknown.browser.as_slice())
+        .bind(unknown.login.edition)
+        .bind(now)
+        .fetch_one(waiting.connection())
+        .await?;
+        let shown = match code {
+            None => None,
+            Some(code) => {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT address::text FROM email_codes
+                    WHERE id = $1 AND browser_hash = $2 AND purpose = 'join' AND account_id = $3
+                        AND used_at IS NULL AND shown_until > $4",
+                )
+                .bind(code.id)
+                .bind(code.browser.as_slice())
+                .bind(unknown.id)
+                .bind(now)
+                .fetch_optional(waiting.connection())
+                .await?
+            }
+        };
+        if !waits || (code.is_some() && shown.is_none()) {
+            let why = match waits {
+                true => StaysOut::NotShown,
+                false => StaysOut::Over,
+            };
+            return Ok((waiting.in_organization(here).await?, Err(why)));
+        }
+        let (mut tx, whose) = waiting.whose_account(here, account).await?;
+        if let Some(whose) = whose {
+            // Also where the login was removed and made again, and whatever address they have there now.
+            let why = match tx.place_of(whose).await? {
+                Some((_, None)) => StaysOut::IsKnown,
+                _ => StaysOut::HasLeft,
+            };
+            return Ok((tx, Err(why)));
+        }
+        let Some(link) = link else {
+            let address = shown.unwrap_or_default();
+            let (tx, brought) = tx.brought_by(&address, now).await?;
+            let invited = match brought {
+                ByAddress::Known => return Ok((tx, Err(StaysOut::IsKnown))),
+                ByAddress::WasThere => return Ok((tx, Err(StaysOut::WasThere))),
+                ByAddress::Invited(used) => Some(used),
+                ByAddress::Nobody => None,
+            };
+            let mut tx = tx;
+            if invited.is_none() && !tx.takes_domain_of(&address).await? {
+                return Ok((tx, Err(StaysOut::WrongDomain)));
+            }
+            let brought = Brought {
+                login,
+                address,
+                has_shown: true,
+                invited,
+            };
+            return Ok((tx, Ok(brought)));
+        };
+        let (tx, found) = tx.invited(&link).await?;
+        let found = found.filter(|(_, expires_at)| now < *expires_at);
+        let Some((used, _)) = found else {
+            return Ok((tx, Err(StaysOut::LinkOver)));
+        };
+        let is_of_it = |shown: &String| shown.eq_ignore_ascii_case(&used.address);
+        if !shown.as_ref().is_none_or(is_of_it) {
+            return Ok((tx, Err(StaysOut::NotShown)));
+        }
+        let brought = Brought {
+            login,
+            address: used.address.clone(),
+            has_shown: used.by_mail || shown.is_some(),
+            invited: Some(used),
+        };
+        Ok((tx, Ok(brought)))
+    }
+
+    async fn joins_by_account(
+        self,
+        unknown: &UnknownAccount,
+        new: &NewByAccount<'_>,
+        now: OffsetDateTime,
+    ) -> Result<(Self, std::result::Result<(), StaysOut>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let judged = self.brought_by_account(unknown, new.account, new.by, now);
+        let (tx, brought) = judged.await?;
+        let brought = match brought {
+            Ok(brought) => brought,
+            Err(why) => return Ok((tx, Err(why))),
+        };
+        // Whoever connects the account meanwhile holds no lock of the organization: one of the two finds it. The digits
+        // go with it.
+        let mut waiting = tx.enter(System::SignIn).await?;
+        let taken = sqlx::query("DELETE FROM outside_begun WHERE id = $1 AND what = 'unknown'")
+            .bind(unknown.id)
+            .execute(waiting.connection())
+            .await?;
+        let tx = waiting.in_organization(here).await?;
+        if taken.rows_affected() == 0 {
+            return Ok((tx, Err(StaysOut::Over)));
+        }
+        let brings = Brings {
+            person: new.person,
+            name: &new.name,
+            parts: &new.parts,
+            means: None,
+            address: &brought.address,
+            has_shown_address: brought.has_shown,
+        };
+        let (tx, member) = tx.new_person(&brings, now).await?;
+        let Some(member) = member else {
+            return Ok((tx, Err(StaysOut::IsKnown)));
+        };
+        let mut own = tx.as_person(new.person).await?;
+        let connected = own.connect(unknown.login, new.account, new.their_address, now);
+        let why_not = match connected.await? {
+            Connected::Done => None,
+            Connected::SomebodyElses => Some(StaysOut::IsKnown),
+            _ => Some(StaysOut::Over),
+        };
+        let mut tx = own.in_organization(here).await?;
+        if let Some(why_not) = why_not {
+            return Ok((tx, Err(why_not)));
+        }
+        let login = Named {
+            id: unknown.login.id,
+            name: brought.login,
+        };
+        let actor = Actor::Person(member.id);
+        match &brought.invited {
+            Some(used) => {
+                tx.use_up(used, member, now).await?;
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE memberships SET is_stranger = true WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(tx.organization())
+                .bind(member.id.as_uuid())
+                .execute(tx.connection())
+                .await?;
+                let login = login.clone();
+                tx.record(actor, &Event::JoinedByOutsideLogin { member, login })
+                    .await?;
+            }
+        }
+        tx.record(actor, &Event::OutsideLoginConnected { login })
+            .await?;
+        Ok((tx, Ok(())))
+    }
+
+    /// Where an app signs people up into this organization, whoever comes by a login of it meets that app's domains too.
+    async fn takes_domain_of(&mut self, address: &str) -> Result<bool> {
+        let rows =
+            sqlx::query("SELECT domains, waits FROM sign_ups WHERE into_organization_id = $1")
+                .bind(self.organization())
+                .fetch_all(self.connection())
+                .await?;
+        let rules = rows.iter().map(rules_in).collect::<Result<Vec<_>>>()?;
+        Ok(rules.iter().all(|rules| rules.takes(address)))
+    }
+}
+
+impl Tx<System> {
+    /// Whom an account was connected to here, also by a login that is gone and when they have taken it off.
+    async fn whose_account(
+        self,
+        here: OrganizationId,
+        account: &OutsideAccount,
+    ) -> Result<(Tx<InOrganization>, Option<PersonId>)> {
+        let mut tx = self.enter(System::FindPerson).await?;
+        let whose: Option<Uuid> = sqlx::query_scalar(
+            "SELECT person_id FROM outside_people
+            WHERE organization_id = $1 AND issuer = $2 AND subject = $3",
+        )
+        .bind(here.as_uuid())
+        .bind(&account.issuer)
+        .bind(&account.subject)
+        .fetch_optional(tx.connection())
+        .await?;
+        let tx = tx.in_organization(here).await?;
+        Ok((tx, whose.map(PersonId::from_uuid)))
+    }
+}

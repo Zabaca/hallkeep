@@ -354,6 +354,7 @@ const KEEP_CODE: Ask = |store, _| {
             purpose: CodeFor::SignIn,
             person: None,
             app: None,
+            account: None,
             sealed: vec![1],
         };
         let job = job(Work::SendCode {

@@ -359,6 +359,7 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
+            | Self::JoinedByOutsideLogin { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
@@ -619,6 +620,7 @@ impl Event {
             | Self::BroughtNameChanged { member }
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
+            | Self::JoinedByOutsideLogin { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }

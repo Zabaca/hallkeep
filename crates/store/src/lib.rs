@@ -53,6 +53,7 @@ mod oidc;
 mod organization;
 #[cfg(test)]
 mod outside_logins;
+mod outside_new;
 mod outside_people;
 mod outside_settings;
 mod people;

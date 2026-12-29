@@ -16,9 +16,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NameParts,
-    NewMeans, NewPasskey, NewPerson, NoTitle, OfLink, Opens, PersonId, RequestId, Session,
-    SignedInBy, ToJoin, Try, title,
+    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, Method, NameParts,
+    NewMeans, NewPasskey, NewPerson, NoTitle, OfLink, Opens, OutsideButton, OutsideLoginId,
+    PersonId, RequestId, Session, SignedInBy, ToJoin, Try, WhoseLogins, title,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ pub const BACK: &str = "/invitation";
 const SIGN_IN: &str = "/sign-in";
 
 /// The same whether a link was used, ended or never was one.
-const OVER: Problem = told(&Told {
+pub const OVER: Problem = told(&Told {
     status: StatusCode::NOT_FOUND,
     code: "invitation_over",
     title: "This invitation does not work any more",
@@ -104,6 +104,7 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/invitation", get(back::<S>))
         .route("/invitation/{link}", get(page::<S>).post(page_again::<S>))
         .route("/invitation/{link}/sign-in", post(sign_in::<S>))
+        .route("/invitation/{link}/by/{login}", get(by_login::<S>))
         .route("/invitation/{link}/join", post(join::<S>))
         .route(
             "/invitation/{link}/password",
@@ -126,6 +127,8 @@ struct InvitationPage {
     /// As they typed it, or as whoever invited them did.
     name: String,
     typed: Typed,
+    /// The outside logins that somebody new can join by.
+    outside: Vec<OutsideButton>,
 }
 
 impl InvitationPage {
@@ -498,7 +501,15 @@ async fn shown<S: Storage>(
             Some((name, typed)) => (name, typed),
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
+        let outside = if invited.takes.contains(&Method::OutsideLogin) {
+            let of = WhoseLogins::Organization(invited.organization);
+            let shown = app.storage.outside_buttons(of).await;
+            shown.map_err(Problem::stored::<S>)?
+        } else {
+            Vec::new()
+        };
         return show(&InvitationPage {
+            outside,
             frame: frame.looking(&invited.look, &invited.to),
             link,
             name,
@@ -595,6 +606,34 @@ async fn to_join<S: Storage>(
         InvitedAs::MemberAlready => Err(MEMBER_ALREADY),
         InvitedAs::CanJoin(joins) => Ok(joins),
     }
+}
+
+/// What somebody was on the way to when it was an invitation: the link's hash, and what it says now.
+pub async fn by_link_kept<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    asked: &Asked,
+) -> Result<Option<([u8; 32], Invited)>, Problem> {
+    let Some(request) = &asked.request else {
+        return Ok(None);
+    };
+    let kept = app.request(here, Some(request)).await?;
+    if !kept.is_some_and(|(_, request)| request.continue_at == BACK) {
+        return Ok(None);
+    }
+    Ok(Some(working(app, here, request).await?))
+}
+
+/// Off to an outside login, for somebody new. The link stays here: the way there names a request that keeps its hash.
+async fn by_login<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part((link, login)): Part<(String, OutsideLoginId)>,
+) -> Result<Response, Problem> {
+    let (link, _) = working(&app, &here, &link).await?;
+    let id = comes_back(&app, &here, link).await?;
+    let to = onward(&crate::coming::way_to(login), id, None);
+    Ok(Redirect::to(&here.link(&to)).into_response())
 }
 
 /// Sends someone to a page where they show who they are, and from there back to the invitation.
