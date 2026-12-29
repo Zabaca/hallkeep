@@ -16,7 +16,7 @@ use hallkeep_core::provisioning::{
 use hallkeep_core::{
     AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
 };
-use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
+use hallkeep_keys::{KeyRing, Sealed, app_token_place};
 use hallkeep_scim::{
     AccountId, Answer, App, AppAccount, Closing, ExternalIds, Fault, List, Listing, Method,
     NotSent, Person, Profile, Request, Sends, Should, Step, Token, Unclear, Waits,
@@ -515,11 +515,7 @@ impl<S: Sends> Accounts<'_, S> {
 
     /// The app as it is connected.
     fn reached(&self, with: &OwnConnection) -> Result<App, Stop> {
-        let place = Place {
-            purpose: Purpose::AppToken,
-            owner: self.owner.as_uuid(),
-            row: self.app.as_uuid(),
-        };
+        let place = app_token_place(self.owner, self.app);
         let sealed = Sealed::from_bytes(with.token.0.clone());
         let token = self.ring.open(&place, &sealed).map_err(NotDone::silence)?;
         let token = std::str::from_utf8(token.expose()).map_err(|_| Fault::UnfitToken)?;

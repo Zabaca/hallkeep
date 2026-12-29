@@ -26,7 +26,7 @@ mod unwritten;
 
 pub use cookies::{Cookies, KeptFor, Typed, sent_by_own_page};
 pub use hashes::{code_challenge, text_hash, text_print, token_half_hash};
-pub use letters::{letter, mail_password_place, open_letter, own_letter};
+pub use letters::{app_token_place, letter, mail_password_place, open_letter, own_letter};
 pub use outside::{outside_begun_place, outside_secret_place};
 pub use passwords::{Checked, LONGEST, Password, SHORTEST, Unfit, can_check, is_from_elsewhere};
 pub use random::{

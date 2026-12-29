@@ -3,10 +3,11 @@
 use hallkeep_core::provisioning::{
     Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
     ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
-    disconnected, forgotten,
+    disconnected, forgotten, is_one_place,
 };
 use hallkeep_core::{
-    Acting, AppId, Event, Failure, InvitationId, MembershipId, OrganizationId, Permission, Ref,
+    Acting, AppId, Event, Failure, InvitationId, MayTry, MembershipId, OrganizationId, Permission,
+    Ref,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -68,6 +69,23 @@ impl Provisioning for Store {
         .await
     }
 
+    async fn may_try_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<MayTry> {
+        self.in_organization(by.organization(), |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            tx.may_about(by, Permission::ManageApps, app).await?;
+            tx.is_alone_at(app, address).await?;
+            Ok((tx, ()))
+        })
+        .await?;
+        self.may_try_an_app(by.organization(), now).await
+    }
+
     async fn change_provisioning(
         &self,
         by: &Acting,
@@ -80,6 +98,8 @@ impl Provisioning for Store {
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
+            // Two are never connected at once: every change holds the organization first, in all copies of the program.
+            tx.is_alone_at(id, &becomes.address).await?;
             let mut known = 0;
             // Whether nights put right is nothing that anybody was shown.
             let shown = |of: &Connection| Connection {
@@ -372,6 +392,26 @@ impl Tx<InOrganization> {
         row.as_ref().map(read).transpose()
     }
 
+    /// [`ProvisioningFailure::SamePlace`] when another app of the organization is connected there.
+    async fn is_alone_at(&mut self, app: AppId, address: &str) -> Result<()> {
+        let others = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text, c.address FROM provisioning c
+            JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+            WHERE c.organization_id = $1 AND c.app_id <> $2 ORDER BY c.created_at, a.id",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        for other in others {
+            if is_one_place(address, other.try_get("address")?) {
+                let first = mention(&other, ["id", "name", "title"], AppId::from_uuid)?;
+                return Err(ProvisioningFailure::SamePlace(first).into());
+            }
+        }
+        Ok(())
+    }
+
     async fn app_version(&mut self, app: AppId) -> Result<i64> {
         let version =
             sqlx::query_scalar("SELECT version FROM apps WHERE organization_id = $1 AND id = $2")
@@ -523,12 +563,13 @@ mod tests {
     use hallkeep_core::{
         ApprovalFailure, KnownKind, Management as _, NotAllowed, Risk, Role, Thing,
     };
+    use sqlx::Executor as _;
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Side, open};
+    use crate::testing::{Fixture, Side, open, patient};
 
     const HERE: &str = "https://app.example.com/scim/v2";
     const ELSEWHERE: &str = "https://other.example.com/scim/v2";
@@ -1335,5 +1376,88 @@ mod tests {
         assert_eq!(known.known_as.len(), 200);
         assert_eq!(known.known_as[0], "old@example.com");
         assert_eq!(known.known_as[1..], many);
+    }
+
+    /// Refusal R40. A second app at the place of another one is not connected, and is told which that is. Of two at once
+    /// one is. That another organization is there is said to nobody.
+    #[tokio::test]
+    async fn one_place_has_one_app_of_an_organization() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let second = AppId::new();
+        // The other organization is there.
+        let place = "https://wiki.example.com/scim";
+        let sql = format!(
+            "SET session_replication_role = replica; DELETE FROM provisioning WHERE organization_id = '{0}';
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{second}', '{0}', issuer_id, 'second', 'Second' FROM apps WHERE id = '{1}';
+            UPDATE provisioning SET address = '{place}'",
+            a.organization, a.app
+        );
+        fixture.database.run(sql).await;
+        let by = inside(store, a, &a.admin).await;
+        let to = |address: &str| ConnectionChange {
+            address: Some(address.to_owned()),
+            token: Some(SealedToken(vec![1])),
+            ..ConnectionChange::default()
+        };
+        let connect_by = async |store: &Store, app: AppId, address: &str| {
+            let (app, change) = (Ref::Id(app), to(address));
+            let done = store.change_provisioning(&by, &app, None, &change).await;
+            done.map(|is| is.app.name)
+        };
+        let connect = async |app, address| connect_by(store, app, address).await;
+        // Two copies of the program, each of which gets as far as it can before either has saved anything.
+        let copies = [
+            patient(store),
+            patient(&open(&fixture.database.url()).await),
+        ];
+        let mut holds = fixture.database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE jobs IN EXCLUSIVE MODE";
+        holds.execute(hold).await.unwrap();
+        let (one, other, ()) = tokio::join!(
+            connect_by(&copies[0], a.app, place),
+            connect_by(&copies[1], second, place),
+            async {
+                fixture.database.until_waiting(2, || false).await;
+                holds.execute("ROLLBACK").await.unwrap();
+            }
+        );
+        assert_eq!([&one, &other].iter().filter(|one| one.is_ok()).count(), 1);
+        let (first, late) = if one.is_ok() {
+            (a.app, second)
+        } else {
+            (second, a.app)
+        };
+        let first_name = one.clone().or(other.clone()).unwrap();
+        for refused in [
+            one.and(other),
+            connect(late, "https://WIKI.example.com:443/scim/").await,
+        ] {
+            let Err(Error::Management(Failure::Provisioning(ProvisioningFailure::SamePlace(at)))) =
+                refused
+            else {
+                panic!("{refused:?}")
+            };
+            assert_eq!((at.id, at.name.as_str()), (first, first_name.as_str()));
+        }
+        let now = OffsetDateTime::now_utc();
+        let tried = store.may_try_app(&by, &Ref::Id(late), place, now).await;
+        assert!(matches!(
+            tried,
+            Err(Error::Management(Failure::Provisioning(
+                ProvisioningFailure::SamePlace(_)
+            )))
+        ));
+        // It can be changed where it is, and the second one goes anywhere else, and not back.
+        connect(first, place).await.unwrap();
+        connect(late, "https://wiki.example.com/other")
+            .await
+            .unwrap();
+        connect(late, place).await.unwrap_err();
+        assert_eq!(
+            store.may_try_app(&by, &Ref::Id(first), place, now).await,
+            Ok(MayTry::Now)
+        );
     }
 }
