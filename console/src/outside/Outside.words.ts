@@ -63,6 +63,7 @@ export const words = {
     tryNote:
       "It opens in a tab of its own. Nobody is signed in and nothing is connected by it. When you are back here, this page says that it was tried.",
     settings: "Settings",
+    set: "What is set",
     save: "Save",
     busy: "Saving…",
     form: (name: string) => `Settings of ${name}`,

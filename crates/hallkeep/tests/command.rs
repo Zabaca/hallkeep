@@ -2798,9 +2798,17 @@ async fn an_outside_login_is_set_up_with_the_command() {
     assert!(nowhere.err.contains("--issuer"), "{}", nowhere.err);
 
     let let_in = owner.types(&format!("outside-login let-in {id}")).good();
-    assert!(let_in.contains("No agent goes on that it let in."), "{let_in}");
+    assert!(
+        let_in.contains("No agent goes on that it let in."),
+        "{let_in}"
+    );
     owner.types(&format!("outside-login turn-off {id}")).good();
     let removed = owner.types(&format!("outside-login remove {id}")).good();
     assert!(removed.contains("is removed"), "{removed}");
-    assert!(owner.types("outside-login list").good().contains("no outside login"));
+    assert!(
+        owner
+            .types("outside-login list")
+            .good()
+            .contains("no outside login")
+    );
 }

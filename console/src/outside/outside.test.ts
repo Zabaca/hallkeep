@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandOf, type Login, stageOf, summary } from "./outside.ts";
+import { commandOf, type Login, stageOf, summary, whatIsSet } from "./outside.ts";
 
 const login = (over: Partial<Login>): Login => ({
   id: "a",
@@ -55,5 +55,23 @@ describe("an outside login", () => {
         "--client-id hallkeep --secret-file FILE",
     );
     expect(commandOf(login({ kind: "saml" }))).toBeUndefined();
+  });
+
+  test("that is on says all that is set of it", () => {
+    const made = login({
+      kind: "open_id",
+      only_with: { claim: "department", is: "sales" },
+      lets_in: "everybody",
+    });
+    expect(whatIsSet(made).map((one) => one.value)).toEqual([
+      "hallkeep",
+      "department = sales",
+      "Everybody who comes by it",
+    ]);
+    expect(whatIsSet(login({ only_domain: "example.com" })).map((one) => one.value)).toEqual([
+      "hallkeep",
+      "example.com",
+      "People who are here or invited",
+    ]);
   });
 });

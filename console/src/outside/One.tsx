@@ -12,7 +12,7 @@ import { say } from "../lib/say.ts";
 import { words as area } from "./area.words.ts";
 import { LetIn } from "./LetIn.tsx";
 import { words } from "./Outside.words.ts";
-import { commandOf, type Login, stageOf } from "./outside.ts";
+import { commandOf, type Login, stageOf, whatIsSet } from "./outside.ts";
 import { Settings } from "./Settings.tsx";
 
 const under = (login: Login) => {
@@ -84,6 +84,7 @@ const Whole = ({
       {may && <LetIn login={login} />}
       <Section title={words.one.settings}>
         {may ? <Settings login={login} read={read} /> : <p>{words.one.cannot}</p>}
+        {stage === "on" && <Values label={words.one.set} of={ready(whatIsSet(login))} />}
         {stage !== "missing" && <Values label={words.one.returnLabel} of={address} />}
         {may && stage === "ready" && (
           <p>

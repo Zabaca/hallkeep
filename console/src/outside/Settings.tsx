@@ -88,8 +88,12 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
   // Everybody has an account at GitHub, and at Google unless one domain's alone come.
   const narrowed = openId || (google && any.value.length === 0);
   const otherClient =
-    openId && login.lets_in === "everybody" && clientId.value !== (login.client_id ?? "");
-  const claimed = login.only_with !== null;
+    openId &&
+    login.lets_in === "everybody" &&
+    login.client_id !== null &&
+    clientId.value !== login.client_id;
+  // While it is on, the claim is not in the form: the page says it with the rest of what is set.
+  const claimed = openId && !on && login.only_with !== null;
   const unusual = [login.title !== words.names[login.kind], claimed].filter(Boolean).length;
   // An owner's word, as turning it on is.
   const mayHaveSecret = !on || owner;

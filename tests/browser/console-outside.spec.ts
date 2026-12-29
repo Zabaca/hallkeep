@@ -95,7 +95,9 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await page.goto(`${home}/settings?open=outside.${id}`);
   await expect(beside(page)).toContainText("On. People sign in with it.");
   await expect(beside(page)).toContainText("Nobody is connected to it.");
-  await expect(page.getByLabel("Client ID")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveCount(0);
+  // Nothing that is set is out of sight while no field shows it.
+  await expect(beside(page)).toContainText("example.com");
   await shown(page, "outside-on");
   await page.getByRole("button", { name: "Turn off Google" }).press("Enter");
   await expect(beside(page)).toContainText("Off.");

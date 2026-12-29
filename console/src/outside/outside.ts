@@ -49,3 +49,22 @@ export const commandOf = (login: Login): string | undefined => {
   if (login.has_secret) said.push("--secret-file", "FILE");
   return said.join(" ");
 };
+
+/** What is set of one that is on, which no field shows then: nothing that was set is out of sight. */
+export const whatIsSet = (login: Login) =>
+  [
+    { label: words.one.clientId, value: login.client_id, exact: true },
+    { label: words.one.domain, value: login.only_domain, exact: true },
+    {
+      label: words.one.claim,
+      value: login.only_with && `${login.only_with.claim} = ${login.only_with.is}`,
+      exact: true,
+    },
+    {
+      label: words.one.letsIn,
+      value: login.lets_in === "everybody" ? words.one.anyone : words.one.hereOrInvited,
+      exact: false,
+    },
+  ].flatMap(({ value, ...one }) =>
+    value === null || value === undefined ? [] : [{ ...one, value }],
+  );
