@@ -40,6 +40,11 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             what: "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
             example: "robin",
             takes: Takes::Text,
+        }, Parameter {
+            name: "needs_letter",
+            what: "Send true for only those who get in by a letter alone, and false for only those whose password still counts.",
+            example: "true",
+            takes: Takes::Flag,
         }]),
         Route::inside(
             Method::GET,
@@ -188,10 +193,15 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page_by_name(&mut query);
     let search = search(&mut query);
+    let needs_letter = query.may("needs_letter", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong("This is neither true nor false.", "Give true or false."),
+    });
     query.done(Some(()))?;
     let found = call
         .storage
-        .not_come(&call.by, search.as_ref(), &page, call.now)
+        .not_come(&call.by, search.as_ref(), needs_letter, &page, call.now)
         .await;
     let found = found.map_err(failed)?;
     Ok(Answer::of(&SortedList::of(found, PersonNotCome::from)))

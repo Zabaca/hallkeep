@@ -18881,6 +18881,16 @@
             }
           },
           {
+            "description": "Send true for only those who get in by a letter alone, and false for only those whose password still counts.",
+            "example": true,
+            "in": "query",
+            "name": "needs_letter",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "How many to give, from 1 to 200. Without it, 50.",
             "example": 50,
             "in": "query",

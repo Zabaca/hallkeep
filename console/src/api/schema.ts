@@ -14767,6 +14767,11 @@ export interface operations {
                  */
                 search?: string;
                 /**
+                 * @description Send true for only those who get in by a letter alone, and false for only those whose password still counts.
+                 * @example true
+                 */
+                needs_letter?: boolean;
+                /**
                  * @description How many to give, from 1 to 200. Without it, 50.
                  * @example 50
                  */

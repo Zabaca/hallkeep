@@ -171,11 +171,12 @@ pub fn has_role_inside(roles: &BTreeSet<Role>) -> bool {
 }
 
 pub trait Arrivals: Management {
-    /// Those who have not come yet, by name.
+    /// Those who have not come yet, by name. All of them, or only those who need a letter, or only the others.
     fn not_come(
         &self,
         by: &Acting,
         search: Option<&Words>,
+        needs_letter: Option<bool>,
         page: &Page<ByName>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Sorted<NotCome>, Self::Error>> + Send;

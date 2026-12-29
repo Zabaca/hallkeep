@@ -1,5 +1,6 @@
+import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
-import { type ReadList, useList } from "../api/read.ts";
+import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
@@ -30,18 +31,23 @@ export default function Home() {
 
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
+type NotCome = Answer<"get", "/not-come/counts">;
+const useNotCome = () => useRead("/not-come/counts", {});
+
 const WhoeverAnswers = () => (
-  <Shown asked={useList("/access-requests", {})} agents={useWaiting()} />
+  <Shown asked={useList("/access-requests", {})} agents={useWaiting()} notCome={useNotCome()} />
 );
-const WhoeverReads = () => <Shown agents={useWaiting()} />;
+const WhoeverReads = () => <Shown agents={useWaiting()} notCome={useNotCome()} />;
 
 /** What waits stands under the title, which then says how much does. */
 const Shown = ({
   asked,
   agents,
+  notCome,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
+  notCome?: Read<NotCome>;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -65,12 +71,16 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load].every((one) => one?.state !== "loading");
+  const settled = [load, asked?.load, agents?.load, notCome?.load].every(
+    (one) => one?.state !== "loading",
+  );
+  const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
+  const write = brought?.is_due === true && organization.may("start_recovery");
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
-  const owed = list || !settled ? 0 : Number(unverified) + Number(onePasskey);
+  const owed = list || !settled ? 0 : Number(unverified) + Number(onePasskey) + Number(write);
   return (
     <Page
       title={words.title}
@@ -110,6 +120,16 @@ const Shown = ({
               <p>{words.onePasskey}</p>
               <p>
                 <a href="/ways-in">{words.addWay}</a>
+              </p>
+            </div>
+          )}
+          {brought?.is_due === true && (
+            <div className="home-owed stack-tight">
+              <p>{words.notCome(brought.people, brought.first_password_ends_at)}</p>
+              <p>
+                <a href={addressIn(organization.name, "people?open=not-come")}>
+                  {write ? words.writeToThem : words.seeNotCome}
+                </a>
               </p>
             </div>
           )}

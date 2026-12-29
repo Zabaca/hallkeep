@@ -42,13 +42,17 @@ impl Arrivals for Store {
         &self,
         by: &Acting,
         search: Option<&Words>,
+        needs_letter: Option<bool>,
         page: &Page<ByName>,
         now: OffsetDateTime,
     ) -> Result<Sorted<NotCome>> {
         self.read(by, |mut tx| async move {
             let waits = tx.who_has_not_come().await?;
             let until: HashMap<_, _> = waits.iter().map(|(id, _, until)| (*id, *until)).collect();
-            let among: Vec<Uuid> = until.keys().copied().collect();
+            let among = until
+                .iter()
+                .filter(|(_, until)| needs_letter.is_none_or(|needs| needs == until.is_none()));
+            let among: Vec<Uuid> = among.map(|(id, _)| *id).collect();
             let filter = MemberFilter {
                 search: search.cloned(),
                 ..MemberFilter::default()
@@ -346,7 +350,11 @@ mod tests {
                 after: None,
                 limit: 50,
             };
-            let found = self.store().not_come(by, None, &page, now()).await.unwrap();
+            let found = self
+                .store()
+                .not_come(by, None, None, &page, now())
+                .await
+                .unwrap();
             assert_eq!(found.total, found.items.len() as u64);
             found.items
         }
@@ -424,17 +432,29 @@ mod tests {
             limit: 1,
         };
         let found = store
-            .not_come(&here.by, Some(&searched), &page, now())
+            .not_come(&here.by, Some(&searched), None, &page, now())
             .await
             .unwrap();
         assert_eq!((found.total, found.items[0].member.id), (1, all[1].1));
-        let first = store.not_come(&here.by, None, &page, now()).await.unwrap();
+        for (needs, expected) in [(true, 1), (false, 2)] {
+            let found = store.not_come(&here.by, None, Some(needs), &page, now());
+            let found = found.await.unwrap();
+            assert_eq!(found.total, expected);
+            assert_eq!(found.items[0].password_until.is_none(), needs);
+        }
+        let first = store
+            .not_come(&here.by, None, None, &page, now())
+            .await
+            .unwrap();
         assert_eq!((first.total, first.items.len()), (3, 1));
         let next = Page {
             after: first.next,
             limit: 5,
         };
-        let rest = store.not_come(&here.by, None, &next, now()).await.unwrap();
+        let rest = store
+            .not_come(&here.by, None, None, &next, now())
+            .await
+            .unwrap();
         assert_eq!(rest.items.len(), 2);
 
         signs_in(&here, all[0].0).await;

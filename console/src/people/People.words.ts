@@ -11,6 +11,9 @@ export const words = {
   alone: "So far it is only you. Add your colleagues: one form, as many addresses as you like.",
   waiting: (n: number) =>
     n === 1 ? "1 invitation is still open." : `${number(n)} invitations are still open.`,
+  notCome: (n: number) =>
+    `${people(n)} brought from another login ${n === 1 ? "has" : "have"} not come yet.`,
+  seeNotCome: "See who",
   invited: {
     title: "Invited, not joined yet",
     open: "Not joined yet",
