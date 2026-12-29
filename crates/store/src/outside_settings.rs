@@ -211,30 +211,7 @@ impl OutsideLogins for Store {
     }
 
     async fn begin_outside_try(&self, begun: &BegunTry, now: OffsetDateTime) -> Result<()> {
-        let share = &tries::person(begun.person);
-        self.system(System::SignIn, |mut tx| async move {
-            tx.make_room("outside_begun", share, WAITING_OF_A_PERSON, now)
-                .await?;
-            let mut tx = tx.in_organization(begun.organization).await?;
-            sqlx::query(
-                "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version,
-                    person_id, sealed, share, expires_at)
-                VALUES ($1, $2, 'try', $3, $4, $5, $6, $7, $8, $9)",
-            )
-            .bind(begun.id)
-            .bind(begun.state.as_slice())
-            .bind(begun.organization.as_uuid())
-            .bind(begun.login.as_uuid())
-            .bind(begun.version)
-            .bind(begun.person.as_uuid())
-            .bind(&begun.sealed)
-            .bind(share.as_slice())
-            .bind(now + BEGUN_LASTS)
-            .execute(tx.connection())
-            .await?;
-            Ok((tx.enter(System::SignIn).await?, ()))
-        })
-        .await
+        self.begin_try("try", begun, now).await
     }
 
     async fn outside_login_tried(
@@ -262,6 +239,42 @@ impl OutsideLogins for Store {
             tx.record(by.actor(), &Event::OutsideLoginTried { login })
                 .await?;
             Ok((tx, true))
+        })
+        .await
+    }
+}
+
+impl Store {
+    /// `what` says how the other server speaks.
+    pub(crate) async fn begin_try(
+        &self,
+        what: &'static str,
+        begun: &BegunTry,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let share = &tries::person(begun.person);
+        self.system(System::SignIn, |mut tx| async move {
+            tx.make_room("outside_begun", share, WAITING_OF_A_PERSON, now)
+                .await?;
+            let mut tx = tx.in_organization(begun.organization).await?;
+            sqlx::query(
+                "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version,
+                    person_id, sealed, share, expires_at)
+                VALUES ($1, $2, $10, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(begun.id)
+            .bind(begun.state.as_slice())
+            .bind(begun.organization.as_uuid())
+            .bind(begun.login.as_uuid())
+            .bind(begun.version)
+            .bind(begun.person.as_uuid())
+            .bind(&begun.sealed)
+            .bind(share.as_slice())
+            .bind(now + BEGUN_LASTS)
+            .bind(what)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx.enter(System::SignIn).await?, ()))
         })
         .await
     }

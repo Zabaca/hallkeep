@@ -1,10 +1,14 @@
 //! Why nobody was signed in, in our words.
 
+use serde::de::IntoDeserializer;
+use serde::de::value::{Error as NotOne, StrDeserializer};
+use serde::{Deserialize, Serialize};
 use time::Duration;
 
 /// Why such a login could not be set up, or nobody was signed in by it. None of them repeats what was sent, so
 /// each can be shown and logged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
 pub enum Fault {
     // How it is set up here.
     #[error(
@@ -93,8 +97,10 @@ pub enum Fault {
     )]
     Doctype,
     #[error("The answer counted until {} ago. If people do not wait that long, the other server's clock is slow or ours is fast.", long(*by))]
+    #[serde(skip)]
     TooOld { by: Duration },
     #[error("The answer counts only from {} from now. The other server's clock is fast, or ours is slow.", long(*by))]
+    #[serde(skip)]
     NotYet { by: Duration },
     #[error(
         "The answer does not say from when and until when it counts in the way that SAML has for it."
@@ -126,7 +132,41 @@ pub enum Whose {
     Ours,
 }
 
+const TOO_OLD: &str = "too_old-";
+const NOT_YET: &str = "not_yet-";
+
 impl Fault {
+    /// The name it is written down by, and goes by in an address. With a time it has the seconds behind it.
+    pub fn name(self) -> String {
+        match self {
+            Self::TooOld { by } => format!("{TOO_OLD}{}", by.whole_seconds()),
+            Self::NotYet { by } => format!("{NOT_YET}{}", by.whole_seconds()),
+            unit => {
+                let name = serde_json::to_value(unit).ok();
+                let name = name.as_ref().and_then(serde_json::Value::as_str);
+                name.unwrap_or_default().to_owned()
+            }
+        }
+    }
+
+    /// None for what is no name of ours, whoever wrote it.
+    pub fn named(name: &str) -> Option<Self> {
+        let by = |seconds: &str| {
+            seconds
+                .parse::<u32>()
+                .ok()
+                .map(|by| Duration::seconds(by.into()))
+        };
+        if let Some(seconds) = name.strip_prefix(TOO_OLD) {
+            return Some(Self::TooOld { by: by(seconds)? });
+        }
+        if let Some(seconds) = name.strip_prefix(NOT_YET) {
+            return Some(Self::NotYet { by: by(seconds)? });
+        }
+        let name: StrDeserializer<NotOne> = name.into_deserializer();
+        Self::deserialize(name).ok()
+    }
+
     pub fn whose(self) -> Whose {
         match self {
             Self::UnfitIssuer
@@ -168,4 +208,38 @@ fn long(time: Duration) -> String {
     let fits = units.into_iter().find(|(count, _)| *count >= 2);
     let (count, unit) = fits.unwrap_or((time.whole_seconds(), "seconds"));
     format!("{count} {unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It stands in an address, where anybody can write anything.
+    #[test]
+    fn a_fault_comes_back_by_its_name_and_nothing_else_does() {
+        for fault in [
+            Fault::NotSigned,
+            Fault::AnotherRequest,
+            Fault::Library,
+            Fault::TooOld {
+                by: Duration::seconds(437),
+            },
+            Fault::NotYet { by: Duration::ZERO },
+        ] {
+            assert_eq!(Fault::named(&fault.name()), Some(fault), "{}", fault.name());
+        }
+        assert_eq!(Fault::NotSigned.name(), "not_signed");
+        for name in [
+            "",
+            "NotSigned",
+            "not signed",
+            "too_old",
+            "too_old-",
+            "too_old--1",
+            "too_old-99999999999",
+            "<b>",
+        ] {
+            assert_eq!(Fault::named(name), None, "{name}");
+        }
+    }
 }
