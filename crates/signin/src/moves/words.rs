@@ -1296,7 +1296,7 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     )?;
     let item = item.then("The app would take them for somebody new, and they would not find there what they have in it today.");
     // Of whoever is named beside them nobody can say it yet.
-    let item = if is_in_doubt(list, app) {
+    let item = if is_in_doubt(list, app) || app.no_ids_until.is_some() || app.open_to_others {
         item
     } else {
         item.then("Everybody else will find their own things again.")

@@ -996,3 +996,28 @@ fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
     list.set_no_ids_until(&open, &kept(0..4));
     assert!(!list.apps[0].open_to_others);
 }
+
+/// Refusal: while no ids are kept for an app, nobody is said to find their own things in it, also not beside somebody
+/// who would start from nothing.
+#[test]
+fn nobody_else_finds_their_own_either_while_no_ids_are_kept() {
+    let until = time::macros::datetime!(2027-01-11 09:30 UTC);
+    for is in [None, Some(until)] {
+        let mut list = list(4);
+        let name = list.apps[0].name.get_or_insert("wiki".to_owned()).clone();
+        list.apps[0].without.insert(id(0), WhyNoId::Invalid);
+        assert!(
+            format!("{:?}", read_with_mail(&list).owner)
+                .contains("Everybody else will find their own things again.")
+        );
+        list.set_no_ids_until(&BTreeMap::from([(name, is)]), &[]);
+        let read = read_with_mail(&list);
+        let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+        println!("Y {:?}", self::says(&chapter.items));
+        let text = format!("{:?}", chapter.items);
+        assert!(
+            !text.contains("find their own things again"),
+            "{is:?}: {text}"
+        );
+    }
+}
