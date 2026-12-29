@@ -22,6 +22,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
+use hallkeep_sign_up::Domains;
 use tokio::sync::Notify;
 
 mod address;
@@ -119,12 +120,16 @@ struct App<S> {
     ring: Arc<KeyRing>,
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
     sends_mail: bool,
+    /// What the operator says of the addresses of whoever signs up.
+    domains: Arc<Domains>,
     hashing: Hashing,
     new_passkeys: NewPasskeys,
 }
 
 /// What the rest of the program does for the pages.
 pub struct Others<A, L, O> {
+    /// What the operator says of the addresses of whoever signs up.
+    pub domains: Domains,
     /// Makes the changes of agents that a person allows.
     pub approves: A,
     /// Lets in the programs that they say yes to.
@@ -151,6 +156,7 @@ pub fn routes<S: Storage>(
         keys,
         ring,
         sends_mail,
+        domains: Arc::new(others.domains),
         hashing: Hashing::new(),
         new_passkeys: NewPasskeys::default(),
     };

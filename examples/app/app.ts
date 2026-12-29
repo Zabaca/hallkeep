@@ -34,6 +34,8 @@ const go = (to: string) => new Response(null, { status: 303, headers: { location
 // The one page that is made in the browser (search.tsx), put together once when Notes starts.
 const made = await Bun.build({ entrypoints: [`${import.meta.dir}/search.tsx`], target: "browser", minify: true, define: { "process.env.NODE_ENV": '"production"' } });
 const script = await made.outputs[0]!.text();
+const back = await Bun.file(`${import.meta.dir}/back.js`).text();
+const javascript = (text: string) => new Response(text, { headers: { "content-type": "text/javascript; charset=utf-8" } });
 
 /** The cookie does not come with another site's form. This turns away one of a sister host too. */
 function isFromHere(request: Request): boolean {
@@ -131,7 +133,8 @@ export async function app(request: Request): Promise<Response> {
     if (answer) return answer;
 
     if (isApi && parts[1] === "o" && parts[2] && parts[3] === "notes" && parts.length === 4) return await api(parts[2], request);
-    if (parts[0] === "search.js") return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+    if (parts[0] === "search.js") return javascript(script);
+    if (parts[0] === "back.js") return javascript(back);
     if (parts[0] === "o" && parts[1]) return await at(parts[1], parts.slice(2), request);
     if (parts[0] !== "" || methodOf(request) !== "GET") return nothing("/");
 

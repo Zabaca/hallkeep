@@ -13,6 +13,12 @@ fn addresses(numbers: &[i64]) -> BTreeSet<String> {
     numbers.iter().map(address).collect()
 }
 
+/// Their ids here.
+fn ids(numbers: &[i64]) -> BTreeSet<String> {
+    let addresses = addresses(numbers).into_iter();
+    addresses.map(|one| format!("id of {one}")).collect()
+}
+
 fn person(number: i64) -> Person {
     Person {
         name: format!("Person {number}"),
@@ -89,16 +95,18 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
             .map(|one| (format!("id of {one}"), one))
             .collect(),
         groups: vec![clinic],
-        apps: BTreeMap::from([("wiki".to_owned(), addresses(opens))]),
-        known: BTreeMap::new(),
+        apps: BTreeMap::from([("wiki".to_owned(), ids(opens))]),
+        others: BTreeMap::new(),
     }
 }
 
+/// The app is a mere link there, so nobody is asked whom it knows.
+fn a_link() -> Again {
+    BTreeMap::from([(wiki(), Err(None))])
+}
+
 fn answer(there: &(Moving, TheySay), here: &Here) -> Value {
-    let (moving, said) = there;
-    let answer = compared(moving, &moving.app_names(), said, here, true);
-    println!("{}\n", words(&answer));
-    answer
+    asked(there, here, &a_link()).0
 }
 
 #[test]
@@ -108,51 +116,288 @@ fn what_is_the_same_is_said_to_be() {
     let said = words(&answer);
     assert!(said.contains("wiki: 2 people can open it in both."));
     assert!(said.contains("There is no difference."));
-    // One that is only a link knows nobody, so nothing is said of ids.
-    assert!(!said.contains("somebody new") && !said.contains("again"));
+    // One that is only a link knows nobody, so nothing is said of ids, and no yes either.
+    assert!(!said.contains("somebody else") && !said.contains("can be switched:"));
+    assert_eq!(answer["apps"][0]["switch"], "not_known");
     assert_eq!(answer["notes"], json!([]));
 }
 
-/// It has to be known before an app is moved, and is not said when all of them are known again.
+/// Everybody whom Hallkeep was asked about, by their number, each with what it answered.
+fn known(who: &[(i64, &str)]) -> Again {
+    let known = who.iter().map(|(number, is)| {
+        let id = format!("id of person{number}@example.com");
+        (id, (*is).to_owned())
+    });
+    BTreeMap::from([(wiki(), Ok(known.collect()))])
+}
+
+fn asked(there: &(Moving, TheySay), here: &Here, again: &Again) -> (Value, String) {
+    let (moving, said) = there;
+    let answer = compared(moving, &moving.app_names(), said, here, again, true);
+    let words = words(&answer);
+    println!("{words}\n");
+    (answer, words)
+}
+
+/// Refusal: whatever makes the app take somebody for somebody else, the answer is no, with whom and what to do.
 #[test]
-fn whom_an_app_takes_for_somebody_new_is_named() {
-    let mut there = there();
-    let host = "wiki.example.com".to_owned();
-    there.0.apps.get_mut(&wiki()).unwrap().connection = Connection::FrontCheck { host };
-    let kept_for = |known: &[i64]| {
-        let mut here = here(&[1, 2, 3, 4], &[1, 2]);
-        here.known.insert("wiki".to_owned(), addresses(known));
-        let answer = answer(&there, &here);
-        // Who can open it is the same in both all the while, but nobody held the ids against those of today.
-        assert_eq!(answer["same"], false);
-        let said = words(&answer);
-        assert!(!said.contains("There is no difference") && !said.contains("again"));
-        assert!(said.contains("No difference was found, but not all could be compared"));
-        assert!(said.contains("Whether an id that is kept is still the one that authentik tells"));
-        let known = answer["apps"][0]["ids_kept"].as_u64().unwrap();
+fn an_app_is_switched_only_when_it_knows_everybody_again() {
+    let (there, ours) = (there(), here(&[1, 2, 3, 4], &[1, 2]));
+    let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, "same")]));
+    let app = &answer["apps"][0];
+    assert_eq!(
+        (&app["switch"], &app["known_again"]),
+        (&json!("yes"), &json!(2))
+    );
+    assert_eq!(
+        (&answer["same"], &answer["notes"]),
+        (&json!(true), &json!([]))
+    );
+    assert!(said.contains("it can be switched: of all 2 people looked at"));
+    assert!(!said.contains("Not looked at"), "{said}");
+
+    for (is, at, told, fix) in [
         (
-            known,
-            names(&answer, "/apps/0/new_to_it"),
-            words(&answer),
-            answer,
+            "none_kept",
+            "/none_kept",
+            "of whom it can be put right",
+            "which says of whom it can be put right",
+        ),
+        (
+            "another",
+            "/another",
+            "Another id or sign-in name is kept",
+            "makes a new page",
+        ),
+        (
+            "somebody_else",
+            "/somebody_else",
+            "as somebody else than has their address there",
+            "on their page in the console",
+        ),
+        (
+            "named_otherwise",
+            "/named_otherwise",
+            "A mapping in authentik tells",
+            "A new page does not put this right",
+        ),
+        (
+            "told_already",
+            "/told_already",
+            "cannot be put right here",
+            "in the app by hand",
+        ),
+    ] {
+        let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, is)]));
+        let app = &answer["apps"][0];
+        assert_eq!(
+            (&app["switch"], &app["known_again"]),
+            (&json!("no"), &json!(1))
+        );
+        assert_eq!(names(app, at), ["person2@example.com"]);
+        assert_eq!(answer["same"], false);
+        for part in ["Do not switch this app.", told, fix, "person2@example.com"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        for untrue in ["can be switched", "No difference", "There is no difference"] {
+            assert!(!said.contains(untrue), "{untrue}: {said}");
+        }
+        // Only of whom an id can still be kept it is said how.
+        assert_eq!(lacks_ids(&answer), is == "none_kept");
+    }
+    // With nobody who can open it here, such as while it is turned off, there is no yes.
+    let nobody = here(&[1, 2, 3, 4], &[]);
+    let (answer, said) = asked(&there, &nobody, &known(&[(1, "same"), (2, "same")]));
+    assert_eq!(answer["apps"][0]["switch"], "not_known");
+    assert!(
+        said.contains("Nobody was looked at who can open it in both."),
+        "{said}"
+    );
+    // What this command does not know is no yes either.
+    let (answer, _) = asked(&there, &ours, &known(&[(1, "same"), (2, "perhaps")]));
+    assert_eq!(answer["apps"][0]["switch"], "no");
+}
+
+/// Refusal: a yes is never about somebody whom nobody looked at. They are counted, and named.
+#[test]
+fn a_yes_says_of_how_many_it_is_not() {
+    let mut there = there();
+    let opens = there.1.opens.get_mut(&wiki()).unwrap();
+    // 3 has no address there, 4 is no member here, and 6 was never there. 7 and 8 have one address here.
+    opens.extend([TheirPerson(3), TheirPerson(4)]);
+    let third = there.0.people.get_mut(&TheirPerson(3)).unwrap();
+    third.address = None;
+    third.known_as.login = "nobody3".to_owned();
+    let mut ours = here(&[1, 2, 6], &[1, 2, 6]);
+    for id in ["7", "8"] {
+        let address = "both@example.com".to_owned();
+        ours.people.insert(id.to_owned(), address);
+        ours.apps.get_mut("wiki").unwrap().insert(id.to_owned());
+    }
+    ours.others.insert("wiki".to_owned(), 2);
+    let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, "same")]));
+    let app = &answer["apps"][0];
+    assert_eq!(
+        (&app["switch"], &answer["same"]),
+        (&json!("yes"), &json!(false))
+    );
+    let mut who = names(app, "/not_looked_at");
+    who.sort();
+    let both = "both@example.com";
+    assert_eq!(
+        who,
+        [
+            both,
+            both,
+            "nobody3",
+            "person4@example.com",
+            "person6@example.com"
+        ]
+    );
+    assert!(
+        said.contains("Not looked at, so this says nothing of 5 others"),
+        "{said}"
+    );
+    assert!(
+        said.contains("open to other organizations too (2)")
+            && said.contains("Ask those organizations, or look in the app"),
+        "{said}"
+    );
+
+    // Whoever is left out by the answer is not in the yes, and with nobody in it there is none.
+    let (answer, _) = asked(&there, &ours, &known(&[(1, "same")]));
+    let who = names(&answer["apps"][0], "/not_looked_at");
+    assert!(who.contains(&"person2@example.com".to_owned()), "{who:?}");
+    let (answer, said) = asked(&there, &ours, &known(&[]));
+    assert_eq!(answer["apps"][0]["switch"], "not_known");
+    assert!(
+        said.contains("Nobody was looked at who can open it in both."),
+        "{said}"
+    );
+}
+
+/// Refusal: whoever can open the app here, and may be known to it from there, holds it up when nobody can compare them.
+/// Whoever only joined here does not.
+#[test]
+fn whoever_may_be_known_to_it_and_is_not_found_there_is_no_yes() {
+    let there = there();
+    // 1 is as they were, 3 and 5 have an address there, and 6 and 7 have none that is known there.
+    let ours = here(&[1, 3, 5, 6, 7], &[1, 3, 5, 6, 7]);
+    let answers = [
+        (1, "same"),
+        (3, "only_here"),
+        (5, "only_here"),
+        (6, "from_there"),
+        (7, "only_here"),
+    ];
+    let mut again = known(&answers);
+    let all = again.remove(&wiki()).unwrap().unwrap();
+    let mut all = judged(all, &There::of(&there.0), &ours);
+    let is = |all: &BTreeMap<_, _>| {
+        asked(
+            &there,
+            &ours,
+            &BTreeMap::from([(wiki(), Ok(Clone::clone(all)))]),
         )
     };
-    let (known, new, said, answer) = kept_for(&[1]);
-    assert_eq!((known, &*new), (1, &["person2@example.com".to_owned()][..]));
-    assert!(said.contains(
-        "Of 1 of them an id is kept. These would start from nothing in it: person2@example.com"
-    ));
-    assert!(said.contains("hallkeep import authentik people"), "{said}");
+    let (answer, said) = is(&all);
+    let app = &answer["apps"][0];
+    assert_eq!(app["switch"], "not_known");
+    assert_eq!(app["not_known_why"]["code"], "not_all_were_found");
+    let expected = [3, 5, 6].map(|number| format!("person{number}@example.com"));
+    assert_eq!(names(app, "/not_found_there"), expected);
+    assert!(names(app, "/not_looked_at").contains(&"person7@example.com".to_owned()));
+    for part in [
+        "Do not switch this app yet.",
+        &expected[2],
+        "End whoever left",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("can be switched"), "{said}");
+    // Beside somebody of whom it is surely wrong both are said.
+    all.insert("id of person1@example.com".to_owned(), "another".to_owned());
+    let (answer, said) = is(&all);
+    assert_eq!(answer["apps"][0]["switch"], "no");
+    for part in ["Another id or sign-in name is kept", &expected[0]] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // The one who joined here holds up nothing.
+    all.retain(|_, is| is != NOT_FOUND);
+    all.insert("id of person1@example.com".to_owned(), "same".to_owned());
+    assert_eq!(is(&all).0["apps"][0]["switch"], "yes");
+}
+
+/// Refusal: where nobody can be asked there is no yes.
+#[test]
+fn an_app_of_which_nobody_can_say_it_is_not_said_to_be_ready() {
+    let (there, ours) = (there(), here(&[1, 2, 3, 4], &[1, 2]));
+    for (why, code) in [
+        (Some(WhyNoIds::Saml), "uses_saml"),
+        (Some(WhyNoIds::Proxy), "behind_a_proxy"),
+        (Some(WhyNoIds::Fails), "authentik_fails"),
+        (None, "not_connected"),
+    ] {
+        let again = BTreeMap::from([(wiki(), Err(why))]);
+        let (answer, said) = asked(&there, &ours, &again);
+        let app = &answer["apps"][0];
+        assert_eq!(app["switch"], "not_known");
+        assert_eq!(app["not_known_why"]["code"], code);
+        assert!(!may_be_switched(app));
+        assert_eq!(names(app, "/not_looked_at").len(), 2);
+        assert!(
+            said.contains("Whether it can be switched is not known"),
+            "{said}"
+        );
+        // A mere link knows nobody.
+        assert_eq!(answer["same"], why.is_none());
+    }
+    // One that is not here yet cannot be switched at all.
+    let mut nothing = ours;
+    nothing.apps.clear();
+    let (answer, _) = asked(&there, &nothing, &BTreeMap::new());
+    assert_eq!(answer["apps"][0]["switch"], "no");
     assert_eq!(answer["notes"][0]["code"], "ids_are_not_kept");
-    let (known, new, said, answer) = kept_for(&[1, 2]);
-    assert_eq!((known, new.len()), (2, 0));
-    assert!(said.contains("An id is kept of all of them.") && !said.contains("somebody new"));
-    assert_eq!(answer["notes"], json!([]));
-    // One that is not here yet has no ids either.
-    let mut here = here(&[1, 2, 3, 4], &[]);
-    here.apps.clear();
-    let answer = self::answer(&there, &here);
-    assert_eq!(answer["notes"][0]["code"], "ids_are_not_kept");
+}
+
+/// Only whoever can be told apart in both is asked about, and with the sign-in name wherever the app may be told it.
+#[test]
+fn what_is_asked_of_somebody_is_what_the_app_is_told_there() {
+    let (mut moving, _) = there();
+    moving.people.get_mut(&TheirPerson(3)).unwrap().address = None;
+    let mut ours = here(&[1, 2, 3], &[1, 2]);
+    let twice = "person2@example.com".to_owned();
+    ours.people.insert("another".to_owned(), twice);
+    for (login, sent) in [(Some(false), false), (Some(true), true), (None, true)] {
+        let ids = (1..5).map(|number| (TheirPerson(number), format!("hash-{number}")));
+        let told = Told {
+            login,
+            ids: ids.collect(),
+            ..Told::default()
+        };
+        let mut one = json!({ "person": "id of person1@example.com", "id": "hash-1",
+            "person_there": "00000000-0000-0000-0000-000000000000" });
+        if sent {
+            one["sign_in_name"] = json!("person1");
+        }
+        let (asked, named_otherwise) = told_there(&moving, &told, &There::of(&moving), &ours);
+        assert_eq!(asked, [one], "{login:?}");
+        assert!(named_otherwise.is_empty());
+    }
+    // Refusal: a sign-in name that a mapping there makes is held against nobody's own, and is no yes.
+    let mut told = Told {
+        login: Some(true),
+        ids: BTreeMap::from([(TheirPerson(1), "hash-1".to_owned())]),
+        names: BTreeMap::from([(TheirPerson(1), "person1".to_owned())]),
+        ..Told::default()
+    };
+    let is_same = told_there(&moving, &told, &There::of(&moving), &ours);
+    assert_eq!((is_same.0.len(), is_same.1.len()), (1, 0));
+    let mapped = "person1@example.com".to_owned();
+    told.names.insert(TheirPerson(1), mapped.clone());
+    let (asked, named_otherwise) = told_there(&moving, &told, &There::of(&moving), &ours);
+    assert_eq!(asked, Vec::<Value>::new());
+    assert_eq!(named_otherwise, BTreeSet::from([format!("id of {mapped}")]));
 }
 
 /// The one thing that must never be, with why, and never lost among the rest.
@@ -267,11 +512,11 @@ fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {
     assert!(said.contains("No difference was found, but not all could be compared"));
     // The same when one app was asked for.
     let (moving, says) = &nobody;
-    let one = compared(moving, &moving.app_names(), says, &ours, false);
+    let one = compared(moving, &moving.app_names(), says, &ours, &a_link(), false);
     assert_eq!(one["same"], false);
     assert!(!words(&one).contains("There is no difference."));
     // With a real difference beside it, it is not said that there is none.
-    ours.apps.insert("wiki".to_owned(), addresses(&[1, 3]));
+    ours.apps.insert("wiki".to_owned(), ids(&[1, 3]));
     assert!(!words(&answer(&nobody, &ours)).contains("No difference was found"));
 
     // Several there have one address.

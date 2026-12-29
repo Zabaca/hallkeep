@@ -81,8 +81,11 @@ pub enum Step {
         person: Uuid,
         name: String,
         parts: NameParts,
-        /// Of someone who signs in here already, as are those that stay with them.
+        /// Of someone who signs in here already, as are the next two: whether an invitation is open to them, and what
+        /// stays with them.
         address: String,
+        #[serde(default)]
+        is_invited: bool,
         keeps: Keeps,
     },
 }

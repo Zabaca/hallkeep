@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, Keys, KeysNow, NoKeys};
+use hallkeep_sign_up::Domains;
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::body::Incoming;
@@ -27,6 +28,7 @@ use hyper_util::service::TowerToHyperService;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
+use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
@@ -71,10 +73,11 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// By what Hallkeep reaches others.
+/// By what Hallkeep reaches others, and whom it writes to when they sign up.
 pub struct Outside {
     pub outgoing: Outgoing,
     pub post: Arc<dyn Postbox>,
+    pub domains: Domains,
 }
 
 /// Everything Hallkeep answers.
@@ -84,7 +87,11 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    Outside { outgoing, post }: Outside,
+    Outside {
+        outgoing,
+        post,
+        domains,
+    }: Outside,
     limits: Limits,
 ) -> Router {
     let store = &store.with_mail(post.has_server());
@@ -116,6 +123,7 @@ pub fn router(
         ring.clone(),
         post.has_server(),
         hallkeep_signin::Others {
+            domains,
             approves: api.approver(),
             lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing.clone()),
             sends: outgoing,
@@ -246,7 +254,8 @@ pub async fn run(
             request.extensions_mut().insert(came_from);
             request.extensions_mut().insert(connected_from);
             let asks = open.asks(came_from.0);
-            if request.body().is_end_stream() {
+            let has_body = !request.body().is_end_stream();
+            if !has_body {
                 open.works();
             } else {
                 // `bodies` says when the last of it has come.
@@ -255,6 +264,11 @@ pub async fn run(
             let answer = routes.call(request);
             async move {
                 let answer = answer.await?;
+                // Nobody reads the body any more. hyper sees that only when it gets a turn before the answer: it
+                // lets go of a short rest that is there already, and otherwise says `connection: close`.
+                if has_body {
+                    yield_now().await;
+                }
                 Ok::<_, Infallible>(answer.map(|body| Answer::new(body, asks)))
             }
         });
@@ -395,6 +409,7 @@ mod tests {
         let outside = Outside {
             outgoing: crate::outgoing::outgoing(""),
             post: crate::mail::no_post(ring.clone()),
+            domains: Domains::default(),
         };
         router(
             store,
@@ -537,6 +552,7 @@ mod tests {
         let outside = Outside {
             outgoing: crate::outgoing::outgoing(""),
             post,
+            domains: Domains::default(),
         };
         let routes = router(
             store,
@@ -835,6 +851,57 @@ mod tests {
         let mut said = String::new();
         short.read_to_string(&mut said).await.unwrap();
         assert!(said.ends_with("\r\n\r\n4"), "{said}");
+    }
+
+    /// Refusal R55, the other way round. What is too long is answered before the last of it has come, and that
+    /// answer says that the connection goes, so whoever keeps connections does not ask the next thing on it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn who_sends_too_much_loses_neither_the_answer_nor_what_they_ask_next() {
+        let routes = Router::new().route("/", axum::routing::post(async |sent: String| sent));
+        let routes = routes.layer(axum::extract::DefaultBodyLimit::max(16 * 1024));
+        let routes = limited(routes, LIMITS.request);
+        let from = |ConnectedFrom(from), _: &_| CameFrom(from);
+        let server = serve_within(routes, LIMITS, from).await;
+        let to = format!("http://{}/", server.address);
+        for length in [20_000, 100_000, 800_000, 3_000_000] {
+            let program = reqwest::Client::new();
+            for round in 0..100 {
+                for (length, says) in [(length, 413), (4, 200)] {
+                    let answer = program.post(&to).body("a".repeat(length)).send().await;
+                    let answer =
+                        answer.unwrap_or_else(|error| panic!("{round}, {length}: {error:?}"));
+                    assert_eq!(answer.status().as_u16(), says);
+                }
+            }
+        }
+    }
+
+    /// Of a body that nobody reads.
+    #[tokio::test]
+    async fn an_answer_says_that_the_connection_goes_when_the_rest_is_not_read() {
+        let routes = Router::new().route("/", axum::routing::post(async || "not read"));
+        let from = |ConnectedFrom(from), _: &_| CameFrom(from);
+        let server = serve_within(routes, LIMITS, from).await;
+        let asks = |length: usize, sent: &str| {
+            format!("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {length}\r\n\r\n{sent}")
+        };
+        let mut long = server.send(&asks(100_000, "aaaa")).await;
+        let mut said = vec![0; 1000];
+        let read = long.read(&mut said).await.unwrap();
+        let said = String::from_utf8_lossy(&said[..read]).into_owned();
+        assert!(said.contains("\r\nconnection: close\r\n"), "{said}");
+        // One that is there already is let go of, and the connection stays.
+        let twice = format!("{}{}", asks(4, "aaaa"), asks(100_000, "aaaa"));
+        let mut short = server.send(&twice).await;
+        let mut said = String::new();
+        while said.matches("not read").count() < 2 {
+            let mut some = [0; 1000];
+            let read = timeout(Duration::from_secs(5), short.read(&mut some)).await;
+            let read = read.unwrap().unwrap();
+            assert!(read > 0, "{said}");
+            said += str::from_utf8(&some[..read]).unwrap();
+        }
+        assert_eq!(said.matches("connection: close").count(), 1, "{said}");
     }
 
     /// An answer without end, which says when nobody sends it any more.

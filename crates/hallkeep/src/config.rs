@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::mail::{MailSettings, Mailer};
 use crate::outgoing::{Outgoing, OutgoingSettings};
 use crate::proxies::{Proxies, ProxySettings};
+use crate::sign_ups::{SignUpRules, SignUpSettings};
 
 /// Far more than any Postgres is well with.
 const MOST_CONNECTIONS: u32 = 1000;
@@ -88,6 +89,8 @@ pub struct ServeSettings {
     #[command(flatten)]
     mail: MailSettings,
     #[command(flatten)]
+    sign_ups: SignUpSettings,
+    #[command(flatten)]
     outgoing: OutgoingSettings,
     /// How logs are written.
     #[arg(long, env = "HALLKEEP_LOG_FORMAT", default_value = "text")]
@@ -113,6 +116,7 @@ pub struct ServeConfig {
     pub mailer: Mailer,
     pub letters_a_day: i64,
     pub letters_at_once: usize,
+    pub sign_ups: SignUpRules,
     pub open_connections: Option<u32>,
     pub outgoing: Outgoing,
 }
@@ -150,6 +154,12 @@ pub struct Setting<'a> {
 impl Setting<'_> {
     /// Its text, or None when it is not given. An empty variable is one that is not set.
     pub fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
+        let text = self.read_whole()?;
+        Ok(text.map(|text| Zeroizing::new(text.trim().to_owned())))
+    }
+
+    /// The same with every line where it stands.
+    pub fn read_whole(&self) -> Result<Option<Zeroizing<String>>, String> {
         let Self { name, variable, .. } = self;
         let given = self.given.filter(|given| !given.trim().is_empty());
         let file = self.file.filter(|file| !file.as_os_str().is_empty());
@@ -171,7 +181,7 @@ impl Setting<'_> {
                 })?)
             }
         };
-        Ok(Some(Zeroizing::new(text.trim().to_owned())))
+        Ok(Some(text))
     }
 
     fn missing(&self) -> String {
@@ -274,6 +284,7 @@ impl ServeSettings {
         let mail = self.mail.read(&mut faults);
         let letters_a_day = self.mail.letters_a_day(&mut faults);
         let letters_at_once = self.mail.letters_at_once(&mut faults);
+        let sign_ups = self.sign_ups.read(&mut faults);
         let outgoing = self.outgoing.read(&mut faults);
         let open_connections = self.open_connections(&mut faults);
         if let (
@@ -286,6 +297,7 @@ impl ServeSettings {
             Some(mail),
             Some(letters_a_day),
             Some(letters_at_once),
+            Some(sign_ups),
             Some(outgoing),
             Some(open_connections),
         ) = (
@@ -298,6 +310,7 @@ impl ServeSettings {
             mail,
             letters_a_day,
             letters_at_once,
+            sign_ups,
             outgoing,
             open_connections,
         ) {
@@ -314,6 +327,7 @@ impl ServeSettings {
                 mailer,
                 letters_a_day,
                 letters_at_once,
+                sign_ups,
                 open_connections,
                 outgoing,
             })

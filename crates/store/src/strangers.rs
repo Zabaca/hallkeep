@@ -356,7 +356,10 @@ const KEEP_CODE: Ask = |store, _| {
             app: None,
             sealed: vec![1],
         };
-        let job = job(Work::SendCode { code: id });
+        let job = job(Work::SendCode {
+            code: id,
+            signs_up: false,
+        });
         let now = OffsetDateTime::now_utc();
         store.keep_code(&code, &job, None, now).await.unwrap();
     })
