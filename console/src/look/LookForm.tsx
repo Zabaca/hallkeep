@@ -8,7 +8,7 @@ import { useSaving } from "../save/use-saving.ts";
 import { useFileWord } from "../settings/use-file-word.ts";
 import { accentFor } from "../theme/accent.ts";
 import { words } from "./Look.words.ts";
-import { advancedSet, fieldsOf, type Look, sent } from "./look.ts";
+import { advancedSet, fieldsOf, type Look, sent, shownAs } from "./look.ts";
 import { Picture } from "./Picture.tsx";
 import { AppPreview, OrganizationPreview } from "./Preview.tsx";
 import "./Look.css";
@@ -102,9 +102,9 @@ export const LookForm = ({ at, look }: { at: At; look: Look }) => {
           {file.word !== undefined && <p role="status">{file.word}</p>}
         </div>
         {look.app === null ? (
-          <OrganizationPreview colour={tried} />
+          <OrganizationPreview colour={tried} of={words.previewOfApps(shownAs(look))} />
         ) : (
-          <AppPreview app={look.app.id} colour={tried} />
+          <AppPreview app={look.app.id} colour={tried} of={words.previewOfApp(shownAs(look))} />
         )}
       </div>
     </div>

@@ -35,3 +35,9 @@ export const advancedSet = ({ set }: Look): number =>
   [set.picture_dark, set.line, set.help_address, set.terms_address, set.privacy_address].filter(
     (part) => part !== null,
   ).length;
+
+/** The same of what the pages show, in the middle of a sentence. */
+export const shownAs = ({ shown }: { shown: Parts }): string => {
+  const said = summary({ set: shown });
+  return said.charAt(0).toLowerCase() + said.slice(1);
+};

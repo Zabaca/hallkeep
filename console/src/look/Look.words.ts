@@ -58,7 +58,9 @@ export const words = {
   busy: "Saving…",
   cannot: "Only an admin changes this.",
   preview: "The sign-in page as it looks, on a phone",
-  previewOfApps: "What apps without a look of their own show.",
-  previewOfApp: "The sign-in page of this app.",
-  follows: "A colour shows here before you save it, and everything else once it is saved.",
+  previewOfApps: (what: string) =>
+    `What apps without a look of their own show: the sign-in page ${what}.`,
+  previewOfApp: (what: string) => `The sign-in page of this app ${what}.`,
+  follows:
+    "A colour shows here before you save it, and everything else once it is saved. Nothing in it can be pressed.",
 } as const;

@@ -30,6 +30,15 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(drawn.locator("script")).toHaveCount(0);
   await expect(drawn.getByText("Passkeys need JavaScript.")).toHaveCount(0);
   await expect(view).toBeVisible();
+  // No script runs in it and no form is sent, and nothing in it is the console's.
+  const frame = panel.locator("iframe");
+  await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
+  await expect(frame).toHaveAttribute("inert", "");
+  await expect(frame).toHaveAttribute("title", "The sign-in page as it looks, on a phone");
+  await expect(view).toHaveAccessibleDescription(
+    "What apps without a look of their own show: the sign-in page as Hallkeep draws it. " +
+      "A colour shows here before you save it, and everything else once it is saved. Nothing in it can be pressed.",
+  );
 
   // A file that the server would not even read is told of here.
   const choose = panel.locator('input[data-picture="picture"]');

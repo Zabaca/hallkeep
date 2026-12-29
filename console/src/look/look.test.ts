@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { advancedSet, fieldsOf, type Look, sent, summary } from "./look.ts";
+import { advancedSet, fieldsOf, type Look, sent, shownAs, summary } from "./look.ts";
 
 const none = {
   colour: null,
@@ -28,6 +28,8 @@ test("what is left empty is sent as set no more, and what was not changed is not
 test("the form starts with what is set here, not with what the pages show", () => {
   const inherited = { ...look({}), shown: { ...none, colour: "#1a7f64" } };
   expect(fieldsOf(inherited).colour).toBe("");
+  // What the view shows is said of the pages, inherited parts and all.
+  expect(shownAs(inherited)).toBe("with a colour");
 });
 
 test("a line of a list says what is set", () => {

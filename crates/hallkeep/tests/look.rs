@@ -378,10 +378,26 @@ async fn the_preview_is_the_sign_in_page_with_nobodys_form_and_no_script() {
         "Use your passkey",
         "Welcome back.",
         "/look/1a7f64.css",
-        HELP,
+        ">Help</a>",
     ] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
+    // Every link and form leads nowhere, those of the look too.
+    assert!(!shown.contains(HELP), "{shown}");
+    let mut leads = 0;
+    for tag in shown.split('<') {
+        let name = match tag.split_whitespace().next() {
+            Some("a") => " href=\"",
+            Some("form") => " action=\"",
+            _ => continue,
+        };
+        let to = tag
+            .split_once(name)
+            .and_then(|(_, rest)| rest.split('"').next());
+        assert_eq!(to, Some("about:invalid"), "{tag}");
+        leads += 1;
+    }
+    assert!(leads >= 3, "{shown}");
     // Nothing on it runs, and nothing in it is anybody's.
     assert!(!shown.contains("<script"), "{shown}");
     assert!(!shown.contains("<noscript"), "{shown}");
