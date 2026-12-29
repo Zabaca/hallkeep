@@ -228,6 +228,12 @@ codes! {
     TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
     AppProvisioningStopped "app_provisioning_stopped" CONFLICT "Nothing more is asked of the app",
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
+    QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
+    AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
+
+    // 44
+    OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
 }
@@ -608,8 +614,8 @@ impl From<NotAllowed> for Problem {
             }
             NotAllowed::AboveOwnRole => Self::new(
                 Code::RoleAboveOwn,
-                "Nobody can hand out, change or take away a role above their own.",
-                "Choose a role up to your own, or ask someone who has the higher one.",
+                "Nobody can hand out, change or take away a role above their own, nor decide over what is somebody's who has a higher role, or had one when they left.",
+                "Choose a role up to your own, or ask someone who has the higher one. Where somebody left so long ago that the log no longer says which role they had, ask an owner.",
             ),
             NotAllowed::LastOwner => Self::new(
                 Code::LastOwner,
@@ -847,6 +853,7 @@ impl From<Failure> for Problem {
             Failure::SamlKey(why) => why.into(),
             Failure::Saml(why) => why.into(),
             Failure::Provisioning(why) => why.into(),
+            Failure::OutsideLogin(why) => why.into(),
         }
     }
 }

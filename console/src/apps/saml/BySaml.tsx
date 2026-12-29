@@ -11,16 +11,27 @@ import { words as appWords } from "../App.words.ts";
 import { Ends } from "../Ends.tsx";
 import { heldTo } from "../held-to.ts";
 import { Lately } from "../Lately.tsx";
+import { fresh } from "../made.ts";
 import { GeneralSettings } from "../Settings.tsx";
 import { words as top } from "../Top.words.ts";
 import { keepTold, type Told, toldOf } from "../told.ts";
 import { useUsers } from "../use-users.ts";
 import { Who } from "../Who.tsx";
 import { words } from "./BySaml.words.ts";
+import { CalledBefore } from "./CalledBefore.tsx";
+import { Change } from "./Change.tsx";
+import { unusualIn } from "./changing.ts";
 import { EnterThere } from "./EnterThere.tsx";
+import { OurKey } from "./OurKey.tsx";
+import { OurValues } from "./OurSide.tsx";
+import { SameIds } from "./SameIds.tsx";
+import { Standing } from "./Standing.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Saml = NonNullable<AppInFull["saml"]>;
+
+/** Of the connection. What an app is told of people is one of them, and so are its certificates. */
+const SETTINGS = 8;
 
 /**
  * The page of an app that uses SAML: what to put into it where it was added on this visit, who may open
@@ -43,7 +54,7 @@ export const BySaml = ({
   return (
     <>
       {app.set_by_file !== null && <p>{appWords.file(app.set_by_file)}</p>}
-      {!app.enabled && <Off read={read} app={app} may={may} />}
+      {app.enabled ? <Standing app={app} /> : <Off read={read} app={app} may={may} />}
       {told?.sharedId !== undefined && (
         <SharedId read={read} app={app} told={told} shared={told.sharedId} may={may} />
       )}
@@ -52,6 +63,9 @@ export const BySaml = ({
           <p>{words.added(app.title)}</p>
           <EnterThere told={told} />
         </Section>
+      )}
+      {told === undefined && app.saml_settings !== null && (
+        <PutThere app={app} settings={app.saml_settings} />
       )}
       {told !== undefined && told.onceAdded !== null && (
         <Section title={words.last(app.title)}>
@@ -66,6 +80,7 @@ export const BySaml = ({
         step={undefined}
         calm={false}
       />
+      <CalledBefore app={app} />
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>
           <Lately app={app.id} />
@@ -74,13 +89,54 @@ export const BySaml = ({
       <GeneralSettings
         read={read}
         app={app}
+        more={{ count: SETTINGS, unusual: unusualIn(saml), draft: `saml.${app.id}` }}
         end={may && <Ends read={read} app={app} users={users} />}
       >
         <Section title={words.title}>
-          <Values label={words.label} of={ready(connectionOf(saml))} />
+          {told?.sharedId === undefined && <SameIds read={read} app={app} may={may} />}
+          {may ? (
+            <Change key={app.id} read={read} app={app} saml={saml} />
+          ) : (
+            <Values label={words.label} of={ready(connectionOf(saml))} />
+          )}
         </Section>
       </GeneralSettings>
     </>
+  );
+};
+
+/**
+ * What goes into an app that no template told of. Open where it was added on this visit, since it can be tried
+ * from now on, and else one line until it is wanted.
+ */
+const PutThere = ({
+  app,
+  settings,
+}: {
+  app: AppInFull;
+  settings: NonNullable<AppInFull["saml_settings"]>;
+}) => {
+  const isNew = fresh.has(app.id);
+  const values = (
+    <div className="stack-tight">
+      <OurKey app={app.title} notes={app.notes} />
+      <OurValues
+        app={app.title}
+        ours={{ ...settings, certificate: settings.certificates[0]?.pem ?? null }}
+      />
+    </div>
+  );
+  return isNew ? (
+    <Section title={words.connect(app.title)}>
+      <p>{words.added(app.title)}</p>
+      <p>{words.now(app.title)}</p>
+      {values}
+    </Section>
+  ) : (
+    <details className="connection">
+      <summary>{words.connect(app.title)}</summary>
+      {values}
+    </details>
   );
 };
 

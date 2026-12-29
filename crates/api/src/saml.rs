@@ -29,6 +29,8 @@ use crate::{Storage, rules};
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
 const LONGEST_METADATA_BODY: usize = 512 * 1024;
+/// As long as the id of an app can be.
+const LONGEST_ID: usize = 1024;
 pub const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
@@ -575,6 +577,18 @@ pub async fn add<S: Storage>(
     Ok((app, before, note))
 }
 
+/// What an app calls itself, to look for.
+pub fn id_to_find(value: &Value) -> Read<String> {
+    let id = text(value)?;
+    if id.is_empty() || id.contains('\0') || id.chars().count() > LONGEST_ID {
+        return wrong(
+            "No app calls itself this.",
+            "Give it as the app has it: its entity id.",
+        );
+    }
+    Ok(id.to_owned())
+}
+
 /// The titles of the other apps with this id. The app is there already, so it is no failure when they cannot
 /// be read.
 async fn others_called<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Vec<String> {
@@ -587,6 +601,35 @@ async fn others_called<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Vec<S
         Err(error) => {
             tracing::warn!(code = "saml_apps_not_read", %error, "Which apps have the same id could not be read, so whoever added one is not told.");
             Vec::new()
+        }
+    }
+}
+
+/// Another app here that calls itself the same.
+#[derive(Serialize, ToSchema)]
+pub struct SameSamlId {
+    #[serde(flatten)]
+    app: Short,
+    /// Whether a person said that the two are two accounts at their service, each with people of its own.
+    /// Otherwise they count as one: whoever has a name at one is the same person at the other.
+    #[schema(example = false)]
+    another_account: bool,
+}
+
+/// They are told beside the app, so where they cannot be read it is shown all the same.
+pub async fn same_id<S: Storage>(call: &Call<S>, app: &App) -> Option<Vec<SameSamlId>> {
+    app.saml()?;
+    match call.storage.saml_same_id(&call.by, app.id).await {
+        Ok(same) => {
+            let each = same.into_iter().map(|(app, another_account)| SameSamlId {
+                app: Short::of(app, AppId::as_uuid),
+                another_account,
+            });
+            Some(each.collect())
+        }
+        Err(error) => {
+            tracing::warn!(code = "saml_apps_not_read", %error, "Which apps have the same id could not be read, so an app is shown without them.");
+            None
         }
     }
 }

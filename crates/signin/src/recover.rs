@@ -376,10 +376,11 @@ pub async fn finish<S: Storage>(
         return Err(Problem::StepOver);
     }
     let name = "Passkey made in recovery".to_owned();
-    let passkey = here
-        .site
-        .passkeys
-        .read_new(&answer.credential, &state, name)?;
+    let passkeys = &here.site.passkeys;
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, name);
+    let passkey = passkey.await?;
     let id = passkey.credential_id.clone();
     let means = NewMeans::Passkey(passkey);
     let version = app.recover(&here, link, &found, means, keeps_old).await?;

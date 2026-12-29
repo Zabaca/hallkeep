@@ -23,11 +23,11 @@ test("the page of an app with SAML says how it is connected and changes what eve
   const connection = app.getByLabel("How it is connected");
   await expect(connection).toBeHidden();
   await app.getByText("Advanced").click();
-  await expect(connection).toContainText(`${wiki.address}/metadata`);
-  await expect(connection).toContainText(`${wiki.address}/acs`);
-  await expect(connection).toContainText("their address, as email");
+  await expect(connection.getByLabel("What the app calls itself")).toHaveValue(`${wiki.address}/metadata`);
+  await expect(connection.getByLabel("Where it takes answers, 1")).toHaveValue(`${wiki.address}/acs`);
+  await expect(connection.getByRole("radio", { name: /^Their email address/ })).toBeChecked();
   // Nothing of OpenID Connect, with which nobody could connect it.
-  await expect(app).not.toContainText(/client|issuer|PKCE|has not (been )?tried/i);
+  await expect(app).not.toContainText(/client|PKCE|has not (been )?tried/i);
 
   await expect(app).not.toContainText("no place here");
   await app.getByLabel("What people call it").fill("Handbook");

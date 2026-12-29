@@ -14,8 +14,8 @@ use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
     EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, InvitationFailure, KeyId,
     MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
-    OrganizationId, PlanFailure, Role, RoleId, SamlConnection, SamlFailure, SamlKeyFailure,
-    Session, Storage, provisioning::ProvisioningFailure,
+    OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
+    SamlKeyFailure, Session, Storage, provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -619,6 +619,7 @@ pub enum Failure {
     SamlKey(SamlKeyFailure),
     Saml(SamlFailure),
     Provisioning(ProvisioningFailure),
+    OutsideLogin(OutsideLoginFailure),
 }
 
 /// What the API needs of the database.
@@ -711,11 +712,12 @@ pub trait Management: Storage<Error: Into<Failure>> {
         person: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
 
-    /// The apps that belong to the organization.
+    /// The apps that belong to the organization, or those of them that call themselves this with SAML.
     fn apps(
         &self,
         by: &Acting,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> impl Future<Output = Result<Listed<App>, Self::Error>> + Send;
 

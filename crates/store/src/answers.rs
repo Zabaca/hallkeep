@@ -1,0 +1,351 @@
+//! Whose accounts in an app wait for a person by name, and the yes to them (ticket 33).
+//!
+//! As with a whole preview, a yes does nothing in the app: it is kept beside the person, and whoever settles the
+//! account does by it what was read, or asks anew.
+
+use hallkeep_core::provisioning::{
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, ProvisioningFailure, Read, State, Waiting, YesTo,
+};
+use hallkeep_core::{
+    Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref,
+};
+use serde::Deserialize;
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::called::{Called, if_name_in, name_in};
+use crate::error::{Error, Result};
+use crate::manage::each;
+use crate::settling::waits_about;
+
+/// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
+/// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
+/// closed by hand in the app.
+macro_rules! question {
+    () => {
+        "CASE
+        WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
+        WHEN waits #>> '{step,close,how}' = 'delete' THEN 'delete'
+        WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
+        WHEN seen ->> 'should' IS DISTINCT FROM 'have' THEN NULL
+        WHEN waits #> '{step,unclear,another_id}' IS NOT NULL
+            THEN CASE WHEN o.id IS NULL OR o.ended_at IS NOT NULL THEN 'take_over' END
+        WHEN o.id IS NOT NULL THEN 'hand_over'
+    END AS answer,
+    o.id IS NOT NULL OR jsonb_path_exists(waits, '$.step.*.strange[*].of[*]') AS is_alone,
+    o.id AS had_id, o.name::text AS had_by,
+    (SELECT coalesce(jsonb_agg(jsonb_build_array(b.id, b.name) ORDER BY b.name, b.id), '[]') FROM memberships b
+        WHERE b.organization_id = $1 AND b.id IN (SELECT (one #>> '{}')::uuid
+            FROM jsonb_path_query(waits, '$.step.*.strange[*].of[*].member') one)) AS beside,
+    coalesce(waits #> '{step,matched,account}', waits #> '{step,change,account}', waits #> '{step,close,account}',
+        waits #> '{step,unclear,another_id}', waits #> '{step,unclear,somebody_elses,account}',
+        waits #> '{step,unclear,several_people,account}') AS account,
+    sha256(convert_to(waits::text, 'UTF8')) AS read"
+    };
+}
+
+/// Our id for somebody, where the account at this place of `waits` has one, and no id from elsewhere.
+macro_rules! id_of_ours {
+    ($account:literal) => {
+        concat!(
+            "CASE WHEN k.waits #>> '{",
+            $account,
+            ",external_id}' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                THEN (k.waits #>> '{",
+            $account,
+            ",external_id}')::uuid END"
+        )
+    };
+}
+
+/// Whose they are, with the one other person here who has the account that a question is about, or who had it: an id of
+/// somebody who has left is no id from elsewhere. Where it would be two, nobody can say it here. Two whom the
+/// organization shows with one address are told apart by no account, so that is put right here first.
+macro_rules! whose {
+    () => {
+        concat!(
+            "FROM app_accounts k
+        JOIN memberships m ON m.organization_id = $1 AND m.id = k.membership_id
+        LEFT JOIN memberships o ON o.organization_id = $1
+            AND o.id = coalesce((k.waits #>> '{step,unclear,somebody_elses,who,member}')::uuid,
+                CASE WHEN jsonb_array_length(k.waits #> '{step,unclear,several_people,who}') = 1
+                    AND k.waits #> '{step,unclear,several_people,account}' <> 'null'
+                    AND NOT EXISTS (SELECT FROM memberships l WHERE l.organization_id = $1 AND l.id <> m.id
+                        AND l.id::text <> k.waits #>> '{step,unclear,several_people,who,0,member}'
+                        AND l.id = ",
+            id_of_ours!("step,unclear,several_people,account"),
+            ")
+                    THEN (k.waits #>> '{step,unclear,several_people,who,0,member}')::uuid END,
+                ",
+            id_of_ours!("step,unclear,another_id"),
+            ")
+            AND (o.ended_at IS NOT NULL OR o.address IS DISTINCT FROM m.address)
+        WHERE k.organization_id = $1 AND k.app_id = $2 AND k.waits IS NOT NULL
+            -- Somebody has said by name that it is another person's now, so nobody is asked about it for this one.
+            AND NOT EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
+                AND g.membership_id <> k.membership_id AND g.waits #> '{agreed,step,unclear}' IS NOT NULL
+                AND (g.waits #>> '{agreed,until}')::bigint > extract(epoch FROM now())
+                AND jsonb_path_exists(k.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+                    jsonb_path_query_array(g.waits, '$.**.id'))))"
+        )
+    };
+}
+
+struct Question {
+    answer: Option<YesTo>,
+    is_alone: bool,
+    had_by: Option<Named<MembershipId>>,
+    beside: Vec<Named<MembershipId>>,
+    read: Read,
+}
+
+fn question(row: &PgRow) -> Result<Question> {
+    let answer: Option<&str> = row.try_get("answer")?;
+    let read: Vec<u8> = row.try_get("read")?;
+    let read = read.try_into().map_err(|_| Error::Refused {
+        state: "read".to_owned(),
+    })?;
+    let named = |(id, name)| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    };
+    let had: Option<Uuid> = row.try_get("had_id")?;
+    let Json(beside): Json<Vec<(Uuid, Called)>> = row.try_get("beside")?;
+    Ok(Question {
+        answer: answer.and_then(YesTo::from_word),
+        is_alone: row.try_get("is_alone")?,
+        had_by: had.zip(if_name_in(row, "had_by")?).map(named),
+        beside: beside
+            .into_iter()
+            .map(|(id, Called(name))| named((id, name)))
+            .collect(),
+        read: Read(read),
+    })
+}
+
+/// The account that it is about, for whoever says yes to it. `Waits` of the crate `scim` has it so.
+fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
+    #[derive(Deserialize)]
+    struct Account {
+        id: String,
+        name: Option<String>,
+        #[serde(default)]
+        user_name: String,
+        #[serde(default)]
+        addresses: Vec<String>,
+    }
+    let Json(Account {
+        id,
+        name,
+        user_name,
+        addresses,
+    }) = row.try_get("account")?;
+    Ok(AccountShown {
+        member,
+        id,
+        name,
+        user_name,
+        addresses,
+    })
+}
+
+impl Store {
+    /// Whose accounts wait for a person, those who have waited longest first, after this one of the page before.
+    pub async fn accounts_that_wait(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        after: Option<(OffsetDateTime, MembershipId)>,
+        limit: u16,
+    ) -> Result<Vec<Waiting>> {
+        let is_agent = matches!(by.actor(), Actor::Agent(_));
+        self.read(by, |mut tx| async move {
+            let app = tx.own_app(app).await?.id;
+            let rows = sqlx::query(concat!(
+                "SELECT k.membership_id, m.name::text AS name, k.waits_since, ",
+                question!(),
+                ",
+                    CASE WHEN NOT $3 THEN k.waits::text END AS waits ",
+                whose!(),
+                "                     AND NOT k.waits ? 'agreed'
+                    AND ($4::timestamptz IS NULL OR (k.waits_since, k.membership_id) > ($4, $5))
+                ORDER BY k.waits_since, k.membership_id LIMIT $6"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(is_agent)
+            .bind(after.map(|(since, _)| since))
+            .bind(after.map(|(_, id)| id.as_uuid()))
+            .bind(i64::from(limit))
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| -> Result<Waiting> {
+                let question = question(row)?;
+                Ok(Waiting {
+                    member: Named {
+                        id: MembershipId::from_uuid(row.try_get("membership_id")?),
+                        name: name_in(row, "name")?,
+                    },
+                    since: row.try_get("waits_since")?,
+                    answer: question.answer,
+                    is_alone: question.is_alone,
+                    had_by: question.had_by,
+                    beside: question.beside,
+                    read: question.read,
+                    waits: row.try_get("waits")?,
+                })
+            };
+            let all = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, all))
+        })
+        .await
+    }
+
+    /// Somebody's yes to the accounts of these people, each as it was read. It counts for [`AGREED_FOR`], and only as
+    /// long as the account is as it was. What somebody has said of the same account for another person before counts no more.
+    /// It is a question again, since a deletion that has waited for a person's word is never done without one.
+    ///
+    /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`]. It takes a role that
+    /// reaches that of everybody whom it names: whoever has somebody's account in an app is them there.
+    pub async fn agree_to_accounts(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
+            let app = tx.hold_app(app).await?;
+            tx.hold_connection(app).await?;
+            let is = tx.provisioned(app).await?;
+            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            match is.state {
+                State::On => {}
+                State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
+                State::SettingUp | State::NewToken => {
+                    return Err(ProvisioningFailure::QuestionOld.into());
+                }
+            }
+            if whom.len() > ANSWERED_AT_ONCE {
+                return Err(ProvisioningFailure::OneByOne.into());
+            }
+            // All that is changed here is held at once, in the order in which everybody does.
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT jsonb_path_query(waits, '$.**.id') #>> '{}' FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .fetch_all(tx.connection())
+            .await?;
+            let held: Vec<Uuid> = sqlx::query_scalar(concat!(
+                "SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2
+                    AND (membership_id = ANY ($3) OR account_id = ANY ($4) OR ",
+                waits_about!("$4"),
+                ") ORDER BY membership_id FOR NO KEY UPDATE"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .bind(&ids)
+            .fetch_all(tx.connection())
+            .await?;
+            let rows = sqlx::query(concat!(
+                "SELECT k.membership_id, m.name::text AS name, ",
+                question!(),
+                " ",
+                whose!(),
+                " AND k.membership_id = ANY ($3)
+                ORDER BY k.membership_id FOR NO KEY UPDATE OF k"
+            ))
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .fetch_all(tx.connection())
+            .await?;
+            let mut all = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let id = MembershipId::from_uuid(row.try_get("membership_id")?);
+                let asked = question(row)?;
+                let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));
+                let answer = answer.ok_or(ProvisioningFailure::QuestionOld)?;
+                let member = Named {
+                    id,
+                    name: name_in(row, "name")?,
+                };
+                let event = Event::AccountAnswered {
+                    app: is.app.clone(),
+                    member,
+                    answer,
+                    had_by: asked.had_by,
+                    beside: asked.beside,
+                };
+                all.push((answer, asked.is_alone, event, account(row, id)?));
+            }
+            if all.is_empty() || all.len() != whom.len() {
+                return Err(ProvisioningFailure::QuestionOld.into());
+            }
+            let is_same = all.windows(2).all(|two| match two {
+                [(one, ..), (other, ..)] => one == other,
+                _ => true,
+            });
+            if all.len() > 1 && (!is_same || all.iter().any(|(_, is_alone, ..)| *is_alone)) {
+                return Err(ProvisioningFailure::OneByOne.into());
+            }
+            let people = all
+                .iter()
+                .flat_map(|(_, _, event, _)| event.changes_people());
+            if !own.reaches(tx.highest_of(&people.collect::<Vec<_>>()).await?) {
+                return Err(NotAllowed::AboveOwnRole.into());
+            }
+            sqlx::query(
+                "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
+                    waits = jsonb_build_object('agreed', jsonb_build_object(
+                        'step', waits -> 'step', 'until', $5::bigint))
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .bind(now)
+            .bind((now + AGREED_FOR).unix_timestamp())
+            .execute(tx.connection())
+            .await?;
+            // Whoever is at work for one of the others sees by the number that something has happened.
+            sqlx::query(
+                "UPDATE app_accounts SET wanted = wanted + 1,
+                    waits_since = CASE WHEN waits ? 'agreed' THEN $5 ELSE waits_since END,
+                    waits = CASE WHEN waits ? 'agreed'
+                        THEN jsonb_build_object('step', waits #> '{agreed,step}') ELSE waits END
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)
+                    AND membership_id <> ALL ($4)",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .bind(&held)
+            .bind(each(whom, |(id, _)| id.as_uuid()))
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            tx.begin_finds(tx.organization(), Some(app), None).await?;
+            for (_, _, event, account) in all {
+                tx.record(by.actor(), &event).await?;
+                tx.watched.saw_account(account);
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
+mod tests;

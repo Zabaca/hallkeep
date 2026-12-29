@@ -1,10 +1,13 @@
 //! Making and checking passkeys. The library does both (ADR 0004); this decides what a browser is
 //! asked for, and that someone without a passkey here is checked like someone with one.
 
+use std::sync::Arc;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{NewPasskey, PersonId};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use url::Url;
 use webauthn_rs::prelude::{
     AuthenticationResult, DiscoverableAuthentication, Passkey, PasskeyRegistration,
@@ -18,12 +21,18 @@ use crate::problem::Problem;
 /// so that it takes as long as anyone's.
 const NOBODYS: &str = include_str!("nobodys_passkey.json");
 
-/// The most bytes that a passkey says of itself when it signs somebody in, of which it needs 37...
+/// The most bytes that a passkey says of itself when it signs somebody in, of which it needs 37. Its
+/// signature is not among them. The library reads all of each of these, whatever is in it, and what comes of
+/// that can take many times its length (refusal R55).
 const LONGEST_DATA: usize = 1024;
-/// ...and of a new one, and of what a browser says beside either. The library reads all of it, whatever is in
-/// it, and what comes of that can take 250 times its length (refusal R55). Nobody is asked for the
-/// certificates of the maker, which would be longer.
-const LONGEST_PART: usize = 4 * 1024;
+/// ...that a browser says beside it...
+const LONGEST_BROWSER: usize = 4 * 1024;
+/// ...and of a new passkey. Nobody is asked for a statement of its maker, and browsers mostly take it out. Should
+/// one come all the same, it is no reason to turn somebody away: with that of Windows Hello, which has two
+/// certificates, it was 4,416 bytes in all.
+const LONGEST_NEW: usize = 8 * 1024;
+/// How many new ones are read at once, since each may be so long.
+const NEW_AT_ONCE: usize = 4;
 
 pub struct Passkeys(Webauthn);
 
@@ -60,19 +69,16 @@ impl Passkeys {
         Ok((options, state))
     }
 
-    /// The passkey, when the answer fits what was asked.
-    pub fn read_new(
+    /// The passkey, when the answer fits what was asked. Goes by way of [`NewPasskeys`].
+    fn read_new(
         &self,
         answer: &RegisterPublicKeyCredential,
         state: &PasskeyRegistration,
         name: String,
     ) -> Result<NewPasskey, Problem> {
         let said = &answer.response;
-        if said
-            .attestation_object
-            .len()
-            .max(said.client_data_json.len())
-            > LONGEST_PART
+        if said.attestation_object.len() > LONGEST_NEW
+            || said.client_data_json.len() > LONGEST_BROWSER
         {
             tracing::info!("a new passkey was refused: TooLong");
             return Err(Problem::PasskeyNotMade);
@@ -106,7 +112,7 @@ impl Passkeys {
     ) -> Result<Option<String>, Problem> {
         let said = &answer.response;
         if said.authenticator_data.len() > LONGEST_DATA
-            || said.client_data_json.len() > LONGEST_PART
+            || said.client_data_json.len() > LONGEST_BROWSER
         {
             tracing::info!("a passkey was refused: TooLong");
             return Ok(None);
@@ -157,6 +163,30 @@ impl Passkeys {
     }
 }
 
+/// Where new passkeys are read, a few at a time.
+#[derive(Clone)]
+pub struct NewPasskeys(Arc<Semaphore>);
+
+impl Default for NewPasskeys {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(NEW_AT_ONCE)))
+    }
+}
+
+impl NewPasskeys {
+    /// The passkey, when the answer fits what was asked.
+    pub async fn read(
+        &self,
+        passkeys: &Passkeys,
+        answer: &RegisterPublicKeyCredential,
+        state: &PasskeyRegistration,
+        name: String,
+    ) -> Result<NewPasskey, Problem> {
+        let _place = self.0.acquire().await.map_err(Problem::failed)?;
+        passkeys.read_new(answer, state, name)
+    }
+}
+
 /// The name of a fault, for the log. What the library puts beside some of the names can hold what a
 /// stranger sent.
 fn kind(error: &WebauthnError) -> String {
@@ -194,6 +224,8 @@ fn nobodys(presented: &[u8], can_be_copied: Value) -> Result<Passkey, Problem> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// Refusal R13. Whatever is known of a passkey, and whatever it says of itself, only the
@@ -243,6 +275,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Refusal R55.
+    #[tokio::test]
+    async fn new_passkeys_are_read_a_few_at_a_time() {
+        let passkeys = Passkeys::of("https://login.example.com", "login.example.com").unwrap();
+        let (_, state) = passkeys
+            .ask_new(PersonId::new(), "Robin Vega", Vec::new())
+            .unwrap();
+        let answer = serde_json::from_value(json!({
+            "id": "AAAA",
+            "rawId": "AAAA",
+            "type": "public-key",
+            "response": { "attestationObject": "AAAA", "clientDataJSON": "AAAA" },
+        }));
+        let (answer, new) = (answer.unwrap(), NewPasskeys::default());
+        let read = || new.read(&passkeys, &answer, &state, "It".to_owned());
+        let places = u32::try_from(NEW_AT_ONCE).unwrap();
+        let others = new.0.acquire_many(places).await.unwrap();
+        let waits = tokio::time::timeout(Duration::from_millis(50), read()).await;
+        assert!(waits.is_err());
+        drop(others);
+        assert!(matches!(read().await, Err(Problem::PasskeyNotMade)));
     }
 
     /// The SHA-256 of `login.example.com`.

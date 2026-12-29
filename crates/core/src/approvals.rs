@@ -13,7 +13,7 @@ use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
     Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
-    provisioning::{self, decides_over_accounts},
+    provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
 
@@ -275,6 +275,7 @@ impl Event {
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
+            Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
             // Whoever the real app knew by the others, it knows by this one.
             Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
@@ -371,6 +372,12 @@ impl Event {
             // Nothing is signed with either.
             | Self::SamlKeyAdded { .. }
             | Self::SamlKeyEnded { .. }
+            // None can be turned on yet, and one that is off believes nobody and lets nobody in. Whoever makes
+            // it possible to turn one on says here what waits: see the ticket (44, section 4).
+            | Self::OutsideLoginAdded { .. }
+            | Self::OutsideLoginChanged { .. }
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginRemoved { .. }
             // It says what was not done.
             | Self::SamlNameRefused { .. }
             | Self::SamlAnswerTooLong { .. } => None,
@@ -425,6 +432,7 @@ impl Event {
             // It is the first and only look at whose account is whose in the app, or at what is deleted.
             Self::SamlIdShared { .. }
             | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. } => true,
             _ => false,
         }
@@ -520,6 +528,15 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::AccountAnswered {
+                member,
+                had_by,
+                beside,
+                ..
+            } => {
+                names.push(person(member));
+                names.extend(had_by.iter().chain(beside).map(person));
+            }
             Self::SamlPersonIdChanged { member, was, .. } => {
                 names.push(person(member));
                 let was = was.iter().filter(|was| was.id != member.id);
@@ -594,7 +611,7 @@ impl Event {
     }
 
     /// Whom it changes, when that takes a role that reaches theirs. Whoever is given what somebody else was
-    /// called at an app is them there.
+    /// called at an app is them there, and so is whoever is given their account.
     pub fn changes_people(&self) -> Vec<MembershipId> {
         match self {
             Self::RoleGiven { to: member, .. }
@@ -604,6 +621,15 @@ impl Event {
             Self::SamlPersonIdChanged { member, was, .. } => {
                 let was = was.iter().map(|was| was.id);
                 was.chain([member.id]).collect()
+            }
+            Self::AccountAnswered {
+                member,
+                had_by,
+                beside,
+                ..
+            } => {
+                let others = had_by.iter().chain(beside);
+                others.chain([member]).map(|one| one.id).collect()
             }
             _ => Vec::new(),
         }
@@ -638,6 +664,7 @@ impl Event {
             | Self::SamlAnswerTooLong { app }
             | Self::SamlIdShared { app, .. }
             | Self::AccountsAgreed { app, .. }
+            | Self::AccountAnswered { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
@@ -671,6 +698,7 @@ impl Event {
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
             // The first one is made with the first app that uses SAML.
             Self::SamlKeyAdded { key } => Some(key.as_uuid()),
+            Self::OutsideLoginAdded { login, .. } => Some(login.id.as_uuid()),
             Self::OrganizationMade { organization, .. } => Some(organization.id.as_uuid()),
             // Applying the same file again takes another plan.
             Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
@@ -694,6 +722,8 @@ pub struct Did {
     pub reach: BTreeMap<AppId, Reach>,
     /// What whoever it invites is to be called, where that was given. The log does not have it.
     pub names_given: Vec<String>,
+    /// The accounts in an app that it says whose they are.
+    pub accounts: Vec<AccountShown>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -898,6 +928,9 @@ pub struct Asked {
     /// [`Did::names_given`], by which one that invites is told from another.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names_given: Vec<String>,
+    /// [`Did::accounts`]. Only people are told them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<AccountShown>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -943,6 +976,7 @@ impl Asked {
             alone_at: Vec::new(),
             about: BTreeSet::new(),
             names_given: Vec::new(),
+            accounts: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -1729,6 +1763,17 @@ mod tests {
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
+        let at_google = || crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        let google = || Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1785,6 +1830,22 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
+            (
+                Event::OutsideLoginAdded {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                },
+                None,
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2105,6 +2166,22 @@ mod tests {
         };
         assert_eq!(new.risks(), waits.into_iter().collect());
         assert!(agreed.always_waits());
+        let answered = Event::AccountAnswered {
+            app: app.clone(),
+            member: crate::Named {
+                id: crate::MembershipId::new(),
+                name: "Robin Vega".to_owned(),
+            },
+            answer: provisioning::YesTo::Theirs,
+            had_by: None,
+            beside: Vec::new(),
+        };
+        let new = Did {
+            events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],
+            ..Did::default()
+        };
+        assert_eq!(new.risks(), [Risk::ChangesWhoIsWho].into());
+        assert!(answered.always_waits());
         // None hides behind another.
         let both = of(vec![
             change("launch_address", "", there),
@@ -2282,6 +2359,19 @@ mod tests {
         assert_eq!(applied.made(), Some(plan.as_uuid()));
         let key = crate::SamlKeyId::new();
         assert_eq!(Event::SamlKeyAdded { key }.made(), Some(key.as_uuid()));
+        let login = Named {
+            id: crate::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let id = login.id.as_uuid();
+        let set_up = crate::OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {
             app,
             for_good: ForGood::default(),

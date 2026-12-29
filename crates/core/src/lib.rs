@@ -118,6 +118,7 @@ mod moving;
 mod oidc;
 mod organization;
 mod outside_login;
+mod outside_logins;
 mod plans;
 mod printed;
 pub mod provisioning;
@@ -139,8 +140,8 @@ mod waiting;
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
-    ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
-    decide_inside_each, decide_trying, decide_while_there, judge_opening,
+    ThereRows, Tried, TriedThrough, decide_access, decide_again, decide_fully_signed_in,
+    decide_inside, decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
     Actor, Answered, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Gravest,
@@ -194,6 +195,7 @@ pub use move_list::*;
 pub use moving::*;
 pub use organization::*;
 pub use outside_login::*;
+pub use outside_logins::*;
 pub use plans::*;
 pub use printed::*;
 pub use saml::*;

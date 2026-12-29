@@ -18,6 +18,11 @@ interface Made {
 
 const rows = (page: Page) => page.getByRole("list", { name: "Apps that can be added" }).getByRole("listitem");
 const find = (page: Page) => page.getByLabel("Which app is it?");
+/** The list has come, and what was typed names one of it: before that, Enter rightly does nothing. */
+const oneFound = (page: Page) =>
+  expect(page.getByRole("status").filter({ hasText: "that Hallkeep knows" })).toHaveText(
+    "1 app that Hallkeep knows",
+  );
 const settings = (page: Page, app: string) => page.getByRole("list", { name: `What to put into ${app}` });
 const setting = (page: Page, app: string, field: string) =>
   settings(page, app)
@@ -45,10 +50,8 @@ test("an app is found by typing, added with its address, and what to put where i
   await expect(rows(page).filter({ hasText: "Slack" }).getByRole("button")).toContainText("Needs a paid plan");
 
   await find(page).fill("immi");
-  await expect(rows(page)).toHaveCount(2);
-  await expect(page.getByRole("status").filter({ hasText: "that Hallkeep knows" })).toHaveText(
-    "1 app that Hallkeep knows",
-  );
+  await expect(rows(page)).toHaveCount(3);
+  await oneFound(page);
   await find(page).press("Enter");
   await expect(title(page)).toHaveText("Add Immich");
   await expect(page.getByText(/^Filled in for you: the name Immich, the way back to /)).toBeVisible();
@@ -127,7 +130,7 @@ test("Enter does nothing on an app that cannot be added, nor before the list has
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   come();
   await find(page).fill("Microsoft 365");
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(3);
   await find(page).press("Enter");
   await expect(page).toHaveURL(`${home}/apps?open=new-app`);
   await expect(rows(page).filter({ hasText: "Microsoft 365" }).getByRole("button")).toHaveCount(0);
@@ -157,6 +160,7 @@ test("what goes into an app that trusts a certificate stands first, and what was
   const { home } = await northwind(hallkeep, page);
   await page.goto(`${home}/apps?open=new-app`);
   await find(page).fill("slack");
+  await oneFound(page);
   await find(page).press("Enter");
   await expect(title(page)).toHaveText("Add Slack");
   const add = beside(page);
@@ -214,7 +218,8 @@ test("what goes into an app that trusts a certificate stands first, and what was
   const connection = beside(page).getByLabel("How it is connected");
   await expect(connection).toBeHidden();
   await beside(page).locator("details.advanced > summary").click();
-  await expect(connection).toContainText("https://northwind-dental.slack.com/sso/saml");
+  const answers = connection.getByLabel("Where it takes answers, 1");
+  await expect(answers).toHaveValue("https://northwind-dental.slack.com/sso/saml");
 });
 
 test("what an app says of itself in a file fills in what is asked of it", async ({
@@ -250,6 +255,7 @@ test("what an app says of itself in a file fills in what is asked of it", async 
   await expect(beside(page)).toContainText("Have Zoom ask for emailAddress or persistent");
   await read(file);
   await expect(beside(page)).not.toContainText("nobody gets in");
+  await expect(beside(page)).toContainText("Look at the addresses: people are sent there, with who they are.");
   await expect(page.getByLabel("Entity ID in Zoom's metadata")).toHaveValue("northwind-dental.zoom.us");
   await expect(page.getByLabel("ACS address in Zoom's metadata")).toHaveValue("https://app.example.com/saml/acs");
   await page.getByLabel("Your vanity URL's first part").fill("northwind-dental");
@@ -280,6 +286,12 @@ test("what goes into an app says that nothing is tried there before the app is a
     // The app's own last act waits.
     await expect(there).not.toContainText(/ACCEPT|comes last|Enforce/);
   }
+});
+
+test("what a blank is when it is left empty is said beside it", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.notion`);
+  await expect(beside(page)).toContainText("Left empty, it is https://notion.com/sso/saml.");
 });
 
 test("a second app with an id is said to share it, and can be said to be another account", async ({
@@ -395,6 +407,7 @@ test("picking an app fits a phone and a desk, light and dark, and works by keybo
 
   await find(page).focus();
   await page.keyboard.type("gitea");
+  await oneFound(page);
   await page.keyboard.press("Enter");
   await expect(title(page)).toHaveText("Add Gitea");
   await see("form");

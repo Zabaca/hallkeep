@@ -16,9 +16,9 @@ use std::pin::Pin;
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
     CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
-    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest,
-    PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns,
-    SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
+    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OutsideLogins,
+    PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
+    SignIns, SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -123,6 +123,12 @@ const SIGN_IN: Ask = |store, known| {
 const SIGN_OUT: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
     Box::pin(async move { assert_eq!(store.to_sign_out(made_up(), now).await, Ok(None)) })
+};
+const TAKE_OUTSIDE_TRY: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.take_outside_try(made_up(), now).await, Ok(None));
+    })
 };
 const REQUEST: Ask = |store, _| {
     Box::pin(async move {
@@ -494,12 +500,22 @@ const HELD: &[(&str, Held)] = &[
     ("people::vouch", Not("the machine itself")),
     ("ending::ended_organizations", Not("the machine itself")),
     ("ending::bring_back", Not("the machine itself")),
+    ("ending::who_may_be_two_people", Not("the machine itself")),
     ("ending::remove_ended_within", Not("the program itself")),
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::opened_elsewhere", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
+    (
+        "outside_settings::begin_outside_try",
+        Not("an owner or an admin who is signed in"),
+    ),
+    (
+        "outside_settings::take_outside_try",
+        After(&[Try::SignInBegun], &[TAKE_OUTSIDE_TRY]),
+    ),
     ("waiting::requests", Together(&[REQUEST])),
     (
         "waiting::keep_request",

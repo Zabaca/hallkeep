@@ -621,11 +621,11 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        ActingForApp, ApprovalFailure, Approvals, Decision, Departures, Failure, ForCustomer,
-        Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup, NewInvitation, NewKey,
-        NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens, Organizations, Risk,
-        Sessions, SignedInBy, Yes, decide_access, decide_for_customer, decide_fully_signed_in,
-        decide_key,
+        ActingForApp, ApprovalFailure, Approvals, Decision, Departure, Departures, Failure,
+        ForCustomer, Invitations, Keeps, KeyRefused, Management, NameParts, NewGroup,
+        NewInvitation, NewKey, NewLink, NewMeans, NewPasskey, NewPerson, NotForCustomer, Opens,
+        Organizations, Reported, Risk, Sessions, SignedInBy, Yes, decide_access,
+        decide_for_customer, decide_fully_signed_in, decide_key,
     };
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, SessionId, Whose, Work};
     use sqlx::{AssertSqlSafe, Executor};
@@ -1047,6 +1047,88 @@ pub(crate) mod tests {
         // Whoever signs up says nothing of it to anyone else.
         let elsewhere = "SELECT count(*) FROM audit_log WHERE kind = 'signed_up'";
         assert_eq!(value(elsewhere.to_owned()).await, "2");
+    }
+
+    /// Whoever leaves the organization whose app it is, and is a customer of the app too, keeps it as that. Of any
+    /// other organization of theirs nothing is said.
+    #[tokio::test]
+    async fn whoever_leaves_and_is_a_customer_of_an_app_is_not_said_to_be_without_it() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let id = made(store, &by, a.app, 1).await;
+        takes(&fixture, id).await;
+        let to = SignsUpTo::Customer(id);
+        let signed_in = full(store, a.shared.person, a.shared.session).await;
+        let done = known(store, a.app, &to, &signed_in, "shared@example.com").await;
+        assert_eq!(done, Ok(SignedUp::Joined(id)));
+        // Another app of the organization, which they reach also as a member of the other one that it was
+        // offered to and that was not made for it.
+        let offered = AppId::new();
+        let opened = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{offered}', organization_id, issuer_id, 'offered', 'Offered' FROM apps WHERE id = '{app}';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{a}', '{offered}', '{a}'), ('{a}', '{offered}', '{b}');
+            INSERT INTO access (id, organization_id, app_id, membership_id) VALUES
+                (gen_random_uuid(), '{a}', '{offered}', '{here}'),
+                (gen_random_uuid(), '{b}', '{offered}', '{there}')",
+            app = a.app,
+            a = a.organization,
+            b = b.organization,
+            here = a.shared.membership,
+            there = b.shared.membership,
+        );
+        fixture.database.run(opened).await;
+
+        let whom = a.shared.membership;
+        let kept = |report: &Departure| {
+            let apps = report.apps.iter();
+            let kept = apps.filter(|app| app.is_customer).map(|app| app.app.id);
+            (report.apps.len(), kept.collect::<Vec<_>>())
+        };
+        let would = store.before_leaving(&by, whom, now()).await.unwrap();
+        assert_eq!(kept(&would), (2, vec![a.app]));
+        let ended = store.end_membership(&by, whom, now()).await.unwrap();
+        assert_eq!(kept(&ended), (2, vec![a.app]));
+        let later = async || match store.departure(&by, whom, now()).await.unwrap() {
+            Reported::Of(report) => kept(&report),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(later().await, (2, vec![a.app]));
+        // It is looked up each time.
+        let taken = format!("DELETE FROM access WHERE organization_id = '{id}'");
+        fixture.database.run(taken).await;
+        assert_eq!(later().await, (2, vec![]));
+    }
+
+    /// Another organization's app that is open here has customers of its own. Whoever is one of them is not said
+    /// to be one to the organization that the app is only open to.
+    #[tokio::test]
+    async fn that_somebody_is_a_customer_of_anothers_app_is_not_said_where_it_is_only_open() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let theirs = made(store, &by_b, b.app, 1).await;
+        takes(&fixture, theirs).await;
+        let to = SignsUpTo::Customer(theirs);
+        let signed_in = full(store, a.shared.person, a.shared.session).await;
+        let done = known(store, b.app, &to, &signed_in, "shared@example.com").await;
+        assert_eq!(done, Ok(SignedUp::Joined(theirs)));
+        fixture
+            .open_app(b.app, b.organization, a.organization)
+            .await;
+        let given = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+            a.organization, b.app, a.shared.membership
+        );
+        fixture.database.run(given).await;
+        let report = store.end_membership(&by, a.shared.membership, now()).await;
+        let report = report.unwrap();
+        let app = report.apps.iter().find(|app| app.app.id == b.app);
+        assert_eq!(app.map(|app| app.is_customer), Some(false), "{report:?}");
     }
 
     #[tokio::test]

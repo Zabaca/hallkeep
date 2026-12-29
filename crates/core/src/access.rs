@@ -159,10 +159,25 @@ pub struct SignInTells {
 pub struct Tried {
     /// Why they would not get in as things are.
     pub now: Result<(), Reason>,
-    /// What the app would be told of them, if it were turned on and open to the organization that the request
-    /// names, or to its own, and they had access to it there. None when the named one is not theirs, or asks
-    /// for a proof that they have not shown.
+    /// What the app would be told of them, if it were turned on and open to the organization that they come
+    /// through, and they had access to it there. None when a named one is not theirs, or the one that they come
+    /// through asks for a proof that they have not shown.
     pub tells: Option<SignInTells>,
+    /// [`Granted::taken`], where that is known.
+    pub taken: Vec<Proven>,
+    /// None when a named one is not theirs.
+    pub through: Option<TriedThrough>,
+}
+
+/// The organization that a trial speaks for: the one that the request names, or the one that they have access in.
+/// Of several it is the app's own, or else the first that would let them in. Without any it is the app's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriedThrough {
+    pub title: String,
+    /// Whether the app belongs to it.
+    pub is_own: bool,
+    /// The titles of all that they would be asked to choose from. Empty when nobody asks.
+    pub choices: Vec<String>,
 }
 
 /// One of a person's places: an organization, and their membership there.
@@ -713,33 +728,93 @@ fn judge_trying(
     if !acting.may(Permission::ReadAuditLog) {
         return None;
     }
-    let at = named.unwrap_or(owner);
-    let mut mended = rows.clone();
-    let as_it_is = match judge_app(person, named, session, rows, now) {
-        Ok(Decision::Granted(_) | Decision::Choose(_)) => Ok(()),
-        Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+    let ways = named.map_or_else(|| ways_in(&rows, owner), |named| vec![named]);
+    let (mut as_it_is, choices) = match judge_app(person, named, session, rows.clone(), now) {
+        Ok(Decision::Granted(_)) => (Ok(()), Vec::new()),
+        Ok(Decision::Choose(choices)) => {
+            let titles = choices.into_iter().map(|choice| choice.title);
+            (Ok(()), titles.collect())
+        }
+        Ok(Decision::Refused(refused)) | Err(refused) => (Err(refused.reason), Vec::new()),
     };
-    if let Some(app) = &mut mended.app {
-        app.disabled_at = None;
-        app.serves.insert(at);
-    }
-    for member in &mut mended.memberships {
-        if member.organization == at {
-            // Beside access that they have, this adds nothing.
-            member.access.push(None);
+    let through = |at| {
+        let title = title_of(&rows, at)?;
+        Some(TriedThrough {
+            title,
+            is_own: at == owner,
+            choices,
+        })
+    };
+    let mut why_not = None;
+    for &at in &ways {
+        let mut mended = rows.clone();
+        if let Some(app) = &mut mended.app {
+            app.disabled_at = None;
+            app.serves.insert(at);
+        }
+        for member in &mut mended.memberships {
+            if member.organization == at {
+                // Beside access that they have, this adds nothing.
+                member.access.push(None);
+            }
+        }
+        match judge_app(person, Some(at), session, mended, now) {
+            Ok(Decision::Granted(granted)) => {
+                return Some(Tried {
+                    now: as_it_is,
+                    tells: Some(granted.tells),
+                    taken: granted.taken,
+                    through: through(at),
+                });
+            }
+            Ok(Decision::Refused(refused)) | Err(refused) => {
+                why_not.get_or_insert(refused.reason);
+            }
+            // Of one there is nothing to choose.
+            Ok(Decision::Choose(_)) => {}
         }
     }
-    match judge_app(person, Some(at), session, mended, now) {
-        Ok(Decision::Granted(granted)) => Some(Tried {
-            now: as_it_is,
-            tells: Some(granted.tells),
-        }),
-        // Where they may act nothing else is in the way, so this is a named one.
-        Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => named.map(|_| Tried {
-            now: as_it_is,
-            tells: None,
-        }),
+    // Whichever they chose, it would not let them in.
+    if let (Ok(()), Some(reason)) = (&as_it_is, why_not) {
+        as_it_is = Err(reason);
     }
+    Some(Tried {
+        now: as_it_is,
+        tells: None,
+        taken: Vec::new(),
+        through: through(*ways.first()?),
+    })
+}
+
+/// The organizations that somebody opens an app through where the request names none, with the app's own first:
+/// each where they have access, or only the app's own if there is none.
+fn ways_in(rows: &AccessRows, owner: OrganizationId) -> Vec<OrganizationId> {
+    let (Some(app), Some(session)) = (&rows.app, &rows.session) else {
+        return vec![owner];
+    };
+    let open = rows.memberships.iter().filter(|row| {
+        row.ended_at.is_none()
+            && row.shown.is_some()
+            && !row.access.is_empty()
+            && app.serves.contains(&row.organization)
+            && session.has_sign_in_for(row.organization)
+    });
+    let mut ways: Vec<_> = open.map(|row| row.organization).collect();
+    if ways.is_empty() {
+        return vec![owner];
+    }
+    ways.sort_by_key(|way| *way != owner);
+    ways
+}
+
+/// Nothing is told of one that is not theirs, or that the session says nothing about.
+fn title_of(rows: &AccessRows, at: OrganizationId) -> Option<String> {
+    let session = rows.session.as_ref()?;
+    let mut theirs = rows.memberships.iter();
+    let row = theirs.find(|row| {
+        row.organization == at && row.ended_at.is_none() && session.has_sign_in_for(at)
+    })?;
+    Some(row.shown.as_ref()?.title.clone())
 }
 
 /// A sign-in to an app that has not ended, with the app and the membership that it rests on. What was
@@ -1102,7 +1177,7 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(20_000))]
 
         /// Only someone who may read the log of the organization that an app belongs to tries it, and
-        /// what they are shown is what the decision gives them there.
+        /// what they are shown is what the decision gives them, through whichever organization that is.
         #[test]
         fn only_who_looks_after_an_app_tries_it(rows in rows()) {
             let (person, session) = (PersonId::new(), SessionId::new());
@@ -1114,15 +1189,39 @@ mod tests {
             prop_assert_eq!(tried.is_some(), may);
             let Some(tried) = tried else { return Ok(()) };
             let judged = |through| judge_app(person, through, session, rows.clone(), NOW);
-            let now = match judged(None) {
-                Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
-                Ok(_) => Ok(()),
-            };
-            prop_assert_eq!(&tried.now, &now);
             let tells = tried.tells.as_ref();
-            prop_assert_eq!(tells.map(|tells| tells.organization.id), owner);
-            if let Ok(Decision::Granted(granted)) = judged(owner) {
-                prop_assert_eq!(tells, Some(granted.tells()));
+            let at = tells.map(|tells| tells.organization.id);
+            let through = tried.through.as_ref().unwrap();
+            prop_assert!(at.is_none_or(|at| through.is_own == (Some(at) == owner)));
+            match judged(None) {
+                Ok(Decision::Granted(granted)) => {
+                    prop_assert_eq!(&tried.now, &Ok(()));
+                    prop_assert_eq!(tells, Some(granted.tells()));
+                    prop_assert!(through.choices.is_empty());
+                }
+                Ok(Decision::Choose(choices)) => {
+                    prop_assert_eq!(through.choices.len(), choices.len());
+                    let of: Vec<_> = choices.iter().map(|one| one.place.organization).collect();
+                    let lets_in = |at: &OrganizationId| matches!(judged(Some(*at)), Ok(Decision::Granted(_)));
+                    // It is said that they get in only where one of them lets them in, and of that one.
+                    prop_assert_eq!(tried.now.is_ok(), of.iter().any(lets_in));
+                    prop_assert_eq!(tried.now.is_ok(), tells.is_some());
+                    if let Some(at) = at {
+                        prop_assert!(of.contains(&at) && lets_in(&at));
+                        prop_assert!(at == owner.unwrap() || !of.contains(&owner.unwrap()));
+                    }
+                }
+                Ok(Decision::Refused(refused)) | Err(refused) => {
+                    prop_assert_eq!(&tried.now, &Err(refused.reason.clone()));
+                    prop_assert!(through.choices.is_empty());
+                    // Without access anywhere it is what the app's own would tell. With access in another, whose
+                    // rules they have not met, there is nothing to tell.
+                    let places: Vec<_> = refused.places.iter().map(|one| one.organization).collect();
+                    match at {
+                        Some(at) => prop_assert!(at == owner.unwrap() || refused.reason == Reason::AppOff),
+                        None => prop_assert!(!places.contains(&owner.unwrap())),
+                    }
+                }
             }
         }
 
@@ -1134,14 +1233,21 @@ mod tests {
             let Some(tried) = judge_trying(person, session, Some(named), rows.clone(), NOW) else {
                 return Ok(());
             };
+            let is_theirs = rows.memberships.iter().any(|row| {
+                row.organization == named && row.ended_at.is_none() && row.shown.is_some()
+                    && rows.session.as_ref().is_some_and(|it| signed_in_for(it, named))
+            });
             let now = match judge_app(person, Some(named), session, rows, NOW) {
                 Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
                 Ok(_) => Ok(()),
             };
             prop_assert_eq!(&tried.now, &now);
+            // Not even what it is called, when it is not theirs or the session says nothing about it.
+            prop_assert_eq!(tried.through.is_some(), is_theirs);
             if let Some(tells) = tried.tells {
                 prop_assert_eq!(tells.organization.id, named);
             }
+            prop_assert!(tried.through.is_none_or(|through| through.choices.is_empty()));
         }
 
         /// No mix of rows lets in someone who is ended, disabled or without access, and whoever is
