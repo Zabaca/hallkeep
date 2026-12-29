@@ -11,6 +11,8 @@ mod known;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;
+#[path = "sign_up/who.rs"]
+mod who;
 
 use std::time::Duration;
 
@@ -400,12 +402,12 @@ fn seen(page: &Page, address: &str) -> (u16, Vec<String>, String) {
     (page.status, headers.chain(set).collect(), body)
 }
 
-/// Somebody new, known, invited there and ended there: 50 of each, in turn. Nothing before the digits differs but
+/// Somebody new, known, invited there, ended there and of a domain that cannot sign up: many of each, in turn. Nothing before the digits differs but
 /// what the letter says, and one goes out to each.
 #[tokio::test]
 async fn nobody_learns_from_the_pages_who_is_known() {
     const EACH: usize = 125;
-    const KINDS: [&str; 4] = ["fresh", "known", "asked", "ended"];
+    const KINDS: [&str; 5] = ["fresh", "known", "asked", "ended", "other"];
     let place = Place::open().await;
     place
         .run(
@@ -424,9 +426,11 @@ async fn nobody_learns_from_the_pages_who_is_known() {
                     sha256(('asked' || n)::bytea), now(), now() + interval '7 days'
                 FROM generate_series(101, 225) n, organizations o
                 JOIN roles r ON r.organization_id = o.id AND r.key = 'member' AND r.app_id IS NULL
-                WHERE o.title = 'Customers of Notes'",
+                WHERE o.title = 'Customers of Notes';
+            UPDATE sign_ups SET domains = '{example.com}', waits = true",
         )
         .await;
+    let at = |which: usize| ["example.com", "example.net"][usize::from(KINDS[which] == "other")];
     let mut browsers = Vec::new();
     for _ in KINDS {
         let mut browser = place.server.browser();
@@ -434,7 +438,7 @@ async fn nobody_learns_from_the_pages_who_is_known() {
         let form = browser.get(&to).await.form_token();
         browsers.push((browser, to, form));
     }
-    let mut times = [const { Vec::new() }; 4];
+    let mut times = [const { Vec::new() }; 5];
     let mut first = None;
     for n in 101..101 + EACH {
         // So many are more than one network has.
@@ -445,7 +449,7 @@ async fn nobody_learns_from_the_pages_who_is_known() {
         for turn in 0..KINDS.len() {
             let which = (turn + n) % KINDS.len();
             let (browser, to, form) = &mut browsers[which];
-            let address = format!("{}{n}@example.com", KINDS[which]);
+            let address = format!("{}{n}@{}", KINDS[which], at(which));
             let began = Instant::now();
             let sent = browser.send_in(to, form, &[("address", &address)]).await;
             times[which].push(began.elapsed());
@@ -482,11 +486,11 @@ async fn nobody_learns_from_the_pages_who_is_known() {
 
     // One letter to each, and it alone says who is known.
     for (which, kind) in KINDS.into_iter().enumerate() {
-        let letter = place.letter(&format!("{kind}101@example.com"), 0).await;
+        let letter = place.letter(&format!("{kind}101@{}", at(which)), 0).await;
         assert_eq!(letter.contains("already"), which == 1, "{letter}");
     }
     let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_code'";
-    assert_eq!(place.value(letters).await, (4 * EACH).to_string());
+    assert_eq!(place.value(letters).await, (KINDS.len() * EACH).to_string());
 }
 
 /// It hits whoever has the address as well, so it says what is left to them, and codes to sign in are counted apart.

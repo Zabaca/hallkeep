@@ -536,6 +536,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who is signed in, in turn"),
     ),
     (
+        "customers::keeps_out",
+        Not("someone who is signed in, in turn"),
+    ),
+    (
         "customers::sign_up",
         Not("someone who has shown that an address is theirs"),
     ),

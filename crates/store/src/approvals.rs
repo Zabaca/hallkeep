@@ -166,6 +166,7 @@ type CameRow = (
     Option<bool>,
     Vec<String>,
     Vec<Option<OffsetDateTime>>,
+    bool,
 );
 
 /// What there is to say of all that a change names.
@@ -704,6 +705,47 @@ impl Tx<InOrganization> {
     /// person, and is undone here. One by a person takes a sign-in from the last minutes. One that a
     /// person allowed has to be what they were shown.
     pub(crate) async fn weigh(&mut self) -> Result<()> {
+        // Both on the heap: they are part of every change.
+        let let_in = Box::pin(self.strangers_let_in()).await?;
+        self.watched.did.strangers.clone_from(&let_in);
+        Box::pin(self.weighs()).await?;
+        if let_in.is_empty() {
+            return Ok(());
+        }
+        // Somebody here has let them in now.
+        let known = "UPDATE memberships SET is_stranger = false
+            WHERE organization_id = $1 AND id = ANY($2)";
+        let ids: Vec<Uuid> = let_in.iter().map(|one| one.id.as_uuid()).collect();
+        let known = sqlx::query(known).bind(self.organization()).bind(ids);
+        known.execute(self.connection()).await?;
+        Ok(())
+    }
+
+    /// Who signed up from outside and waits, and can open an app by this change, whichever way: it is given to them,
+    /// or to a group that they are in, or they come into a group that has one.
+    async fn strangers_let_in(&mut self) -> Result<Vec<Named<MembershipId>>> {
+        if !self.watched.did.events.iter().any(Event::lets_people_in) {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(Uuid, Called)> = sqlx::query_as(
+            "SELECT m.id, m.name::text FROM memberships m
+            WHERE m.organization_id = $1 AND m.is_stranger AND EXISTS (SELECT FROM access a
+                WHERE a.organization_id = $1 AND (a.membership_id = m.id OR a.group_id IN (
+                    SELECT i.group_id FROM group_members i
+                    WHERE i.organization_id = $1 AND i.membership_id = m.id)))
+            ORDER BY m.id",
+        )
+        .bind(self.organization())
+        .fetch_all(self.connection())
+        .await?;
+        let named = rows.into_iter().map(|(id, Called(name))| Named {
+            id: MembershipId::from_uuid(id),
+            name,
+        });
+        Ok(named.collect())
+    }
+
+    async fn weighs(&mut self) -> Result<()> {
         let Some(who) = self.watched.who.take() else {
             return Ok(());
         };
@@ -722,7 +764,7 @@ impl Tx<InOrganization> {
         let about = did.events.iter().filter(|event| event.risk().is_some());
         let about = about.filter_map(Event::app).collect();
         did.reach = self.reach(&about, &did).await?;
-        let risks = did.risks();
+        let mut risks = did.risks();
         if let Who::Agent { apps, .. } = &who {
             if risks.contains(&Risk::ChangesApproval) {
                 return Err(ApprovalFailure::ForPeople.into());
@@ -741,6 +783,10 @@ impl Tx<InOrganization> {
                 return Err(ApprovalFailure::Changed(Box::new(asked)).into());
             }
             return self.mark_approved(&allowed, now).await;
+        }
+        // Whoever lets them in themselves has looked at who it is.
+        if matches!(who, Who::Person { .. }) {
+            risks.remove(&Risk::LetsInStranger);
         }
         if risks.is_empty() {
             if !did.lose.is_empty() {
@@ -1065,6 +1111,9 @@ impl Tx<InOrganization> {
     async fn known(&mut self, shown: &[&Event], did: &Did) -> Result<AllKnown> {
         let made: BTreeSet<Uuid> = did.events.iter().filter_map(Event::made).collect();
         let mut names: Vec<_> = shown.iter().flat_map(|event| event.names()).collect();
+        // A group does not say who is in it.
+        let strangers = did.strangers.iter();
+        names.extend(strangers.map(|one| (KnownKind::Person, one.id.as_uuid(), one.name.as_str())));
         names.retain(|(_, id, _)| !made.contains(id));
         names.sort_unstable();
         names.dedup_by(|(kind, id, called), (other, of, before)| {
@@ -1239,7 +1288,8 @@ impl Tx<InOrganization> {
                 (SELECT coalesce(array_agg(o.name::text ORDER BY o.place), '{}')
                     FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
                 (SELECT coalesce(array_agg(o.ended_at ORDER BY o.place), '{}')
-                    FROM first_alike o WHERE o.member = m.id AND o.place <= $4)
+                    FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
+                m.is_stranger
             FROM memberships m
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
@@ -1254,7 +1304,9 @@ impl Tx<InOrganization> {
         self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
-        for (id, person, address, is_said, since, actor, by, handed, names, ended) in rows {
+        for (id, person, address, is_said, since, actor, by, handed, names, ended, is_stranger) in
+            rows
+        {
             let theirs = shown.get(&PersonId::from_uuid(person));
             // The address from before this change, as it stands beside the name. Of one that they have not said
             // here to be theirs it is not told: see `Asker::address_is_verified`.
@@ -1273,6 +1325,7 @@ impl Tx<InOrganization> {
                     handed: handed == Some(true),
                 }),
                 shown,
+                is_stranger,
                 like_them: left
                     .map(|(was, until)| Before {
                         was: title_shown(&was),
