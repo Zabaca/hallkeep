@@ -31,7 +31,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.goto(`${home}/settings`);
   await expect(title(page)).toHaveText("Everything here is as usual");
   const list = page.getByRole("list", { name: "Settings" });
-  await expect(list.getByRole("button")).toHaveCount(7);
+  await expect(list.getByRole("button")).toHaveCount(8);
   await expect(list).toContainText("With a passkey or a password, and a second step");
   await shown(page, "walk-settings");
 

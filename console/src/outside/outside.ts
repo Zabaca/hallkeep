@@ -1,0 +1,51 @@
+import type { Answer } from "../api/client.ts";
+import { words } from "./Outside.words.ts";
+
+export type Login = Answer<"get", "/outside-logins/{outside_login}">;
+export type Kind = Login["kind"];
+/** What is to be done with it next. A login by SAML is set up elsewhere (ticket 45). */
+export type Stage = "saml" | "on" | "missing" | "untried" | "ready";
+
+export const stageOf = (login: Login): Stage => {
+  if (login.kind === "saml") return "saml";
+  if (login.enabled) return "on";
+  if (login.client_id === null || !login.has_secret) return "missing";
+  return login.tried_at === null ? "untried" : "ready";
+};
+
+const listed = (names: readonly string[]) =>
+  names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")}${words.and}${names.at(-1)}`;
+
+export const titlesOn = (logins: readonly Login[]) =>
+  listed(logins.filter((one) => one.enabled).map((one) => one.title));
+
+/** The line in Settings. */
+export const summary = (logins: readonly Login[]): string => {
+  if (logins.length === 0) return words.now.none;
+  const on = logins.filter((one) => one.enabled).length;
+  return on === 0 ? words.now.off(logins.length) : words.now.on(titlesOn(logins), on > 1);
+};
+
+const quoted = (value: string) =>
+  /^[A-Za-z0-9._:/=@-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+const KINDS = { google: "google", github: "github", open_id: "open-id" } as const;
+
+/** The command that adds one like it. Its secret is in a file, which whoever copies this writes. */
+export const commandOf = (login: Login): string | undefined => {
+  if (login.kind === "saml") return undefined;
+  const said = ["hallkeep", "outside-login", "add", KINDS[login.kind]];
+  const give = (flag: string, value: string | null | undefined) => {
+    if (value !== null && value !== undefined) said.push(flag, quoted(value));
+  };
+  give("--issuer", login.issuer);
+  give("--title", login.title === words.names[login.kind] ? undefined : login.title);
+  give("--only-domain", login.only_domain);
+  give("--claim", login.only_with && `${login.only_with.claim}=${login.only_with.is}`);
+  if (login.lets_in === "everybody") said.push("--lets-in", "everybody");
+  give("--client-id", login.client_id);
+  if (login.has_secret) said.push("--secret-file", "FILE");
+  return said.join(" ");
+};

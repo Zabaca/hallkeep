@@ -7,6 +7,8 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
 import { words as lookWords } from "../look/Look.words.ts";
 import { summary } from "../look/look.ts";
+import { words as outsideWords } from "../outside/area.words.ts";
+import { summary as outsideNow } from "../outside/outside.ts";
 import { lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
@@ -30,6 +32,7 @@ export default function Settings() {
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
   const look = useRead("/look", {});
+  const outside = useRead("/outside-logins", {});
   const saml = useRead("/saml", {});
   // The others are shown without it where it does not come.
   const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
@@ -39,6 +42,7 @@ export default function Settings() {
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
+    outside.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
           (() => {
@@ -59,6 +63,13 @@ export default function Settings() {
                 now: signInNow(rules.load.value),
                 unusual: counts.signIn > 0,
                 setBy: byRules,
+              },
+              {
+                id: "outside-logins",
+                title: outsideWords.all,
+                now: outsideNow(outside.load.value.logins),
+                unusual: false,
+                setBy: null,
               },
               {
                 id: "setting.lasting",
@@ -132,7 +143,9 @@ export default function Settings() {
             ? mail.load
             : look.load.state === "failed"
               ? look.load
-              : { state: "loading" };
+              : outside.load.state === "failed"
+                ? outside.load
+                : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 
