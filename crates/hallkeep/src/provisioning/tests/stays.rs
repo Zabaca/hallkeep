@@ -23,6 +23,25 @@ enum Through {
 }
 
 impl World {
+    /// The app was told this address of Kim, who came through the other organization.
+    async fn was_told_of_kim(&self, address: &str, since: &str) {
+        let (app, kim) = (self.fixture.a.app, &self.fixture.b.shared);
+        self.run(&format!(
+            "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address, since)
+            VALUES ('{}', '{}', '{}', '{app}', told_address('{app}', '{address}'), {since})",
+            self.fixture.b.organization,
+            kim.membership,
+            kim.person.as_uuid()
+        ))
+        .await;
+    }
+
+    async fn robin_leaves(&self) {
+        let robin = self.fixture.a.member.membership;
+        let left = end_membership(self.store(), &self.by, robin);
+        left.await.unwrap();
+    }
+
     /// The app is open to the other organization as well, where Kim belongs too.
     async fn is_open_elsewhere(&self, through: Through) {
         let Fixture { a, b, .. } = &self.fixture;
@@ -129,6 +148,13 @@ async fn kims(peer: &StandIn) -> String {
 }
 
 /// Everybody has their account in the app.
+/// The id of the account that has this address.
+async fn has_address(peer: &StandIn, its: &str) -> String {
+    let all = peer.all().await;
+    let one = all.iter().find(|one| address(one) == its).unwrap();
+    one["id"].as_str().unwrap().to_owned()
+}
+
 async fn all_have_one(quirks: Quirks, closing: Closes) -> (StandIn, World, String) {
     let peer = StandIn::new(quirks);
     let world = World::new(peer_ways(&quirks)).await;
@@ -193,50 +219,40 @@ async fn an_account_that_somebody_still_uses_stays() {
     }
 }
 
-/// Refusal R40. An address goes from Kim to Robin, and the app was told it of both. An account that has nothing else of
-/// Robin's can be Kim's still, so a person is asked before it is turned off, and nobody deletes it. One that was made for
-/// Robin, or has our id for them, is closed as any other.
+/// Refusal R40. An address goes from Kim to Robin, and the app was told it of both. An account that was not made for Robin
+/// can be Kim's still, also with our id for Robin in it, so a person is asked before it is turned off, and nobody deletes
+/// it. One that was made for Robin is closed as any other.
 #[tokio::test]
 async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone() {
     const ROBINS: &str = "member-a@example.com";
-    for (quirks, closing, says_whose) in [
+    for (quirks, closing, was_made) in [
         (KEEPS_NO_ID, Closes::Deactivate, false),
         (KEEPS_NO_ID, Closes::Delete, false),
         (KEEPS_NO_ID, Closes::Delete, true),
-        (STRICT, Closes::Deactivate, true),
+        (STRICT, Closes::Deactivate, false),
+        (STRICT, Closes::Delete, false),
         (STRICT, Closes::Delete, true),
     ] {
-        let what = format!("{:?} {closing:?} {says_whose}", quirks.external_ids);
+        let what = format!("{:?} {closing:?} {was_made}", quirks.external_ids);
         let (peer, world, _) = all_have_one(quirks, closing).await;
-        let all = peer.all().await;
-        let robins = all.iter().find(|one| address(one) == ROBINS).unwrap();
-        let id = robins["id"].as_str().unwrap().to_owned();
+        let id = has_address(&peer, ROBINS).await;
         world.is_open_elsewhere(Through::AnotherOrganization).await;
         world.has_it_elsewhere(Through::AnotherOrganization).await;
-        let (app, kim) = (world.fixture.a.app, &world.fixture.b.shared);
-        world
-            .run(&format!(
-                "INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
-                VALUES ('{}', '{}', '{}', '{app}', told_address('{app}', '{ROBINS}'))",
-                world.fixture.b.organization,
-                kim.membership,
-                kim.person.as_uuid()
-            ))
-            .await;
-        if !says_whose || quirks.external_ids != ExternalIds::NotKept {
+        world.was_told_of_kim(ROBINS, "now()").await;
+        if !was_made {
             // It was there before Hallkeep, and was found by the address.
-            world.run("UPDATE app_accounts SET made_id = NULL").await;
+            world
+                .run("UPDATE app_accounts SET made_id = NULL, made_at = NULL")
+                .await;
         }
         let before = one(&peer, &id).await;
-        let robin = world.fixture.a.member.membership;
-        let left = end_membership(world.store(), &world.by, robin);
-        left.await.unwrap();
+        world.robin_leaves().await;
         let is_there = async || peer.all().await.iter().any(|one| one["id"] == id.as_str());
         for _ in 0..2 {
             world.hours(&peer).await;
             world.is_a_day_later().await;
         }
-        if says_whose {
+        if was_made {
             assert_eq!(world.asked().await.len(), 0, "{what}");
             let is_open = is_there().await && is_open(&peer, &id).await;
             assert!(!is_open, "{what}");
@@ -249,7 +265,10 @@ async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone
             panic!("{what}: {}", asked.len());
         };
         assert_eq!(question.answer, Some(YesTo::TurnOff), "{what}");
-        assert!(!question.is_still_used, "{what}");
+        assert!(
+            !question.is_still_used && question.can_be_anothers,
+            "{what}"
+        );
         world.yes_to(&[question]).await.unwrap();
         for _ in 0..3 {
             world.hours(&peer).await;
@@ -276,6 +295,130 @@ async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone
     }
 }
 
+/// Refusal R40. An account is made for Robin, and then the address is Kim's for a while and Robin's again. Kim can have come
+/// to the account by it, whether the app was told it of Kim then or long before, so it is not closed by itself.
+#[tokio::test]
+async fn an_address_that_went_there_and_back_leaves_it_open_whose_an_account_is() {
+    const ROBINS: &str = "member-a@example.com";
+    for (quirks, told, goes_there) in [
+        (STRICT, "now()", true),
+        (STRICT, "now() - interval '1 year'", true),
+        (KEEPS_NO_ID, "now()", true),
+        (KEEPS_NO_ID, "now() - interval '1 year'", true),
+        (STRICT, "now() - interval '1 year'", false),
+        (KEEPS_NO_ID, "now() - interval '1 year'", false),
+    ] {
+        let what = format!("{:?} {told} {goes_there}", quirks.external_ids);
+        let (peer, world, _) = all_have_one(quirks, Closes::Delete).await;
+        let id = has_address(&peer, ROBINS).await;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.has_it_elsewhere(Through::AnotherOrganization).await;
+        world.was_told_of_kim(ROBINS, told).await;
+        if goes_there {
+            for at in ["NULL", "clock_timestamp()"] {
+                world
+                    .run(&format!(
+                        "UPDATE person_emails SET verified_at = {at} WHERE address_key = '{ROBINS}'"
+                    ))
+                    .await;
+            }
+        }
+        world.robin_leaves().await;
+        for _ in 0..2 {
+            world.hours(&peer).await;
+            world.is_a_day_later().await;
+        }
+        let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
+        assert_eq!(is_there, goes_there, "{what}");
+        let asked = world.asked().await;
+        let asked: Vec<_> = asked.iter().map(|one| one.answer).collect();
+        let expected = goes_there.then_some(Some(YesTo::TurnOff));
+        assert_eq!(asked, Vec::from_iter(expected), "{what}");
+        if goes_there {
+            assert!(is_open(&peer, &id).await, "{what}");
+        }
+    }
+}
+
+/// An app that never says that it made an account.
+struct HadThem<'a>(&'a StandIn);
+
+impl Sends for HadThem<'_> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        let mut answer = self.0.send(request).await?;
+        if answer.status == 201 {
+            answer.status = 200;
+        }
+        Ok(answer)
+    }
+}
+
+/// Refusal R40. An app that is asked to make an account can answer with one that it had. That one is not known as made for
+/// anybody.
+#[tokio::test]
+async fn an_account_that_the_app_had_already_is_not_known_as_made() {
+    let made = "SELECT concat_ws(' ', count(account_id), count(made_id), count(made_at)) FROM app_accounts";
+    for (says_so, known) in [(true, "3 3 3"), (false, "3 0 0")] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        if says_so {
+            world.works(&peer).await;
+        } else {
+            world.works(&HadThem(&peer)).await;
+        }
+        assert_eq!(world.value(made).await, known);
+    }
+}
+
+/// Refusal R40. Kim's account becomes Robin's by a yes to the whole or by one of its own, and has our id for Robin from then
+/// on. It can be Kim's all the same: whoever says yes is told so, and it is not closed by itself when Robin leaves.
+#[tokio::test]
+async fn a_yes_that_gives_somebody_an_account_does_not_prove_that_it_is_theirs() {
+    const ROBINS: &str = "member-a@example.com";
+    for (quirks, name) in [
+        (STRICT, "Kim Park"),
+        (STRICT, "member"),
+        (KEEPS_NO_ID, "Kim Park"),
+        (KEEPS_NO_ID, "member"),
+    ] {
+        let what = format!("{:?} {name}", quirks.external_ids);
+        let peer = StandIn::new(quirks);
+        let world = World::before(&quirks).await;
+        world.closing(Closes::Delete).await;
+        let mut kims = super::yes::there(ROBINS);
+        kims["displayName"] = json!(name);
+        let kims = peer.put_there(kims).await;
+        world.is_open_elsewhere(Through::AnotherOrganization).await;
+        world.has_it_elsewhere(Through::AnotherOrganization).await;
+        world
+            .was_told_of_kim(ROBINS, "now() - interval '1 year'")
+            .await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.works(&peer).await;
+        for one in &world.asked().await {
+            assert!(one.can_be_anothers && !one.is_still_used, "{what}");
+            world.yes_to(&[one]).await.unwrap();
+        }
+        world.hours(&peer).await;
+        let row = "SELECT concat_ws(' ', account_id, made_id) FROM app_accounts WHERE account_id =";
+        assert_eq!(
+            world.value(&format!("{row} '{kims}'")).await,
+            kims,
+            "{what}"
+        );
+        world.robin_leaves().await;
+        for _ in 0..2 {
+            world.hours(&peer).await;
+            world.is_a_day_later().await;
+        }
+        assert!(is_open(&peer, &kims).await, "{what}");
+        let asked = world.asked().await;
+        assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
+        assert!(asked[0].can_be_anothers, "{what}");
+    }
+}
+
 /// Refusal R40. A yes to deleting an account is none any more once it can be an earlier person's: not when
 /// they get the app elsewhere before any of the requests. It is asked about anew.
 #[tokio::test]
@@ -284,27 +427,16 @@ async fn no_yes_deletes_an_account_that_can_be_an_earlier_persons() {
     let mut at = 0;
     loop {
         let (peer, world, _) = all_have_one(KEEPS_NO_ID, Closes::Delete).await;
-        let all = peer.all().await;
-        let robins = all.iter().find(|one| address(one) == ROBINS).unwrap();
-        let id = robins["id"].as_str().unwrap().to_owned();
+        let id = has_address(&peer, ROBINS).await;
         world.is_open_elsewhere(Through::AnotherOrganization).await;
-        let (app, kim) = (world.fixture.a.app, &world.fixture.b.shared);
+        world.was_told_of_kim(ROBINS, "now()").await;
         world
-            .run(&format!(
-                "UPDATE app_accounts SET made_id = NULL;
-                INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
-                VALUES ('{}', '{}', '{}', '{app}', told_address('{app}', '{ROBINS}'))",
-                world.fixture.b.organization,
-                kim.membership,
-                kim.person.as_uuid()
-            ))
+            .run("UPDATE app_accounts SET made_id = NULL, made_at = NULL")
             .await;
         world
             .run("UPDATE provisioning SET agreed_at = NULL; DELETE FROM jobs")
             .await;
-        let robin = world.fixture.a.member.membership;
-        let left = end_membership(world.store(), &world.by, robin);
-        left.await.unwrap();
+        world.robin_leaves().await;
         let preview = world.reads(&peer).await;
         world.agrees(preview, Part::Usual).await;
         world.says_yes(preview, Part::Deletions).await.unwrap();

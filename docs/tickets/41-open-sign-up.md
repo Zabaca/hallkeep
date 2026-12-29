@@ -263,6 +263,74 @@ Those of the app and of all apps go by the operator's number, 1,000 if nothing i
 
 **Not checked:** the shares against a real mail server; how many real people have an address at a domain on the list.
 
+## Part 6 on paper (2026-12-29)
+
+Two settings of the app's maker, both off: **only addresses of these domains**, and **new people wait for a yes**. Whoever signs up while the second is on belongs there as always, the app is not open to them, and an admin of the organization that they went into is asked, as 25b asks.
+
+**Kept:** two columns of `sign_ups` in 0060, `domains` (none means all) and `waits`. Nothing new for who waits: the change that makes the person writes `asked_access` in place of the access, by name of that organization, with the job that passes it on. **Decided** in one place, `takes_in`, under the lock, from the row and the address that was shown. The pages before it only say what it would do. There 42g adds its reason to come in at once.
+
+**API:** `domains` and `waits` in `POST /apps/{app}/sign-up`. What is left out stays as it is, also when it is turned off and on again. The command gets `--only northwind.example`, `--all-domains`, `--wait` and `--no-wait`.
+
+| Who comes | Domains | Yes |
+|---|---|---|
+| Invited there, by an invitation that is open | not asked | not asked: an admin there chose them |
+| Known, signed in, with an address of theirs | asked of the one they choose | asked |
+| Was ended there, or goes by the word of the app's own organization | stays out, as today | a yes cannot be asked for by signing up |
+| Belongs there already when a setting changes | stays | stays |
+
+**What could shut somebody out**
+
+1. **Nobody is there to say yes.** The first owner is only invited when sign-up is turned on. Who signs up before they join waits, and the letter to admins goes out for the first who waits, when there is no admin yet. So nobody would ever be written to. Whoever joins there or becomes one who may answer, while somebody waits, gets that letter then.
+2. **Turning the waiting off lets nobody in who waits already,** and somebody new walks past them. They stay until an admin answers. The answer to the maker says so.
+3. **Whoever pressed "Ask for access" before they signed up** has an asking there that went to nobody, and 25b notes no second one while the first waits. They would belong there with nobody asked, so signing up puts a new one in its place. With ten things waiting nothing is noted either: the last button says so before, and signs nobody up.
+4. **A flood hides the honest.** Each fake is one more in the list, and a no is given one at a time. Part 3's limits hold it to some hundreds a day for each domain. Answering many at once is not in this part.
+5. **A domain is meant exactly.** `northwind.example` does not take `mail.northwind.example`. A whole ending is refused, as with the operator's lists.
+6. **30 days without an answer** end the asking, as in 25b. They can ask again on the page of the app.
+
+**What could let somebody in who should not be**
+
+1. **The last domain taken off the list means all.** So "fewer domains" is judged by whom it lets in: from some to none is more, and waits for a person's yes when an agent does it. So does each domain more, and the waiting turned off. Of two changes at once, one that lets in more is enough. Whatever lets in fewer goes at once.
+2. **An address from years ago.** Somebody known signs up with an address that they showed once, and may have left that company since. With domains set, they show it again by digits on the way, unless they did so in the last ten minutes. There is no way to do that today: a code is offered only for an address that is not shown yet, and `verified_at` keeps the first time. The sending is there (`code_to_show`), and the used code's own row says when.
+3. **An agent can say yes** to who waits, if an admin of that organization gave it a key that may give access: 25b has it so.
+
+**What it could tell a stranger**
+
+1. **Which companies are customers.** Refused by its domain before the digits, anybody could try one name after the other. So the page for an address says to all alike that only addresses of certain domains can sign up, and names none. Whether theirs is one stands on the page after the digits, where only somebody who reads the mail there comes. It costs a letter that was in vain.
+2. **Who is invited or known.** Neither is said before the digits, so an address outside the domains gets its letter like any other: it may be invited.
+3. **Who said no.** Not a name, only the organization, as in 25b.
+
+**Refusals first:** a domain that is not on the list, by each way in, and a setting that changes between the digits and the button; nobody's app opens who waits, by any app page or token; four addresses (inside, outside, invited outside, known) whose pages and times before the digits do not differ; an agent that empties the list; the letter to an owner who joins last; B's admins on A's settings.
+
+**Size:** some 550 lines without tests and 500 of tests, in one part. If it grows past 1,500, the domains go first and the yes after them.
+
+**For the lead to say:** (a) the domains are told only after the digits; (b) fresh digits for somebody known, where domains are set; (c) an agent with the right to give access may say yes, as in 25b. I would take all three.
+
+**Decided by the lead (2026-12-29):** yes to all three. For (c): where agents wait for a person, a yes to somebody who signed up from outside is one of the changes that wait, and the person's page says that it is somebody new from outside, with the address that they showed. Turning the waiting off says how many wait and that they go on waiting. The list of who waits can be narrowed by domain, and many turned away in one go if that stays under some 80 lines.
+
+## Result of part 6
+
+Both settings are there, by API, command and MCP, off until somebody sets them. They are kept in 0060 with one more column: `memberships.is_stranger`, for whoever signed up by themselves and was let in by nobody yet.
+
+**What came out otherwise than on paper**
+
+- A code counts as fresh for an hour, and not for ten minutes: that is how long digits last for whoever is new, and one time is easier to explain. Any code that was typed in the same browser counts, also one to sign in with.
+- Whoever is known and whose address was not shown just now is asked for a code first, whatever its domain is, and reads only after it whether the domain is one of them.
+- The letter to an admin about somebody from outside names neither the name nor the address: both were chosen by a stranger. The list has them.
+- `waiting` counts a moment late, since a job passes the asking on.
+- Whoever can answer and could not before is written to when somebody waits already, also where nobody signs up.
+- Both settings are the app's, and outlast the organization that people signed up into. When that one has ended, was removed or has closed the app, sign-up is off and the row stays, with no organization in it. Turned on again it makes another one, and the same people are kept out.
+- Whoever is signed in and has an address at none of the domains is led to where they sign in, to show another one. Only an address that an organization gave them stands there: nobody adds one by themselves.
+
+**An agent that lets in somebody from outside** waits for a person, whichever way it does so: by a yes to the asking, by access given to them or to a group that they are in, or by putting them into a group that has some. The risk is `lets_in_stranger`. A person who does it themselves is not asked again. Once somebody was let in they are a stranger no more. When it was done at the machine the mark stays, so an agent can be asked once more. Where the same change is about colleagues too, only those from outside are said to be so, and the title names one of them, with the app or the group. Where they get an app by a group that they were in before, it names nobody and no app: the yes says that somebody from outside is let in, and its page lists them.
+
+**Many at once** is a command alone, `hallkeep access-request decline --domain bad.example`, some 70 lines. It says no to each by the route that is there, so the log has every one, and only to whoever signed up by themselves: somebody who was invited from that domain stays in the list. The console has no button for it.
+
+**On the heap now:** the steps of a plan and the weighing of a change. Together they came to more than a thread's 2 MiB of stack in a build for tests.
+
+**Checked with:** the tests at R57, and 28 deciding lines broken by hand, each of which turns a test red.
+
+**Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.

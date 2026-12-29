@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { ask } from "./console.ts";
 import { expect, setUp, test } from "./hallkeep.ts";
 
 /** The page of one, by its own id: the organization in the address has two names. */
@@ -124,3 +125,27 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("what an agent asks for is not set as an organization's own words are", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const key = await ask<{ secret: string }>(page, hallkeep, "POST", "/keys", {
+    agent: "helper-agent",
+    role: "admin",
+    expires_in_days: 5,
+  });
+  const look = `${hallkeep.address}/api/v1/organizations/northwind-dental/look`;
+  const asked = await page.request.patch(look, {
+    headers: { authorization: `Bearer ${key.secret}` },
+    data: { line: "Ask the front desk." },
+  });
+  await page.goto((await asked.json()).approval.page);
+  // An organization's line has a bar at its side. Hallkeep's own list of what is asked has none.
+  const list = page.locator("main ul").first();
+  await expect(list).toContainText("Ask the front desk.");
+  expect(await list.evaluate((one) => getComputedStyle(one).borderInlineStartWidth)).toBe("0px");
+});
+

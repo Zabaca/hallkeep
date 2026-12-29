@@ -72,6 +72,11 @@ pub(crate) fn lines(text: &str) -> impl Iterator<Item = (Result<usize, WrongList
     })
 }
 
+/// A domain as it stands in an address, or None when it is none, or a whole ending under which others buy theirs.
+pub fn domain(text: &str) -> Option<String> {
+    domain_on(text.trim(), 0).ok()
+}
+
 /// Written as in an address, so that both are found alike.
 pub(crate) fn domain_on(line: &str, number: usize) -> Result<String, WrongList> {
     let domain = mail_address(&format!("a@{line}")).map_err(|_| WrongList::Line(number))?;

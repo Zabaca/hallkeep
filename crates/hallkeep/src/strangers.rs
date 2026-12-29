@@ -508,6 +508,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/sign-up/as-i-am/show\"",
+        Ok(&[|they| {
+            let sent = format!("request={}&with={}", Uuid::now_v7(), Uuid::now_v7());
+            they.fills_in("/sign-up/as-i-am/show", &sent)
+        }]),
+    ),
+    (
         "signin \"/sign-up/as-i-am/start\"",
         Ok(&[|they| {
             let sent = json!({ "request": Uuid::now_v7(), "with": Uuid::now_v7() });

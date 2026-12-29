@@ -5,14 +5,16 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AsWhoTheyAre, CameTo, Event, InvitedThere, MaySignUp, Mention, NewCustomer,
-    OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpSet, SignUps, TakesPeople,
+    OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpRules, SignUpRulesChange,
+    SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{Called, name_in};
+use crate::called::name_in;
 use crate::customers::ByAddress;
 use crate::error::Result;
 use crate::invitations::Holder;
@@ -20,8 +22,9 @@ use crate::manage::mention;
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
 
-/// So long somebody has to say what they are called once their digits were right.
-const SHOWN_LASTS: Duration = Duration::HOUR;
+/// So long digits that were right say that somebody reads the mail there: whoever is new says what they are called
+/// meanwhile, and whoever is known signs up as who they are.
+pub(crate) const SHOWN_LASTS: Duration = Duration::HOUR;
 
 impl SignUps for Store {
     async fn takes_people(&self, app: AppId) -> Result<Option<TakesPeople>> {
@@ -113,16 +116,19 @@ impl SignUps for Store {
                 return Ok((tx.anywhere(), MaySignUp::Over));
             };
             let mut finding = tx.enter(System::FindApp).await?;
-            let Some(takes) = finding.apps_that_take_people(&[app]).await?.remove(&app) else {
+            let mut found = finding.apps_that_take_people(&[app]).await?;
+            let Some((takes, rules)) = found.remove(&app) else {
                 return Ok((finding.anywhere(), MaySignUp::NotOpen));
             };
             let there = finding.in_organization(takes.into).await?;
             let (there, brought) = there.brought_by(&address, now).await?;
             let may = match brought {
+                ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
                 ByAddress::Nobody => MaySignUp::Yes {
                     address,
                     takes,
                     invited: None,
+                    waits: rules.waits,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
@@ -131,6 +137,7 @@ impl SignUps for Store {
                         role: used.role,
                         name: used.name,
                     }),
+                    waits: false,
                 },
                 ByAddress::Known | ByAddress::WasThere => MaySignUp::NotWithThis,
             };
@@ -142,8 +149,7 @@ impl SignUps for Store {
     async fn sign_up_set(&self, by: &Acting, app: &Ref<AppId>) -> Result<SignUpSet> {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?;
-            let set = tx.sign_up_of(app).await?;
-            Ok((tx, set))
+            tx.sign_up_set_of(app).await
         })
         .await
     }
@@ -153,12 +159,16 @@ impl SignUps for Store {
         by: &Acting,
         app: &Ref<AppId>,
         new: Option<&NewCustomer>,
+        rules: &SignUpRulesChange,
         now: OffsetDateTime,
     ) -> Result<Option<SignUpSet>> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.own_app(app).await?;
             let is = tx.sign_up_of(app).await?;
-            if is.on_since.is_some() {
+            let rules = rules.of(&is.rules);
+            let changes = is.rules.changes(&rules);
+            if is.on_since.is_some() && changes.is_empty() {
+                let (tx, is) = tx.with_who_waits(is).await?;
                 return Ok((tx, Some(is)));
             }
             // Turned on again it goes on with the same organization.
@@ -175,22 +185,33 @@ impl SignUps for Store {
                 }
             };
             sqlx::query(
-                "INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since)
-                VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, app_id)
-                DO UPDATE SET into_organization_id = $3, on_since = $4",
+                "INSERT INTO sign_ups (organization_id, app_id, into_organization_id, on_since, domains, waits)
+                VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (organization_id, app_id)
+                DO UPDATE SET into_organization_id = $3, on_since = $4, domains = $5, waits = $6",
             )
             .bind(tx.organization())
             .bind(is.app.id.as_uuid())
             .bind(into.as_uuid())
-            .bind(now)
+            .bind(is.on_since.unwrap_or(now))
+            .bind(rules.domains.iter().collect::<Vec<_>>())
+            .bind(rules.waits)
             .execute(tx.connection())
             .await?;
+            let was_on = is.on_since.is_some();
             let is = tx.sign_up_of(is.app).await?;
-            let event = Event::SignUpTurnedOn {
-                app: is.app.clone(),
-                into: is.into.clone().ok_or(crate::Error::Reference)?,
+            let app = is.app.clone();
+            let event = if was_on {
+                Event::SignUpChanged { app, changes }
+            } else {
+                Event::SignUpTurnedOn {
+                    app,
+                    into: is.into.clone().ok_or(crate::Error::Reference)?,
+                    domains: rules.domains.into_iter().collect(),
+                    waits: rules.waits,
+                }
             };
             tx.record(by.actor(), &event).await?;
+            let (tx, is) = tx.with_who_waits(is).await?;
             Ok((tx, Some(is)))
         })
         .await
@@ -209,7 +230,7 @@ impl SignUps for Store {
                 let event = Event::SignUpTurnedOff { app: app.clone() };
                 tx.record(by.actor(), &event).await?;
             }
-            let is = tx.sign_up_of(app).await?;
+            let (tx, is) = tx.sign_up_set_of(app).await?;
             Ok((tx, is, Ended::no_access()))
         })
         .await
@@ -220,8 +241,8 @@ impl Store {
     async fn who_takes_people(self, apps: Vec<Uuid>) -> Result<HashMap<Uuid, TakesPeople>> {
         let apps = &apps;
         self.system(System::FindApp, |mut tx| async move {
-            let found = tx.apps_that_take_people(apps).await?;
-            Ok((tx, found))
+            let found = tx.apps_that_take_people(apps).await?.into_iter();
+            Ok((tx, found.map(|(id, (takes, _))| (id, takes)).collect()))
         })
         .await
     }
@@ -229,10 +250,13 @@ impl Store {
 
 impl Tx<System> {
     /// Only in [`System::FindApp`]. Those of these that are on and take people, by their ids.
-    async fn apps_that_take_people(&mut self, apps: &[Uuid]) -> Result<HashMap<Uuid, TakesPeople>> {
+    async fn apps_that_take_people(
+        &mut self,
+        apps: &[Uuid],
+    ) -> Result<HashMap<Uuid, (TakesPeople, SignUpRules)>> {
         let rows = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, o.owner_title::text, o.served_title::text,
-                s.into_organization_id
+                s.into_organization_id, s.domains, s.waits
             FROM sign_ups s
             JOIN apps a ON a.id = s.app_id AND a.disabled_at IS NULL
             JOIN app_organizations o ON o.app_id = s.app_id
@@ -245,47 +269,99 @@ impl Tx<System> {
         .fetch_all(self.connection())
         .await?;
         let read = |row| -> Result<_> {
+            let rules = rules_in(row)?;
             let takes = TakesPeople {
                 app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
                 owner_title: name_in(row, "owner_title")?,
                 into: OrganizationId::from_uuid(row.try_get("into_organization_id")?),
                 into_title: name_in(row, "served_title")?,
+                is_for_some: !rules.domains.is_empty(),
+                waits: rules.waits,
             };
-            Ok((takes.app.id.as_uuid(), takes))
+            Ok((takes.app.id.as_uuid(), (takes, rules)))
         };
         rows.iter().map(read).collect()
     }
 }
 
 impl Tx<InOrganization> {
-    /// Where the organization that they go into has ended it is as if it was never turned on.
+    /// Where the organization that they go into has ended, or is gone, it is off. Who can sign up stays as it was set:
+    /// whoever turns it on again is not to let in more people by that.
     async fn sign_up_of(&mut self, app: Mention<AppId>) -> Result<SignUpSet> {
-        let row: Option<(Option<OffsetDateTime>, Uuid, String, Called)> = sqlx::query_as(
-            "SELECT s.on_since, o.served_organization_id, o.served_name::text, o.served_title::text
-            FROM sign_ups s JOIN app_organizations o ON o.organization_id = s.organization_id
+        let row = sqlx::query(
+            "SELECT s.on_since, s.domains, s.waits, o.served_organization_id, o.served_name::text,
+                o.served_title::text
+            FROM sign_ups s LEFT JOIN app_organizations o ON o.organization_id = s.organization_id
                 AND o.app_id = s.app_id AND o.served_organization_id = s.into_organization_id
                 AND o.made_for_app
-            WHERE s.organization_id = $1 AND s.app_id = $2
                 AND NOT EXISTS (SELECT FROM organization_ends e
-                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)
+            WHERE s.organization_id = $1 AND s.app_id = $2",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        let (on_since, into) = match row {
-            Some((on_since, id, name, Called(title))) => {
-                let id = OrganizationId::from_uuid(id);
-                (on_since, Some(Mention { id, name, title }))
-            }
-            None => (None, None),
-        };
-        Ok(SignUpSet {
+        let mut set = SignUpSet {
             app,
-            on_since,
-            into,
-        })
+            on_since: None,
+            into: None,
+            rules: SignUpRules::default(),
+            waiting: 0,
+        };
+        let Some(row) = row else { return Ok(set) };
+        set.rules = rules_in(&row)?;
+        let into: Option<Uuid> = row.try_get("served_organization_id")?;
+        if into.is_some() {
+            let of_into = ["served_organization_id", "served_name", "served_title"];
+            set.on_since = row.try_get("on_since")?;
+            set.into = Some(mention(&row, of_into, OrganizationId::from_uuid)?);
+        }
+        Ok(set)
     }
+
+    async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
+        let set = self.sign_up_of(app).await?;
+        self.with_who_waits(set).await
+    }
+
+    /// Counts who has signed up over there and waits for a yes. Their number, and nothing else that is over there.
+    async fn with_who_waits(self, set: SignUpSet) -> Result<(Self, SignUpSet)> {
+        let Some(into) = &set.into else {
+            return Ok((self, set));
+        };
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut tx = self;
+        // What is looked at over there is no part of this change.
+        let (word, watched) = (
+            std::mem::take(&mut tx.word),
+            std::mem::take(&mut tx.watched),
+        );
+        let mut there = tx.in_organization(into.id).await?;
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM memberships m JOIN access_requests r
+                ON r.organization_id = $1 AND r.membership_id = m.id AND r.app_id = $2
+                AND r.expires_at - now() > '0'
+            WHERE m.organization_id = $1 AND m.is_stranger",
+        )
+        .bind(there.organization())
+        .bind(set.app.id.as_uuid())
+        .fetch_one(there.connection())
+        .await?;
+        let mut tx = there.in_organization(here).await?;
+        (tx.word, tx.watched) = (word, watched);
+        let waiting = waiting.unsigned_abs();
+        Ok((tx, SignUpSet { waiting, ..set }))
+    }
+}
+
+/// The columns `domains` and `waits`.
+pub(crate) fn rules_in(row: &PgRow) -> Result<SignUpRules> {
+    let domains: Vec<String> = row.try_get("domains")?;
+    Ok(SignUpRules {
+        domains: domains.into_iter().collect(),
+        waits: row.try_get("waits")?,
+    })
 }
 
 /// This part's share of the changes that [`crate::changes`] makes.
@@ -294,7 +370,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let (store, by) = (walk.store, walk.by);
     let app = Ref::Id(walk.side.app);
     let new = crate::customers::tests::customer(walk.side.app, 71);
-    let done = store.let_people_sign_up(by, &app, Some(&new), OffsetDateTime::now_utc());
+    let as_it_is = SignUpRulesChange::default();
+    let now = OffsetDateTime::now_utc();
+    let done = store.let_people_sign_up(by, &app, Some(&new), &as_it_is, now);
     let done = done.await.map(drop);
     walk.did("let_people_sign_up", done).await;
     let on = format!(
@@ -308,6 +386,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    mod who;
+
     use hallkeep_core::{
         Accepted, Acting, Approvals, CodeFor, Customers, Departures, Invitations, JobId,
         LetterToSignUp, MailedCode, Means, NewInvitation, NewJob, NotAllowed, OrganizationId,
@@ -323,10 +403,19 @@ mod tests {
     use crate::testing::Fixture;
 
     const BROWSER: [u8; 32] = [7; 32];
+    /// Says nothing of who can sign up.
+    const AS_IT_IS: SignUpRulesChange = SignUpRulesChange {
+        domains: None,
+        waits: None,
+    };
     const ROBIN: &str = "robin@example.com";
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
+    }
+
+    fn operator(of: OrganizationId) -> Acting {
+        Acting::operator(of)
     }
 
     /// An app that takes people, and where they go.
@@ -342,7 +431,7 @@ mod tests {
             let by = inside(store, a, &a.admin).await;
             let new = customer(a.app, 1);
             let app = Ref::Id(a.app);
-            let set = store.let_people_sign_up(&by, &app, Some(&new), now());
+            let set = store.let_people_sign_up(&by, &app, Some(&new), &AS_IT_IS, now());
             let into = set.await.unwrap().unwrap().into.unwrap().id;
             Self { fixture, into }
         }
@@ -452,7 +541,9 @@ mod tests {
         let set = store.sign_up_set(&by, &app).await.unwrap();
         assert_eq!((set.on_since, set.into), (None, None));
         // Turned on again it needs another one to go into.
-        let again = store.let_people_sign_up(&by, &app, None, now()).await;
+        let again = store
+            .let_people_sign_up(&by, &app, None, &AS_IT_IS, now())
+            .await;
         assert!(matches!(again, Ok(None)), "{again:?}");
 
         open.run("UPDATE organization_ends SET taken_back_at = now()")
@@ -556,9 +647,11 @@ mod tests {
         assert_eq!(open.may(code).await, MaySignUp::NotOpen);
         assert_eq!(open.signs_up(code).await, SignedUp::NotOpen);
         assert_eq!(
-            open.value("SELECT count(*) FROM sign_ups WHERE app_id = '{app}'")
-                .await,
-            "0"
+            open.value(
+                "SELECT coalesce(into_organization_id::text, 'nowhere') FROM sign_ups WHERE app_id = '{app}'"
+            )
+            .await,
+            "nowhere"
         );
     }
 
@@ -866,7 +959,7 @@ mod tests {
         let member = inside(store, a, &a.member).await;
         let not_permitted = || Error::NotAllowed(NotAllowed::Permission);
         let set = store
-            .let_people_sign_up(&member, &app, Some(&new), now())
+            .let_people_sign_up(&member, &app, Some(&new), &AS_IT_IS, now())
             .await;
         assert_eq!(set, Err(not_permitted()));
         assert_eq!(
@@ -875,7 +968,7 @@ mod tests {
         );
         let by_b = inside(store, b, &b.admin).await;
         let set = store
-            .let_people_sign_up(&by_b, &app, Some(&new), now())
+            .let_people_sign_up(&by_b, &app, Some(&new), &AS_IT_IS, now())
             .await;
         assert!(matches!(set, Err(Error::Management(_))), "{set:?}");
         assert!(store.let_nobody_sign_up(&by_b, &app).await.is_err());
@@ -884,13 +977,17 @@ mod tests {
         let by = inside(store, a, &a.admin).await;
         // The first time it takes somebody to own the new organization.
         assert_eq!(
-            store.let_people_sign_up(&by, &app, None, now()).await,
+            store
+                .let_people_sign_up(&by, &app, None, &AS_IT_IS, now())
+                .await,
             Ok(None)
         );
         assert_eq!(store.takes_people(a.app).await, Ok(None));
         let is = store.sign_up_set(&by, &app).await.unwrap();
         assert_eq!((is.on_since, is.into), (None, None));
-        let on = store.let_people_sign_up(&by, &app, Some(&new), now()).await;
+        let on = store
+            .let_people_sign_up(&by, &app, Some(&new), &AS_IT_IS, now())
+            .await;
         let on = on.unwrap().unwrap();
         assert!(on.on_since.is_some());
         let into = on.into.clone().unwrap();
@@ -902,14 +999,14 @@ mod tests {
         let organizations = "SELECT count(*) FROM organizations";
         let count = fixture.database.value(organizations).await;
         let other = customer(a.app, 2);
-        let again = store.let_people_sign_up(&by, &app, Some(&other), now());
+        let again = store.let_people_sign_up(&by, &app, Some(&other), &AS_IT_IS, now());
         assert_eq!(again.await.unwrap().unwrap().into, on.into);
         let off = store.let_nobody_sign_up(&by, &app).await.unwrap();
         assert_eq!((off.on_since, &off.into), (None, &on.into));
         assert_eq!(store.takes_people(a.app).await, Ok(None));
         store.let_nobody_sign_up(&by, &app).await.unwrap();
         let back = store
-            .let_people_sign_up(&by, &app, None, now())
+            .let_people_sign_up(&by, &app, None, &AS_IT_IS, now())
             .await
             .unwrap()
             .unwrap();
@@ -947,7 +1044,7 @@ mod tests {
         let before = count().await;
         let asked = waits(
             store
-                .let_people_sign_up(&agent, &app, Some(&new), now())
+                .let_people_sign_up(&agent, &app, Some(&new), &AS_IT_IS, now())
                 .await,
         );
         assert!(asked.risks.contains(&Risk::OpensToOthers));
@@ -960,7 +1057,7 @@ mod tests {
         store.refuse(&by, first.id, None, now()).await.unwrap();
         for (owner, is_same) in [(1, true), (2, false)] {
             let again = customer(a.app, owner);
-            let asked = store.let_people_sign_up(&agent, &app, Some(&again), now());
+            let asked = store.let_people_sign_up(&agent, &app, Some(&again), &AS_IT_IS, now());
             let asks = to_ask(waits(asked.await));
             let asks = store.ask(&agent, &asks, now()).await.unwrap();
             assert_eq!(asks.said_no_before.is_some(), is_same, "{owner}");
@@ -981,7 +1078,7 @@ mod tests {
         };
         let other = customer(a.app, 2);
         let done = yes()
-            .let_people_sign_up(&agent, &app, Some(&other), now())
+            .let_people_sign_up(&agent, &app, Some(&other), &AS_IT_IS, now())
             .await;
         assert!(matches!(done, Err(Error::Management(_))), "{done:?}");
         assert_eq!(count().await, before);
@@ -990,16 +1087,20 @@ mod tests {
             ..new.clone()
         };
         let done = yes()
-            .let_people_sign_up(&agent, &app, Some(&again), now())
+            .let_people_sign_up(&agent, &app, Some(&again), &AS_IT_IS, now())
             .await;
         assert_eq!(done.unwrap().unwrap().into.unwrap().id, again.id);
         store.let_nobody_sign_up(&by, &app).await.unwrap();
         store
-            .let_people_sign_up(&by, &app, Some(&new), now())
+            .let_people_sign_up(&by, &app, Some(&new), &AS_IT_IS, now())
             .await
             .unwrap();
         // It stops strangers by itself, and asks again before they come back.
         store.let_nobody_sign_up(&agent, &app).await.unwrap();
-        waits(store.let_people_sign_up(&agent, &app, None, now()).await);
+        waits(
+            store
+                .let_people_sign_up(&agent, &app, None, &AS_IT_IS, now())
+                .await,
+        );
     }
 }

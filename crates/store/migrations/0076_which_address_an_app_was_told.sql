@@ -49,9 +49,11 @@ CREATE POLICY removal_reads ON told_addresses FOR SELECT
 CREATE POLICY removal_removes ON told_addresses FOR DELETE
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
 
--- The account that Hallkeep had the app make for them, by the app's own id. What the app was told of somebody who had
--- their address before says nothing of that one.
-ALTER TABLE app_accounts ADD COLUMN made_id text COLLATE "C";
+-- The account that Hallkeep had the app make for them, by the app's own id, and from when on it can be there. What the app
+-- was told of somebody who had their address before that says nothing of this one. An address that was somebody else's in
+-- between, or became theirs after it, can have led that one to it.
+ALTER TABLE app_accounts ADD COLUMN made_id text COLLATE "C", ADD COLUMN made_at timestamptz,
+    ADD CONSTRAINT app_accounts_made CHECK ((made_id IS NULL) = (made_at IS NULL));
 
 -- When they opened it last says nothing any more of what the app was told.
 DROP POLICY still_has ON last_opened;

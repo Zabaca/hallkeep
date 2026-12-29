@@ -181,15 +181,14 @@ fn question(row: &PgRow) -> Result<Question> {
 }
 
 impl Tx<InOrganization> {
-    /// Whether somebody still uses the account that this question is about, so that no yes counts. Those who can open the app
-    /// here get what is theirs, so of `own` it is asked only when they are to have none. Where it cannot be told whose it
-    /// was before, it can be turned off by a yes, and not deleted.
+    /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
+    /// theirs, so of `own` it is asked only when they are to have none.
     async fn asks_of_one_still_used(
         self,
         app: AppId,
         row: &PgRow,
         asked: &Question,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, StillUsed)> {
         let own = MembershipId::from_uuid(row.try_get("membership_id")?);
         let is_out: bool = row.try_get("is_out")?;
         let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
@@ -199,21 +198,22 @@ impl Tx<InOrganization> {
         let names = account.iter().flat_map(|one| one.addresses.iter());
         let names = names.chain(account.iter().map(|one| &one.user_name));
         let addresses: Vec<_> = names.cloned().collect();
-        let id = account.as_ref().and_then(|one| one.external_id.as_deref());
         let account = AccountThere {
             id: account.as_ref().map(|one| one.id.as_str()),
-            has_id_of_ours: id.is_some_and(|id| Uuid::try_parse(id) == Ok(own.as_uuid())),
             addresses: &addresses,
         };
-        let (tx, is) = self
-            .still_used_by_others(app, own, &members, &account)
-            .await?;
-        let is_so = match is {
-            StillUsed::No => false,
-            StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
-            StillUsed::Yes => true,
-        };
-        Ok((tx, is_so))
+        self.still_used_by_others(app, own, &members, &account)
+            .await
+    }
+}
+
+/// Whether no yes counts to this question. Where it cannot be told whose the account was before, it can be turned off by one,
+/// and not deleted.
+fn takes_no_yes(asked: &Question, is_used: StillUsed) -> bool {
+    match is_used {
+        StillUsed::No => false,
+        StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
+        StillUsed::Yes => true,
     }
 }
 
@@ -221,7 +221,6 @@ impl Tx<InOrganization> {
 struct Account {
     id: String,
     name: Option<String>,
-    external_id: Option<String>,
     #[serde(default)]
     user_name: String,
     #[serde(default)]
@@ -284,9 +283,11 @@ impl Store {
             let mut all = Vec::with_capacity(rows.len());
             for row in &rows {
                 let question = question(row)?;
-                let (back, is_still_used) = tx.asks_of_one_still_used(app, row, &question).await?;
+                let (back, is_used) = tx.asks_of_one_still_used(app, row, &question).await?;
                 tx = back;
                 all.push(Waiting {
+                    is_still_used: takes_no_yes(&question, is_used),
+                    can_be_anothers: is_used == StillUsed::Unsure,
                     member: Named {
                         id: MembershipId::from_uuid(row.try_get("membership_id")?),
                         name: name_in(row, "name")?,
@@ -297,7 +298,6 @@ impl Store {
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
                     beside: question.beside,
-                    is_still_used,
                     read: question.read,
                     waits: row.try_get("waits")?,
                 });
@@ -376,9 +376,9 @@ impl Store {
             for row in &rows {
                 let id = MembershipId::from_uuid(row.try_get("membership_id")?);
                 let asked = question(row)?;
-                let (back, one_is) = tx.asks_of_one_still_used(app, row, &asked).await?;
+                let (back, is_used) = tx.asks_of_one_still_used(app, row, &asked).await?;
                 tx = back;
-                if one_is {
+                if takes_no_yes(&asked, is_used) {
                     still_used.push(id);
                 }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));

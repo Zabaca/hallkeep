@@ -317,8 +317,8 @@ impl Tx<InOrganization> {
         if addresses.is_empty() {
             return Ok((tx, StillUsed::No));
         }
-        let (own, was_made): (Uuid, bool) = sqlx::query_as(
-            "SELECT person_id, EXISTS (SELECT FROM app_accounts
+        let (own, made_at): (Uuid, Option<OffsetDateTime>) = sqlx::query_as(
+            "SELECT person_id, (SELECT made_at FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $3 AND membership_id = $2 AND made_id = $4)
             FROM memberships WHERE organization_id = $1 AND id = $2",
         )
@@ -357,9 +357,9 @@ impl Tx<InOrganization> {
         .bind(own)
         .fetch_all(finding.connection())
         .await?;
-        let whose: Vec<(String, Option<Uuid>)> = sqlx::query_as(
-            "SELECT one, (SELECT person_id FROM person_emails
-                WHERE verified_at IS NOT NULL AND address_key = one) FROM unnest($1) one",
+        let whose: Vec<(String, Option<Uuid>, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT one, e.person_id, e.verified_at FROM unnest($1) one
+                LEFT JOIN person_emails e ON e.verified_at IS NOT NULL AND e.address_key = one",
         )
         .bind(&addresses)
         .fetch_all(finding.connection())
@@ -367,20 +367,24 @@ impl Tx<InOrganization> {
         if has_customers {
             // Somebody is asked about for each address, also where nobody has it, so that the answer takes as long
             // (ADR 0002).
-            let holder = |(_, one): &(_, Option<Uuid>)| {
+            let holder = |(_, one, _): &(_, Option<Uuid>, _)| {
                 let one = one.filter(|one| *one != own);
                 one.unwrap_or_else(|| PersonId::new().as_uuid())
             };
             people.extend(whose.iter().map(holder));
         }
-        // An address goes from one person to the next. What the app was told of whoever had it before says nothing of an
-        // account that is this one's by more than the address.
+        // An address goes from one person to the next, and back. What the app was told of whoever had it before says nothing
+        // of an account that was made for this one, as long as the address has been theirs ever since: whatever takes it
+        // from them empties `verified_at`.
         let whose = whose.into_iter();
-        let (own_ones, others): (Vec<_>, Vec<_>) = whose.partition(|(_, one)| *one == Some(own));
-        let is_theirs = was_made || account.has_id_of_ours;
-        let own_ones = own_ones.into_iter().filter(|_| !is_theirs);
+        let (own_ones, others): (Vec<_>, Vec<_>) = whose.partition(|(_, one, _)| *one == Some(own));
+        let since_made =
+            |since: Option<_>| made_at.zip(since).is_some_and(|(at, since)| since <= at);
+        let own_ones = own_ones
+            .into_iter()
+            .filter(|(.., since)| !since_made(*since));
         let addresses_of =
-            |all: Vec<(String, _)>| all.into_iter().map(|(one, _)| one).collect::<Vec<_>>();
+            |all: Vec<(String, _, _)>| all.into_iter().map(|(one, ..)| one).collect::<Vec<_>>();
         let mut found = StillUsed::No;
         let mut now = finding.anywhere();
         for (told, so) in [
@@ -951,7 +955,8 @@ impl Store {
                 "UPDATE app_accounts SET account_id = $4,
                     known_as = last_names(known_as || $5),
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
-                    made_id = CASE WHEN $8 THEN $4 WHEN $4 IS NOT NULL THEN made_id END,
+                    made_id = CASE WHEN $8 OR made_id = $4 THEN $4 END,
+                    made_at = CASE WHEN $8 THEN $9 WHEN made_id = $4 THEN made_at END,
                     other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
@@ -963,6 +968,8 @@ impl Store {
             .bind(was.can_come_late())
             .bind(other_id)
             .bind(is_new)
+            // The app was asked for it after this.
+            .bind(was.read_at)
             .execute(tx.connection())
             .await?;
             Ok((tx, true))
@@ -1148,7 +1155,8 @@ impl Tx<InOrganization> {
         id: Option<&str>,
     ) -> Result<Option<MembershipId>> {
         let had = sqlx::query_scalar(
-            "UPDATE app_accounts SET account_id = NULL, other_id = NULL, wanted = wanted + 1
+            "UPDATE app_accounts SET account_id = NULL, other_id = NULL, made_id = NULL, made_at = NULL,
+                wanted = wanted + 1
             WHERE organization_id = $1 AND app_id = $2 AND account_id = $3 AND membership_id <> $4
             RETURNING membership_id",
         )
