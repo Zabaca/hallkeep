@@ -83,6 +83,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Somebody who left the maker's company can still use the maker's app through a customer whose admin invites them or says yes to them. They cannot sign up for it by themselves | A maker who wants somebody out everywhere closes the app to that customer, or asks its admin | 41, 42 |
 | Whoever belongs only to an organization that has ended, and signs up elsewhere with the same address in its 30 days, is somebody new there. If the organization comes back, the command names them and says what to do | One of their two accounts is then without its address | 40 |
 | Somebody who leaves keeps their account in an app as long as they still have that app another way, through another organization or as its customer. The admin reads that it stays because they still have the app, and nothing more | An admin learns that there is another way. Whoever wants the account gone removes it in the app itself | 33, 34 |
+| A customer whose SAML server sends another name for a person at each sign-in is refused, and reads what to set. SimpleSAMLphp does that as it comes | One setting on the customer's side before the first person gets in | 45 |
 
 ## Done when
 
