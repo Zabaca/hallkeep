@@ -76,6 +76,8 @@ pub enum Risk {
     ChangesWayIn,
     /// Letters go out by another server, which reads the links in them.
     ChangesMail,
+    /// The pages of the way in link to another address. Whoever signs in there trusts where it leads.
+    ChangesSignInPage,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
     ChangesApproval,
     /// Nobody gets into the organization any more, and what it had is removed later. It is never an agent's either.
@@ -103,6 +105,7 @@ impl Risk {
             Self::ChangesAppAccounts => "changes_app_accounts",
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
+            Self::ChangesSignInPage => "changes_sign_in_page",
             Self::ChangesApproval => "changes_approval",
             Self::EndsOrganization => "ends_organization",
         }
@@ -287,6 +290,13 @@ impl Event {
                     change.field == "audit_kept_days" && shorter(&change.from, &change.to)
                 });
                 shortens.then_some(Risk::ShortensLog)
+            }
+            // A colour cannot say anything, and what is taken away leads nowhere.
+            Self::LookChanged { changes, .. } => {
+                let leads = |change: &Change| {
+                    change.field.ends_with("_address") && !change.to.is_empty()
+                };
+                changes.iter().any(leads).then_some(Risk::ChangesSignInPage)
             }
             // Each by its name, so that whoever adds a kind has to say whether it waits.
             Self::AppOfferAnswered {
@@ -564,7 +574,9 @@ impl Event {
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
-            Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
+            Self::AppAdded { app: one }
+            | Self::AppOfferAnswered { app: one, .. }
+            | Self::LookChanged { app: Some(one), .. } => {
                 names.push(app(one));
             }
             Self::ApprovalAsked { about, .. } => {
@@ -652,6 +664,7 @@ impl Event {
             | Self::AccountsAgreed { app, .. }
             | Self::AccountAnswered { app, .. }
             | Self::SignedUp { app, .. }
+            | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
             | Self::SignUpTurnedOff { app }
             | Self::FrontCheckEnded { app } => Some(app),
@@ -1550,6 +1563,27 @@ mod tests {
             by_hand: false,
             handed: false,
         }
+    }
+
+    /// An address leads people somewhere from the page where they sign in. A colour says nothing, and what
+    /// is taken away leads nowhere.
+    #[test]
+    fn a_link_that_is_set_on_the_sign_in_page_is_risky() {
+        let look = |changes: Vec<Change>| Event::LookChanged { app: None, changes };
+        let terms = "https://example.com/terms";
+        for field in ["help_address", "terms_address", "privacy_address"] {
+            let set = look(vec![change(field, "", terms)]);
+            assert_eq!(set.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            let another = look(vec![change(field, terms, "https://elsewhere.example.com/")]);
+            assert_eq!(another.risk(), Some(Risk::ChangesSignInPage), "{field}");
+            assert_eq!(look(vec![change(field, terms, "")]).risk(), None, "{field}");
+        }
+        assert_eq!(look(vec![change("colour", "", "#1a7f64")]).risk(), None);
+        let both = vec![
+            change("colour", "", "#1a7f64"),
+            change("help_address", "", terms),
+        ];
+        assert_eq!(look(both).risk(), Some(Risk::ChangesSignInPage));
     }
 
     fn change(field: &str, from: &str, to: &str) -> Change {

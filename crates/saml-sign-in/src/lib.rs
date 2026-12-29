@@ -20,7 +20,8 @@ use axum::middleware::from_fn;
 use axum::response::Response;
 use axum::routing::get;
 use hallkeep_core::{
-    AccessStorage, CameFrom, Connections, SamlApps, SamlLogins, Sessions, SignIns, Tries, Waiting,
+    AccessStorage, CameFrom, Connections, OfApp, SamlApps, SamlLogins, Sessions, SignIns, Tries,
+    Waiting,
 };
 use hallkeep_keys::KeyRing;
 use hallkeep_visits::{Choosing, Issuer, Visits, no_head, protect};
@@ -85,8 +86,8 @@ pub struct Posting {
     pub issuer: String,
     /// The app's title.
     pub app: String,
-    /// The title of the organization that the app belongs to.
-    pub owner: Option<String>,
+    /// Whose the app is, and how it looks.
+    pub of: Option<OfApp>,
     /// The one address of the app's that this answer is for.
     pub address: String,
     /// The field `SAMLResponse`.

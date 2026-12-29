@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Mailing, Management, Means, Organizations, OutsideLogins, Plans,
-    Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, OutsideLogins,
+    Plans, Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -44,6 +44,7 @@ mod json;
 mod keys;
 mod limits;
 mod log;
+mod looks;
 mod mail;
 mod me;
 mod organization;
@@ -84,6 +85,7 @@ pub trait Storage:
     + Organizations
     + SignUps
     + FrontChecks
+    + Looks
     + Plans
     + Approvals
     + Explains
@@ -111,6 +113,7 @@ impl<S> Storage for S where
         + Organizations
         + SignUps
         + FrontChecks
+        + Looks
         + Plans
         + Approvals
         + Explains
@@ -173,6 +176,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         organization::routes(),
         sign_ups::routes(),
         front_check::routes(),
+        looks::routes(),
         plans::routes(),
         approvals::routes(),
         explain::routes(),
@@ -194,6 +198,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         mail::NAMES,
         organization::NAMES,
         front_check::NAMES,
+        looks::NAMES,
         plans::NAMES,
         templates::NAMES,
         approvals::NAMES,

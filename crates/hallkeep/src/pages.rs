@@ -42,16 +42,16 @@ impl Pages for Drawn {
         let Choosing {
             issuer,
             app,
-            owner,
+            of,
             choices,
         } = choosing;
         let choices = choices.into_iter();
         let choices = choices.map(|choice| (choice.title, choice.address));
-        ChoosePage::answer(&issuer, app, owner, choices.collect())
+        ChoosePage::answer(&issuer, app, of, choices.collect())
     }
 
     fn signed_out(&self, signed_out: SignedOut) -> Response {
-        SignedOutPage::answer(&signed_out.issuer, signed_out.back)
+        SignedOutPage::answer(&signed_out.issuer, signed_out.back, signed_out.look)
     }
 
     fn tried(&self, trial: Trial) -> Response {
@@ -122,7 +122,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
         AnswerPage::answer(
             &posting.issuer,
             posting.app,
-            posting.owner,
+            posting.of,
             posting.address,
             fields,
         )

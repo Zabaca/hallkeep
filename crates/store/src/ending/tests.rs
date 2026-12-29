@@ -684,7 +684,7 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     for (purpose, table) in places {
         assert!(found(purpose, table).await > 0, "{table}");
     }
-    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
     assert_eq!(owners.unwrap().len(), 2);
     let before = [ground(a.app).await, ground(b.app).await];
     assert!(!before.contains(&"none".to_owned()), "{before:?}");
@@ -695,7 +695,7 @@ async fn what_leads_to_one_that_has_ended_is_not_found() {
     }
     assert_eq!([ground(a.app).await, ground(b.app).await], ["none", "none"]);
     // Two are asked for in one trip, by two visitors, and the other one's still gets its answer.
-    let owners = store.clone().app_owners(vec![a.app, b.app]).await;
+    let owners = store.clone().apps_shown(vec![a.app, b.app]).await;
     let owners: Vec<_> = owners.unwrap().into_keys().collect();
     assert_eq!(owners, [b.app]);
 
@@ -1081,4 +1081,26 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "tries::note_one",
         ]
     );
+}
+
+/// What a page shows of an organization that has ended, and of its apps, is nothing, and it holds up
+/// nobody else who is asked about in the same trip.
+#[tokio::test]
+async fn nothing_of_the_look_of_one_that_has_ended_is_shown() {
+    use hallkeep_core::{Look, Waiting as _};
+    let fixture = Fixture::create().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    let before = fixture.store.of_app(a.app).await.unwrap().unwrap();
+    assert!(before.look.colour.is_some(), "{before:?}");
+    // With two organizations, a sign-in for no app looks as neither.
+    assert_eq!(fixture.store.only_look().await.unwrap(), Look::default());
+    end(&fixture, a).await;
+    assert_eq!(fixture.store.of_app(a.app).await.unwrap(), None);
+    let asked = fixture.store.clone().apps_shown(vec![a.app, b.app]).await;
+    let asked = asked.unwrap();
+    assert_eq!(asked.keys().collect::<Vec<_>>(), [&b.app], "{asked:?}");
+    // With one left, the look of no app is that one's.
+    let only = fixture.store.only_look().await.unwrap();
+    assert_eq!(only.colour, asked[&b.app].look.colour, "{only:?}");
+    assert!(only.colour.is_some(), "{only:?}");
 }

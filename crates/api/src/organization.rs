@@ -792,6 +792,10 @@ impl From<Given> for AccessThrough {
 #[derive(Serialize, ToSchema)]
 pub struct PersonOpening {
     person: Who,
+    /// Whether the app knew them before it came here, by an id from another login server that is kept for them.
+    /// It takes whoever has none for somebody new when they first come from here.
+    #[schema(example = false)]
+    known_before: bool,
     #[serde(flatten)]
     answer: OpeningShown,
 }
@@ -1280,7 +1284,13 @@ async fn who_can_open<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
         |one| one.what.id.as_uuid(),
         |one| {
             let (person, answer) = OpeningShown::of(one, call.organization());
+            let known_before = person.known_before;
+            let person = hallkeep_core::Named {
+                id: person.id,
+                name: person.name,
+            };
             PersonOpening {
+                known_before,
                 person: Who::of(person, MembershipId::as_uuid),
                 answer,
             }
