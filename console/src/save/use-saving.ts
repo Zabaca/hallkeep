@@ -103,8 +103,11 @@ export const useSaving = <A, T extends Fields>({
   value: A;
   /** The fields that the form changes, by their names in the API. */
   fields: (value: A) => T;
-  /** Answers with the thing as it is then. */
-  send: (changes: Partial<T>, version: string) => Promise<Got<A>>;
+  /**
+   * Answers with the thing as it is then. `there` is the thing that the changes are held against, which is not `value`
+   * once somebody else saved meanwhile: whatever is sent beside the changes is read from it.
+   */
+  send: (changes: Partial<T>, version: string, there: A) => Promise<Got<A>>;
 }): Saving<T> => {
   const { draft, latest, put } = useDraft(name);
   const [saved, setSaved] = useState(false);
@@ -124,7 +127,7 @@ export const useSaving = <A, T extends Fields>({
       }
       if (on.version === undefined) throw new Error(`what ${name} changes has no version`);
       try {
-        const got = await send(changes, on.version);
+        const got = await send(changes, on.version, on.value);
         // The page shows this from here on, whether or not anything can be read again.
         read.put(got);
         put(afterSaving(latest.current, madeOf(asked), fields(got.value)));

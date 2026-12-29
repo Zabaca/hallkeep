@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Body } from "../api/client.ts";
-import { useApi, useOrganization } from "../api/organization.ts";
+import { useApi } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Choice } from "../apps/Choice.tsx";
 import { Advanced } from "../kit/Advanced.tsx";
@@ -9,18 +9,16 @@ import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useSaving } from "../save/use-saving.ts";
 import { words } from "./Outside.words.ts";
-import type { Login } from "./outside.ts";
+import { claimOf, domainIn, domainOf, type Login } from "./outside.ts";
 
 /** The secret is not among them: only that one was typed is kept, so that the form can say so. */
 const fieldsOf = (login: Login) => ({
   client_id: login.client_id ?? "",
   secret_typed: "",
-  only_domain: login.only_domain ?? "",
-  any: (login.kind === "google" && login.only_domain === null ? ["any"] : []) as readonly string[],
+  only_domain: domainOf(login.only_domain ?? "", login.only_domain === null),
   lets_in: login.lets_in as string,
   title: login.title,
-  claim: login.only_with?.claim ?? "",
-  claim_is: login.only_with?.is ?? "",
+  only_with: claimOf(login.only_with?.claim ?? "", login.only_with?.is ?? ""),
 });
 
 const wrong = (field: string, title: string) =>
@@ -28,11 +26,10 @@ const wrong = (field: string, title: string) =>
 
 /**
  * What is set of one. Only what somebody changes here is sent, so that what was set over the API stays as it is,
- * also where this form has no other word for it.
+ * also where this form has no other word for it, and so does what somebody else saved meanwhile.
  */
 export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) => {
   const api = useApi();
-  const owner = useOrganization().role === "owner";
   const [secret, setSecret] = useState("");
   const [keep, setKeep] = useState<readonly string[]>([]);
   const saves = useRef(0);
@@ -41,9 +38,8 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
     read,
     value: login,
     fields: fieldsOf,
-    send: async (changes, version) => {
+    send: async (changes, version, there) => {
       saves.current += 1;
-      const all = { ...fieldsOf(login), ...changes };
       const body: Record<string, unknown> = {};
       if (changes.title !== undefined) body["title"] = changes.title.trim();
       if (changes.client_id !== undefined) body["client_id"] = changes.client_id.trim();
@@ -51,20 +47,24 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
         if (secret === "") throw wrong("client_secret", words.one.secretAgain);
         body["client_secret"] = secret;
       }
-      if (
-        login.kind === "google" &&
-        (changes.any !== undefined || changes.only_domain !== undefined)
-      ) {
-        const domain = all.only_domain.trim();
-        const any = all.any.length > 0;
-        if (any && changes.only_domain !== undefined) throw wrong("only_domain", words.add.both);
+      if (login.kind === "google" && changes.only_domain !== undefined) {
+        const domain = domainIn(changes.only_domain).trim();
+        const any = changes.only_domain.includes(words.one.everybody);
+        if (any && domain !== "") throw wrong("only_domain", words.add.both);
         if (!any && domain === "") throw wrong("only_domain", words.add.noDomain);
         body["only_domain"] = any ? null : domain;
       }
       if (changes.lets_in !== undefined) body["lets_in"] = changes.lets_in;
-      else if (changes.client_id !== undefined && keep.length > 0) body["lets_in"] = "everybody";
-      if (changes.claim !== undefined || changes.claim_is !== undefined) {
-        const [claim, is] = [all.claim.trim(), all.claim_is.trim()];
+      else if (login.kind === "open_id" && changes.client_id !== undefined) {
+        // Somebody else may have said otherwise since: what they saved stands.
+        if (there.lets_in === "everybody") {
+          // Let in by somebody else since this page was read: another client ID would take it back unseen.
+          if (login.lets_in !== "everybody") throw wrong("lets_in", words.one.letInMeanwhile);
+          if (keep.length > 0) body["lets_in"] = "everybody";
+        }
+      }
+      if (changes.only_with !== undefined) {
+        const [claim = "", is = ""] = changes.only_with.map((one) => one.trim());
         if ((claim === "") !== (is === "")) {
           throw wrong(claim === "" ? "only_with.claim" : "only_with.is", words.one.claimBoth);
         }
@@ -80,23 +80,24 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
   });
   const on = login.enabled;
   const typed = saving.field("secret_typed");
-  const any = saving.field("any");
+  const only = saving.field("only_domain");
+  const claimed = saving.field("only_with");
+  const [claim = "", says = ""] = claimed.value;
+  const everybody = only.value.includes(words.one.everybody);
   const letsIn = saving.field("lets_in");
   const clientId = saving.field("client_id");
   const google = login.kind === "google";
   const openId = login.kind === "open_id";
   // Everybody has an account at GitHub, and at Google unless one domain's alone come.
-  const narrowed = openId || (google && any.value.length === 0);
+  const narrowed = openId || (google && !everybody);
   const otherClient =
     openId &&
     login.lets_in === "everybody" &&
     login.client_id !== null &&
     clientId.value !== login.client_id;
   // While it is on, the claim is not in the form: the page says it with the rest of what is set.
-  const claimed = openId && !on && login.only_with !== null;
-  const unusual = [login.title !== words.names[login.kind], claimed].filter(Boolean).length;
-  // An owner's word, as turning it on is.
-  const mayHaveSecret = !on || owner;
+  const asked = openId && !on && login.only_with !== null;
+  const unusual = [login.title !== words.names[login.kind], asked].filter(Boolean).length;
   return (
     <SavingForm
       saving={{
@@ -114,27 +115,27 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
         client_id: words.one.clientId,
         secret_typed: words.one.secret,
         only_domain: words.one.domain,
-        any: words.add.anybody,
         lets_in: words.one.letsIn,
         title: words.one.title,
-        claim: words.one.claim,
-        claim_is: words.one.claimIs,
+        only_with: words.one.claim,
       }}
       advanced={
-        <Advanced count={openId && !on ? 3 : 1} unusual={unusual} open={claimed}>
+        <Advanced count={openId && !on ? 3 : 1} unusual={unusual} open={asked}>
           <Field {...saving.field("title")} label={words.one.title} help={words.one.titleHelp} />
           {openId && !on && (
             <>
               <Field
-                {...saving.field("claim")}
                 name="only_with.claim"
+                value={claim}
+                onChange={(value) => claimed.onChange(claimOf(value, says))}
                 label={words.one.claim}
                 help={words.one.claimHelp}
                 mono
               />
               <Field
-                {...saving.field("claim_is")}
                 name="only_with.is"
+                value={says}
+                onChange={(value) => claimed.onChange(claimOf(claim, value))}
                 label={words.one.claimIs}
                 mono
               />
@@ -145,7 +146,7 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
     >
       {on && <p className="soft">{words.one.whileOn}</p>}
       {!on && <Field {...clientId} label={words.one.clientId} mono />}
-      {mayHaveSecret ? (
+      {!on && (
         <Field
           name="client_secret"
           type="password"
@@ -157,18 +158,21 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
             typed.onChange(value === "" ? "" : `typed ${saves.current}`);
           }}
         />
-      ) : (
-        <p className="soft">{words.one.ownerSecret}</p>
       )}
       {google && !on && (
         <>
           <Field
-            {...saving.field("only_domain")}
+            name="only_domain"
+            value={domainIn(only.value)}
+            onChange={(value) => only.onChange(domainOf(value, everybody))}
             label={words.one.domain}
             help={words.add.domainHelp}
           />
           <Checks
-            {...any}
+            name="only_domain"
+            value={everybody ? ["any"] : []}
+            // The domain that stands there goes with the tick, so that the two are not sent together unseen.
+            onChange={(ticked) => only.onChange(domainOf("", ticked.length > 0))}
             legend={words.add.anybody}
             under
             options={[{ id: "any", label: words.one.everybody, note: words.add.everybodyNote }]}

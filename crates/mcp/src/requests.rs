@@ -208,9 +208,6 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
-        ("POST", ["outside-logins", login, "turn-on"]) => {
-            format!("hallkeep outside-login turn-on {login}")
-        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }

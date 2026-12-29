@@ -2,7 +2,7 @@
 // phone's width and at a desk's, light and dark, held to the rules.
 
 import type { Page } from "@playwright/test";
-import { beside, held, listTitle, northwind, title } from "./console.ts";
+import { ask, beside, held, listTitle, northwind, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 /** What is on the screen now at both widths, light and dark. */
@@ -55,6 +55,8 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await expect(tries).toHaveAttribute("target", "_blank");
   expect(await page.content()).not.toContain("a-secret-of-theirs");
   await shown(page, "outside-untried");
+  // Nobody can come in by it yet, and the page says so.
+  await expect(beside(page)).toContainText("Nobody can sign in with it");
 
   // What was set over the API stays when something else is changed here.
   const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
@@ -114,4 +116,44 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await beside(page).getByText("More").click();
   await expect(beside(page).getByRole("button", { name: "Any OpenID Connect" })).toBeVisible();
   await shown(page, "outside-two");
+});
+
+test("what another admin saved meanwhile is shown, and is not undone", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  type Login = { id: string; lets_in: string; only_with: { claim: string; is: string } | null };
+  const { id } = await ask<Login>(page, hallkeep, "POST", "/outside-logins", {
+    kind: "open_id",
+    issuer: "https://login.northwind.example",
+    title: "Staff",
+    client_id: "one",
+    client_secret: "their-secret",
+    only_with: { claim: "department", is: "sales" },
+    lets_in: "everybody",
+  });
+  const theirs = (change: object) => ask(page, hallkeep, "PATCH", `/outside-logins/${id}`, change);
+  const now = () => ask<Login>(page, hallkeep, "GET", `/outside-logins/${id}`);
+
+  // The claim and what it has to say are one thing: their text never comes to stand beside this name.
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  await expect(page.getByLabel("What it has to say")).toHaveValue("sales");
+  await theirs({ only_with: { claim: "department", is: "engineering" } });
+  await page.getByLabel("A claim that everybody must have").fill("team");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(beside(page)).toContainText("department, engineering");
+  await shown(page, "outside-meanwhile");
+  expect((await now()).only_with).toEqual({ claim: "department", is: "engineering" });
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+
+  // Kept, and somebody else said meanwhile that nobody new comes in: that stands.
+  await page.getByLabel("Client ID").fill("second");
+  await page.getByText("Keep letting in everybody who comes by it").click();
+  await theirs({ lets_in: "here_or_invited" });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("radio", { name: "People who are here or invited" })).toBeChecked();
+  await expect(page.getByText("Keep letting in everybody")).toHaveCount(0);
+  await expect.poll(async () => (await now()).lets_in).toBe("here_or_invited");
 });

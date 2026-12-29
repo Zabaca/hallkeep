@@ -57,6 +57,8 @@ export const words = {
     secretKept: "Leave it empty to keep the one that is there. It is never shown.",
     secretNone: "It is kept sealed, and never shown again.",
     secretAgain: "Type the secret again.",
+    letInMeanwhile:
+      "Somebody else let everybody in meanwhile. Say whether that stays, then save again.",
     tryTitle: "Try it",
     tryIt: "Try it with an account of yours",
     tryAgain: "Try it again",
@@ -67,9 +69,7 @@ export const words = {
     save: "Save",
     busy: "Saving…",
     form: (name: string) => `Settings of ${name}`,
-    whileOn:
-      "While it is on, only what it is called and its secret change. Turn it off for the rest.",
-    ownerSecret: "Another secret for one that is on takes an owner.",
+    whileOn: "While it is on, only what it is called changes. Turn it off for the rest.",
     domain: "Your company's domain at Google",
     everybody: "Everybody with a Google account",
     letsIn: "Who may come in",

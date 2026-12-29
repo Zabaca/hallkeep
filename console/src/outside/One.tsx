@@ -17,8 +17,14 @@ import { Settings } from "./Settings.tsx";
 
 const under = (login: Login) => {
   const stage = stageOf(login);
-  if (stage !== "ready") return words.one.under[stage];
-  return words.one.under.ready(theDate(login.tried_at ?? ""));
+  if (stage === "saml") return words.one.under.saml;
+  const is =
+    stage === "ready"
+      ? words.one.under.ready(theDate(login.tried_at ?? ""))
+      : words.one.under[stage];
+  // The server says why nobody can sign in with one that is off, for as long as that is so.
+  const why = login.notes.find((note) => note.code === "only_to_try")?.detail;
+  return why === undefined ? is : `${is} ${why}`;
 };
 
 /** One outside login: what is to be done with it next, and then what is set. */

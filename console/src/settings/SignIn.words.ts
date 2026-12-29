@@ -9,7 +9,7 @@ export const words = {
   email_code: "A code by mail",
   emailNote: "Whoever reads their mail gets in.",
   outside_login: "Another login",
-  outsideNote: "It counts while an outside login is on. Each is turned on under Outside logins.",
+  outsideNote: "Set through the API. It is not in use yet.",
   secondGroup: "Second step",
   second: "Ask for a second step",
   secondNote: "After a password or a code by mail.",
