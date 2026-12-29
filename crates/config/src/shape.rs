@@ -757,6 +757,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("let_people_sign_up.domains", "As for letting them."),
     ("let_people_sign_up.waits", "As for letting them."),
+    ("let_people_sign_up.own", "As for letting them."),
+    (
+        "let_people_sign_up.keeps_apart",
+        "It is somebody's word on the app, given each time, and nothing that stays.",
+    ),
     ("stop_sign_up", "As for letting them."),
     (
         "make_customer",

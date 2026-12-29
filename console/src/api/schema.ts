@@ -924,7 +924,7 @@ export interface paths {
         put?: never;
         /**
          * Lets anybody sign up to an app by themselves, once they have shown an email address by a code.
-         * @description The first time it makes an organization for them, called "Customers of" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With "domains" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With "waits" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do. Needs the permission `manage_apps`.
+         * @description The first time it makes an organization for them, called "Customers of" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With "domains" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With "waits" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With "own" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that "make_customer" makes, and this organization sees what it is called and who there uses the app. That needs "keeps_apart", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by "organization". Whoever is invited to one that is there already is offered that one first. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do. Needs the permission `manage_apps`.
          */
         post: operations["let_people_sign_up"];
         /**
@@ -7259,6 +7259,11 @@ export interface components {
             open: boolean;
             organization: components["schemas"]["Short"] | null;
             /**
+             * @description Whether each who signs up makes an organization of their own, and is its owner.
+             * @example false
+             */
+            own: boolean;
+            /**
              * Format: date-time
              * @description Since when they can. Null while they cannot.
              * @example 2026-08-23T09:30:00Z
@@ -7292,11 +7297,23 @@ export interface components {
              */
             domains?: string[];
             /**
+             * @description Your word that the app keeps its customers apart: all that it has is kept by the `organization` that it is told
+             *     with each sign-in, and is found by that. An app that asks the library for a session at an organization, and
+             *     keeps what it has by the id of that, does so. It has to be true each time that `own` begins to hold, also when
+             *     it is turned on again, and is not kept. Whoever says yes to an agent reads it.
+             */
+            keeps_apart?: boolean;
+            /** @description Whether each who signs up makes an organization of their own, and is its owner. Left out, it stays as it is. */
+            own?: boolean;
+            /**
              * @description Who is to own the organization of those who sign up. They get a letter with an invitation. It is needed
-             *     the first time, and later it changes nothing.
+             *     the first time, and later it changes nothing. With `own` nobody is needed, and it changes nothing either.
              */
             owner?: string;
-            /** @description Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is. */
+            /**
+             * @description Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is. It
+             *     cannot be true with `own`, since nobody else is there.
+             */
             waits?: boolean;
         };
         /**
@@ -14942,6 +14959,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "own": false,
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true
@@ -15009,6 +15027,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "own": false,
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true
@@ -15132,6 +15151,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "own": false,
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true

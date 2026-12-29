@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignUp>(),
             turn_on,
         )
-        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
+        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With \"own\" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that \"make_customer\" makes, and this organization sees what it is called and who there uses the app. That needs \"keeps_apart\", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by \"organization\". Whoever is invited to one that is there already is offered that one first. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
         .takes::<SignUpToOpen>(),
         Route::inside(
             Method::DELETE,
@@ -60,16 +60,26 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 #[allow(dead_code, reason = "it describes what `turn_on` reads")]
 pub struct SignUpToOpen {
     /// Who is to own the organization of those who sign up. They get a letter with an invitation. It is needed
-    /// the first time, and later it changes nothing.
+    /// the first time, and later it changes nothing. With `own` nobody is needed, and it changes nothing either.
     #[schema(nullable = false)]
     owner: Option<String>,
     /// Only addresses at these domains can sign up, each meant exactly and nothing below it. An empty list means
     /// every address. Left out, it stays as it is, also from before it was turned off.
     #[schema(nullable = false, max_items = 100)]
     domains: Option<Vec<String>>,
-    /// Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is.
+    /// Whether whoever signs up waits until somebody there gives them access. Left out, it stays as it is. It
+    /// cannot be true with `own`, since nobody else is there.
     #[schema(nullable = false)]
     waits: Option<bool>,
+    /// Whether each who signs up makes an organization of their own, and is its owner. Left out, it stays as it is.
+    #[schema(nullable = false)]
+    own: Option<bool>,
+    /// Your word that the app keeps its customers apart: all that it has is kept by the `organization` that it is told
+    /// with each sign-in, and is found by that. An app that asks the library for a session at an organization, and
+    /// keeps what it has by the id of that, does so. It has to be true each time that `own` begins to hold, also when
+    /// it is turned on again, and is not kept. Whoever says yes to an agent reads it.
+    #[schema(nullable = false)]
+    keeps_apart: Option<bool>,
 }
 
 /// Whether people can sign up to an app by themselves.
@@ -82,7 +92,8 @@ pub struct SignUp {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2026-08-23T09:30:00Z")]
     since: Option<OffsetDateTime>,
-    /// Where whoever signs up belongs. Null until it was turned on for the first time.
+    /// The organization that whoever signs up goes into. It stays while each makes their own, and nobody new goes into
+    /// it then. Null until there is one.
     #[schema(required = true)]
     organization: Option<Short>,
     /// Of which domains an address has to be. Empty when each can sign up.
@@ -91,6 +102,9 @@ pub struct SignUp {
     /// Whether whoever signs up waits until somebody there gives them access.
     #[schema(example = true)]
     waits: bool,
+    /// Whether each who signs up makes an organization of their own, and is its owner.
+    #[schema(example = false)]
+    own: bool,
     /// How many have signed up and wait for that.
     #[schema(example = 3)]
     waiting: u64,
@@ -112,6 +126,7 @@ impl SignUp {
                 .into
                 .map(|into| Short::of(into, OrganizationId::as_uuid)),
             waits: set.rules.waits_for_a_yes(),
+            own: set.rules.own,
             domains: set.rules.domains.into_iter().collect(),
             waiting: set.waiting,
             notes,
@@ -144,11 +159,13 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 impl From<SignUpFailure> for Problem {
     fn from(why: SignUpFailure) -> Self {
         match why {
-            SignUpFailure::HasToKeepApart => Self::new(
+            SignUpFailure::HasToKeepApart => Fault::new(
+                "keeps_apart",
                 Code::HasToKeepApart,
                 "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it looks at the person alone, whoever was ended at one customer gets back what they had there once they have made another. Nothing was changed.",
-                "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so.",
-            ),
+                "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so with \"keeps_apart\".",
+            )
+            .as_problem(),
             SignUpFailure::NobodySaysYes => Self::new(
                 Code::NobodySaysYes,
                 "Whoever signs up would make an organization of their own and wait there for a yes, and nobody else is there to say it. Nothing was changed.",
@@ -184,9 +201,8 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let change = SignUpRulesChange {
         domains: domains.map(|all| all.into_iter().collect()),
         waits: body.may("waits", flag),
-        // Neither can be said here yet, so nobody turns it on.
-        own: None,
-        keeps_apart: false,
+        own: body.may("own", flag),
+        keeps_apart: body.may("keeps_apart", flag) == Some(true),
     };
     body.done(Some(()))?;
     if !call.post.has_server() {
@@ -198,10 +214,12 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     }
     let was = call.storage.sign_up_set(&call.by, &app).await;
     let was = was.map_err(failed)?;
-    let new = match (&was.into, owner) {
-        (Some(_), _) => None,
-        (None, None) => return Err(needs_owner()),
-        (None, Some(owner)) => Some(for_them(&call, &was, owner).await?),
+    // Whoever makes one of their own is its owner, so there is none to make here.
+    let has_one = was.into.is_some() || change.own.unwrap_or(was.rules.own);
+    let new = match (has_one, owner) {
+        (true, _) => None,
+        (false, None) => return Err(needs_owner()),
+        (false, Some(owner)) => Some(for_them(&call, &was, owner).await?),
     };
     let set = call
         .storage

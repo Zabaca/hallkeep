@@ -3,8 +3,8 @@
 use serde_json::json;
 
 use super::known::{ROBIN, press, send, sent_by};
-use crate::support::{Browser, Page, Passkey, SCRIPT_LOST};
-use crate::{KIM, Place};
+use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, field};
+use crate::{HERE, KIM, Place};
 
 const JOIN: &str = "/sign-up/as-i-am/join";
 const HILLSIDE: &str = "Hillside Garage";
@@ -443,4 +443,149 @@ async fn whoever_makes_a_passkey_for_it_comes_in_only_while_they_are_invited() {
     }
     let both = format!("{there}; Hillside Garage: {ROBIN} auditor 1");
     assert_eq!(place.value(THEIRS).await, both);
+}
+
+/// Whether each makes their own from now on, and how many organizations there are.
+const IS_ON: &str = "SELECT concat((SELECT count(*) FROM organizations), ' ',
+    coalesce((SELECT concat_ws(' ', on_since IS NOT NULL, own, waits, domains) FROM sign_ups), 'none'))";
+
+/// Refusal: nobody has each make their own without a word on the app, also not again after it was turned off, nor
+/// together with waiting for a yes, and then nothing is changed. No owner is asked for, and none is invited.
+#[tokio::test]
+async fn each_makes_their_own_only_by_a_word_on_the_app() {
+    let mut place = Place::new().await;
+    let at = format!("{HERE}/apps/notes/sign-up");
+    let refused = async |place: &mut Place, sent: serde_json::Value, code: &str| {
+        let was = place.value(IS_ON).await;
+        let answer = place.owner.post(&at, &sent).await;
+        assert_eq!(
+            (answer.status, answer.code().as_str()),
+            (409, code),
+            "{sent}"
+        );
+        assert_eq!(place.value(IS_ON).await, was, "{sent}");
+        answer.json()
+    };
+    let word = "has_to_keep_apart";
+    let said = refused(&mut place, json!({ "own": true }), word).await;
+    assert_eq!(said["field"], "keeps_apart", "{said}");
+    let detail = said["detail"].as_str().unwrap();
+    let says = "whoever was ended at one customer gets back what they had there";
+    assert!(detail.contains(says), "{detail}");
+    let sent = json!({ "own": true, "keeps_apart": false, "owner": KIM });
+    refused(&mut place, sent, word).await;
+    let sent = json!({ "own": true, "keeps_apart": true, "waits": true });
+    refused(&mut place, sent, "nobody_says_yes").await;
+    assert_eq!(place.value(IS_ON).await, "1 none");
+
+    let sent = json!({ "own": true, "keeps_apart": true, "owner": KIM });
+    let on = place.owner.post(&at, &sent).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    let on = on.json();
+    assert_eq!(
+        (&on["open"], &on["own"], &on["waits"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
+    assert_eq!(
+        (&on["organization"], &on["notes"]),
+        (&json!(null), &json!([]))
+    );
+    assert_eq!(place.value(IS_ON).await, "1 t t f {}");
+    assert_eq!(place.value("SELECT count(*) FROM invitations").await, "0");
+    // While it holds nothing has to be said again, and what is said of the rest holds.
+    let on = place
+        .owner
+        .post(&at, &json!({ "domains": ["example.com"] }))
+        .await;
+    assert_eq!((on.status, &on.json()["own"]), (200, &json!(true)));
+    refused(&mut place, json!({ "waits": true }), "nobody_says_yes").await;
+
+    let off = place.owner.delete(&at).await.json();
+    assert_eq!((&off["open"], &off["own"]), (&json!(false), &json!(true)));
+    refused(&mut place, json!({}), word).await;
+    refused(&mut place, json!({ "own": true }), word).await;
+    let on = place.owner.post(&at, &json!({ "keeps_apart": true })).await;
+    assert_eq!((on.status, &on.json()["own"]), (200, &json!(true)));
+
+    // For one that all go into somebody has to own it, as if there had been nothing before.
+    let one = place.owner.post(&at, &json!({ "own": false })).await;
+    assert_eq!(
+        (one.status, one.code().as_str()),
+        (422, "field_missing"),
+        "{}",
+        one.body
+    );
+    let one = place
+        .owner
+        .post(&at, &json!({ "own": false, "owner": KIM }))
+        .await;
+    assert_eq!(
+        (one.status, &one.json()["own"]),
+        (200, &json!(false)),
+        "{}",
+        one.body
+    );
+    assert_eq!(place.value(IS_ON).await, "2 t f f {example.com}");
+}
+
+/// Refusal: an organization that somebody made by signing up has nobody make their own by its apps, whatever is said.
+#[tokio::test]
+async fn whoever_signed_up_has_nobody_make_customers_of_their_own() {
+    let place = Place::own().await;
+    let mut kim = place.kim_makes_hillside().await;
+    let hillside = format!("SELECT name FROM organizations WHERE title = '{HILLSIDE}'");
+    let hillside = place.value(&hillside).await;
+    let at = format!("/api/v1/organizations/{hillside}/apps");
+    let bills = json!({ "name": "bills", "title": "Bills",
+        "oidc": { "redirect_addresses": ["https://bills.example.com/callback"] } });
+    let added = kim.post(&at, &bills).await;
+    assert_eq!(added.status, 201, "{}", added.body);
+    let at = format!("{at}/bills/sign-up");
+    let sent = json!({ "own": true, "keeps_apart": true });
+    let refused = kim.post(&at, &sent).await;
+    assert_eq!(
+        (refused.status, refused.code().as_str()),
+        (409, "made_by_signing_up"),
+        "{}",
+        refused.body
+    );
+    assert_eq!(place.value(IS_ON).await, "2 t t f {}");
+}
+
+/// Refusal R26: an agent's word on the app is not enough, whatever its organization lets agents do. Whoever says yes
+/// reads that word, and who could come back.
+#[tokio::test]
+async fn an_agent_has_each_make_their_own_only_with_a_persons_yes() {
+    let mut place = Place::new().await;
+    place
+        .run("UPDATE organizations SET agents_need_approval = false")
+        .await;
+    let new = json!({ "agent": "ops-agent", "role": "admin" });
+    let key = place.owner.post(&format!("{HERE}/keys"), &new).await.json();
+    let mut agent = place.server.browser();
+    let key = format!("Bearer {}", key["secret"].as_str().unwrap());
+    agent.headers.insert("authorization", key.parse().unwrap());
+    let at = format!("{HERE}/apps/notes/sign-up");
+    let refused = agent.post(&at, &json!({ "own": true })).await;
+    assert_eq!(refused.code(), "has_to_keep_apart", "{}", refused.body);
+    let sent = json!({ "own": true, "keeps_apart": true });
+    let asked = agent.post(&at, &sent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    assert_eq!(place.value(IS_ON).await, "1 none");
+    let asked = asked.json();
+    let page = asked["approval"]["page"].as_str().unwrap();
+    let page = page.strip_prefix(ISSUER).unwrap().to_owned();
+    let shown = place.owner.get(&page).await;
+    for said in [
+        "makes an organization of their own",
+        "Whoever asks for this says that the app keeps its customers apart by",
+        "whoever was ended at one customer gets back what they had there",
+    ] {
+        assert!(shown.body.contains(said), "{said}: {}", shown.body);
+    }
+    let seen = field(&shown.body, "seen");
+    let yes = [("seen", seen.as_str()), ("answer", "yes")];
+    let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    assert_eq!(place.value(IS_ON).await, "1 t t f {}");
 }
