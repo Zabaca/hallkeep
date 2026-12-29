@@ -1964,7 +1964,12 @@ mod tests {
     #[tokio::test]
     async fn two_apps_come_to_one_place_by_a_role_that_reaches_who_shares_a_name() {
         for how in Gets::ALL {
-            for who in ["an admin", "a stranger", "the same"] {
+            for who in [
+                "an admin",
+                "a stranger",
+                "a stranger by another name",
+                "the same",
+            ] {
                 let fixture = shown().await;
                 let (store, a) = (&fixture.store, &fixture.a);
                 let (by, owner) = an_admin_and_an_owner(&fixture).await;
@@ -1974,6 +1979,15 @@ mod tests {
                     _ => &a.member,
                 };
                 let [first, second] = two_places(&fixture, &by, other).await;
+                if who == "a stranger by another name" {
+                    // Nobody here knows what they are called, so nobody can say that they are not the same.
+                    let Ref::Id(app) = second else { panic!() };
+                    remember(&fixture, a, app, "zoe", 1, &fixture.b.member).await;
+                    let change = how.change();
+                    let done = store.change_saml_app(&by, &second, None, &change).await;
+                    assert_eq!(done.map(drop), above(), "{how:?} {who}");
+                    continue;
+                }
                 if let Ref::Id(first) = first
                     && how == Gets::AddressOfOneGone
                 {
@@ -2009,6 +2023,64 @@ mod tests {
                 let changed = store.change_saml_app(&by, &second, None, &anyway).await;
                 changed.unwrap();
             }
+        }
+    }
+
+    /// Refusal R44. What was settled with an app is settled for the id that it had then, and not for what it knew under
+    /// another one.
+    #[tokio::test]
+    async fn a_word_about_an_app_is_none_of_what_it_knew_under_another_id() {
+        const BEFORE: &str = "https://before.example.com/saml";
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, owner) = an_admin_and_an_owner(&fixture).await;
+        let first = add(store, &by, &new("first", connection(OTHER, BEFORE))).await;
+        let app = first.unwrap().app.id;
+        let first = Ref::Id(app);
+        remember(&fixture, a, app, "boss", 1, &a.member).await;
+        let moves = SamlChange {
+            id: Some(ID.to_owned()),
+            ..answers_at(ANSWERS)
+        };
+        store
+            .change_saml_app(&by, &first, None, &moves)
+            .await
+            .unwrap();
+        let shared = is_boss(&fixture, &owner, &first, &a.shared, &[], None).await;
+        shared.unwrap();
+        let second = add(store, &by, &new("second", connection(ID, SECOND))).await;
+        let app = second.unwrap().app.id;
+        let second = Ref::Id(app);
+        let mine = is_boss(&fixture, &owner, &second, &a.admin, &[&a.shared], None).await;
+        mine.unwrap();
+        has_access(&fixture, &second, &a.admin).await;
+        assert!(comes_as(&fixture, &second, &a.admin).await.is_some());
+
+        let to = answers_at(BEFORE);
+        let moved = store.change_saml_app(&by, &second, None, &to).await;
+        assert_eq!(moved.map(drop), above());
+        let moved = store.change_saml_app(&owner, &second, None, &to).await;
+        moved.unwrap();
+        assert_eq!(comes_as(&fixture, &second, &a.admin).await, None);
+    }
+
+    /// Refusal R44. The word of two accounts is over once one of them had another id, whoever of the two said it.
+    #[tokio::test]
+    async fn an_id_that_comes_back_brings_no_word_along() {
+        let fixture = shown().await;
+        let store = &fixture.store;
+        let by = admin(&fixture, &fixture.a).await;
+        let [first, second] = beside(&fixture, &by, Beside::Says(SECOND)).await;
+        let Ref::Id(second) = second else { panic!() };
+        let said = async || {
+            let same = store.saml_same_id(&by, second).await.unwrap();
+            same.into_iter().map(|(_, said)| said).collect::<Vec<_>>()
+        };
+        assert_eq!(said().await, [true]);
+        for (id, is) in [(OTHER, vec![]), (ID, vec![false])] {
+            let changed = store.change_saml_app(&by, &first, None, &with_id(id)).await;
+            changed.unwrap();
+            assert_eq!(said().await, is, "{id}");
         }
     }
 
