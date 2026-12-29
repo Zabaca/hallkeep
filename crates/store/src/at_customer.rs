@@ -541,13 +541,15 @@ mod tests {
     };
     use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref, Thing};
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, Whose, Work};
+    use hallkeep_core::{NameParts, NewMeans, NewPasskey, NewPerson, NotAllowed, PersonId};
+    use sqlx::{AssertSqlSafe, Executor};
     use uuid::Uuid;
 
     use super::*;
     use crate::customers::ByAddress;
     use crate::customers::tests::{customer, full, key};
     use crate::invitations::tests::joins;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, patient, until};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -1018,5 +1020,186 @@ mod tests {
         let answered = store.invite_to_app(&there.key, &new, now()).await;
         let refused = Error::Management(Failure::TheirAdminDecides);
         assert_eq!(answered.map(drop), Err(refused));
+    }
+
+    /// Refusal R58: whoever was ended and belongs nowhere any more is not taken in by the key's invitation as
+    /// somebody new, at an address that they have shown to be theirs.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_takes_in_no_ended_person_as_somebody_new() {
+        for (renamed, written, admins) in [
+            (false, "robin.home@example.com", false),
+            (true, ADDRESS, false),
+            (false, "robin.home@example.com", true),
+        ] {
+            let there = there().await;
+            let store = &there.fixture.store;
+            let person = there.fixture.a.member.person.as_uuid();
+            let shown = format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{person}', '{written}', now())"
+            );
+            there.fixture.database.run(shown).await;
+            if renamed {
+                let sql = format!(
+                    "UPDATE memberships SET address = 'robin.new@example.com' WHERE id = '{}'",
+                    there.robin.as_uuid()
+                );
+                there.fixture.database.run(sql).await;
+            }
+            let ended = store.end_membership(&there.admin, there.robin, now()).await;
+            ended.unwrap();
+            let everywhere = format!(
+                "UPDATE memberships SET ended_at = now() WHERE person_id = '{person}' AND ended_at IS NULL"
+            );
+            there.fixture.database.run(everywhere).await;
+            let letter = |hash: u8| {
+                let id = JobId::new();
+                let job = NewJob {
+                    id,
+                    whose: Whose::Organization(there.id),
+                    app: None,
+                    key: id.to_string(),
+                    work: Work::SendMail,
+                    sealed: Some(vec![1]),
+                };
+                let through = MailRoute::Installation;
+                NewLink {
+                    hash: [hash; 32],
+                    letter: Some(Letter { job, through }),
+                    handed: false,
+                }
+            };
+            let new = InvitesToApp {
+                address: written.to_owned(),
+                link: letter(83),
+                ..there.invitation()
+            };
+            let invited = store.invite_to_app(&there.key, &new, now()).await;
+            invited.unwrap();
+            let mut link = new.link.hash;
+            if admins {
+                let id = format!(
+                    "SELECT id FROM invitations WHERE organization_id = '{}' AND address = '{written}'",
+                    there.id
+                );
+                let id = there.fixture.database.value(id).await;
+                let id = InvitationId::from_uuid(id.parse().unwrap());
+                let again = letter(84);
+                let sent = store.invite_again(&there.admin, id, &again, now()).await;
+                sent.unwrap();
+                link = again.hash;
+            }
+            let new = NewPerson {
+                id: PersonId::new(),
+                name: "Robin".to_owned(),
+                parts: NameParts::default(),
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![7; 16],
+                    credential: r#"{"counter": 1}"#.to_owned(),
+                    name: "First".to_owned(),
+                }),
+            };
+            let joined = store.join_as_new(link, &new, now()).await;
+            let expected = if admins {
+                Accepted::Joined
+            } else {
+                Accepted::LinkOver
+            };
+            assert_eq!(joined, Ok(expected), "{written} {admins}");
+        }
+    }
+
+    /// The key is ended, the app closed there, the app turned off or the customer ended while a change of the key
+    /// waits for its turn: the change is asked again and does nothing.
+    #[tokio::test]
+    async fn what_happens_while_a_change_of_the_key_waits_stops_it() {
+        let customer = Error::Management(Failure::NotFound(Thing::Customer));
+        for what in [
+            "key ended",
+            "app off",
+            "closed",
+            "not made for it",
+            "customer ended",
+        ] {
+            let there = there().await;
+            there.by_name().await;
+            let (store, id) = (&patient(&there.fixture.store), there.id);
+            let app = there.fixture.a.app.as_uuid();
+            let database = &there.fixture.database;
+            let mut holds = database.superuser().await;
+            let hold =
+                format!("BEGIN; SELECT FROM organizations WHERE id = '{id}' FOR NO KEY UPDATE");
+            holds.execute(AssertSqlSafe(hold)).await.unwrap();
+
+            let other = InvitesToApp {
+                address: "new@example.com".to_owned(),
+                ..there.invitation()
+            };
+            let invites = tokio::spawn({
+                let (store, key) = (store.clone(), there.key.clone());
+                async move { store.invite_to_app(&key, &other, now()).await.map(drop) }
+            });
+            let waiting = "SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            let held = async || database.value(waiting).await == "1";
+            until("the change waits", held).await;
+            let gives = tokio::spawn({
+                let (store, key, robin) = (store.clone(), there.key.clone(), there.robin);
+                async move { store.give_app(&key, robin, None).await.map(drop) }
+            });
+            let takes = tokio::spawn({
+                let (store, key, robin) = (store.clone(), there.key.clone(), there.robin);
+                async move { store.take_app(&key, robin).await }
+            });
+            // Each waits for the database or for its turn.
+            let all = async || {
+                let locked: usize = database.value(waiting).await.parse().unwrap();
+                let turns = &store.turns;
+                locked + turns.changes_waiting(id.as_uuid()) + turns.waiting(id.as_uuid()) == 3
+            };
+            until("all three wait", all).await;
+
+            let (sql, refused) = match what {
+                "key ended" => (
+                    format!(
+                        "UPDATE keys SET ended_at = now() WHERE id = '{}'",
+                        there.key.key().as_uuid()
+                    ),
+                    Error::NotAllowed(NotAllowed::Permission),
+                ),
+                "app off" => (
+                    format!("UPDATE apps SET disabled_at = now() WHERE id = '{app}'"),
+                    Error::Management(Failure::CustomerAppOff),
+                ),
+                "closed" => (
+                    format!("DELETE FROM app_organizations WHERE served_organization_id = '{id}'"),
+                    customer.clone(),
+                ),
+                "not made for it" => (
+                    format!(
+                        "SET session_replication_role = replica;
+                        UPDATE app_organizations SET made_for_app = false WHERE served_organization_id = '{id}';
+                        SET session_replication_role = origin"
+                    ),
+                    customer.clone(),
+                ),
+                _ => (
+                    format!("INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{id}', now())"),
+                    Error::Ended,
+                ),
+            };
+            database.run(sql).await;
+            let rows = format!(
+                "SELECT concat((SELECT string_agg(t::text, ' ' ORDER BY id) FROM access t
+                    WHERE organization_id = '{id}'), (SELECT count(*) FROM audit_log),
+                    (SELECT count(*) FROM invitations), (SELECT count(*) FROM jobs))"
+            );
+            let before = database.value(rows.clone()).await;
+            holds.execute("COMMIT").await.unwrap();
+            for change in [invites, gives, takes] {
+                assert_eq!(change.await.unwrap(), Err(refused.clone()), "{what}");
+            }
+            assert_eq!(database.value(rows).await, before, "{what}");
+        }
     }
 }

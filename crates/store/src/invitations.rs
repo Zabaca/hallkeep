@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::called::{Called, if_name_in};
+use crate::customers::ByAddress;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
@@ -303,6 +304,15 @@ impl Invitations for Store {
             };
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
+            }
+            // Nor does the key's take in as somebody new whoever was ended here, as with signing up.
+            let mut tx = tx;
+            if used.by_app_key {
+                let brought;
+                (tx, brought) = tx.brought_by(&used.address, now).await?;
+                if matches!(brought, ByAddress::WasThere) {
+                    return Ok((tx.anywhere(), Accepted::LinkOver));
+                }
             }
             let brings = Brings {
                 person: new.id,
