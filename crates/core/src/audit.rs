@@ -1985,6 +1985,18 @@ mod tests {
             ),
             // 44
             (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
+            ),
+            (
                 Event::OutsideLoginAdded {
                     login: google.clone(),
                     set_up: bare,
@@ -2022,18 +2034,6 @@ mod tests {
                     set_up: whole,
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
-            ),
-            (
-                Event::OrganizationEnded {
-                    organization: organization(),
-                },
-                json!({ "kind": "organization_ended", "organization": northwind }),
-            ),
-            (
-                Event::OrganizationBroughtBack {
-                    organization: organization(),
-                },
-                json!({ "kind": "organization_brought_back", "organization": northwind }),
             ),
             (
                 Event::SignUpTurnedOn {
