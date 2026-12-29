@@ -40,12 +40,12 @@ const letIn = (page: Page, who: string, label: string) =>
   offered(page).getByRole("listitem").filter({ hasText: who }).getByRole("button", { name: label, exact: true });
 const find = (page: Page) => beside(page).getByLabel("Let someone in");
 
-test("an app of another organization is found, given with a role, taken away and given up", async ({
+test("an app of another organization is found, and given with a role and without", async ({
   hallkeep,
   device: _,
   page,
 }) => {
-  const { home, notes, theirs, ours } = await opened(hallkeep, page);
+  const { home, notes } = await opened(hallkeep, page);
   await page.goto(`${home}/apps`);
   await expect(others(page).getByRole("listitem")).toHaveCount(2);
   await others(page).getByRole("button", { name: /Notes/ }).click();
@@ -75,6 +75,12 @@ test("an app of another organization is found, given with a role, taken away and
   await page.goto(`${home}/apps?open=app.${notes}`);
   await expect(title(page)).toHaveText("Notes");
   await expect(beside(page).getByText("App from another organization")).toBeVisible();
+});
+
+test("one that is renamed and turned off, taken away and given up", async ({ hallkeep, device: _, page }) => {
+  const { home, notes, people, theirs, ours } = await opened(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/access", { app: notes, person: people.get("Ana Duarte"), role: "editor" });
+  await ask(page, hallkeep, "POST", "/access", { app: notes, group: "front-desk" });
 
   // The other organization calls it something else, and turns it off.
   theirs();
