@@ -391,7 +391,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 18);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 19);
     }
 
     #[test]
