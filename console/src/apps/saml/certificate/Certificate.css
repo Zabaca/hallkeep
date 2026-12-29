@@ -20,7 +20,7 @@
 .certificate-apps > li + li {
   border-block-start: 1px solid var(--rule);
 }
-.certificate-said:empty {
+.certificate-said:not(:has(p)) {
   display: none;
 }
 .certificate-steps {

@@ -63,9 +63,9 @@ test("each app goes over to a new certificate by itself, and back, and then the 
 
   await make(page).click();
   await expect(page.getByText("Each app still uses the old one")).toBeVisible();
-  await expect(beside(page).getByRole("status").first()).toBeFocused();
+  await expect(page.locator(":focus")).toContainText("The new certificate is made.");
   await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
-  await expect(row(page, "Notes")).toContainText("The old one. Nobody can use it");
+  await expect(row(page, "Notes")).toContainText("The old one. Nobody of Northwind Dental can use it");
   await expect(page.getByRole("button", { name: /The certificate that apps trust/ })).toContainText(
     "2 apps still use the old one",
   );
@@ -106,7 +106,7 @@ test("each app goes over to a new certificate by itself, and back, and then the 
     await page.getByRole("button", { name: `${app} has it: use the new one` }).click();
     await expect(page.getByText(`${app} is answered with the new certificate now.`)).toBeVisible();
   }
-  await expect(beside(page)).toContainText("All 2 apps use the new certificate");
+  await expect(beside(page)).toContainText("All 2 apps are answered with the new certificate");
   await page.getByRole("button", { name: "End the old certificate" }).click();
   await page.getByRole("button", { name: "Yes, end the old one" }).click();
   await expect(page.getByText("The old certificate is ended.")).toBeVisible();
@@ -134,7 +134,7 @@ test("when somebody may have the key, all go over at once, after a tick that say
 
   await page.getByRole("checkbox", { name: /nobody gets in to these 2 until each has/ }).check();
   await yes.click();
-  await expect(page.getByText("The old key is ended, and 2 apps let nobody in until")).toBeVisible();
+  await expect(page.getByText("Take its certificate out of every app, 2 in all")).toBeVisible();
   const { keys } = await login(page, hallkeep);
   expect(keys.length).toBe(1);
   expect(keys[0]?.id).not.toBe(stolen?.id);
@@ -155,8 +155,141 @@ test("when somebody may have the key, all go over at once, after a tick that say
   await expect(beside(page)).toContainText("This is about the old one.");
   await page.getByRole("checkbox", { name: /nobody gets in to Notes until it has/ }).check();
   await page.getByRole("button", { name: "Yes, change Notes now and end the old key" }).click();
-  await expect(page.getByText("The old key is ended, and 1 app lets nobody in until")).toBeVisible();
+  // Wiki went over before, and trusts the old one still.
+  await expect(page.getByText("Take its certificate out of every app, 2 in all")).toBeVisible();
+  await expect(page.getByText("which stands below, into Notes: before that nobody gets in there.")).toBeVisible();
   expect((await login(page, hallkeep)).keys.length).toBe(1);
+  wiki.stop();
+});
+
+test("a theft that stops halfway says so, and ends as one that does not stop", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { wiki, certificate } = await two(hallkeep, page);
+  const told = page.getByText(
+    /Take its certificate out of every app, 2 in all: .* which stands below, into each of them: before that/,
+  );
+  // The end fails, and then it is the answer to the signing that is lost.
+  const stops = [
+    { at: "**/saml/keys/*", method: "DELETE", isDone: false },
+    { at: "**/saml/keys/*/sign", method: "POST", isDone: true },
+  ];
+  for (const { at, method, isDone } of stops) {
+    const [stolen] = (await login(page, hallkeep)).keys;
+    await page.goto(certificate);
+    await unfold(page, "Somebody may have the key");
+    await page.getByRole("checkbox", { name: /nobody gets in to these 2/ }).check();
+    await page.route(at, async (route) => {
+      if (route.request().method() !== method) return route.fallback();
+      if (isDone) await route.fetch();
+      await route.abort();
+    });
+    await page.getByRole("button", { name: "Yes, change all 2 now and end the old key" }).click();
+    await expect(page.getByText("The old key is not ended yet.")).toBeVisible();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(told).toHaveCount(0);
+    expect((await login(page, hallkeep)).keys.map((key) => key.id)).toContain(stolen?.id);
+    await page.unroute(at);
+    await page.getByRole("button", { name: "Yes, end the old key now" }).click();
+    await expect(told).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const { keys } = await login(page, hallkeep);
+    expect(keys.length).toBe(1);
+    expect(keys[0]?.id).not.toBe(stolen?.id);
+  }
+  wiki.stop();
+});
+
+test("what is refused since somebody else was quicker stays on the page", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { wiki, certificate } = await two(hallkeep, page);
+  await page.goto(certificate);
+  await make(page).click();
+  await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
+  const { keys } = await login(page, hallkeep);
+  const [now, old] = ["active", "former"].map((state) => keys.find((key) => key.state === state)?.id);
+  const sign = (id: string | undefined, how: object) =>
+    ask(page, hallkeep, "POST", `/saml/keys/${id}/sign`, how);
+  const refused = async (title: string) => {
+    await expect(page.getByRole("alert")).toContainText(title);
+    await expect(page.locator(":focus")).toContainText(title);
+  };
+  await sign(now, {});
+  await page.goto(certificate);
+  await page.getByRole("button", { name: "End the old certificate" }).click();
+  await sign(old, { app: "wiki" });
+  await page.getByRole("button", { name: "Yes, end the old one" }).click();
+  await refused("The key for SAML is in use");
+  await expect(beside(page)).toContainText("1 of 2 apps uses the new certificate");
+
+  await sign(now, {});
+  await page.goto(certificate);
+  await expect(page.getByRole("button", { name: "Put Wiki back to the old one" })).toBeVisible();
+  await ask(page, hallkeep, "DELETE", `/saml/keys/${old}`);
+  await page.getByRole("button", { name: "Put Wiki back to the old one" }).click();
+  await refused("There is no such key for SAML here");
+  await expect(make(page)).toBeVisible();
+  wiki.stop();
+});
+
+test("whoever comes later finds a theft that stopped halfway, and the way to its end", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { wiki, certificate } = await two(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/saml/keys");
+  const next = (await login(page, hallkeep)).keys.find((key) => key.state === "next");
+  await ask(page, hallkeep, "POST", `/saml/keys/${next?.id}/sign`, {});
+  await page.goto(certificate);
+  await expect(beside(page)).toContainText("An app that does not have this one yet lets nobody in.");
+  await expect(beside(page)).toContainText(next?.certificate.fingerprint ?? "none");
+  await unfold(page, "Somebody may have the key");
+  await page.getByRole("button", { name: "Yes, end the old key now" }).click();
+  await expect(page.getByText("An app that does not have the new certificate, which stands below")).toBeVisible();
+  expect((await login(page, hallkeep)).keys.map((key) => key.id)).toEqual([next?.id]);
+  wiki.stop();
+});
+
+test("after all were turned back, the certificate that was made later is still the new one", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { wiki, comes, certificate } = await two(hallkeep, page);
+  await page.goto(certificate);
+  await make(page).click();
+  await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
+  const { keys } = await login(page, hallkeep);
+  const now = keys.find((key) => key.state === "active");
+  const old = keys.find((key) => key.state === "former");
+  const sign = (id: string | undefined, how: object) =>
+    ask(page, hallkeep, "POST", `/saml/keys/${id}/sign`, how);
+  await sign(old?.id, {});
+  await page.goto(certificate);
+  await expect(page.getByText("A new certificate is there, and no app uses it.")).toBeVisible();
+  await expect(beside(page)).toContainText(old?.certificate.fingerprint ?? "none");
+
+  // One of them is on the new one again, which signs for no other.
+  await sign(now?.id, { app: "wiki" });
+  await page.reload();
+  await expect(beside(page)).toContainText("1 of 2 apps uses the new certificate");
+  await expect(row(page, "Wiki")).toContainText("The new one");
+  await expect(row(page, "Notes")).toContainText("The old one");
+  await expect(beside(page)).toContainText("An app that is added now gets the old one.");
+  expect(await comes()).toContain(inside(now?.certificate.pem ?? "none"));
+  await page.goto(certificate);
+  await page.getByRole("button", { name: "Give the new one to apps that are added" }).click();
+  await expect(page.getByText("An app that is added now gets the new certificate.")).toBeVisible();
+  await expect(beside(page)).toContainText("1 of 2 apps uses the new certificate");
+  expect((await login(page, hallkeep)).apps_staying.map((app) => app.name)).toEqual(["notes"]);
+  await unfold(page, "Change Notes");
+  await expect(row(page, "Notes")).toContainText(now?.certificate.fingerprint ?? "none");
   wiki.stop();
 });
 
@@ -166,15 +299,15 @@ test("what stopped halfway goes on where it stopped", async ({ hallkeep, device:
   const sign = "**/saml/keys/*/sign";
   await page.route(sign, (route) => route.abort());
   await make(page).click();
+  await expect(page.getByText("A new certificate is there, and no app uses it.")).toBeVisible();
   await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page.getByText("A new certificate is there, and no app uses it yet.")).toBeVisible();
   await page.unroute(sign);
   await page.getByRole("button", { name: "Take it away again" }).click();
   await expect(page.getByText("The new certificate is gone.")).toBeVisible();
 
   await page.route(sign, (route) => route.abort());
   await make(page).click();
-  await expect(page.getByText("A new certificate is there, and no app uses it yet.")).toBeVisible();
+  await expect(page.getByText("A new certificate is there, and no app uses it.")).toBeVisible();
   await page.unroute(sign);
   await page.getByRole("button", { name: "Begin to use it" }).click();
   await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
@@ -209,8 +342,19 @@ test("Home and Settings say what is to be done, and only to whoever can do it", 
   await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
   await db`UPDATE saml_keys SET since = now() - interval '8 days' WHERE signs`;
   await seen("2 apps still use the old certificate.", "2 apps still use the old one");
-  await db`UPDATE saml_keys SET ends_at = now() + interval '30 days' WHERE signs`;
-  await seen("From then on, those that look at the date let nobody in.", "It ends on");
+  // The end is read from the certificate itself, so it is the answer that says another one.
+  const DAY = 24 * 60 * 60 * 1_000;
+  let ends = Date.now() + 3 * DAY;
+  await page.route("**/api/v1/organizations/*/saml", async (route) => {
+    const answer = await route.fetch();
+    const told = await answer.json();
+    const old = told.keys.find((key: { state: string }) => key.state === "former");
+    if (old.certificate !== null) old.certificate.ends_at = new Date(ends).toISOString();
+    await route.fulfill({ response: answer, json: told });
+  });
+  await seen("The certificate that 2 apps still use ends on", "One that apps use ends on");
+  ends = Date.now() - DAY;
+  await seen("The certificate that 2 apps still use ended on", "One that apps use ended on");
   await db`UPDATE saml_keys SET private_key = 'nothing' WHERE NOT signs`;
   await seen("Nobody can sign in to 2 apps: the key that they trust does not open.", "It does not open");
 
@@ -243,7 +387,7 @@ test("a key that does not open is changed for every app at once", async ({ hallk
   await expect(page.getByRole("button", { name: "Begin to use it" })).toHaveCount(0);
   await expect(page.getByText("Somebody may have the key")).toHaveCount(0);
   await page.getByRole("button", { name: "Make a new certificate and change all 2 apps now" }).click();
-  await expect(page.getByText("The old key is ended, and 2 apps let nobody in until")).toBeVisible();
+  await expect(page.getByText("Take its certificate out of every app, 2 in all")).toBeVisible();
   const { keys } = await login(page, hallkeep);
   expect(keys.length).toBe(1);
   expect(await comes()).toContain(inside(keys[0]?.certificate.pem ?? "none"));
@@ -278,7 +422,7 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkee
   await byKeyboard(page, "changing the certificate", "main");
   await unfold(page, "Change Notes");
   await page.getByRole("button", { name: "Notes has it: use the new one" }).press("Enter");
-  await expect(beside(page)).toContainText("All 2 apps use the new certificate");
+  await expect(beside(page)).toContainText("All 2 apps are answered with the new certificate");
   await see("all");
   wiki.stop();
 });

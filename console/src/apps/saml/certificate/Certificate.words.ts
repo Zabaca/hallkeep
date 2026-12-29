@@ -11,7 +11,8 @@ export const words = {
   goodNow: (day: string) => `Good until ${day}`,
   stayingNow: (n: number) => `${count(n, false)} still ${n === 1 ? "uses" : "use"} the old one`,
   closedNow: "It does not open, so people cannot sign in",
-  endsNow: (day: string) => `It ends on ${day}`,
+  endsNow: (day: string, over: boolean) => `One that apps use ${over ? "ended" : "ends"} on ${day}`,
+  twoNow: "Some apps use the old one, and some the new one",
 
   trust: (n: number, more: boolean) =>
     n === 0
@@ -28,7 +29,7 @@ export const words = {
   /** passport-saml-metadata, as it comes, does it. */
   notices:
     "Each app stays with the old one until you change it, and people notice nothing. One kind of app is different: it reads our metadata again by itself and keeps only the last certificate. Then it lets nobody in until you change it here, so change that one first.",
-  made: "A new certificate is there, and no app uses it yet.",
+  made: "A new certificate is there, and no app uses it.",
   use: "Begin to use it",
   using: "Beginning…",
   drop: "Take it away again",
@@ -44,14 +45,20 @@ export const words = {
     n === 0
       ? "No app uses the old certificate"
       : n === 1 && !more
-        ? "The 1 app uses the new certificate"
-        : `All ${more ? "" : `${n} `}apps use the new certificate`,
+        ? "The 1 app is answered with the new certificate"
+        : `All ${more ? "" : `${n} `}apps are answered with the new certificate`,
   list: "Apps that use SAML",
   isNew: "The new one",
   isNewSince: (when: string) => `The new one, since ${when}`,
   isOld: "The old one",
-  unused: "Nobody can use it",
+  off: "It is turned off",
+  /** People of other organizations may be able to, and that is not said. */
+  unused: (organization: string) => `Nobody of ${organization} can use it`,
   added: "An app that is added now gets the new one.",
+  addedOld: "An app that is added now gets the old one.",
+  giveAdded: "Give the new one to apps that are added",
+  givenAdded:
+    "An app that is added now gets the new certificate. Nothing is changed for the others.",
   oldEnds: (day: string) => `The old one ends on ${day}.`,
 
   change: (app: string) => `Change ${app}`,
@@ -66,6 +73,8 @@ export const words = {
   after: (app: string) => `Then open ${app}, and see that it lets you in.`,
   changed: (app: string) =>
     `${app} is answered with the new certificate now. Open it, and see that it lets you in. If it does not, put it back to the old one.`,
+  changedUntried: (app: string, organization: string) =>
+    `${app} is answered with the new certificate now. Nobody of ${organization} can use it, so it cannot be tried from here.`,
   open: (app: string) => `Open ${app}`,
   back: (app: string) => `Put ${app} back to the old one`,
   goingBack: "Putting it back…",
@@ -74,14 +83,14 @@ export const words = {
   finish: (n: number) =>
     n === 0
       ? "Nothing uses the old one. End it here."
-      : `Take the old certificate out of ${n === 1 ? "the app if it" : "each app that"} has both, then end it here.`,
+      : `${n === 1 ? "If the app does not have this one yet, it" : "An app that does not have this one yet"} lets nobody in. Take the old certificate out of ${n === 1 ? "the app if it" : "each app that"} has both, then end it here.`,
   end: "End the old certificate",
   endTitle: "End the old certificate?",
   endLost: "There is no way back to it: an app that does not have the new one lets nobody in.",
   endYes: "Yes, end the old one",
   ending: "Ending…",
   keep: "Keep the old one",
-  ended: "The old certificate is ended. One is left, which every app uses.",
+  ended: "The old certificate is ended. One is left, and every app is answered with it.",
 
   somebody: "Somebody may have the key",
   /** Said first, since ending the key here does not stop it. */
@@ -92,17 +101,28 @@ export const words = {
     `I know that nobody gets in to ${one === undefined ? `these ${more ? "" : `${n} `}until each` : `${one} until it`} has the new one`,
   knowNote: "Whoever is in an app already stays in, and so does somebody who came in with the key.",
   tickFirst: "Tick this first.",
-  allNow: (n: number, more: boolean, one: string | undefined) =>
-    n === 0
+  allNow: (n: number, more: boolean, one: string | undefined, isLast: boolean) =>
+    isLast
       ? "Yes, make a new one and end the old key"
-      : `Yes, change ${one ?? (more ? "all" : `all ${n}`)} now and end the old key`,
+      : n === 0
+        ? "Yes, end the old key now"
+        : `Yes, change ${one ?? (more ? "all" : `all ${n}`)} now and end the old key`,
   still: (apps: string) => `These still use the old one: ${apps}.`,
   otherKey:
     "This is about the old one. If somebody may have the key of the new one, end the old one first. Then this stands here for the one that is left.",
-  outNow: (n: number, more: boolean) =>
-    n === 0
-      ? "The old key is ended. No app trusted it."
-      : `The old key is ended, and ${count(n, more).toLowerCase()} let${n === 1 && !more ? "s" : ""} nobody in until the new certificate is there. Take the old certificate out of ${n === 1 && !more ? "it" : "each of these apps"}, and put in the new one, which stands below:`,
+  /** `all` trusted it, and `changed` are those that went over by this, which do not have the new one. */
+  outNow: (all: number, changed: readonly string[], more: boolean) => {
+    if (all === 0) return "The old key is ended. No app trusted it.";
+    const alone = all === 1 && !more;
+    const out = `The old key is ended here. Take its certificate out of ${alone ? "the app" : `every app, ${more ? `more than ${all}` : all} in all`}: until then, whoever has the key can sign in there as anybody.`;
+    if (changed.length === 0) {
+      return `${out} ${alone ? "If it does not have the new certificate, which stands below, it" : "An app that does not have the new certificate, which stands below,"} lets nobody in.`;
+    }
+    const those = changed.length >= all ? (alone ? "it" : "each of them") : changed.join(", ");
+    return `${out} Then put the new certificate, which stands below, into ${those}: before that nobody gets in there.`;
+  },
+  halfway:
+    'The old key is not ended yet. The button under "Somebody may have the key" goes on where it stopped.',
   closedAll: (n: number, more: boolean) =>
     n === 0
       ? "Make a new certificate"
@@ -111,10 +131,12 @@ export const words = {
     n === 0 ? "" : `Nobody gets in as it is. Afterwards put the new one into ${its(n)}.`,
 
   owed: {
-    ends: (day: string) =>
-      `The certificate that your apps trust for SAML ends on ${day}. From then on, those that look at the date let nobody in.`,
-    left: (n: number) =>
-      `${count(n, false)} still ${n === 1 ? "uses" : "use"} the old certificate.`,
+    ends: (day: string, over: boolean, apps: number | undefined) =>
+      `The certificate that ${apps === undefined ? "your apps trust for SAML" : `${count(apps, false)} still ${apps === 1 ? "uses" : "use"}`} ${over ? "ended" : "ends"} on ${day}. ${over ? "Those that look at the date let nobody in." : "From then on, those that look at the date let nobody in."}`,
+    left: (n: number | undefined) =>
+      n === undefined
+        ? "Some apps use the old certificate for SAML, and some the new one."
+        : `${count(n, false)} still ${n === 1 ? "uses" : "use"} the old certificate.`,
     closed: (n: number) =>
       n === 0
         ? "Nobody can sign in to an app with SAML: the key that they trust does not open."

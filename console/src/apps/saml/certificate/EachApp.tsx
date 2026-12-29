@@ -5,13 +5,26 @@ import { Handle } from "../../../app/Page.tsx";
 import { ActionButton } from "../../../kit/Button.tsx";
 import { inASentence } from "../../when.ts";
 import { words } from "./Certificate.words.ts";
-import { type App, activeOf, besideOf, goOver, type Login, type usersOf } from "./keys.ts";
+import {
+  type App,
+  activeOf,
+  goOver,
+  type Key,
+  type Login,
+  newOf,
+  oldOf,
+  type usersOf,
+} from "./keys.ts";
 import { OneCertificate } from "./OneCertificate.tsx";
 
 type Entry = Answer<"get", "/audit-log">["items"][number];
 
-/** What was done to the certificate, and at which app, when it was one. */
-export type Done = (made: Promise<unknown>, says: string, app?: App) => Promise<void>;
+/** What was done to the certificate: at which app, when it was one, or to be rid of which. */
+export type Done = (
+  made: Promise<unknown>,
+  says: string,
+  of?: { app?: App; old?: Key },
+) => Promise<void>;
 
 /** Each app with the certificate that it is answered with, and the way over to the new one and back. */
 export const EachApp = (at: { login: Login; users: ReturnType<typeof usersOf>; done: Done }) =>
@@ -35,20 +48,23 @@ const Rows = ({
   since: readonly Entry[];
 }) => {
   const api = useApi();
-  const may = useOrganization().may("manage_apps");
-  const [active, before] = [activeOf(login), besideOf(login)];
+  const organization = useOrganization();
+  const may = organization.may("manage_apps");
+  const [active, next, before] = [activeOf(login), newOf(login), oldOf(login)];
   const wentOver = (app: App) =>
     since.find(
       ({ details, at }) =>
         "app" in details &&
         (details.app as { id: string }).id === app.id &&
+        "key" in details &&
+        details.key === next?.id &&
         Date.parse(at) >= Date.parse(active?.since ?? at),
     )?.at;
   return (
     <ul className="ruled certificate-apps" aria-label={words.list}>
-      {users.map(({ app, stays }) => {
-        const at = stays ? undefined : wentOver(app);
-        const uses = stays
+      {users.map(({ app, isOld }) => {
+        const at = isOld ? undefined : wentOver(app);
+        const uses = isOld
           ? words.isOld
           : at === undefined
             ? words.isNew
@@ -60,16 +76,18 @@ const Rows = ({
             </p>
             <p className="soft">
               {uses}
-              {app.enabled && app.grants > 0 ? "" : `. ${words.unused}`}
+              {!app.enabled
+                ? `. ${words.off}`
+                : app.grants === 0 && `. ${words.unused(organization.title)}`}
             </p>
-            {may && stays && active !== undefined && active.certificate !== null && (
+            {may && isOld && next !== undefined && next.certificate !== null && (
               <details className="quiet-details">
                 <summary>{words.change(app.title)}</summary>
                 <ol className="certificate-steps stack-tight">
                   <li>{words.stay(app.title)}</li>
                   <li>
                     {words.put(app.title)}
-                    <OneCertificate of={active.certificate} />
+                    <OneCertificate of={next.certificate} />
                     <ul>
                       <li>{words.two}</li>
                       <li>{words.one}</li>
@@ -82,7 +100,13 @@ const Rows = ({
                       label={words.hasIt(app.title)}
                       busyLabel={words.changing}
                       action={() =>
-                        done(goOver(api, active, app.id), words.changed(app.title), app)
+                        done(
+                          goOver(api, next, app.id),
+                          app.grants > 0
+                            ? words.changed(app.title)
+                            : words.changedUntried(app.title, organization.title),
+                          { app },
+                        )
                       }
                     />
                   </li>
@@ -90,7 +114,7 @@ const Rows = ({
                 </ol>
               </details>
             )}
-            {may && !stays && before !== undefined && before.certificate !== null && (
+            {may && !isOld && before !== undefined && before.certificate !== null && (
               <ActionButton
                 label={words.back(app.title)}
                 busyLabel={words.goingBack}

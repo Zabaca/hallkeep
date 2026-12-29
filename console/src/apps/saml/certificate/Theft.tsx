@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "../../../api/organization.ts";
 import { ActionButton } from "../../../kit/Button.tsx";
 import { ProblemError } from "../../../lib/problem.ts";
@@ -29,12 +29,16 @@ export const Theft = ({
 }) => {
   const api = useApi();
   const [knows, setKnows] = useState(false);
+  // Where it stopped halfway they are changed already, and do not have the new one all the same.
+  const changed = useRef(new Set<string>());
   const alone = out.length === 1 && !more ? out[0] : undefined;
   const act = () => {
     if (out.length > 0 && !knows) {
       throw new ProblemError({ code: "value_missing", title: words.tickFirst, detail: "" });
     }
-    return done(leaveAtOnce(api, old), words.outNow(out.length, more));
+    for (const title of out) changed.current.add(title);
+    const those = [...changed.current].sort((one, other) => one.localeCompare(other));
+    return done(leaveAtOnce(api, old), words.outNow(trust.length, those, more), { old });
   };
   return (
     <details className="connection">
@@ -63,7 +67,7 @@ export const Theft = ({
         )}
         <ActionButton
           tone="danger"
-          label={words.allNow(out.length, more, alone)}
+          label={words.allNow(out.length, more, alone, !isOther && out.length === 0)}
           busyLabel={words.changing}
           action={act}
         />

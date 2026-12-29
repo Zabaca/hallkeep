@@ -4,8 +4,10 @@ import { type ReadList, readAgain, useList, useRead } from "../../../api/read.ts
 import { Thing } from "../../../app/Page.tsx";
 import { ActionButton, buttonClass } from "../../../kit/Button.tsx";
 import { Confirm } from "../../../kit/Confirm.tsx";
+import { ProblemView } from "../../../kit/ProblemView.tsx";
 import { moveFocus } from "../../../lib/focus.ts";
 import { type Load, ready } from "../../../lib/load.ts";
+import { type Problem, toProblem } from "../../../lib/problem.ts";
 import { More } from "../../../log/Happened.tsx";
 import { words as settings } from "../../../settings/words.ts";
 import { theDate } from "../../when.ts";
@@ -15,11 +17,13 @@ import {
   type App,
   activeOf,
   begin,
-  besideOf,
   end,
+  isTurnedBack,
   type Key,
   type Login,
   leaveAtOnce,
+  newOf,
+  oldOf,
   stageOf,
   usersOf,
 } from "./keys.ts";
@@ -29,10 +33,14 @@ import "../../apps.css";
 import "../../../kit/RuledList.css";
 import "./Certificate.css";
 
-/** What was done on this visit. After all went over at once, also the apps that nobody gets in to since. */
+/** What came of the last press on this visit. */
 interface Said {
-  text: string;
+  text?: string;
   app?: App | undefined;
+  /** It stays when the button is gone, since some of what was pressed for can have been done. */
+  problem?: Problem;
+  /** The key that somebody may have, which was to be ended. */
+  old?: Key | undefined;
 }
 
 /** The certificate that every app with SAML trusts: until when it is good, who has it, and going over to a new one. */
@@ -61,57 +69,74 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
   useEffect(() => {
     if (said !== undefined) moveFocus(after.current);
   }, [said]);
-  const done: Done = async (made, text, app) => {
+  const done: Done = async (made, text, of) => {
     try {
       await made;
       await readAgain();
-      setSaid({ text, app });
+      setSaid({ text, app: of?.app });
     } catch (thrown) {
-      // Some of it can have been done, and the page goes on from there.
-      readAgain();
-      throw thrown;
+      const problem = toProblem(thrown);
+      await readAgain().catch(() => {});
+      setSaid({ problem, old: of?.old });
     }
   };
 
   const stage = stageOf(login);
-  const [active, beside] = [activeOf(login), besideOf(login)];
+  const [active, next, old] = [activeOf(login), newOf(login), oldOf(login)];
+  const back = isTurnedBack(login);
   if (active === undefined) return <p>{words.none}</p>;
   const more = list.more !== undefined;
   const users = usersOf(apps, login);
   const all = users.map((one) => one.app);
-  const staying = login.apps_staying.length;
+  const onOld = users.filter((one) => one.isOld).map((one) => one.app);
   const closed = login.notes.filter((note) => note.code === "saml_key_closed");
   const ends = login.notes.find((note) => note.code === "saml_certificate_ends");
   const isTwo = stage === "changing" || stage === "changed";
   return (
     <>
-      <div ref={after} tabIndex={-1} role="status" className="certificate-said stack-tight">
-        {said !== undefined && <p>{said.text}</p>}
-        {said?.app !== undefined && <Open login={login} app={said.app} />}
+      <div ref={after} tabIndex={-1} className="certificate-said stack-tight">
+        <div role="status" className="certificate-said stack-tight">
+          {said?.text !== undefined && <p>{said.text}</p>}
+          {said?.app !== undefined && <Open login={login} app={said.app} />}
+        </div>
+        {said?.problem !== undefined && <ProblemView problem={said.problem} />}
+        {said?.old !== undefined && login.keys.some((key) => key.id === said.old?.id) && (
+          <p>
+            <b>{words.halfway}</b>
+          </p>
+        )}
       </div>
       {closed.map((note) => (
         <p key={note.detail}>
           <b>{note.detail}</b> {note.fix}
         </p>
       ))}
-      {isTwo && beside !== undefined ? (
+      {isTwo && old !== undefined ? (
         <>
           <h2>
             {stage === "changed"
               ? words.all(users.length, more)
-              : words.how(all.length - staying, all.length, more)}
+              : words.how(all.length - onOld.length, all.length, more)}
           </h2>
           <EachApp login={login} users={users} done={done} />
           <More of={list} />
           <p>
-            {words.added}{" "}
-            {beside.certificate !== null && words.oldEnds(theDate(beside.certificate.ends_at))}
+            {back ? words.addedOld : words.added}{" "}
+            {old.certificate !== null && words.oldEnds(theDate(old.certificate.ends_at))}
           </p>
+          {may && back && (
+            <ActionButton
+              label={words.giveAdded}
+              busyLabel={words.changing}
+              action={() => done(begin(api), words.givenAdded)}
+            />
+          )}
           {active.certificate !== null && ends !== undefined && <b>{ends.detail}</b>}
           {may && stage === "changed" && (
             <div className="stack-tight">
+              {active.certificate !== null && <OneCertificate of={active.certificate} />}
               <p>{words.finish(users.length)}</p>
-              <EndIt old={beside} done={done} />
+              <EndIt old={old} done={done} />
             </div>
           )}
         </>
@@ -125,7 +150,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
           <Trusting apps={all} more={more} />
           <More of={list} />
           {active.certificate !== null && <OneCertificate of={active.certificate} />}
-          {may && stage === "made" && beside !== undefined && active.certificate !== null && (
+          {may && stage === "made" && next !== undefined && active.certificate !== null && (
             <div className="stack-tight">
               <p>{words.made}</p>
               <ActionButton
@@ -138,7 +163,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
               <ActionButton
                 label={words.drop}
                 busyLabel={words.dropping}
-                action={() => done(end(api, beside), words.dropped)}
+                action={() => done(end(api, next), words.dropped)}
               />
             </div>
           )}
@@ -161,14 +186,31 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
                 tone="main"
                 label={words.closedAll(all.length, more)}
                 busyLabel={words.changing}
-                action={() => done(leaveAtOnce(api, active), words.outNow(all.length, more))}
+                action={() =>
+                  done(
+                    leaveAtOnce(api, active),
+                    words.outNow(
+                      all.length,
+                      all.map((app) => app.title),
+                      more,
+                    ),
+                  )
+                }
               />
             </div>
           )}
         </>
       )}
-      {may && stage !== "changed" && (
-        <Stolen login={login} old={isTwo ? beside : active} trust={all} more={more} done={done} />
+      {may && (
+        <Stolen
+          old={isTwo ? old : active}
+          trust={all}
+          // Which stay is known of all, however many apps were read.
+          out={isTwo ? (back ? onOld : login.apps_staying) : all}
+          more={more}
+          isOther={isTwo}
+          done={done}
+        />
       )}
     </>
   );
@@ -178,16 +220,18 @@ const begun = (apps: readonly App[]) => (apps.length === 0 ? words.begunAlone : 
 
 /** Nobody can use a key that does not open, but whoever took it: then the way above is the one to go. */
 const Stolen = ({
-  login,
   old,
   trust,
+  out,
   more,
+  isOther,
   done,
 }: {
-  login: Login;
   old: Key | undefined;
   trust: App[];
+  out: readonly { title: string }[];
   more: boolean;
+  isOther: boolean;
   done: Done;
 }) =>
   old === undefined || old.certificate === null ? null : (
@@ -196,9 +240,9 @@ const Stolen = ({
       key={old.id}
       old={old}
       trust={trust}
-      out={(old.state === "active" ? trust : login.apps_staying).map((app) => app.title)}
+      out={out.map((app) => app.title)}
       more={more}
-      isOther={old.state === "former"}
+      isOther={isOther}
       done={done}
     />
   );

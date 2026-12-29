@@ -995,14 +995,17 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - **A line in Settings,** "The certificate that apps trust", once there is one: until when it is good, how many apps still use the old one, or that it does not open. Where that cannot be read, the other settings are shown without it.
 - **The page** follows how far it is: one certificate; a new one that nothing uses yet; some apps on each; all on the new one. "Make a new certificate" makes it and begins with it while each app stays. If that stops halfway, the page offers to go on or to take the new one away.
 - **Each app** has its steps, the certificate, and "Slack has it: use the new one". Then the way to open it, and the way back. The old one can be ended once no app uses it.
-- **Somebody may have the key:** first what they can do until the certificate is out of each app, with the names, then a tick, then all at once. If it stops halfway, the same button goes on from there and never makes a third key.
+- **Somebody may have the key:** first what they can do until the certificate is out of each app, with the names, then a tick, then all at once. If it stops halfway, the page says that the old key is not ended, also to whoever comes later, and the button goes on from there. It never makes a third key. In the end it says that the old certificate has to come out of every app, and names those that have to get the new one.
 - **The key does not open:** the same without that question, and nobody is offered to begin while the apps stay with it.
-- **On Home,** for whoever may change apps: a certificate that ends within 60 days, a change left for 7 days, a key that does not open. The worst alone is said.
+- **On Home,** for whoever may change apps: a certificate that ends within 60 days or has ended, the old one too as long as an app is answered with it, a change left for 7 days, a key that does not open. The worst alone is said.
 - **The first line of an app's page** says when nobody was sent there since its certificate was changed. It is from the log: the app's own change, or one of all apps at once.
 - **"See what Notes would be told of you"** leads from there to the trial of that app (32f, part two). It is shown to whoever may read the log, as the trial itself asks, and also to those without access.
 
 **Other than on paper:**
 
+- **The new one is the one that was made later,** also when the command turned all apps back to the other. Then the page offers to begin with it once more, or to take it away.
+- **"Nobody can use it"** speaks of this organization alone: "Nobody of Northwind Dental can use it". An app can be open to people of others, and that is not told.
+- **What was refused or failed** stands at the top until the next press, since its button is gone when something else was done meanwhile.
 - "Nobody notices" is not true of every app. One that reads our metadata again by itself and keeps only the last certificate (passport-saml-metadata 5.0.0, as it comes) is out as soon as a new one is there. The page says so beside the button and after it, and to change that one first.
 - After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
 - When there are two and the new one's key may be taken, the old one is ended first, and then the same is offered for the new one.
