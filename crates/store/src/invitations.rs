@@ -116,12 +116,14 @@ impl Invitations for Store {
             for group in &new.groups {
                 groups.push(tx.group(group).await?.id);
             }
+            // Whoever is invited into a customer of an app comes for that app.
+            let with_app = tx.app_of_customer().await?;
             let to = To {
                 address: &new.address,
                 name: new.name.as_deref(),
                 role: new.role,
                 groups: &groups,
-                with_app: None,
+                with_app: with_app.map(|app| WithApp { app, role: None }),
                 by_app: None,
             };
             let mut tx = tx

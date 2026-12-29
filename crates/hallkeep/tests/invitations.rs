@@ -2920,6 +2920,74 @@ async fn the_owner_of_an_apps_new_customer_has_the_app_by_joining() {
     assert_eq!(found.json()["items"][0]["id"], made.json()["id"]);
 }
 
+/// Ticket 42: whom a customer's admin invites comes for the app, until the customer closes it, and `/me` says
+/// whose customer an organization is for as long.
+#[tokio::test]
+async fn whom_a_customer_invites_has_the_app_while_the_customer_does() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
+    let made = owner
+        .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
+        .await
+        .json();
+    let link = made["link"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(ISSUER)
+        .unwrap()
+        .to_owned();
+    let mut sam = server.browser();
+    let mut passkey = Passkey::new();
+    let done = sam.make(&link, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let there = format!("/api/v1/organizations/{}", made["id"].as_str().unwrap());
+    let of = sam.get("/api/v1/me").await.json()["organizations"][0]["customer_of"].take();
+    assert_eq!(of["title"], "Wiki", "{of}");
+    assert_eq!(of["from"], "Northwind Dental", "{of}");
+    let wiki = of["app"].as_str().unwrap().to_owned();
+
+    for (address, open) in [("kim@example.com", true), ("ana@example.com", false)] {
+        if !open {
+            let closed = sam
+                .delete(&format!("{there}/apps-from-others/{wiki}"))
+                .await;
+            assert_eq!(closed.status, 200, "{}", closed.body);
+            let me = sam.get("/api/v1/me").await.json();
+            assert!(me["organizations"][0]["customer_of"].is_null(), "{me}");
+        }
+        let invited = sam
+            .post(
+                &format!("{there}/invitations"),
+                &json!({ "address": address, "send": false }),
+            )
+            .await;
+        assert_eq!(invited.status, 201, "{}", invited.body);
+        let link = invited.json()["link"].as_str().unwrap().to_owned();
+        let link = link.strip_prefix(ISSUER).unwrap().to_owned();
+        let mut theirs = server.browser();
+        let shown = theirs.get(&link).await.body;
+        assert_eq!(
+            shown.contains("You can open Wiki once you join."),
+            open,
+            "{shown}"
+        );
+        let done = theirs
+            .make(&link, called("Kim New"), &mut Passkey::new())
+            .await;
+        assert_eq!(done.onward(), "/");
+        let given = server
+            .database
+            .value(&format!(
+                "SELECT count(*)::text FROM access a JOIN memberships m ON m.id = a.membership_id
+                WHERE m.address = '{address}' AND a.app_id = '{wiki}'"
+            ))
+            .await;
+        assert_eq!(given, if open { "1" } else { "0" }, "{address}");
+    }
+}
+
 /// Ticket 43: the pages of an invitation that brings an app look as the app does, also those that few see: the
 /// one for a password, and the one that is shown again when something is new.
 #[tokio::test]
