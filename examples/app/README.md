@@ -32,4 +32,4 @@ One page is made with React, [`search.tsx`](search.tsx): it is covered when you 
 
 Notes keeps its notes and sign-ins in memory, so a restart empties it. An app that runs for real keeps both in a database, and the library's README says what a store has to do.
 
-[`fill.ts`](fill.ts) makes the customers and invites the people, through the pages and the API of Hallkeep. Making an organization is done at the machine that Hallkeep runs on, with `hallkeep organization create`. The app is then offered to it, and its owner accepts. An owner does not see such an app in their console yet, so its access is given with `hallkeep access` or the API, here to two groups.
+[`fill.ts`](fill.ts) makes the customers and invites the people, through the pages and the API of Hallkeep. Making an organization is done at the machine that Hallkeep runs on, with `hallkeep organization create`. The app is then offered to it, and its owner accepts. An owner sees such an app in their console under Apps, "From other organizations", and gives access to it there, with `hallkeep access` or by the API. Here two groups have it.
