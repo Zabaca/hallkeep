@@ -2885,6 +2885,7 @@ mod tests {
     #[tokio::test]
     async fn an_address_is_invited_once_and_only_so_many_are() {
         let fixture = Fixture::create().await;
+        fixture.was_made_by_no_sign_up().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
         let made = invite(store, &by, &new("robin@example.com", hash(1))).await;

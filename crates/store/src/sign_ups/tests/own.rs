@@ -29,6 +29,7 @@ struct Own {
 impl Own {
     async fn create() -> Self {
         let fixture = Fixture::create().await;
+        fixture.was_made_by_no_sign_up().await;
         let own = Self { fixture };
         let set = own.set(&OWN).await.unwrap().unwrap();
         assert!(set.rules.own && set.on_since.is_some() && set.into.is_none());
@@ -497,8 +498,8 @@ async fn whoever_had_the_app_before_is_told_of_with_the_new_customer() {
     let ends = async |address: &str| {
         let sql = format!(
             "SET session_replication_role = replica;
-            UPDATE memberships SET ended_at = now() WHERE address = '{address}'
-                AND organization_id IN (SELECT organization_id FROM customers_by_sign_up)"
+            UPDATE memberships m SET ended_at = now() FROM customers_by_sign_up c
+            WHERE m.address = '{address}' AND c.organization_id = m.organization_id"
         );
         own.fixture.database.run(sql).await;
     };

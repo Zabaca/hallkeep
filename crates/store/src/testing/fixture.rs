@@ -323,6 +323,11 @@ impl Fixture {
         self.database.run(sql).await;
     }
 
+    /// Has the organizations send as many letters as any that nobody made by signing up.
+    pub async fn was_made_by_no_sign_up(&self) {
+        self.database.run("DELETE FROM customers_by_sign_up").await;
+    }
+
     /// For a test of what agents do once they may.
     pub async fn agents_need_no_approval(&self) {
         let off = "UPDATE organizations SET agents_need_approval = false";
@@ -638,6 +643,12 @@ async fn side(
             insert(db, sql.bind(app.as_uuid())).await;
         }
     }
+    // As if their member had made it by signing up to its own app. Its letters are counted for that, see
+    // `was_made_by_no_sign_up`.
+    let made =
+        "INSERT INTO customers_by_sign_up (organization_id, app_id, person_id) VALUES ($1, $2, $3)";
+    let made = sqlx::query(made).bind(id).bind(app.as_uuid());
+    insert(db, made.bind(person_member.as_uuid())).await;
     let left = Uuid::now_v7();
     // With what the job does that this queues.
     for sql in [
