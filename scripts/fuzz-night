@@ -4,6 +4,13 @@
 #   scripts/fuzz-night plan <most>    finds the targets, for so many machines at most
 #   scripts/fuzz-night share <i> <n>  the i-th of n parts of them, which all share $MINUTES between them
 #   scripts/fuzz-night end            puts the parts together, and fails for a find or a target that did not run
+#   scripts/fuzz-night key            fails unless $FUZZ_FINDS_KEY opens what `seal` closes
+#   scripts/fuzz-night seal <file> <name>...  puts these of target/fuzz-night in one file that only the key opens
+#   scripts/fuzz-night open <file>    puts them back
+#
+# A find is an input that breaks a reader of what strangers send, and all that a run leaves can be read by everybody:
+# its log, its summary, its files. So those tell which target failed and no more. Its log says what the input was, and
+# so does the name of a find, which is a hash of it. Both are only in files that are sealed.
 #
 # On your own machine, one minute for each of twelve: `scripts/fuzz-night plan 1`, `MINUTES=12 scripts/fuzz-night
 # share 0 1`, `scripts/fuzz-night end`. It needs cargo-fuzz and a nightly toolchain, $NIGHTLY or the one there is.
@@ -20,6 +27,8 @@ state="$night/state"
 nightly="${NIGHTLY:-nightly}"
 # A night with fewer inputs for a target has tried nothing. The slowest gets through as many in a few seconds.
 least=1000
+# Who can open what is sealed. The other half is the secret FUZZ_FINDS_KEY of the repository.
+public=age1ddg64ztp69ypl5acgdwp9kp82ps8etl5hls6l846dvtveqa60vxs50pa37
 
 # about <target> <word>: what fuzz/Cargo.toml says of it there, a line each.
 about() {
@@ -35,6 +44,32 @@ fuzz() {
   local target="$1"
   shift
   cargo "+$nightly" fuzz run --target "$host" "$target" "$@" -print_funcs=0 -timeout=30
+}
+
+key() {
+  [ -n "${FUZZ_FINDS_KEY:-}" ] || {
+    echo "scripts/fuzz-night: there is no secret FUZZ_FINDS_KEY here, as in a fork. What is found could not be kept from strangers, so nothing is tried." >&2
+    exit 1
+  }
+  [ "$(age-keygen -y - 2>/dev/null <<<"$FUZZ_FINDS_KEY")" = "$public" ] || {
+    echo "scripts/fuzz-night: the secret FUZZ_FINDS_KEY is not the other half of $public." >&2
+    exit 1
+  }
+}
+
+seal() {
+  local file="$1"
+  shift
+  tar -cf - -C "$night" "$@" | age --encrypt --recipient "$public" --output "$file" || {
+    # Half a state would be what the next night begins with.
+    rm -f "$file"
+    return 1
+  }
+}
+
+open() {
+  mkdir -p "$night"
+  age --decrypt --identity <(echo "$FUZZ_FINDS_KEY") "$1" | tar -xf - -C "$night"
 }
 
 plan() {
@@ -59,13 +94,17 @@ plan() {
 
 # is_harmless <target> <file>
 is_harmless() {
-  fuzz "$1" "$2" -- >"$night/again" 2>&1
+  fuzz "$1" "$2" -- >"$night/again" 2>&1 || {
+    cat "$night/again" >>"$log"
+    return 1
+  }
 }
 
 one() {
   local target="$1" seconds="$2" own="$night/found/$1" log="$night/log/$1.txt"
   local inputs="$own/inputs" finds="$own/finds" find runs code=0 word=quiet folders=() options=()
   mkdir -p "$inputs" "$finds" "$night/log"
+  : >"$log"
   cp -R "$state/$target/." "$own/" 2>/dev/null || true
   # One that is mended is worth keeping: whoever breaks it again is told at once.
   for find in "$finds"/*; do
@@ -77,7 +116,7 @@ one() {
 
   echo "== $target, for $seconds seconds"
   fuzz "$target" "$inputs" ${folders[@]+"${folders[@]}"} -- ${options[@]+"${options[@]}"} \
-    -max_total_time="$seconds" -print_final_stats=1 -artifact_prefix="$finds/" >"$log" 2>&1 || code=$?
+    -max_total_time="$seconds" -print_final_stats=1 -artifact_prefix="$finds/" >>"$log" 2>&1 || code=$?
   # That it was slow for one of them is no fault.
   rm -f "$finds"/slow-unit-*
   runs="$(sed -n 's/^stat::number_of_executed_units: *//p' "$log" | tail -1)"
@@ -86,7 +125,11 @@ one() {
   elif [ "$code" -ne 0 ] || [ "${runs:-0}" -lt "$least" ]; then
     word=broken
   fi
-  [ "$word" = quiet ] || tail -60 "$log"
+  if [ "$word" != find ]; then
+    rm -f "$own/since"
+  elif [ ! -s "$own/since" ]; then
+    echo "$(date -u +%F), at ${GITHUB_SHA:-$(git rev-parse HEAD)}" >"$own/since"
+  fi
 
   # Only those that reach something that no other does.
   local fewer="$night/fewer"
@@ -99,13 +142,17 @@ one() {
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$target" "$word" "${runs:-0}" "$seconds" \
     "$(find "$inputs" -type f | wc -l | tr -d ' ')" >>"$night/results.$share"
-  echo "   $word, after ${runs:-0} inputs"
+  if [ "$word" = quiet ]; then
+    echo "   nothing, after $runs inputs"
+  else
+    echo "   something is wrong with $target. This log can be read by everybody, so why is in target/fuzz-night/log/$target.txt."
+  fi
 }
 
 share() {
   share="$1"
   host="$(rustc "+$nightly" -vV | sed -n 's/^host: //p')"
-  rm -rf "$night/found" "$night/results.$share"
+  rm -rf "$night/found" "$night/log" "$night/results.$share"
   mkdir -p "$night/found"
   # What does not compile is no find.
   cargo "+$nightly" fuzz build --target "$host"
@@ -116,7 +163,7 @@ share() {
 }
 
 end() {
-  local target word runs seconds kept red="" find options run="${GITHUB_RUN_ID:-}"
+  local target word runs seconds kept red="" options run="${GITHUB_RUN_ID:-}"
   rm -rf "$night/finds"
   mkdir -p "$state"
   { cat "$night"/results.* 2>/dev/null || true; } | sort >"$night/results"
@@ -127,9 +174,9 @@ end() {
       IFS=$'\t' read -r _ word runs seconds kept < <(grep "^$target	" "$night/results") || word=none
       case "$word" in
         quiet) word="nothing" ;;
-        find) word="**it failed**" red=yes ;;
-        broken) word="**it did not run as it should**" red=yes ;;
-        *) word="**it did not run**" runs=0 seconds=0 kept=0 red=yes ;;
+        find) word="**it failed**" runs=- kept=- red=yes ;;
+        broken) word="**it did not run as it should**" runs=- kept=- red=yes ;;
+        *) word="**it did not run**" runs=- seconds=0 kept=- red=yes ;;
       esac
       echo "| $target | $word | $runs | $seconds | $kept |"
     done <"$night/targets"
@@ -140,22 +187,32 @@ end() {
         rm -rf "${state:?}/$target"
         cp -R "$night/found/$target" "$state/$target"
       fi
-      for find in "$state/$target/finds"/*; do
-        [ -e "$find" ] || continue
-        mkdir -p "$night/finds/$target"
-        cp "$find" "$night/finds/$target/"
-        options="$(about "$target" options | paste -sd ' ' -)"
-        printf '\n### %s fails for %s\n\nWhy is in the log of its machine. To run it again:\n\n```sh\n' "$target" "$(basename "$find")"
-        [ -z "$run" ] || echo "gh run download $run -R $GITHUB_REPOSITORY --name fuzz-finds --dir target/fuzz-night/finds"
-        echo "ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run $target target/fuzz-night/finds/$target/$(basename "$find")${options:+ -- $options}"
-        printf '```\n'
-      done
+      word="$(sed -n "s/^$target	\([a-z]*\)	.*/\1/p" "$night/results")"
+      if [ "$word" = find ] || [ "$word" = broken ]; then
+        mkdir -p "$night/finds"
+        cp "$night/log/$target.txt" "$night/finds/"
+      fi
+      [ -n "$(ls "$state/$target/finds" 2>/dev/null)" ] || continue
+      mkdir -p "$night/finds/$target"
+      cp "$state/$target/finds"/* "$night/finds/$target/"
+      options="$(about "$target" options | paste -sd ' ' -)"
+      printf '\n### %s fails since %s\n\nTo run again what it fails for:\n\n```sh\n' "$target" "$(cat "$state/$target/since")"
+      echo "ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run $target target/fuzz-night/finds/$target/*${options:+ -- $options}"
+      printf '```\n'
     done <"$night/targets"
   } >"$night/table"
   {
     if [ -n "$red" ]; then echo "## The fuzz targets: something is wrong"; else echo "## The fuzz targets found nothing"; fi
     echo
+    [ -z "${GITHUB_SHA:-}" ] || printf 'Tried at %s.\n\n' "$GITHUB_SHA"
     cat "$night/table"
+    # Everybody reads this, and a hole is told to nobody before it is mended.
+    if [ -n "$run" ] && [ -d "$night/finds" ]; then
+      printf '\n### Why\n\n%s\n\n```sh\n' "What it fails for and the logs are sealed. With the key in the file \$KEY, before what is above:"
+      echo "gh run download $run -R $GITHUB_REPOSITORY --name fuzz-finds --dir target/sealed"
+      echo "FUZZ_FINDS_KEY=\"\$(cat \"\$KEY\")\" scripts/fuzz-night open target/sealed/finds.age"
+      printf '```\n'
+    fi
   } | tee "$night/told"
   [ -z "$red" ]
 }
@@ -164,8 +221,11 @@ case "${1:-}" in
   plan) plan "$2" ;;
   share) share "$2" "$3" ;;
   end) end ;;
+  key) key ;;
+  seal) seal "${@:2}" ;;
+  open) open "$2" ;;
   *)
-    sed -n '2,6s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,9s/^# \{0,1\}//p' "$0" >&2
     exit 1
     ;;
 esac

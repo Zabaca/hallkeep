@@ -1,7 +1,7 @@
 # Each night: does anything that a stranger can send break one of the readers in fuzz/ (ADR 0010)? Two machines share
-# three hours between all targets, and begin with the inputs that the nights before kept. A find is a file of the run,
-# which is red then and says how to run it again, and stays red each night until it is mended. How it is done:
-# scripts/fuzz-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions are pinned by
+# three hours between all targets, and begin with the inputs that the nights before kept. A find turns the run red, which
+# says how to run it again, and it stays red each night until that is mended. Everybody can read what a run leaves, so
+# whatever tells of a find is sealed first, and only FUZZ_FINDS_KEY opens it. How it is done: scripts/fuzz-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions are pinned by
 # commit, as in touched.yml.
 name: fuzz
 
@@ -49,30 +49,36 @@ jobs:
           scripts/due fuzz.yml 20 || { gh run cancel "$GITHUB_RUN_ID"; sleep 300; }
         env:
           GH_TOKEN: ${{ github.token }}
+      - run: |
+          scripts/get-age "$RUNNER_TEMP/age"
+          echo "$RUNNER_TEMP/age" >>"$GITHUB_PATH"
+      - run: scripts/fuzz-night key
+        env:
+          FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
       # A fork can have a branch of the same name, and what it uploads is not ours.
       - name: What the last night left
         run: |
-          mkdir -p target/fuzz-night
           last="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fuzz-state&per_page=100" --jq '
             [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.GITHUB_REF_NAME
               and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .id // empty')"
           if [ -n "$last" ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$last/zip" >"$RUNNER_TEMP/state.zip"
-            unzip -q "$RUNNER_TEMP/state.zip" -d target/fuzz-night
+            unzip -q "$RUNNER_TEMP/state.zip" -d "$RUNNER_TEMP"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
       - id: plan
         run: |
-          [ ! -e target/fuzz-night/state.tar ] || tar -xf target/fuzz-night/state.tar -C target/fuzz-night
-          rm -f target/fuzz-night/state.tar
+          [ ! -e "$RUNNER_TEMP/state.age" ] || scripts/fuzz-night open "$RUNNER_TEMP/state.age"
           scripts/fuzz-night plan 2 >>"$GITHUB_OUTPUT"
-          tar -cf "$RUNNER_TEMP/plan.tar" -C target/fuzz-night .
+          scripts/fuzz-night seal "$RUNNER_TEMP/plan.age" .
+        env:
+          FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
       # In one file, since there are thousands of inputs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-plan
-          path: ${{ runner.temp }}/plan.tar
+          path: ${{ runner.temp }}/plan.age
           retention-days: 7
           overwrite: true
 
@@ -90,30 +96,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The key is in this step alone, and nothing of others has run here before it.
+      - run: |
+          scripts/get-age "$RUNNER_TEMP/age"
+          echo "$RUNNER_TEMP/age" >>"$GITHUB_PATH"
+          gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/plan
+          PATH="$RUNNER_TEMP/age:$PATH" scripts/fuzz-night open target/plan/plan.age
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
       # Built anew each night: what it would keep for this takes room from the pull requests.
       - run: |
           rustup toolchain install
           rustup toolchain install "$NIGHTLY" --profile minimal
           cargo install --quiet --locked cargo-fuzz@0.13.2
-      - run: |
-          gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/plan
-          mkdir -p target/fuzz-night
-          tar -xf target/plan/plan.tar -C target/fuzz-night
-        env:
-          GH_TOKEN: ${{ github.token }}
       - run: scripts/fuzz-night share "$MACHINE" "$MACHINES"
         env:
           MACHINES: ${{ strategy.job-total }}
           MINUTES: ${{ inputs.minutes || 180 }}
-      - run: |
-          cd target/fuzz-night
-          tar -cf "$RUNNER_TEMP/found.$MACHINE.tar" found results.*
+      - run: scripts/fuzz-night seal "$RUNNER_TEMP/found.$MACHINE.age" found log "results.$MACHINE"
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: fuzz-found-${{ matrix.machine }}
-          path: ${{ runner.temp }}/found.${{ matrix.machine }}.tar
+          path: ${{ runner.temp }}/found.${{ matrix.machine }}.age
           retention-days: 7
           overwrite: true
 
@@ -128,23 +135,27 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          scripts/get-age "$RUNNER_TEMP/age"
+          echo "$RUNNER_TEMP/age" >>"$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/age:$PATH"
           gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/parts
           gh run download "$GITHUB_RUN_ID" --pattern 'fuzz-found-*' --dir target/parts || echo "No machine left anything."
-          mkdir -p target/fuzz-night
-          tar -xf target/parts/plan.tar -C target/fuzz-night
-          find target/parts -name 'found.*.tar' -exec tar -xf {} -C target/fuzz-night \;
+          scripts/fuzz-night open target/parts/plan.age
+          find target/parts -name 'found.*.age' -print0 | xargs -0 -r -n 1 scripts/fuzz-night open
         env:
           GH_TOKEN: ${{ github.token }}
+          FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
       - run: scripts/fuzz-night end
       - run: |
           cat target/fuzz-night/told >>"$GITHUB_STEP_SUMMARY"
-          tar -cf target/fuzz-night/state.tar -C target/fuzz-night state
+          scripts/fuzz-night seal "$RUNNER_TEMP/state.age" state
+          [ ! -d target/fuzz-night/finds ] || scripts/fuzz-night seal "$RUNNER_TEMP/finds.age" finds
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: fuzz-finds
-          path: target/fuzz-night/finds
+          path: ${{ runner.temp }}/finds.age
           if-no-files-found: ignore
           retention-days: 90
           overwrite: true
@@ -152,7 +163,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: fuzz-state
-          path: target/fuzz-night/state.tar
+          path: ${{ runner.temp }}/state.age
           # The longest there is. Without one, the next night begins with nothing.
           retention-days: 90
           overwrite: true

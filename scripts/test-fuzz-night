@@ -35,6 +35,7 @@ case "$*" in
   *) [ "$does" != finds ]; exit ;;
 esac
 echo new >"$2/new"
+[ -z "$does" ] || echo "panicked at a secret place"
 for one in "$@"; do
   case "$one" in -artifact_prefix=*) prefix="${one#*=}" ;; esac
 done
@@ -45,7 +46,8 @@ if [ "$does" = finds ]; then echo bad >"${prefix}crash-1"; exit 77; fi
 FAKE
 chmod +x bin/cargo bin/rustc
 export PATH="$there/bin:$PATH" MINUTES=180
-unset GITHUB_RUN_ID NIGHTLY
+export GITHUB_SHA=abc123
+unset GITHUB_RUN_ID NIGHTLY FUZZ_FINDS_KEY
 
 package() {
   local bins
@@ -56,16 +58,16 @@ package() {
 as_a_night() {
   scripts/fuzz-night plan 2 >planned
   for machine in 0 1; do
-    scripts/fuzz-night share "$machine" 2 >/dev/null
+    scripts/fuzz-night share "$machine" 2 >>public 2>&1
     mkdir -p "machine.$machine"
-    cp -R target/fuzz-night/found/. "machine.$machine/"
+    cp -R target/fuzz-night/found target/fuzz-night/log "machine.$machine/"
   done
   # As the last job puts them together.
   for machine in 0 1; do
-    cp -R "machine.$machine/." target/fuzz-night/found/
+    cp -R "machine.$machine/." target/fuzz-night/
     rm -rf "machine.$machine"
   done
-  scripts/fuzz-night end >/dev/null
+  scripts/fuzz-night end >>public 2>&1
 }
 told=target/fuzz-night/told
 
@@ -84,21 +86,26 @@ grep -q -- " two .*/inputs .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=
 echo finds >does.two
 if as_a_night; then wrong "a night with a find is not green"; fi
 grep -q 'two | \*\*it failed' "$told" || wrong "it does not name the target that failed"
-grep -q '^ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run two target/fuzz-night/finds/two/crash-1 -- -a=1$' "$told" ||
+grep -q '^ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run two target/fuzz-night/finds/two/\* -- -a=1$' "$told" ||
   wrong "it does not say how to run it again: $(cat "$told")"
 [ "$(cat target/fuzz-night/finds/two/crash-1)" = bad ] || wrong "the find is not kept where it says"
+grep -q "a secret place" target/fuzz-night/finds/two.txt || wrong "why it failed is not kept beside the find"
+grep -q "^### two fails since .* at abc123$" "$told" || wrong "it does not say since when"
 [ ! -e target/fuzz-night/finds/two/slow-unit-1 ] || wrong "slow is no find"
 [ -e target/fuzz-night/state/one/inputs/new ] || wrong "the others lose their inputs"
 
 # The next night finds nothing new, and what was found is still so. Then somebody mends it.
 sed -i.bak 's/echo bad >.*crash-1"; exit 77/exit 0/' bin/cargo
+GITHUB_SHA=def456
 if as_a_night; then wrong "a find is forgotten after one night"; fi
+grep -q "^### two fails since .* at abc123$" "$told" || wrong "it forgets since when a target fails"
 rm does.two
 as_a_night || wrong "what was found is mended, and it is still red"
 [ -e target/fuzz-night/state/two/inputs/crash-1 ] || wrong "what was mended is not tried again"
 
 echo asleep >does.three
 if as_a_night; then wrong "a target that tried next to nothing is not green"; fi
+[ -e target/fuzz-night/finds/three.txt ] || wrong "why a target tried nothing is not kept"
 rm does.three
 
 # A machine that ended before its time.
@@ -108,6 +115,22 @@ scripts/fuzz-night share 0 2 >/dev/null
 if scripts/fuzz-night end >/dev/null; then wrong "a target that did not run is not green"; fi
 grep -q 'three | \*\*it did not run\*\*' "$told" || wrong "it does not name what did not run"
 [ -e target/fuzz-night/state/three/inputs/new ] || wrong "what did not run loses its inputs"
+
+# Everybody reads what it prints.
+if grep -n "secret place\|crash-\|138" public; then wrong "it tells strangers of a find"; fi
+
+# Without the key, or with another.
+cat >bin/age-keygen <<'FAKE'
+#!/usr/bin/env bash
+read -r key && echo "public of $key"
+FAKE
+chmod +x bin/age-keygen
+if scripts/fuzz-night key 2>said; then wrong "it runs without the key"; fi
+grep -q "no secret FUZZ_FINDS_KEY" said || wrong "it does not say that the key is missing"
+if FUZZ_FINDS_KEY=another scripts/fuzz-night key 2>said; then wrong "it runs with another key"; fi
+if grep -q another said; then wrong "it prints the key"; fi
+sed -i.bak 's/^public=.*/public="public of ours"/' scripts/fuzz-night
+FUZZ_FINDS_KEY=ours scripts/fuzz-night key || wrong "it refuses the key"
 
 [ -z "$bad" ] || exit 1
 echo "The night tries each target, and tells of a find until it is mended."
