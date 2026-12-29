@@ -450,3 +450,20 @@ From the last reading of 40-1 (hk-r16-1, the same day):
 
 - **What was let in is listed by agent, each with all its keys,** as soon as any key it has or had names the login, ended ones too. A key that another admin renews, or makes for that agent, names no login: a list that goes by keys would show the old one, somebody would end it, and the agent would go on with the new one.
 - The page says that this is not all that was done meanwhile: whoever came by the login can have invited somebody, or made them an admin, and those sign in with means of their own. It leads to the log for that time.
+
+## Part 6: Google and GitHub for the customers of an app
+
+Before the code (2026-12-29), at an app called Notes, which Northwind makes:
+
+- **Whose login:** Northwind's, with its client ID and secret. It opens a login that is on to the customers of one app, and closes it again. Only one whose kind is Google or GitHub: the database takes no other. An agent waits for a person's yes to it.
+- **What they read:** the button "Go on with Google", below it "Your own Google account". At Google they agree to Northwind's client. Then one of these:
+  - *known:* nothing, they are in Notes;
+  - *not known:* "Notes does not know this Google account yet: robin@example.com", with "I sign in here already" and, where Notes takes people, "I am new here";
+  - *known, and none of their organizations lets them in by it:* that, and the other ways to sign in.
+- **New:** the page of signing up (41) with the address filled in, one letter, six digits, their name, and on that page which account signs them in from then on. They belong where Notes puts whoever signs up. The account goes in with them in one step, or nobody signs up.
+- **Known here:** they sign in once with means of their own, and press "Connect" on the page that names both sides.
+- **Which customer takes them:** a login proves something to one organization. So the customer that the app named, else the one that they opened Notes through last, else the one that they belong to longest, of those that take it. For another they press the button once more.
+- **A customer takes it by its own rules,** as a method of its own, `outside_login_of_app`, and not as `outside_login`: a customer that has all come by its own server would otherwise take Google too without a word. Customers that are made while the login is open to them begin with it, the others add it, and each takes it out. It is never the only way in, and never takes the place of a second step.
+- **Known for the login:** one account at one login is one person at all customers of its apps, whoever let them in. Another organization's Google knows nothing of it.
+- **The walls:** no customer reads anything of the login but that it is Google and that it stands. Northwind reads nobody who comes by it, nor that anybody did. Turned off, changed or closed, all that it proved at every customer is gone at that moment, and nobody at the customer has to do anything. An organization that Notes was only opened to, and not made for, takes nothing from it.
+- **A maker with a site of its own on the same client:** state, nonce and PKCE can all be carried over to it. What stops that is the check of the return address where the code is handed in, which is Google's and GitHub's to make. Both say that they make it. Not tried with either.
