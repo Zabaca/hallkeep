@@ -4,6 +4,8 @@
 
 Rewritten by the lead at each step. Git wins where they disagree. After a new session every agent is written to by the id of its record (`ls -t subagents/agent-*.jsonl` in the session's folder) and goes on with all it knew; tell each where it was, since letters that waited are lost, and start the lead's background tasks again (the page's `update.ts`, `red.sh`, `tidy.sh`, a `go.sh` for each cleared pull request); the owner's page needs its Scratch pane opened again too, since its server goes with the session.
 
+**HOLD AFTER STAGE 5 (the owner, 2026-12-29: "hold after, do not proceed to 6").** When all of 4 and 5 is on `main`, nothing of stage 6 (50 to 55) begins and nobody is sent for it until the owner says so; the lead tells the owner that 4 and 5 are done and waits. The attacker that 45's switch asks for is a condition of 45 and tries that one login alone. The nights that run already go on.
+
 **Stages 1 to 3 are done, the private trial, 27, among them; it goes on running. Stage 4 is being built, and of stage 5 what stands alone.** What is merged and has nothing left is in [the plan](plan.md) and in git.
 
 | Ticket | Branch | Worktree | Agent | State |
@@ -44,7 +46,7 @@ Rewritten by the lead at each step. Git wins where they disagree. After a new se
 
 **To keep in mind:** the claim `organization` costs one warning in the OpenID suite (`oidcc-server`, a claim not asked for), kept on purpose, since many apps read only the ID token. The console's kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
 
-**Waits on the owner:** nothing.
+**Waits on the owner:** nothing now. Stage 6 waits for the owner's word (above).
 
 **Held:** nothing.
 
