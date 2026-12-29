@@ -86,7 +86,7 @@ They take the app's look as those do (43): on the side where somebody types, not
 | Letters of one app whose digits nobody typed | 1,000, one each 90 s | no | **Everybody new at that app, below** |
 | Tries at one code | 5 | | Asks for another |
 
-The two on domains come with part 3, the others with part 1. A right code must not give back what stands under "yes", or a script that reads its own mail would never be held up.
+The two on domains come with part 3, the others with part 1. **What part 3 made of them is under its result.** A right code must not give back what stands under "yes", or a script that reads its own mail would never be held up.
 
 - **A script with 200 addresses of its own domain** at one network gets 50 letters, and the other 150 take over 12 hours. The network has 100 left, so a person there still gets in. One that never stops uses up the network as well, and then whoever is new there waits, as with codes today.
 - **Ten thousand sign-ups** from many networks: a week with one domain, some eight hours with ten. This slows a script and does not stop one with money. What stops it is a yes for each, or only certain domains.
@@ -220,6 +220,49 @@ The rule on whoever belongs where the app is from has five more: both looks befo
 
 **`organization` beside `prompt=create`** is as written above. Any organization but the one that people come into gets one page before anything is typed, "Nobody gets in there by signing up", in the same words whether there is such a one or not and whoever is signed in. Whoever has the app through another organization can still sign up into the one that the app named.
 
+## Result of part 3
+
+A script is slowed by the network it comes from, by the domain that it bought and by its share of the app's letters, and an office of 100 people behind one address gets in on the same morning. No table and no migration. About 810 lines without tests, and 720 of tests.
+
+**The limits as they are now,** in place of the table under 2:
+
+| Counted | At once, then | Counts also when the digits were right |
+|---|---|---|
+| Letters to one mailbox, all networks | 6, one each 4 hours | no |
+| The same from one network | 5, then a minute that doubles, 15 at most | no |
+| Letters from one network | 300, one each 10 s | yes |
+| One domain from one network | 120, one each 10 minutes | yes |
+| One app from one network | 125, one each 14 minutes | no |
+| One app from one site (a /48 of IPv6, or one address of IPv4) | 20 while more than half of the app's are used, one each 14 minutes | no |
+| One app | 1,000, one each 90 s | no |
+| All apps from one site | 20 while more than half of all are used, one each 5 minutes | no |
+| All apps | 3,000, one each 30 s; an app that has no more than 100 open is not held back by it | no |
+| The last button, one network | 50, two a second | yes |
+| The last button, one domain from everywhere | 500, one a minute | only when they joined |
+| The last button, one mailbox, somebody new | 5, one a day | only when they joined |
+
+Those of the app and of all apps go by the operator's number, 1,000 if nothing is said.
+
+**Decided while building**
+
+- **120 for one domain from one network, not 50** (agreed by the lead). 50 were half of the office of 100 that has to get in, and some ask twice. After that it is one each 10 minutes and not each 5, so a script with one domain has 144 a day more and not 288.
+- **A domain over all networks is counted at the last button** (agreed by the lead), and not at the letter. A letter can be asked for with anybody's address, so whoever asked for 500 of a company's would have kept its people out. Only somebody who read the letter counts now, and it is given back when they did not get in. Whoever is invited does not count.
+- **What is one mailbox** goes by the large mail services: what follows a `+` is left out everywhere, dots at Gmail alone, and `googlemail.com` is Gmail. The address that is kept stays as it was typed.
+- **A domain is the one that was bought:** `a.shop.example.com` counts as `example.com`. Below endings such as `co.uk` it is one label more. That is a short list and not the public one: an ending that it does not know counts everybody below it as one domain. The operator names it among the shared ones then.
+- **Letters to people who sign up have a quarter of the places** while others wait, and all that others leave. The order was that they never go before a code of somebody known. With none at all, a flood of codes would have kept everybody new out for as long as it lasts, and a quarter costs those who sign in a third more time at most.
+- **A throwaway address is refused before anything is counted or looked up,** and the page says that this kind is given up soon, not that no letter comes: a few on the list pass letters on. Whoever is signed in and invited is let in with it, since an admin chose that address. The page for an address says the same to all, invited or not: whoever is invited opens the link in that letter.
+- **A line for a whole ending** (`com`, `co.uk`) is refused at the start, in the shipped list by a test, and a file may begin with a byte order mark.
+- **A site counts only while few letters are left** (after two readers, 2026-12-29). One proposal was to count all networks of a /48 as one for every letter, the other to do so only while more than half is used. It is the second: phone networks give each phone a network of its own, so the phones of many people who have nothing to do with each other can be one site. Measured with 29 and with 90 networks of one site at five apps: it has 500 letters at each of three apps and none at the others, and an office elsewhere gets its 20. The first would have stopped it at 125.
+- **An app with little open is spared** when all apps together have no letters left, so a flood of one organization's apps does not shut another's. Its letters are counted all the same, so the others wait longer for theirs. That costs the mail server a tenth of an app's number for each such app, and at most as much again as all have.
+- **One mailbox makes five people, then one a day,** counted at the last button and given back when they did not get in. Whoever is invited or signed in does not count.
+- **Whether one app or all are used up** is told on no page, since it says that others here are flooded: one text, one code (`sign_up_held`). The log has them apart. The seconds until the next can go out still differ.
+
+**Whom it still hits by mistake:** a site that has used more than its 20 while an app is short waits until the app is not, so of phones that share one some read that many are signing up from where they are. More than 120 people with one company's addresses behind one address on one morning. They read when to try again, and that another network helps. An operator can name the domain among the shared ones. The last button takes two a second from one network after the first 50, so an office that presses faster reads "Try again in a moment" and keeps its digits. One line at somebody's home can keep an office of 100 waiting for about 4 minutes, and shuts nobody out. Whoever asks for a letter just as others type their digits is counted apart from them, so nobody is held by what another one has to leave.
+
+**Measured:** 125 each of an address that is new, known, invited and ended took 50, 52, 53 and 53 ms in the middle (debug build, a busy Mac).
+
+**Not checked:** the shares against a real mail server; how many real people have an address at a domain on the list.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
@@ -259,7 +302,7 @@ Each browser's row is 21 sums. Ten thousand sums are 25,000 million rounds: half
 
 - It is that of `disposable-email-domains` on GitHub, 12,730 domains at 5eb01f8 of 2026-12-26, in the public domain (CC0 1.0), which PyPI uses too. People look after it and ask for a picture of the service with each new domain. The larger lists are gathered by machines. It adds 190 KB to the program and no memory of its own.
 - **Upkeep:** `scripts/throwaway-domains` takes a newer one, or the one at a commit that is named, and says what came and what went. It stops when one in twenty is gone. Somebody runs it before a release.
-- Apple's, Firefox's, DuckDuckGo's and others' addresses that pass letters on are not on it, nor are the large mail services, and a test holds that at each update.
+- Apple's, Firefox's and DuckDuckGo's addresses that pass letters on are not on it (a few smaller services of that kind are), nor are the large mail services, and a test holds that at each update.
 - **It is off until the operator turns it on** (decided 2026-12-27). A line `*` takes in the list that ships, `bad.example` adds a domain, also without the list, and `!good.example` takes one out. The nearest domain counts, so a line says something of all below it too.
 - It stops whoever does not think about it. A domain of one's own is on no list.
 
