@@ -26,7 +26,7 @@ use crate::Store;
 use crate::audit::stored;
 use crate::called::{Called, if_name_in, written};
 use crate::error::{Error, Result};
-use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
+use crate::manage::{TakingAway, each, id_and_name, listed, missing, role_in, rows_of};
 use crate::plans::WORKS_LONGEST;
 use crate::scope::{AsPerson, InOrganization, Tx};
 use crate::tokens::{Ended, Gives};
@@ -760,6 +760,11 @@ impl Tx<InOrganization> {
     /// Whether a person reads all that this does before it is done, or did.
     pub(crate) fn is_shown_first(&self) -> bool {
         self.is_allowed() || matches!(self.watched.who, Some(Who::Agent { asks: true, .. }))
+    }
+
+    /// Whether an agent asks for this, and nobody has said yes yet.
+    pub(crate) fn is_asked_by_agent(&self) -> bool {
+        !self.is_allowed() && matches!(self.watched.who, Some(Who::Agent { .. }))
     }
 
     /// Whether a person's yes is being carried out, which finds nothing to do when all is so already.
@@ -2109,6 +2114,42 @@ impl Tx<AsPerson> {
 }
 
 impl Tx<InOrganization> {
+    pub(crate) async fn agent_with_keys(
+        &mut self,
+        agent: &Ref<AgentId>,
+        now: OffsetDateTime,
+    ) -> Result<Agent> {
+        let agent = self.agent_here(agent).await?;
+        let keys = self.keys_from(agent.agent.id, now).await?;
+        let keys = self.keys_by_id(&each(&keys, |(id, ..)| *id)).await?;
+        self.with_keys(agent, keys).await
+    }
+
+    /// Ends an agent that whoever does it may end, and gives it as it was.
+    pub(crate) async fn end_agent(
+        &mut self,
+        own: &TakingAway,
+        by: &Acting,
+        agent: &Ref<AgentId>,
+        now: OffsetDateTime,
+    ) -> Result<Agent> {
+        let agent = self.agent_here(agent).await?;
+        let keys = self.keys_from(agent.agent.id, now).await?;
+        let above = keys.iter().any(|(_, _, role)| !own.reaches(*role));
+        if above || !own.reaches(agent.role) {
+            return Err(NotAllowed::AboveOwnRole.into());
+        }
+        // As they are before they end, for whoever wants to know what it was.
+        let ids = each(&keys, |(id, ..)| *id);
+        let were = self.keys_by_id(&ids).await?;
+        let agent = self.with_keys(agent, were).await?;
+        self.end_agent_with(by.actor(), &agent.agent, now).await?;
+        Ok(Agent {
+            ended_at: Some(agent.ended_at.unwrap_or(now)),
+            ..agent
+        })
+    }
+
     /// Ends an agent with every key that came of it. One that has ended already stays as it was.
     pub(crate) async fn end_agent_with(
         &mut self,
@@ -2174,10 +2215,7 @@ impl Approvals for Store {
 
     async fn agent(&self, by: &Acting, agent: &Ref<AgentId>, now: OffsetDateTime) -> Result<Agent> {
         self.read(by, |mut tx| async move {
-            let agent = tx.agent_here(agent).await?;
-            let keys = tx.keys_from(agent.agent.id, now).await?;
-            let keys = tx.keys_by_id(&each(&keys, |(id, ..)| *id)).await?;
-            let agent = tx.with_keys(agent, keys).await?;
+            let agent = tx.agent_with_keys(agent, now).await?;
             Ok((tx, agent))
         })
         .await
@@ -2190,21 +2228,7 @@ impl Approvals for Store {
         now: OffsetDateTime,
     ) -> Result<Agent> {
         self.take_away(by, Permission::ManageAgents, |mut tx, own| async move {
-            let agent = tx.agent_here(agent).await?;
-            let keys = tx.keys_from(agent.agent.id, now).await?;
-            let above = keys.iter().any(|(_, _, role)| !own.reaches(*role));
-            if above || !own.reaches(agent.role) {
-                return Err(NotAllowed::AboveOwnRole.into());
-            }
-            // As they are before they end, for whoever wants to know what it was.
-            let ids = each(&keys, |(id, ..)| *id);
-            let were = tx.keys_by_id(&ids).await?;
-            let agent = tx.with_keys(agent, were).await?;
-            tx.end_agent_with(by.actor(), &agent.agent, now).await?;
-            let ended = Agent {
-                ended_at: Some(agent.ended_at.unwrap_or(now)),
-                ..agent
-            };
+            let ended = tx.end_agent(&own, by, agent, now).await?;
             Ok((tx, ended, Ended::no_access()))
         })
         .await

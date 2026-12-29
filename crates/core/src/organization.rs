@@ -90,6 +90,22 @@ pub struct RulesChange {
 }
 
 impl Rules {
+    /// The change that takes an outside login out of them, or none where they do not name one. Where they take
+    /// nothing else, the usual ways come in its place with their second step.
+    pub fn without_outside(&self) -> Option<RulesChange> {
+        if self.are_unread() || !self.methods.contains(&Method::OutsideLogin) {
+            return None;
+        }
+        let mut methods = self.methods.clone();
+        methods.remove(&Method::OutsideLogin);
+        let usual = methods.is_empty().then(Self::default);
+        Some(RulesChange {
+            second_step: usual.as_ref().map(|usual| usual.second_step),
+            methods: Some(usual.map_or(methods, |usual| usual.methods)),
+            ..RulesChange::default()
+        })
+    }
+
     /// As they become, and each that differs from what it is now. Refused when nobody could meet
     /// them. Rules of which something cannot be read are replaced as a whole or not at all: what is
     /// left as it is would otherwise be lost without a word.
