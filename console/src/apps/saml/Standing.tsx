@@ -31,6 +31,14 @@ export const Standing = ({ app }: { app: AppInFull }) => {
           </a>
         </div>
       )}
+      {/* Whoever may read the log may try it, with access or without: it lets nobody in and sends nothing. */}
+      {may("read_audit_log") && app.saml_settings !== null && (
+        <p>
+          <a href={`${app.saml_settings.id}/try/${app.id}`} target="_blank" rel="noopener">
+            {words.told(app.title)}
+          </a>
+        </p>
+      )}
     </div>
   );
 };

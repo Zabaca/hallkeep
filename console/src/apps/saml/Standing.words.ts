@@ -12,4 +12,5 @@ export const words = {
   asked: (when: string) => `A request in its name was refused since, ${when}. Why?`,
   why: "why it stopped",
   open: (app: string) => `Open ${app}`,
+  told: (app: string) => `See what ${app} would be told of you`,
 } as const;

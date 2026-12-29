@@ -507,7 +507,7 @@ Built 2026-12-28, on part one. No migration.
 
 **Not checked:** a real app (32h's list). The page in a browser with the console's look, but for its layout. The mutants.
 
-**Left:** the console's own link for trying knows only OpenID Connect (32g).
+**Left:** the console's own link for trying knows only OpenID Connect (32g). It came with 32g-5.
 
 ## Result of 32e-2
 
@@ -643,7 +643,7 @@ Built 2026-12-28. The page of an app with SAML says how it stands, and how it is
 
 **Mended after its review:** the number of people whom an app knows, which somebody ticks before the kind of name is changed, was only of those who came since the app has the id of now. An app that got another id knows the others still, so all are counted, by the console, the command and the API alike.
 
-**Left:** "See what Notes would be told of you" waits for the second part of 32f. "Nobody was sent there since it has the new certificate" came with 32g-5.
+**Came with 32g-5:** "See what Notes would be told of you", and "nobody was sent there since its certificate was changed".
 
 ## 32g on paper
 
@@ -999,6 +999,7 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - **The key does not open:** the same without that question, and nobody is offered to begin while the apps stay with it.
 - **On Home,** for whoever may change apps: a certificate that ends within 60 days, a change left for 7 days, a key that does not open. The worst alone is said.
 - **The first line of an app's page** says when nobody was sent there since its certificate was changed. It is from the log: the app's own change, or one of all apps at once.
+- **"See what Notes would be told of you"** leads from there to the trial of that app (32f, part two). It is shown to whoever may read the log, as the trial itself asks, and also to those without access.
 
 **Other than on paper:**
 
