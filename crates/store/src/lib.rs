@@ -29,6 +29,7 @@ mod called;
 mod changes;
 mod codes;
 mod customers;
+mod deletions;
 mod departures;
 mod ending;
 mod error;

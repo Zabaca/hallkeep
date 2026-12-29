@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::saml::words;
-use crate::{MembershipId, Named};
+use crate::{EntryId, MembershipId, Named};
 
 /// For how many somebody can say yes at once, when it is the same for all of them.
 pub const ANSWERED_AT_ONCE: usize = 100;
@@ -34,6 +34,19 @@ words!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Read(pub [u8; 32]);
 
+/// What took an app from somebody, as the log has it: one group that was removed can be behind many who wait at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lost {
+    pub entry: EntryId,
+    pub at: OffsetDateTime,
+    /// One of [`Event::KINDS`](crate::Event::KINDS).
+    pub kind: String,
+    /// The group that led them to the app, where it was by one.
+    pub group: Option<String>,
+    /// Who did it, by the name they had then.
+    pub by: Option<String>,
+}
+
 /// Somebody whose account waits for a person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -43,6 +56,8 @@ pub struct Waiting {
     pub answer: Option<YesTo>,
     /// Whether it names somebody else here. Then it is answered by itself, by whoever has read both names.
     pub is_alone: bool,
+    /// Of somebody who should have none. None where the log does not say.
+    pub lost: Option<Lost>,
     /// Whose the account was here until now, whom a yes takes it from, or whose id is in it and who has left.
     pub had_by: Option<Named<MembershipId>>,
     /// Others here who have one of the addresses in it.

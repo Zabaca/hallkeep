@@ -1032,6 +1032,59 @@ async fn an_account_that_went_to_somebody_else_is_not_closed_for_who_had_it() {
     assert_eq!(peer.all().await, kims);
 }
 
+/// An account was turned off, since a person has to say yes before it is deleted. It is still there to be asked about,
+/// and nothing else that is closed is. Only the yes to that deletes it, and none when it is another's by then.
+#[tokio::test]
+async fn a_closed_account_is_deleted_only_for_whom_it_waits() {
+    // The other one says yes to deleting, and only closes.
+    for (quirks, ways, stay) in [(STRICT, Ways::default(), 0), (LIKE_SLACK, as_slack(), 1)] {
+        let peer = StandIn::new(quirks);
+        let app = app(&peer, &ways, Closing::Delete);
+        let mut robin = has(ROBIN, "Robin Vega");
+        job(&app, &peer, &robin).await.unwrap();
+        let made: hallkeep_scim::AccountId = peer.all().await[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+            .try_into()
+            .unwrap();
+        robin.account = Some(made.clone());
+        let gone = left(&robin);
+        job(&app.turning_off(), &peer, &gone).await.unwrap();
+        assert_eq!(peer.all().await[0]["active"], false);
+        // Closed is all that is asked of any other.
+        assert_eq!(job(&app, &peer, &gone).await, Ok(Step::Nothing));
+
+        let waits = Person {
+            turned_off: Some(made.clone()),
+            ..gone.clone()
+        };
+        let step = app.look_up(&peer, &waits, &nobody(), NOW).await.unwrap();
+        assert!(
+            matches!(&step, Step::Close { account, how: Closing::Delete, .. } if !account.is_open && account.id == made)
+        );
+        let kim = has(KIM, "Kim Roy");
+        let theirs = peer.all().await;
+        peer.alter(made.as_str(), json!({ "externalId": id(&kim) }))
+            .await;
+        assert_eq!(
+            take(&app, &peer, &waits, &step).await,
+            Err(Fault::Different)
+        );
+        assert_eq!(peer.all().await.len(), 1);
+        peer.alter(
+            made.as_str(),
+            json!({ "externalId": theirs[0]["externalId"] }),
+        )
+        .await;
+        // Without the word of whoever waits it is only closed, which it is.
+        take(&app, &peer, &gone, &step).await.unwrap();
+        assert_eq!(peer.all().await, theirs);
+        take(&app, &peer, &waits, &step).await.unwrap();
+        assert_eq!(peer.all().await.len(), stay);
+    }
+}
+
 /// The right body under the id of Kim's account.
 #[tokio::test]
 async fn an_id_that_is_not_the_made_accounts_is_not_kept() {

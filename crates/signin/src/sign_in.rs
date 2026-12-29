@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
     AppId, FirstStep, JustShown, Mention, Next, OrganizationId, PendingRequest, PersonId,
-    RequestId, SetUp, SignInRefusal, SignedInBy, Try, Visitor,
+    RequestId, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -33,15 +33,18 @@ pub enum Own {
     SecondStep,
     /// Whether the address is theirs that an organization shows.
     Address,
+    /// Signing up to the app as who they are.
+    SignUp,
 }
 
 impl Own {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::WaysIn,
         Self::Passkey,
         Self::Password,
         Self::SecondStep,
         Self::Address,
+        Self::SignUp,
     ];
 
     fn name(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Own {
             Self::Password => "password",
             Self::SecondStep => "second-step",
             Self::Address => "address",
+            Self::SignUp => "sign-up",
         }
     }
 
@@ -61,6 +65,7 @@ impl Own {
             Self::Password => "/ways-in/password",
             Self::SecondStep => "/ways-in/second-step",
             Self::Address => "/address",
+            Self::SignUp => "/sign-up",
         }
     }
 }
@@ -100,6 +105,11 @@ impl Asked {
     /// The organization that the app named, when it named one.
     pub fn named(&self) -> Option<OrganizationId> {
         self.only.as_ref().and_then(|_| self.through())
+    }
+
+    /// Whether the app opens to whoever comes through this one: it named no other.
+    pub fn lets_in_through(&self, organization: OrganizationId) -> bool {
+        self.named().is_none_or(|named| named == organization)
     }
 
     fn request(&self) -> Option<RequestId> {
@@ -263,12 +273,16 @@ impl<S: Storage> App<S> {
         kept.await.map_err(Problem::stored::<S>)
     }
 
-    /// Whether somebody new gets into the app by signing up. Not where the app names another organization than
+    /// Where somebody new gets into the app by signing up. Not where the app names another organization than
     /// the one that they would come into: they would have signed up, and be turned away.
-    pub async fn takes_new(&self, app: AppId, asked: &Asked) -> Result<bool, Problem> {
+    pub async fn takes_new(
+        &self,
+        app: AppId,
+        asked: &Asked,
+    ) -> Result<Option<TakesPeople>, Problem> {
         let takes = self.storage.takes_people(app).await;
         let takes = takes.map_err(Problem::stored::<S>)?;
-        Ok(takes.is_some_and(|takes| asked.named().is_none_or(|named| named == takes.into)))
+        Ok(takes.filter(|takes| asked.lets_in_through(takes.into)))
     }
 
     /// What a page on the way to `app` shows of it. Nothing where there is no app.
@@ -468,9 +482,11 @@ async fn shown<S: Storage>(
         ..asked
     };
     let on_the_way_to = request.and_then(|(_, request)| request.app);
-    // Whoever is signed in is not new. They sign up as somebody else once they have signed out.
+    // Whoever is signed in is offered it on the page that turns them away.
     let takes_new = match &on_the_way_to {
-        Some(to) if session.is_none() && app.sends_mail => app.takes_new(to.id, &asked).await?,
+        Some(to) if session.is_none() && app.sends_mail => {
+            app.takes_new(to.id, &asked).await?.is_some()
+        }
         _ => false,
     };
     let way = app.signing_in_to(on_the_way_to.as_ref()).await?;

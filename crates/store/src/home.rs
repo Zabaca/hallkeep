@@ -29,7 +29,8 @@ impl Tx<AsPerson> {
         .await?;
         let (mut places, mut shown) = (Vec::new(), Vec::new());
         for (id, Called(organization), held) in rows {
-            if !session.tells_of(OrganizationId::from_uuid(id)) {
+            let own = OrganizationId::from_uuid(id);
+            if !session.tells_of(own) {
                 continue;
             }
             shown.push(id);
@@ -38,6 +39,7 @@ impl Tx<AsPerson> {
                 .map(|name| role(name))
                 .collect::<Result<_, _>>()?;
             places.push(HomePlace {
+                id: own,
                 organization,
                 role: held.into_iter().max().unwrap_or(Role::Member),
             });
@@ -198,11 +200,15 @@ mod tests {
         assert_eq!(same().await, [0, 0, 0, 0, 0, 0]);
 
         let home = store.home(&own(fixture.shared)).await.unwrap();
-        let places = ["Organization a", "Organization b"].map(|organization| HomePlace {
-            organization: organization.to_owned(),
-            role: Role::Member,
-        });
-        assert_eq!(home.places, places);
+        let places = home.places.iter();
+        let places: Vec<_> = places
+            .map(|place| (place.id, place.organization.as_str(), place.role))
+            .collect();
+        let expected = [
+            (a.organization, "Organization a", Role::Member),
+            (b.organization, "Organization b", Role::Member),
+        ];
+        assert_eq!(places, expected);
         let home = store.home(&own(a.ended.person)).await.unwrap();
         assert_eq!(home.places, []);
         // With more than one organization there is no single title to show.
