@@ -1152,8 +1152,11 @@ async fn it_is_found_whose_address_went_to_somebody_else_since_the_end() {
     assert!(matches!(vouched, Vouched::Now(..)), "{vouched:?}");
     assert_eq!(went(since).await, none);
 
-    database.run("UPDATE person_emails SET verified_at = now() WHERE address = 'long-ago@example.com' AND verified_at IS NOT NULL").await;
+    let since_then = "UPDATE person_emails SET verified_at = now()
+        WHERE address = 'long-ago@example.com' AND verified_at IS NOT NULL";
+    database.run(since_then).await;
     assert_eq!(went(since).await, ["long-ago@example.com"]);
+
     // Nobody who has left.
     let left = format!(
         "SET session_replication_role = replica;

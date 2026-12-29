@@ -252,8 +252,7 @@ impl Store {
             let went: Vec<(String, String)> = sqlx::query_as(
                 "SELECT m.name::text, e.address::text FROM memberships m
                 JOIN person_emails e ON e.person_id = m.person_id
-                WHERE m.organization_id = $1 AND m.ended_at IS NULL
-                    AND e.verified_at IS NULL AND e.given_up_at IS NULL
+                WHERE m.organization_id = $1 AND m.ended_at IS NULL AND e.given_up_at IS NULL
                     AND EXISTS (SELECT FROM person_emails o WHERE o.address_key = e.address_key
                         AND o.person_id <> e.person_id AND o.verified_at >= $2)
                 ORDER BY m.name, e.address_key, m.id",
