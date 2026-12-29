@@ -39,7 +39,7 @@ The library, over what 11 has. The React part, the example app, the pages for de
 - In the README somebody had to guess: that the command needs a server and a key, what stands for `Bun.escapeHTML` and `Bun.serve` on Node, whose `clientId` an API gives, how secrets reach a Worker.
 - Not tried: Cloudflare itself, real Safari, Windows, a change of keys, two real processes.
 
-## 46b on paper (2026-12-28), to be agreed
+## 46b on paper (2026-12-28), agreed
 
 By reading main at 9967b5ab; nothing is built or tried. Where this differs from "Build" above, this is newer.
 
@@ -90,3 +90,12 @@ Signing in and being asked which customer; the notes of one and never the other'
 **Left out:** Hallkeep's API in the library (the example sends its one request itself), several sign-ins at once in one browser, apps without a secret, React for apps without a server.
 
 **Not known:** how much asking userinfo at each request of an API costs; whether 409 for the other tab is understood by whoever builds an app, which the trial will show.
+
+**Decided by the lead (2026-12-29):** the cut stands, and 46b-1 is read by two. Of what is missing in the API, 1 and 2 are built first, by themselves (below). 3 stays: a row in `later.md`, and a sentence in the page for developers. That page also says that a title is shown as text, and that nobody and nothing is known by it.
+
+## Result: what an app and an API are told of the organization (2026-12-29)
+
+- **The claim `organization` has the `title`** beside the id and the short name: in the ID token, at userinfo, and in the token that a front check gives. A front check has no header for it.
+- **An access token and the answer about a token (introspection) have `"organization": { "id": "..." }`,** and neither the roles nor what the organization is called, which can change (ADR 0007). So `check` in the library can give the organization, and `who` is for roles.
+- **A token from before has none.** Hallkeep itself never reads it there, so such a token goes on working, at a copy of either version. The answer about it names the organization all the same, since that comes from the decision.
+- **The OpenID Foundation's suite** finds nothing new: 84 modules, all as `conformance/expected.json` says, which did not change. It looks at which claims the ID token and userinfo have, and not into the access token.
