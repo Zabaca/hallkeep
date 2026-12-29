@@ -184,3 +184,17 @@ The app's look on a customer's pages. Ending a member or taking back an invitati
 - Only the owner's invitation carries an app. Nobody can yet write one with an app by hand or by a key: 42d.
 - A customer is changed without `If-Match`: one field, which the app's side alone writes, and the last word counts.
 - A configuration file cannot make customers (left out with its reason in `crates/config/src/shape.rs`).
+
+## Result: 42d (2026-12-28)
+
+An app's server, with a key that names the app, reads a customer and its people, invites somebody, gives the app and takes it, over the five routes of the table above. What the organization took away stays away from the key (migration 0065), and each letter that the key causes is a line in the log of the app's organization, counted with the customers made in a day.
+
+What differs from the paper, or it did not say:
+
+- The last part of two of the paths is `{person}` and not `{membership}`, as in every other path of the API.
+- `PUT` gives the role named and takes the other roles that were given by name. Without a role it leaves a grant with none.
+- `DELETE` refuses as long as the app also comes through a group, so that its 204 always means that the person has it no more.
+- A second invitation while one that brings the app waits is answered with that one, and no letter goes out. One that waits and does not bring the app is `invited_already`.
+- An invitation by the key for somebody who belongs there already adds the role to what they have.
+- Only losing the app is remembered. A role that an admin took while the app stayed can be given again by the key.
+- The maker of the key being lowered while a change of the key waits is not looked at again; the key, its agent, the app and the opening are.

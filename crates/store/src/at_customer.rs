@@ -501,3 +501,362 @@ impl Tx<InOrganization> {
         Ok((tx, ()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        Acting, Customers, Departures, Failure, Invitations, InvitesToApp, Management, NewInvitation,
+        NewLink, Role, decide_for_customer,
+    };
+    use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref};
+    use hallkeep_core::{InvitationFailure, JobId, Letter, MailRoute, NewJob, Whose, Work};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::customers::tests::{customer, full, key};
+    use crate::error::Error;
+    use crate::invitations::tests::joins;
+    use crate::testing::Fixture;
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    /// A customer of `a`'s app where Robin belongs, the app's key, and an admin's hand there.
+    struct There {
+        fixture: Fixture,
+        key: ActingForApp,
+        id: OrganizationId,
+        admin: Acting,
+        robin: MembershipId,
+        /// Holds nothing until a test puts it there.
+        group: GroupId,
+    }
+
+    const ADDRESS: &str = "robin@example.com";
+
+    async fn there() -> There {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        let new = customer(a.app, 1);
+        let made = store.make_customer(&operator, &new, None, now()).await;
+        made.unwrap();
+        key(store, &operator, Role::Admin, Some(&[a.app]), 9).await;
+        let at = decide_for_customer(store, [9; 32], a.app, new.id, now()).await;
+        let key = at.unwrap().unwrap();
+        let (robin, group) = (MembershipId::new(), GroupId::new());
+        let sql = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES ('{}', '{id}', '{}', 'Robin', '{ADDRESS}');
+            INSERT INTO groups (id, organization_id, name, title) VALUES ('{}', '{id}', 'bakers', 'Bakers')",
+            robin.as_uuid(),
+            a.member.person.as_uuid(),
+            group.as_uuid(),
+            id = new.id,
+        );
+        fixture.database.run(sql).await;
+        There {
+            key,
+            id: new.id,
+            admin: Acting::operator(new.id),
+            robin,
+            group,
+            fixture,
+        }
+    }
+
+    impl There {
+        async fn admin_gives(&self, to: Holder<MembershipId, Ref<GroupId>>) -> AccessId {
+            let app = Ref::Id(self.fixture.a.app);
+            let given = self
+                .fixture
+                .store
+                .grant(&self.admin, &app, &to, None, None, now());
+            given.await.unwrap().into_inner().id
+        }
+
+        async fn by_name(&self) -> AccessId {
+            self.admin_gives(Holder::Person(self.robin)).await
+        }
+
+        async fn to_the_group(&self) -> AccessId {
+            self.admin_gives(Holder::Group(Ref::Id(self.group))).await
+        }
+
+        async fn joins_the_group(&self) {
+            let group = Ref::Id(self.group);
+            let added = self
+                .fixture
+                .store
+                .add_to_group(&self.admin, &group, self.robin);
+            added.await.unwrap();
+        }
+
+        async fn leaves_the_group(&self) {
+            let group = Ref::Id(self.group);
+            let removed = self
+                .fixture
+                .store
+                .remove_from_group(&self.admin, &group, self.robin);
+            removed.await.unwrap();
+        }
+
+        async fn admin_takes(&self, id: AccessId) {
+            let removed = self.fixture.store.remove_grant(&self.admin, id);
+            removed.await.unwrap();
+        }
+
+        /// Whether it is written down that the app was taken from them.
+        async fn is_kept(&self) -> bool {
+            let sql = format!(
+                "SELECT count(*) FROM app_access_taken WHERE organization_id = '{}' AND membership_id = '{}'",
+                self.id,
+                self.robin.as_uuid()
+            );
+            self.fixture.database.value(sql).await == "1"
+        }
+
+        fn invitation(&self) -> InvitesToApp {
+            InvitesToApp {
+                address: ADDRESS.to_owned(),
+                role: None,
+                link: NewLink {
+                    hash: *Uuid::now_v7().as_bytes().repeat(2).first_chunk().unwrap(),
+                    letter: None,
+                    handed: false,
+                },
+            }
+        }
+
+        /// Both ways by which the key would give the app.
+        async fn key_is_refused(&self) {
+            let store = &self.fixture.store;
+            let refused = Err(Error::Management(Failure::TheirAdminDecides));
+            let given = store.give_app(&self.key, self.robin, None).await;
+            assert_eq!(given.map(drop), refused);
+            let invited = store
+                .invite_to_app(&self.key, &self.invitation(), now())
+                .await;
+            assert_eq!(invited.map(drop), refused);
+        }
+
+        async fn key_may_give(&self) {
+            let store = &self.fixture.store;
+            let invited = store
+                .invite_to_app(&self.key, &self.invitation(), now())
+                .await;
+            invited.unwrap();
+            let given = store.give_app(&self.key, self.robin, None).await;
+            given.unwrap();
+        }
+    }
+
+    /// R58, one way after the other by which the organization takes the app.
+    #[tokio::test]
+    async fn what_the_organization_took_away_by_name_the_key_does_not_give_back() {
+        let there = there().await;
+        let given = there.by_name().await;
+        assert!(!there.is_kept().await);
+        there.admin_takes(given).await;
+        assert!(there.is_kept().await);
+        there.key_is_refused().await;
+        // The admin gives it again, and may the key.
+        there.by_name().await;
+        assert!(!there.is_kept().await);
+        there.key_may_give().await;
+    }
+
+    #[tokio::test]
+    async fn what_went_with_a_group_the_key_does_not_give_back() {
+        for way in ["out of the group", "off the group", "the group"] {
+            let there = there().await;
+            there.joins_the_group().await;
+            let given = there.to_the_group().await;
+            match way {
+                "out of the group" => there.leaves_the_group().await,
+                "off the group" => there.admin_takes(given).await,
+                _ => {
+                    let group = Ref::Id(there.group);
+                    let removed = there.fixture.store.remove_group(&there.admin, &group);
+                    removed.await.unwrap();
+                }
+            }
+            assert!(there.is_kept().await, "{way}");
+            there.key_is_refused().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_has_it_another_way_has_lost_nothing_and_a_group_gives_it_back() {
+        let there = there().await;
+        there.joins_the_group().await;
+        let by_group = there.to_the_group().await;
+        let by_name = there.by_name().await;
+        there.admin_takes(by_name).await;
+        assert!(!there.is_kept().await);
+        let by_name = there.by_name().await;
+        there.leaves_the_group().await;
+        assert!(!there.is_kept().await);
+        there.admin_takes(by_name).await;
+        assert!(there.is_kept().await);
+
+        // Into a group that has it.
+        there.joins_the_group().await;
+        assert!(!there.is_kept().await);
+        there.admin_takes(by_group).await;
+        assert!(there.is_kept().await);
+        // The app onto a group that they are in.
+        there.to_the_group().await;
+        assert!(!there.is_kept().await);
+    }
+
+    #[tokio::test]
+    async fn what_a_plan_takes_is_kept_as_what_an_admin_takes() {
+        let there = there().await;
+        let given = there.by_name().await;
+        let ways = vec![given.as_uuid()];
+        let taken = there.fixture.store.in_organization(there.id, |mut tx| {
+            let ways = ways.clone();
+            async move {
+                sqlx::query("SELECT take_ways('access', $1, ARRAY[NULL::uuid])")
+                    .bind(&ways)
+                    .execute(tx.connection())
+                    .await?;
+                Ok((tx, ()))
+            }
+        });
+        taken.await.unwrap();
+        assert!(there.is_kept().await);
+    }
+
+    #[tokio::test]
+    async fn whoever_was_ended_there_and_comes_back_has_it_only_from_somebody_there() {
+        let there = there().await;
+        there.by_name().await;
+        let (store, a) = (&there.fixture.store, &there.fixture.a);
+        let ended = store.end_membership(&there.admin, there.robin, now());
+        ended.await.unwrap();
+        assert!(there.is_kept().await);
+        // Their address is one that somebody left with.
+        let invited = store
+            .invite_to_app(&there.key, &there.invitation(), now())
+            .await;
+        let refused = Err(Error::Management(Failure::TheirAdminDecides));
+        assert_eq!(invited.map(drop), refused);
+        // Their organization takes them back, without the app.
+        let link = *there.invitation().link.hash.first_chunk::<32>().unwrap();
+        let back = NewInvitation {
+            address: ADDRESS.to_owned(),
+            name: None,
+            role: Role::Member,
+            groups: Vec::new(),
+            link: NewLink {
+                hash: link,
+                letter: None,
+                handed: false,
+            },
+        };
+        store.invite(&there.admin, &back, None, now()).await.unwrap();
+        let person = full(store, a.member.person, a.member.session).await;
+        joins(store, link, &person, None).await.unwrap();
+        assert!(there.is_kept().await);
+        there.key_is_refused().await;
+        there.by_name().await;
+        there.key_may_give().await;
+    }
+
+    /// A group of many is taken in one statement for all of them. `HALLKEEP_MANY` says how many to try it with:
+    /// with the 100,000 of `scripts/large` it takes a few seconds.
+    #[tokio::test]
+    async fn a_large_group_is_kept_in_one_statement() {
+        let many: usize = std::env::var("HALLKEEP_MANY")
+            .map_or(2_000, |many| many.parse().unwrap());
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.many_open_many(many, 0).await;
+        // `a` was made for `b`'s app, which the group has.
+        let made_for = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title,
+                made_for_app)
+            VALUES ('{0}', '{1}', '{2}', 'B', true);
+            INSERT INTO access (id, organization_id, app_id, group_id)
+            VALUES (gen_random_uuid(), '{2}', '{1}', '{3}');
+            ANALYZE",
+            b.organization,
+            b.app,
+            a.organization,
+            a.group.as_uuid(),
+        );
+        fixture.database.run(made_for).await;
+        let admin = Acting::operator(a.organization);
+        let begun = std::time::Instant::now();
+        let removed = store.remove_group(&admin, &Ref::Id(a.group)).await;
+        removed.unwrap();
+        println!("{many} more in the group: removed in {:?}", begun.elapsed());
+        let kept = "SELECT count(*) FROM app_access_taken t WHERE EXISTS (
+            SELECT FROM public.many m WHERE m.member = t.membership_id)";
+        assert_eq!(fixture.database.value(kept).await, many.to_string());
+    }
+
+    /// The invitations that the key causes count with the customers that are made in a day, and each is a line in
+    /// the log of the app's organization, with no address.
+    #[tokio::test]
+    async fn the_letters_of_the_key_count_with_the_customers_of_a_day() {
+        let there = there().await;
+        let (store, a) = (&there.fixture.store, &there.fixture.a);
+        // The customer that was made counts, and two more may be written to.
+        let few = store.with_letters_a_day(3);
+        let to = |address: &str| InvitesToApp {
+            address: address.to_owned(),
+            ..there.invitation()
+        };
+        for address in ["one@example.com", "two@example.com"] {
+            few.invite_to_app(&there.key, &to(address), now())
+                .await
+                .unwrap();
+        }
+        let third = few
+            .invite_to_app(&there.key, &to("three@example.com"), now())
+            .await;
+        let too_many = InvitationFailure::TooManyLetters(3);
+        assert_eq!(third.map(drop), Err(too_many.into()));
+        // Nor is a customer made any more.
+        let operator = Acting::operator(a.organization);
+        let mut new = customer(a.app, 2);
+        let id = JobId::new();
+        new.link.letter = Some(Letter {
+            job: NewJob {
+                id,
+                whose: Whose::Organization(new.id),
+                app: None,
+                key: id.to_string(),
+                work: Work::SendMail,
+                sealed: Some(vec![1]),
+            },
+            through: MailRoute::Installation,
+        });
+        let made = few.make_customer(&operator, &new, None, now()).await;
+        assert_eq!(made.map(drop), Err(InvitationFailure::TooManyLetters(3).into()));
+        let logged = format!(
+            "SELECT string_agg(details::text, ' ') FROM audit_log
+            WHERE organization_id = '{}' AND kind = 'customer_invited'",
+            a.organization
+        );
+        let logged = there.fixture.database.value(logged).await;
+        assert!(!logged.contains("@"), "{logged}");
+        assert_eq!(logged.matches(&there.id.to_string()).count(), 2, "{logged}");
+    }
+
+    /// What the key takes is not kept, and a role of the app that its owner removes is not either.
+    #[tokio::test]
+    async fn what_the_key_takes_it_may_give_back() {
+        let there = there().await;
+        let store = &there.fixture.store;
+        there.by_name().await;
+        store.take_app(&there.key, there.robin).await.unwrap();
+        assert!(!there.is_kept().await);
+        there.key_may_give().await;
+    }
+}
