@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{Mention, OutsideLoginId, PendingRequest, Visitor, Waiting};
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_store::testing::end_membership;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use tokio::task::JoinSet;
 
 use crate::outside_coming::{
@@ -311,6 +311,14 @@ async fn whoever_comes_from_their_side_is_asked_to_begin_here() {
         let made_up = form(&saml.says(asked).signed(&key(all)));
         is_led(&saml.refusal(made_up).await).await;
     }
+    // It is their server's to mend, but nobody here asked it.
+    let early = Says {
+        issued: OffsetDateTime::now_utc() + Duration::HOUR,
+        ..saml.says("_nobody")
+    };
+    let early = saml.refusal(form(&early.signed(&saml.key))).await;
+    assert!(saml.why(&early).starts_with("not_yet"), "{early}");
+    is_led(&early).await;
     assert_eq!(saml.waiting().await, waits);
 
     let off = "UPDATE outside_logins SET disabled_at = now()".to_owned();

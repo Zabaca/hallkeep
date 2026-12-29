@@ -266,7 +266,7 @@ impl Saml {
     }
 
     /// The reason that is sealed in that address, or `over` where there is none.
-    fn why(&self, to: &str) -> String {
+    pub fn why(&self, to: &str) -> String {
         let Some((path, why)) = to.split_once("?why=") else {
             assert!(to.ends_with("/no"), "{to}");
             return "over".to_owned();
@@ -904,6 +904,29 @@ r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml
         "{}",
         page.body
     );
+    let told_at = |at: OffsetDateTime| {
+        let refused =
+            serde_json::json!({"fault": "unreadable", "request": null, "at": at.unix_timestamp()});
+        let place = outside_begun_place(saml.login.id, uuid::Uuid::nil());
+        let sealed = all.ring.seal(&place, refused.to_string().as_bytes());
+        no(
+            saml.login.id,
+            &URL_SAFE_NO_PAD.encode(sealed.unwrap().as_bytes()),
+        )
+    };
+    let now = OffsetDateTime::now_utc();
+    let page = all
+        .asks(&admin, &told_at(now - Duration::minutes(9)), None)
+        .await;
+    assert!(
+        page.body.contains("or it was cut on the way"),
+        "{}",
+        page.body
+    );
+    let page = all
+        .asks(&admin, &told_at(now - Duration::minutes(11)), None)
+        .await;
+    saml.comes_to_nothing(&page, 400, OVER).await;
     for who in [&nobody, &of_b] {
         let page = all.asks(who, &unread, None).await;
         saml.comes_to_nothing(&page, 400, OVER).await;
