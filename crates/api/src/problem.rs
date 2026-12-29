@@ -227,6 +227,8 @@ codes! {
     // 33
     AppNotProvisioned "app_not_provisioned" CONFLICT "Hallkeep does not look after the accounts in the app",
     TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
+    AddressConnected "address_connected" CONFLICT "Another app is connected at this address",
+    AppDoesNotAnswer "app_does_not_answer" CONFLICT "The app does not answer as it should",
     AppProvisioningStopped "app_provisioning_stopped" CONFLICT "Nothing more is asked of the app",
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",

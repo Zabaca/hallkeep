@@ -62,11 +62,7 @@ impl World {
 
     /// The right one, sealed anew.
     fn token(&self) -> ConnectionChange {
-        let place = Place {
-            purpose: Purpose::AppToken,
-            owner: self.fixture.a.organization.as_uuid(),
-            row: self.fixture.a.app.as_uuid(),
-        };
+        let place = app_token_place(self.fixture.a.organization, self.fixture.a.app);
         let sealed = self.ring.seal(&place, TOKEN.as_bytes()).unwrap();
         ConnectionChange {
             token: Some(SealedToken(sealed.as_bytes().to_vec())),

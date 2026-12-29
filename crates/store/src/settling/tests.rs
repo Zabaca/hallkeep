@@ -972,3 +972,103 @@ async fn an_account_is_used_by_who_has_shown_an_address_in_it() {
     setup.fixture.database.run(sql).await;
     assert!(!is_used(robin, &[], &[KIM]).await);
 }
+
+/// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
+/// second still uses it, whoever's the second is, and also when its organization has ended. Another place, or another
+/// account at the same one, is none of theirs.
+#[tokio::test]
+async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let kim = a.shared.membership;
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let stays = async || {
+        let whom = [kim];
+        let have = setup.store().who_still_has(a.organization, a.app, &whom);
+        let have = have.await.unwrap();
+        assert!(have.is_empty() || have == [kim].into());
+        !have.is_empty()
+    };
+    let mut there = Vec::new();
+    // One of another organization, and another one here.
+    for (owner, member) in [(b.organization, b.shared.membership), (a.organization, kim)] {
+        let app = AppId::new();
+        run(format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{app}', '{owner}', id, 'second', 'Second' FROM issuers LIMIT 1;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id) VALUES ('{owner}', '{app}', '{owner}')"
+        ))
+        .await;
+        there.push((owner, app, member));
+    }
+    for (owner, app, member) in there {
+        let connected = async |address: &str| {
+            run(format!(
+                "DELETE FROM provisioning WHERE app_id = '{app}';
+                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+            ))
+            .await;
+        };
+        connected(HERE).await;
+        assert!(!stays().await, "Kim does not have the second one yet");
+        run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id) VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}')"
+        ))
+        .await;
+        assert!(stays().await);
+        for (address, is_one) in [
+            ("https://APP.example.com:443/scim/v2/", true),
+            ("https://app.example.com/scim", false),
+            ("https://app.example.com:8443/scim/v2", false),
+            ("https://other.example.com/scim/v2", false),
+        ] {
+            connected(address).await;
+            assert_eq!(stays().await, is_one, "{address}");
+        }
+        connected(HERE).await;
+        // Another account by its id is another one, and only when both are known.
+        for (here, at_the_other, is_one) in [
+            ("'kims'", "'kims'", true),
+            ("'kims'", "'another'", false),
+            ("'kims'", "NULL", true),
+            ("NULL", "'another'", true),
+        ] {
+            run(format!(
+                "DELETE FROM app_accounts WHERE membership_id IN ('{kim}', '{member}') AND app_id IN ('{0}', '{app}');
+                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    VALUES ('{1}', '{0}', '{kim}', {here}), ('{owner}', '{app}', '{member}', {at_the_other})",
+                a.app, a.organization
+            ))
+            .await;
+            assert_eq!(stays().await, is_one, "{here} {at_the_other}");
+        }
+        run(format!(
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}')",
+            a.app
+        ))
+        .await;
+        if owner == b.organization {
+            let end = |at: &str| {
+                format!(
+                    "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{owner}', {at})"
+                )
+            };
+            run(format!(
+                "DELETE FROM organization_ends WHERE organization_id = '{owner}'; {}",
+                end("now()")
+            ))
+            .await;
+            assert!(stays().await, "it can be brought back");
+            run(format!(
+                "DELETE FROM organization_ends WHERE organization_id = '{owner}'"
+            ))
+            .await;
+        }
+        run(format!("DELETE FROM access WHERE app_id = '{app}'")).await;
+        assert!(!stays().await);
+    }
+}
