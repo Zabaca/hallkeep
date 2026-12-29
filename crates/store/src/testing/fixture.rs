@@ -312,6 +312,17 @@ impl Fixture {
         }
     }
 
+    /// Writes down of whoever was made to leave by a statement alone that they had the role member, as the store does
+    /// of everybody who leaves. Without it nobody can tell what they were.
+    pub async fn write_who_left(&self) {
+        let sql = "INSERT INTO audit_log (id, organization_id, kind, actor, details)
+            SELECT gen_random_uuid(), m.organization_id, 'membership_ended', 'system', jsonb_build_object(
+                'member', jsonb_build_object('id', m.id, 'name', m.name), 'roles', '[\"member\"]'::jsonb)
+            FROM memberships m WHERE m.ended_at IS NOT NULL AND NOT EXISTS (SELECT FROM audit_log l
+                WHERE l.kind = 'membership_ended' AND l.details -> 'member' ->> 'id' = m.id::text)";
+        self.database.run(sql).await;
+    }
+
     /// For a test of what agents do once they may.
     pub async fn agents_need_no_approval(&self) {
         let off = "UPDATE organizations SET agents_need_approval = false";
@@ -556,6 +567,14 @@ async fn side(
     )
     .await;
     serve(db, app, organization, organization).await;
+    // Off, and into an organization that was not made for it, so it takes nobody.
+    insert(
+        db,
+        sqlx::query("INSERT INTO sign_ups (organization_id, app_id, into_organization_id) VALUES ($1, $2, $1)")
+            .bind(organization.as_uuid())
+            .bind(app.as_uuid()),
+    )
+    .await;
     insert(
         db,
         sqlx::query("INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash, redirect_addresses) VALUES ($1, $2, $3, $4, '{https://wiki.example.com/callback}')")
@@ -748,6 +767,8 @@ async fn side(
         "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step) VALUES ($1, $6, 0, $7, '{}')",
         "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made) SELECT $1, id, person_id, 'authentik', id::text, name || ' there', false FROM memberships WHERE organization_id = $1",
         "INSERT INTO app_person_ids (organization_id, app_id, person_id, called) SELECT $1, $2, person_id, 'before ' || id FROM memberships WHERE organization_id = $1",
+        // Taken back, so that it shuts nothing.
+        "INSERT INTO organization_ends (organization_id, ended_at, taken_back_at) VALUES ($1, '2026-01-01', '2026-01-02')",
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",

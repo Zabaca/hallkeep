@@ -273,6 +273,7 @@ impl Store {
             role,
             patience,
             open,
+            heard: Arc::default(),
             limits: Limits::USUAL,
             judging: lane(judging),
             reading: lane(others),
@@ -1368,16 +1369,15 @@ mod tests {
 
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
-        migrate_some(|one| one < version, url).await;
+        migrate_only(|one| one < version, url).await;
     }
 
-    /// Brings an empty database to where these migrations alone lead.
-    async fn migrate_some(these: impl Fn(i64) -> bool, url: &str) {
+    async fn migrate_only(which: impl Fn(i64) -> bool, url: &str) {
         let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut some = migrations();
         some.migrations = some
             .iter()
-            .filter(|one| these(one.version))
+            .filter(|one| which(one.version))
             .cloned()
             .collect();
         connection
@@ -1397,8 +1397,8 @@ mod tests {
 
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
-        let there = |version: i64| version < 55 || [56, 68].contains(&version);
-        migrate_some(there, &url).await;
+        let there = |version: i64| version < 55 || [56, 67, 68, 69].contains(&version);
+        migrate_only(there, &url).await;
         let ids = [(); 8].map(|()| uuid::Uuid::now_v7());
         let [
             organization,
@@ -1491,6 +1491,39 @@ mod tests {
             WHERE pronamespace = 'hallkeep'::regnamespace AND prokind IN ('f', 'p')) lines";
         let lines = database.value(all).await;
         lines.split('\u{1}').map(str::to_owned).collect()
+    }
+
+    /// Migration 0050 came to main after some with a higher number. Where they ran first the walls are the same as in
+    /// a new database, also where one of them made a table for an organization, with the policies for its removal.
+    #[tokio::test]
+    async fn the_walls_are_the_same_whether_the_end_of_an_organization_came_first_or_last() {
+        let walls = "SELECT string_agg(concat_ws(' ', polrelid::regclass, polname, polcmd,
+                pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)), E'\\n'
+                ORDER BY polrelid::regclass::text, polname)
+            FROM pg_policy WHERE polrelid::regclass::text NOT LIKE '%came_first'";
+        let mut found = Vec::new();
+        for is_last in [false, true] {
+            let login = TestLogin::create("").await;
+            let database = TestDatabase::create_for(&login).await;
+            let url = database.url_as(&login);
+            if is_last {
+                // What came after it, whatever its number, is never there first.
+                let there = |one: i64| one < 50 || [52, 53, 56, 68, 69].contains(&one);
+                migrate_only(there, &url).await;
+                let table = "SET search_path = hallkeep;
+                    CREATE TABLE came_first (organization_id uuid NOT NULL REFERENCES organizations);
+                    CREATE POLICY removal_reads ON came_first FOR SELECT USING (true);
+                    CREATE POLICY removal_removes ON came_first FOR DELETE USING (true);
+                    DO $$ BEGIN EXECUTE format('ALTER TABLE came_first OWNER TO %I',
+                        (SELECT relowner::regrole::text FROM pg_class WHERE oid = 'organizations'::regclass));
+                    END $$";
+                superuser(&database, table.to_owned()).await;
+            }
+            open(&url).await.unwrap();
+            found.push(database.value(walls).await);
+        }
+        assert!(found[0].contains("removal_removes"));
+        assert_eq!(found[0], found[1]);
     }
 
     /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.

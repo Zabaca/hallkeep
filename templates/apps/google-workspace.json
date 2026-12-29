@@ -59,6 +59,7 @@
   ],
   "provisioning": { "scim": "unknown" },
   "notes": [
+    { "text": "Google Workspace knows people by their address: before an address is given to somebody new, end the old account there.", "from": ["setup"] },
     {
       "text": "A profile is given to organizational units or groups, so that it can be tried on one group first. Changes can take up to a day.",
       "from": ["setup"]

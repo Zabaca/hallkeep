@@ -13,7 +13,7 @@ const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
 /// What an app has that uses OpenID Connect, or no sign-in of its own.
-pub(crate) const OF_OTHERS: [&str; 13] = [
+pub(crate) const OF_OTHERS: [&str; 11] = [
     "public",
     "redirect_addresses",
     "logout_addresses",
@@ -24,15 +24,13 @@ pub(crate) const OF_OTHERS: [&str; 13] = [
     "outlasts_sign_out",
     "tell_sign_out_address",
     "secret",
-    "template",
-    "blanks",
     "front_check",
 ];
 
 impl Reader<'_> {
-    /// The table of this app, if it has one. Whatever does not go with it is told, and read no further.
-    pub(super) fn saml(&mut self, app: &str, whole: &mut Part<'_>) -> Option<Box<WantedSaml>> {
-        let mut part = self.table(whole, "saml", "apps.*.saml")?;
+    /// What goes with OpenID Connect only, and stands at an app that uses SAML, is told and read no
+    /// further. `fix` says what else could be taken out instead.
+    fn not_of_saml(&mut self, whole: &mut Part<'_>, fix: &str) {
         for name in OF_OTHERS {
             if let Some((spot, _)) = whole.left.remove(name) {
                 self.fault(
@@ -40,13 +38,27 @@ impl Reader<'_> {
                     &within(&whole.at, name),
                     Code::ValueWrong,
                     "The app uses SAML, and this is for one that uses OpenID Connect.",
-                    format!(
-                        "Leave it out, or take [{}] out if the app does not use SAML.",
-                        part.at
-                    ),
+                    format!("Leave it out, or {fix} if the app does not use SAML."),
                 );
             }
         }
+    }
+
+    /// The table of this app, if it has one. `by_template` says that the template that it names connects
+    /// it by SAML, with a table or without one.
+    pub(super) fn saml(
+        &mut self,
+        app: &str,
+        whole: &mut Part<'_>,
+        by_template: bool,
+    ) -> Option<Box<WantedSaml>> {
+        let part = self.table(whole, "saml", "apps.*.saml");
+        if let Some(part) = &part {
+            self.not_of_saml(whole, &format!("take [{}] out", part.at));
+        } else if by_template {
+            self.not_of_saml(whole, "leave \"template\" out");
+        }
+        let mut part = part?;
         let naming = self.table(&mut part, "naming", "apps.*.saml.naming");
         let saml = WantedSaml {
             spot: part.spot,

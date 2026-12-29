@@ -162,6 +162,8 @@ pub struct App {
     pub launch_address: Option<String>,
     /// Whether it cannot do without a first and a last name. Nobody is kept out by it: see [`Lacking`].
     pub needs_full_name: bool,
+    /// The name of the template that it was made from. It is told and never decides anything.
+    pub template: Option<String>,
     pub connection: AppConnection,
 }
 
@@ -223,6 +225,8 @@ pub struct NewApp {
     pub outlasts_sign_out: bool,
     pub tell_sign_out_address: Option<String>,
     pub needs_full_name: bool,
+    /// The name of the template that it was made from. It is told and never decides anything.
+    pub template: Option<String>,
 }
 
 /// What to change of an app. What is None stays as it is, and `Some(None)` takes an address away.
@@ -708,11 +712,12 @@ pub trait Management: Storage<Error: Into<Failure>> {
         person: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
 
-    /// The apps that belong to the organization.
+    /// The apps that belong to the organization, or those of them that call themselves this with SAML.
     fn apps(
         &self,
         by: &Acting,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> impl Future<Output = Result<Listed<App>, Self::Error>> + Send;
 
@@ -862,6 +867,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection: AppConnection::Oidc(OidcConnection {
                 client_id: "wiki".to_owned(),
                 public: false,

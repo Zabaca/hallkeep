@@ -12,10 +12,11 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request};
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::{
-    Acting, CameFrom, ConnectedFrom, LetsIn, NewOutsideLogin, OutsideKind, OutsideLoginChange,
-    OutsideLoginId, OutsideLoginSettings, OutsideLogins, SealedOutsideSecret, SessionId,
+    Acting, CameFrom, ConnectedFrom, LetsIn, Management, NewKey, NewOutsideLogin, Organizations,
+    OutsideKind, OutsideLoginChange, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Role,
+    SealedOutsideSecret, SessionId,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind, outside_secret_place};
 use hallkeep_outside::{Answer, NotSent, Request as Question, Sends};
@@ -45,6 +46,7 @@ pub enum Does {
     SpeaksForAnotherServer,
     RefusesOurSecret,
     AnswersNothing,
+    IsAway,
     KeepsTheAddress,
 }
 
@@ -121,6 +123,9 @@ impl Theirs {
         let at = |path: &str| format!("https://login.northwind.example/{path}");
         let path = question.address.path().to_owned();
         self.asked.lock().unwrap().push(path.clone());
+        if does == Does::IsAway {
+            return Err(NotSent::NoAnswer);
+        }
         Ok(match path.as_str() {
             "/of/people/.well-known/openid-configuration" => {
                 let document = json!({
@@ -152,6 +157,9 @@ impl Theirs {
                 let form: HashMap<String, String> = form_urlencoded::parse(form.as_bytes())
                     .into_owned()
                     .collect();
+                let us = question.authorization().unwrap().to_string();
+                let expected = STANDARD.encode(format!("{US}:{OUR_SECRET}"));
+                assert_eq!(us, format!("Basic {expected}"));
                 // An honest server takes each code once, and only from the browser's own program.
                 let Some(began) = self.began.lock().unwrap().remove(&form["code"]) else {
                     return Ok((400, json!({ "error": "invalid_grant" })));
@@ -209,6 +217,7 @@ pub struct All {
     pub fixture: Fixture,
     pub ring: Arc<KeyRing>,
     routes: TowerToHyperService<Router>,
+    api: TowerToHyperService<Router>,
     pub theirs: Arc<Theirs>,
     pub login: OutsideLoginSettings,
     pub by: Acting,
@@ -245,6 +254,7 @@ impl All {
         let login = add(&fixture, &ring, &by, THEIRS).await;
         Self {
             routes: TowerToHyperService::new(routes),
+            api: TowerToHyperService::new(api.routes()),
             fixture,
             ring,
             theirs,
@@ -602,6 +612,45 @@ async fn a_try_counts_for_the_login_as_it_was() {
     assert_eq!(page.status, 400, "{}", page.body);
 }
 
+/// Refusals R53 and R60: an organization that ended while somebody was on the way is shut to them too, the other server
+/// is not asked, and what it had of its logins goes with it.
+#[tokio::test]
+async fn nobody_comes_back_to_an_organization_that_has_ended() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let (store, database) = (&all.fixture.store, &all.fixture.database);
+    let of_it = |table: &str| {
+        let whose = all.fixture.a.organization;
+        format!("SELECT count(*) FROM {table} WHERE organization_id = '{whose}'")
+    };
+    let (query, _on_the_way) = (all.goes(&admin).await, all.goes(&admin).await);
+    let name = "SELECT name FROM organizations WHERE id = ";
+    let name = format!("{name}'{}'", all.fixture.a.organization);
+    let name = database.value(name).await;
+    store.end_organization(&all.by, &name).await.unwrap();
+    let page = all.returns(&admin, &query).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+    leads_nowhere(&page);
+    let asked = all.theirs.asked.lock().unwrap().join(" ");
+    assert!(!asked.contains("/token"), "{asked}");
+    let page = all.asks(&admin, &all.page(), None).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+
+    let tables = ["outside_begun", "outside_secrets", "outside_logins"];
+    for table in tables {
+        assert_ne!(database.value(of_it(table)).await, "0", "{table}");
+    }
+    // Offers that were taken back are kept for a day, and gone by then.
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days';
+        DELETE FROM offers_taken_back";
+    database.run(long_ago).await;
+    assert_eq!(store.remove_ended().await.unwrap().len(), 1);
+    for table in tables {
+        assert_eq!(database.value(of_it(table)).await, "0", "{table}");
+    }
+}
+
 /// Refusal R60: a try is for an owner or an admin of its own organization. Everybody else reads the same as for a login
 /// that is not there.
 #[tokio::test]
@@ -753,6 +802,126 @@ async fn the_page_of_a_try_says_what_is_missing_and_what_is_given_away() {
         page.body
     );
     assert!(!page.body.contains("<form"), "{}", page.body);
+
+    // One that does not answer. Whoever entered its issuer wrong reads what they entered before anything else.
+    all.theirs.now(Does::IsAway);
+    let away = add(
+        &all.fixture,
+        &all.ring,
+        &all.by,
+        "https://login.nortwind.example",
+    )
+    .await;
+    let its_page = all.page_of(&all.fixture.a, away.id);
+    let page = all.asks(&admin, &its_page, None).await.body;
+    let entered = page.find("<code>https://login.nortwind.example</code>");
+    let whose = page.find("This is for whoever runs the other server.");
+    assert!(page.contains("did not answer"), "{page}");
+    assert!(entered.is_some() && entered < whose, "{page}");
+}
+
+/// Everything that is logged, at its most talkative.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(some);
+        Ok(some.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Refusal R60: what comes back in the address opens an account until it is used up. Neither the program's log nor any row
+/// has it, whether the try went well or not.
+#[tokio::test]
+async fn what_a_browser_brings_back_is_written_down_nowhere() {
+    let log = Log::default();
+    let writes = log.clone();
+    let listens = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writes.clone())
+        .finish();
+    let _here = tracing::subscriber::set_default(listens);
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let mut brought = vec![
+        OUR_SECRET.to_owned(),
+        THEIR_CODE.to_owned(),
+        THEIR_TOKEN.to_owned(),
+    ];
+    for (does, status) in [(Does::AllRight, 200), (Does::RefusesOurSecret, 400)] {
+        all.theirs.now(does);
+        let query = all.goes(&admin).await;
+        let state = query.split("state=").nth(1).unwrap();
+        brought.push(state.split('&').next().unwrap().to_owned());
+        assert_eq!(all.returns(&admin, &query).await.status, status);
+    }
+    let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        said.contains("an outside login was tried, and nothing came of it"),
+        "{said}"
+    );
+    let tables = "SELECT string_agg(relname::text, ' ') FROM pg_class
+        WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'";
+    let mut rows = String::new();
+    for table in all.fixture.database.value(tables).await.split(' ') {
+        let all_of_it = format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t");
+        rows += &all.fixture.database.value(all_of_it).await;
+    }
+    for secret in brought {
+        assert!(!said.contains(&secret), "{secret} is in\n{said}");
+        assert!(!rows.contains(&secret), "{secret} is in\n{rows}");
+    }
+}
+
+/// The API seals the secret, and the page opens it: a login that was made by the one is tried on the other.
+#[tokio::test]
+async fn a_login_that_the_api_made_is_tried_on_its_page() {
+    let mut all = All::start().await;
+    let admin = all.admin().await;
+    let secret = RandomToken::new(TokenKind::Key).unwrap();
+    let now = OffsetDateTime::now_utc();
+    let key = NewKey {
+        agent: "ops".to_owned(),
+        role: Some(Role::Admin),
+        read_only: false,
+        apps: None,
+        expires_at: now + time::Duration::days(1),
+        may_end_sooner: false,
+        hash: *secret.hash().as_bytes(),
+    };
+    let made = all.fixture.store.add_key(&all.by, &key, None, now).await;
+    made.unwrap();
+    let login = json!({
+        "kind": "open_id", "issuer": THEIRS, "title": "People", "client_id": US,
+        "client_secret": OUR_SECRET,
+    });
+    let from = CameFrom([192, 0, 2, 1].into());
+    let asked = Request::post(format!(
+        "/api/v1/organizations/{}/outside-logins",
+        all.by.organization()
+    ))
+    .extension(from)
+    .extension(ConnectedFrom(from.0))
+    .header("authorization", format!("Bearer {}", secret.expose()))
+    .header("content-type", "application/json");
+    let asked = asked.body(Body::from(login.to_string())).unwrap();
+    let made = all.api.call(asked).await.unwrap();
+    let status = made.status();
+    let made = to_bytes(made.into_body(), usize::MAX).await.unwrap();
+    let made: Value = serde_json::from_slice(&made).unwrap();
+    assert_eq!(status, 201, "{made}");
+    all.login.id = made["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(made["try_address"], format!("{ISSUER}{}", all.page()));
+    // The server that is made up here takes a code only with the secret that it gave out.
+    let query = all.goes(&admin).await;
+    let page = all.returns(&admin, &query).await;
+    assert!(page.body.contains("People works"), "{}", page.body);
+    assert!(all.was_tried().await);
 }
 
 /// A server that gives no address is found right all the same: whoever is connected gets in without one.

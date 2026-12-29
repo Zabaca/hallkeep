@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
-use hallkeep_core::provisioning::{Kind, Part};
+use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
     Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named,
-    NotAllowed, NotKept, OrganizationId, Page, Permission, PlanId, Proven, RequestFault,
-    SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp, decide_inside,
+    NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
+    PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing, Through, ToldApp,
+    decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -198,6 +199,9 @@ pub struct Details {
     group: Option<Short>,
     #[schema(nullable = false)]
     organization: Option<Short>,
+    /// The organization that whoever signs up to the app becomes a member of.
+    #[schema(nullable = false)]
+    into: Option<Short>,
     /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,
@@ -370,6 +374,16 @@ pub struct Details {
     part: Option<String>,
     #[schema(nullable = false)]
     counts: Option<AgreedCounts>,
+    /// What a yes to somebody's account in an app was: `theirs`, `take_over`, `hand_over`, `turn_off` or `delete`.
+    #[schema(nullable = false, example = "theirs")]
+    answer: Option<String>,
+    /// Whose the account was here until then, and who has none in the app now. With `take_over` it is somebody who had
+    /// left, and whose id was in it.
+    #[schema(nullable = false)]
+    had_by: Option<Who>,
+    /// Others here who had one of the addresses that were in the account.
+    #[schema(nullable = false)]
+    beside: Option<Vec<Who>>,
     // 40
     /// The app that an organization was made for, as a customer of whoever has the app.
     #[schema(nullable = false)]
@@ -385,6 +399,31 @@ pub struct Details {
     /// The apps that let nobody in from then on without the certificate of the key that signs.
     #[schema(nullable = false)]
     given: Option<AppsGiven>,
+    // 44
+    /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
+    #[schema(nullable = false)]
+    set_up: Option<OutsideLoginSetUp>,
+}
+
+/// How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct OutsideLoginSetUp {
+    /// `google`, `github` or `open_id`.
+    #[schema(example = "open_id")]
+    kind: String,
+    /// Of `open_id` alone: the other server by its own name for itself.
+    #[schema(nullable = false, example = "https://login.northwind.example")]
+    issuer: Option<String>,
+    /// Absent until the other server has given one out.
+    #[schema(nullable = false, example = "hallkeep")]
+    client_id: Option<String>,
+    /// The claim that it is narrowed by, with what it has to say. Absent when it is open to everybody there.
+    #[schema(nullable = false, example = "department: sales")]
+    only: Option<String>,
+    /// `here_or_invited` or `everybody`.
+    #[schema(example = "here_or_invited")]
+    lets_in: String,
 }
 
 /// Apps that somebody has, or ever had.
@@ -693,6 +732,16 @@ fn fields(changes: &[Change]) -> String {
     fields.join(", ")
 }
 
+/// What an outside login is called, and where it leads whatever it is called.
+fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String {
+    let to = match (&set_up.issuer, set_up.kind.as_str()) {
+        (Some(issuer), _) => issuer,
+        (None, "github") => "GitHub",
+        (None, _) => "Google",
+    };
+    format!("{}, which leads to {to}", login.name)
+}
+
 /// The role in an app that access came with.
 fn with(role: &Option<String>) -> String {
     let role = role.as_ref();
@@ -956,6 +1005,12 @@ pub fn did(event: &Event) -> String {
             organization.title,
             app(one)
         ),
+        Event::OrganizationEnded { organization } => {
+            format!("ended the organization {}", organization.title)
+        }
+        Event::OrganizationBroughtBack { organization } => {
+            format!("brought the organization {} back", organization.title)
+        }
         // Whoever did it is who joined.
         Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
         Event::RecoveryLinkMade { owner } => {
@@ -1044,21 +1099,25 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 44
-        Event::OutsideLoginAdded { login } => {
-            format!("added the outside login {}", login.name)
+        Event::OutsideLoginAdded { login, set_up } => {
+            format!("added the outside login {}", leads_to(login, set_up))
         }
-        Event::OutsideLoginChanged { login, changes } => {
+        Event::OutsideLoginChanged {
+            login,
+            changes,
+            set_up,
+        } => {
             format!(
                 "changed {} of the outside login {}",
                 fields(changes),
-                login.name
+                leads_to(login, set_up)
             )
         }
         Event::OutsideLoginTried { login } => {
             format!("tried the outside login {}", login.name)
         }
-        Event::OutsideLoginRemoved { login } => {
-            format!("removed the outside login {}", login.name)
+        Event::OutsideLoginRemoved { login, set_up } => {
+            format!("removed the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginConnected { login } => {
             format!("connected an account of theirs at {}", login.name)
@@ -1177,6 +1236,34 @@ pub fn did(event: &Event) -> String {
                 format!("had accounts in {} deleted: {}", app(one), accounts(counts))
             }
         },
+        Event::AccountAnswered {
+            app: one,
+            member,
+            answer,
+            had_by,
+            ..
+        } => {
+            let (app, whose) = (app(one), member.name.as_str());
+            match answer {
+                YesTo::Theirs => format!("said which account in {app} is that of {whose}"),
+                YesTo::TakeOver if let Some(had) = had_by => format!(
+                    "gave {whose} an account in {app} that had the id of {}, who had left",
+                    had.name
+                ),
+                YesTo::TakeOver => format!(
+                    "gave {whose} an account in {app} that another system looked after, or that was somebody else's"
+                ),
+                YesTo::HandOver => match had_by {
+                    Some(had) => format!(
+                        "said that an account in {app} is that of {whose} now, and not of {} any more",
+                        had.name
+                    ),
+                    None => format!("gave {whose} an account in {app} that was somebody else's"),
+                },
+                YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
+                YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+            }
+        }
         // 10b
         Event::TriesRefused {
             what,
@@ -1291,6 +1378,14 @@ pub fn did(event: &Event) -> String {
         }
         Event::AppOffered { app: one, to } => {
             format!("offered {} to the organization {}", app(one), to.title)
+        }
+        Event::SignUpTurnedOn { app: one, into } => format!(
+            "let people sign up to {}, who then belong to the organization {}",
+            app(one),
+            into.title
+        ),
+        Event::SignUpTurnedOff { app: one } => {
+            format!("let nobody new sign up to {}", app(one))
         }
         Event::AppOfferAnswered {
             app: one,

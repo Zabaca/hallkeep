@@ -28,7 +28,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::means::{FRESH_FOR, fresh_to_change, who_is_fresh};
-use crate::outside::{Others, browser, said, whole};
+use crate::outside::{Known, Others, browser, said, whole};
 use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -261,6 +261,13 @@ impl<S: Storage> App<S> {
     }
 }
 
+fn of_way(way: &OutsideWay) -> Known<'_> {
+    Known {
+        organization: way.organization,
+        settings: &way.login.settings,
+    }
+}
+
 /// It is over, and whose it was is not said: that is not known, or was changed.
 pub fn over(here: &Here, fault: Fault) -> Result<Response, Problem> {
     let page = NotInPage {
@@ -360,7 +367,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let login = way.proves();
-    let server = match others.server(login.id, &used, now).await? {
+    let server = match others.server(of_way(&way), &used, now).await? {
         Ok(server) => server,
         Err(not) => return failed(not.fault).await,
     };
@@ -413,7 +420,16 @@ pub async fn comes<S: Storage, O: Sends>(
     let Some(Ok(used)) = whole(app, here, way.organization, &way.login)? else {
         return over(here, Fault::Over);
     };
-    let said = said(&there, others, login.id, &used, &left.begun, returned, now).await?;
+    let said = said(
+        &there,
+        others,
+        of_way(&way),
+        &used,
+        &left.begun,
+        returned,
+        now,
+    )
+    .await?;
     let said = match said {
         Ok(said) => said,
         Err(fault) => return failed(fault).await,

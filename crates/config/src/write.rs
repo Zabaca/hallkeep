@@ -194,7 +194,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, and the mail server. Of the people here only their first and last\n# names are in it.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, the mail server and outside logins. Of the people here only their\n# first and last names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
@@ -311,6 +311,12 @@ impl Writer<'_> {
         for (there, own) in own {
             let app = &own.app;
             let _ = write!(file, "\n[apps.{}]\n", app.name);
+            // As words for whoever reads it, and not as the key: a file that names a template needs its blanks, which
+            // are not kept, and lets it fill in what is left out. Every setting is written here.
+            if let Some(template) = &app.template {
+                let template = quoted(template);
+                let _ = writeln!(file, "# Made from the template {template}.");
+            }
             line(file, "title", quoted(&app.title));
             line(file, "enabled", app.enabled);
             let or_none = |address: &Option<String>| quoted(address.as_deref().unwrap_or_default());

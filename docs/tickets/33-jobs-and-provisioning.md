@@ -388,10 +388,38 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
   - It goes in where a `Profile` is made (`should` in `provisioning.rs`, `told` in `provisioning/reading.rs`), and in the crate where `userName` is written, compared and asked for (`taking.rs`, `matching.rs`, `app.rs`). The store reads it as `oidc.rs` does.
   - **Shown by** an app moved from another login server whose people keep the name in both ways, at sign-in and in their account. 33d-1 touches none of these lines, so it is not in it.
 - **For 33f, the report on leaving** names each who waits after leaving: `app_accounts.waits` of somebody who should have none, with the account in it (`Waits::account`, or the ids of `SeveralAccounts`). Nothing in the report says it yet.
-- **For 33d-2:** where our id takes the place of another one, a yes to taking an account over is not yet one to closing it when they leave. They are asked about again.
 - **An account that was known is gone, and a yes gave another one:** whoever leaves then is asked about that one, though the yes said whose it is.
 - **An account that an app made more than ten minutes late,** for somebody who has lost the app meanwhile (33c), is found by the next preview. Where the app keeps our id it stands under what closing is, as theirs, and the yes to the whole closes it. Where it keeps none it is `of_others`, or `of_nobody` when they have left the organization too, and then somebody closes it by hand in the app.
 - **An app that sends ten accounts at a time** can be read up to nearly 20,000, since a list ends after 2,000 requests. Then it stops as `too_slow`.
 - **An address can be theirs in the preview and not when it is their turn,** since the organization does not see whether it was shown to be theirs elsewhere. Then "made" was said and nothing is.
 
 **Not checked:** a real app; the reading through `Outgoing`; memory with eight lists of the largest size.
+
+## Result of 33d-2
+
+**There is:** who waits, the yes to one and to many, and "this is Kim's now". **33d-3 has the rest,** since this came near 1,500 lines: the limit on deletions in a day, why an app refused a deletion, and the daily look.
+
+| | |
+|---|---|
+| Who waits | `Store::accounts_that_wait`: each with what a yes would mean (`YesTo`), whether it is to be given alone, and a print of what they wait with |
+| Yes | `Store::agree_to_accounts`, for up to 100 who are alike, all of them or none. In the log it is `account_answered`, one for each |
+| Do | Settle, as for the whole. `App::take_over` for an account with an id from elsewhere, `App::hand_over` for one that was somebody else's here |
+
+**Decided here**
+
+- **A yes by name is to what somebody waits with, and not to a line of a preview.** A list can say less than the account does, and would ask the same for ever. The print is of all that is kept of the question, so with anything in it changed the yes is refused (`question_outdated`).
+- **Alone** is answered whatever names somebody else here. The rest goes together when the yes means the same for all.
+- **It takes a role that reaches everybody whom the question names:** whose the account is to be, whose it was, and who has an address in it. Closing and deleting are no exception. An agent whose own role does not reach them is refused at once, as with a SAML id, and the request of one whose role does waits for an owner. Whoever has left holds no role, so it is the one that they left with, which the log has (`membership_ended`); where the log does not go back that far, it takes an owner. The yes to a whole preview stays with whoever looks after apps: it closes only for whoever has lost the app already, which is theirs to say as well, and it gives nobody an account that is known as somebody else's, also of somebody who has left and whom nothing in it names any more. The one exception is an account that the app has our own id of its new person in, and no strange address: then the app has given its number out again. **If a whole preview ever gives somebody's account to another, it needs what the yes by name needs** (`refusals::a_yes_to_a_whole_preview_gives_nobodys_account_to_another` holds that it does not).
+- **The id of somebody who has left is somebody's,** also where nothing is kept of them for this app. They are named (`Waiting::had_by`), and the yes is to this one alone. An account with such an id that is another person's too, by an address, would be taken from two: nobody can say that here, and it is put right in the app. An id that is nobody's in this organization is one from elsewhere, and no more is said of it.
+- **Whoever answers an agent is shown which account it is,** by its name, user name, addresses and id in the app, and the yes is to that one (`Asked::accounts`). The log does not have it, and the agent is not told it: `Approval` comes out of the store without it.
+- **"This is Kim's now" is an answer to Kim's question,** `SomebodyElses` or `SeveralPeople` with one other person. Robin loses the account in the moment when Kim is written down as having it, and not with the yes: else Robin's own job would find it by our id again. Until then Robin's jobs leave it alone, closing too, for as long as the yes counts.
+- **A yes for one ends what was said of the same account for everybody else.** Their yes becomes a question again and is not dropped: a deletion that waited for a word would otherwise be done without one, should the later yes run out. Nobody can answer that question while the later yes counts. Once the account is known as Kim's it is gone, and of several accounts the rest is still asked about. Whoever is at work on it for Robin reads `wanted` right before each request that writes, so it stops there. What the app has been sent before that is done.
+- **The preview asks what a turn asks,** also of somebody who is here and whose earlier question no address leads to any more. One rule says so for both (`asked_about`).
+- **Two whom the organization shows with one address** get no such answer. Whatever was said, both would lead to the account again.
+- **In an app that keeps our first id for good, Robin gets no second account,** since the app could not tell the two apart. Robin waits, with Kim named. Whoever has left does not wait for it.
+- **Whoever leaves after a yes to an account with an id from elsewhere is out of it,** also before our id took its place.
+- **A leaver's account with an id from elsewhere that nobody said yes to** is closed by hand in the app: nobody can answer it here.
+
+- **For 33e:** `accounts_that_wait` and the other reads ask for no role, as no read in the store does, so the route has to (`Permission`). A member who only opens apps gets none of it.
+
+**Tried:** each kind of app, with the answer to every request lost once. 52 guards were taken out one at a time, and each made a test fail. With 5,000 people who wait, a look for who else was asked about one account takes 10 ms.

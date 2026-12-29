@@ -24,12 +24,15 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
     entries: &[
         (
             "outside_login_added",
-            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "here_or_invited" } }"#,
         ),
         (
             "outside_login_changed",
             r#"{ "login": { "id": "{id}", "name": "Google" },
-                "changes": [{ "field": "only_domain", "from": "", "to": "northwind.example" }] }"#,
+                "changes": [{ "field": "only", "from": "", "to": "hd: northwind.example" }],
+                "set_up": { "kind": "google", "client_id": "hallkeep", "only": "hd: northwind.example",
+                    "lets_in": "everybody" } }"#,
         ),
         (
             "outside_login_tried",
@@ -37,7 +40,9 @@ DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
         ),
         (
             "outside_login_removed",
-            r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
+                    "lets_in": "here_or_invited" } }"#,
         ),
         (
             "outside_login_connected",

@@ -23,6 +23,178 @@
 
 Browser tests at 360 px. A script with 200 addresses behind it is slowed as the ticket says while a person on the same network still gets in. 500 timed tries do not tell a known address from a new one.
 
+## On paper (2026-12-28), agreed
+
+By reading alone: nothing here is built, tried or measured. "Known" is somebody who signs in to this Hallkeep already, for whatever organization. "There" is the customer that the app takes people into.
+
+**Three things carry it**
+
+1. **Digits first, and everybody the same until then.** One page asks for an address, the next for six digits. What anybody learns, they learn after the digits, and only of the address that they came from.
+2. **At first everybody goes into one organization that is made for them** ("Customers of Notes"), as plain members. Whoever makes a customer of their own is its owner, and an owner invites 200 people a day under a title that they chose. That comes later, with a limit above all of an app's customers.
+3. **An open invitation is taken by the sign-up itself,** inside the store, and not by a page that somebody could go around. So there is no moment in which the first owner can become a plain member. One that is suspended or over counts as none.
+
+### 1. The walk
+
+It begins at an app, never at an address that somebody has to know: "New here? Sign up" on the page of the sign-in, only while the app takes people. An app's own button leads straight to it with `prompt=create` (OpenID's "Initiating User Registration", which says nothing of somebody who is signed in; what we do then is under the table). An app by SAML or behind a front check has the link alone. One column, the pages of the sign-in, no script.
+
+They take the app's look as those do (43): on the side where somebody types, nothing of it but the colour. 43b's line says on each whose sign-in it is. The pages that turn somebody away take none.
+
+**Page 1, "Sign up to Notes".** *Your email address.* Button **Send me a code**. Below: "I have been here before: sign in". Small: "You get six digits, and type them on the next page. Nobody is signed up before that." A signed-in browser sees another page (below).
+
+**Page 2, "Look at your email".** "A letter is on its way to **robin@example.com**. It can take a minute." *The six digits.* Button **Go on**. Below: "No letter? Look in the spam folder, or ask for another. If the letter says that you are here already, sign in."
+
+| | New | Known | Invited there | Ended there |
+|---|---|---|---|---|
+| **Page 1 and 2** | the same | the same | the same | the same |
+| **Letter** | "Type these digits to sign up to Notes. If you did not ask for them, do nothing" | "You are here already. These digits sign you in." When no organization of theirs takes a code: no digits, "sign in with your passkey", and how to get back in without it | as new, or as known | as new, or as known |
+| **After the digits** | "What are you called?", one name, the first and last name if they like. "Northwind Dental sees who here uses Notes." Button **Sign up to Notes** | They are signed in, by the way that a code by mail goes today: a second step is asked for if they have one. Then the page of somebody signed in | "You are invited to Customers of Notes, as its owner." The name is filled in as whoever invited them wrote it. "Northwind Dental sees who here uses Notes." Button **Join** | "You cannot sign up with this address. Somebody belonged there with it before, or still does. If that is you, sign in, or ask an admin there to invite you. If not, they can invite you too, or use another address" |
+| **Then** | Notes opens | | Notes opens. They have the role and the groups of the invitation, and the app: with the role in it that the invitation carries (42c), or else as anybody who signs up. Never both | Nothing was changed |
+
+**Signed in already:** "Sign up to Notes as **Robin Vega**?" with the address that Customers of Notes will show (a choice when several count as theirs; a code first when none does), and "What of this is yours?" as at an invitation, when there is something to ask, and the line on what Northwind Dental sees. Below, "I am not Robin Vega". Somebody with access reads "You have Notes already" and a button that opens it. Somebody who belongs there and lost access is led to asking for it. Somebody ended there reads the page above. The page that says "You do not have access to Notes" gets the same button, which is how somebody known arrives who signed in first.
+
+**`prompt=create` with `organization`** (42b). The id has to be that of the organization that the app takes people into. Any other gets one page, whether there is such an organization or not: "Notes takes nobody in there by signing up. Ask for an invitation, or sign in". Said on page 1, so that nobody signs up first and is refused by the app's own request afterwards; and nobody is put into another organization than the app asked for. Without `organization` the app opens through the one that they have just joined, and the claim says which. `create` beside another value of `prompt` is refused as `invalid_request`: the standard advises against the two together.
+
+**That a stranger cannot tell the first four apart:**
+
+- All that is asked before the digits is asked of the app and of counts, never of the address: is sign-up on, does the domain fit, is there room. Each of these refuses alike whoever has the address.
+- A letter really goes out in all four cases, so not even the mail server's time differs, as it does today between a letter and none. They are taken by the clock, with the codes.
+- The one page for whoever was ended fits the three to whom it can happen: the person, a colleague who has the address now, and somebody who was invited again by a link passed on by hand and is in without having shown the address (both rows of `later.md`).
+- Whoever reads the mailbox learns that somebody belonged there. An invitation tells them the same today.
+
+### 2. What is kept, and what a stranger costs
+
+| What | Where | How long |
+|---|---|---|
+| Address, sealed digits, the browser's hash, the app | a row of `email_codes` with a purpose of its own. Beside an address and the digits that were sent there it needs only the app | 10 minutes; an hour once the digits were right, so that a name can be typed. Taken at the end by the change that makes the person, in one statement: of two tries one gets it |
+| Where they were going | the pending request, as at every sign-in | an hour |
+| Counts of tries | hashes, no address | a day at most |
+| The letter's job | the id of the code and the network, no address, as for every code today | 30 days |
+| The name | nowhere before the last button | |
+| Whoever signed up | person, address, membership, access, session, two entries in the customer's log: about ten rows | until somebody ends it |
+
+**Walls.** `sign_ups` (app, its organization, the organization that people go into, since when it is on) is written and read by the app's organization, and read by `find_app` with an app's id, never as a list. The half-done sign-up belongs to a browser, in the scope `sign_in`. The app's maker sees neither who began nor who gave up. That somebody signed up stands in the customer's log alone. **The store takes the row with the digits itself:** today `sign_up` believes whoever calls it that an address was shown, and after this it does not have to.
+
+**Limits.** Counted before the address is looked at, over all copies.
+
+| Counted | At once, then | Counts also when the digits were right | Whom it hits by mistake, and what they read |
+|---|---|---|---|
+| Letters to one address, all networks (what follows a `+` left out) | 6, one each 4 hours | no | Somebody whom a stranger has spent it for. "Letters enough went to this address today", when the next can go, and that somebody known signs in as always: codes for signing in are counted apart |
+| The same address from one network | 5, then a minute that doubles, 15 at most | no | Somebody whose mail is slow |
+| Letters from one network | 300, one each 10 s | **yes** | A hall of more than 300 people. "Many are signing up from where you are. Try in a minute, or from another network, such as your phone's" |
+| One domain from one network | 50, one each 5 minutes | **yes** | A class of 60 with addresses of the school. The same words |
+| One domain, all networks | 500, one a minute | **yes** | A large company on the first day. Not counted for the large mail services, which are a short list in `crates/sign-up`; today it stands only in a test there |
+| Letters of one app whose digits nobody typed | 1,000, one each 90 s | no | **Everybody new at that app, below** |
+| Tries at one code | 5 | | Asks for another |
+
+The two on domains come with part 3, the others with part 1. A right code must not give back what stands under "yes", or a script that reads its own mail would never be held up.
+
+- **A script with 200 addresses of its own domain** at one network gets 50 letters, and the other 150 take over 12 hours. The network has 100 left, so a person there still gets in. One that never stops uses up the network as well, and then whoever is new there waits, as with codes today.
+- **Ten thousand sign-ups** from many networks: a week with one domain, some eight hours with ten. This slows a script and does not stop one with money. What stops it is a yes for each, or only certain domains.
+- **The weak place is the app's own limit.** Four networks can use up its 1,000 letters, and then nobody new signs up to that app until there is room. Without it the same script writes to a million strangers through the operator's mail server, and then everybody's codes land in spam. I take the first. Whoever is known signs in meanwhile, the maker sees it on the app's page, and the operator sets the number.
+
+### 3. What a stranger asks of the store
+
+None goes through the people of the organization. `strangers.rs` names each, and holds it.
+
+| Question | When | How it stays quick with 100,000 people |
+|---|---|---|
+| Does this app take people, and where | page of a sign-in, page 1 | the key of `sign_ups`, asked together with all others of that moment |
+| Is there room | page 1 | rows of `tries` by their key; what is refused is remembered for ten seconds |
+| Keep the row and the letter | page 1 | two rows written |
+| Whose is the address, does a code let them in | when the letter is written, by the clock | one address by its unique index |
+| Are the digits right | page 2, after a count | the row's key |
+| Invited there, ended there | after the digits | `invitations_of_address`, `memberships_of_address`, one person's place by its unique index: all three exist |
+| Make the person | last button | the same once more under the lock, then about ten rows |
+
+**The lock, measured** (PR 187; 96,000 people in the organization, a Mac at a load of 40 to 55). A sign-up reads the same few rows however many people there are, whatever Postgres has counted, and takes 14 to 50 ms, most of it 42 statements one after the other. It holds the whole organization, as each change there does. 50 at once are all in after 1.0 to 2.6 s, over two copies of the program after 1.0 to 3.2 s, and none is turned away. So the lock stays as it is. What was wrong is the line before it: an admin's change waited behind all 50, and with 150 it was turned away once. Whoever signs up now has a line of their own, of which one at a time stands among the changes: an admin waits 0.03 to 0.7 s, and an end as long as alone. Of 150 at once 49 are told to try again, and what they typed has to stay good for that.
+
+**Not mine, but it follows:** such an organization cannot be written into one file (over 36,000 people it is refused, `later.md`), and its lists count everybody at each page (40 ms with 40,000).
+
+### 4. What an app's maker sets
+
+**Simple:** one switch on the app's page. "Nobody can sign up by themselves" and **Let people sign up**. Before it is pressed: "Anybody with an email address can then open Notes. They go into *Customers of Notes*, which is made for them, and not into Northwind Dental. Its owner is ops@example.com, who gets an invitation." The owner is filled in with whoever presses. Without a mail server it cannot be turned on, and the page says so. Turning it off stops new people and touches nobody who is in; turned on again it goes on with the same organization.
+
+**Advanced** (closed, with how many are not as usual):
+
+| Setting | Usually |
+|---|---|
+| Each makes a customer of their own, as its owner. It moves up to the simple ones when it is there (part 4) | off |
+| Only addresses of these domains | all |
+| New people wait for a yes: they belong there, the app is not open, and an admin is asked with what 25b built | off |
+| Terms and privacy addresses | **43c's**, of the look: `terms_address` and `privacy_address`. Nothing of them is set or kept here |
+
+**The operator's,** for all apps: throwaway domains (41a, off), letters a day for each app, the large mail services.
+
+| | |
+|---|---|
+| API | `GET`, `PUT` and `DELETE /apps/{app}/sign-up`, for whoever may manage apps |
+| Command | `hallkeep app sign-up notes --owner ops@example.com`, `--off`, and without either what is set |
+| File | under the app, once every setting is there. Turning it on makes an organization, so a file only turns it on where that is made already |
+| Agent | the same through the API and its tool |
+
+**What waits for a person when an agent does it:** turning it on, and whatever lets in more people than before (a domain more, no yes any more, each a customer of their own). It waits **also in an organization that lets its agents do without a yes,** as 42's switch does: turning it on makes a customer, and strangers come in from then on. Turning it off, and whatever lets in fewer, goes at once. The switch by which an app's own server makes customers is 42's (`apps.makes_customers`), and neither turns the other on. Whichever of the two is built first builds the "whatever the organization says".
+
+**What somebody agreed to** (part 7). The two links stand on the question side, where 43 puts them; at 360 px that is above the button. Beside the button are our own words and no link, so that nothing of a look is there: "By signing up you agree to the terms of Northwind Dental, linked on this page." Without a terms address nothing is said and nothing kept. Kept are the person, the app, both addresses as they stood on the page, and when. If they changed while the page was open, it is shown again. What stood at the address that day Hallkeep does not know.
+
+**The place for a proven domain** (42g). Whether somebody comes in at once or waits for a yes is decided in one place in the store, from the setting and the address that was shown. There 42g adds one more reason to come in at once. It goes around the yes and around nothing else: not around "ended there", not around the limits, and not around the domains that are let in.
+
+### 5. The cut
+
+Sizes are guesses from what invitations and codes took, tests included.
+
+| | What | Lines | Needs |
+|---|---|---|---|
+| **1** | **Somebody new signs up to a real app.** 0052 and R57: `sign_ups`, the purpose of the code, the switch by the API with its yes, which makes the organization; the link on the sign-in, both pages, the letters, the name; an invitation is taken, with the app that it carries if 42c is there first, and otherwise 42c adds that; whoever was ended is told; limits by address, network and app; the lock measured; 200 timed tries. Somebody known is signed in, and reads that signing up with what they have is not there yet. **No passkey is made on the way:** the code that they typed signs them in, and their own page offers one | 1,450 | 40-2 |
+| **2** | Known and signed in, the button on "You do not have access", `prompt=create`, a passkey at the last step, the command | 1,100 | 1; with `organization` once 42b is there |
+| **3** | Fakes: domains, the list of 41a with its three mends from `later.md`, the operator's settings, what nobody answered from one network, the script with 200 addresses, 500 timed tries | 950 | 1 |
+| **4** | Each a customer of their own: its title, ten for each person (those that an app's key made for them do not count, which has 5 a day for one owner's address in 42e), **one limit for the letters of all customers of an app**, and an invitation to another customer of that app is offered first (a new wall: by a shown address, over the customers of one app) | 1,200 | 2, 42a, 42c, 42f |
+| **5** | The console's form, and the file | 1,000 | 2 |
+| **6** | Only these domains, wait for a yes | 700 | 3 |
+| **7** | What was agreed to and when | 350 | 43c |
+
+If 1 grows past 1,500, the page for whoever is invited goes first, and not the taking of the invitation. Before a real maker uses it: 1 to 3. Two readers for 1 and 4, since they let people in.
+
+**R57, as I would write it:** Somebody who signs up where the app takes nobody, or into another organization than the one it names, whatever the request says; without digits that came back in the same browser, or twice with the same; beside an open invitation; with a role that no invitation gave them; back into a place that they were ended in; and a stranger who learns before the digits whether an address is known, invited or ended. Turned on by an agent without a yes, whatever its organization lets agents do.
+
+**Tests that decide:** the first owner signs up first and is the owner in the end; four addresses, one of each kind, whose pages, status, headers and letters' times do not differ; 50 with the same digits make one person; the digits in another browser; sign-up turned off, the app turned off or closed there, and the invitation ended, each between the digits and the button; `for_a_person` over the API (`later.md`).
+
+### 6. Left out of the first version
+
+- **A captcha, and the place for it.** Our pages allow no script from elsewhere (ADR 0008), so it cannot stand on them. When somebody needs it: the browser goes to a page of the operator's and comes back with a signed word. Nothing in the parts above stands in the way.
+- **A yes of the app's maker to each new customer.** Whoever is asked in part 6 is the organization that people go into.
+- **Signing up without an app,** a public list of apps that take people, and links that bring somebody in without a letter.
+- **A password at sign-up,** and more fields than a name.
+- **Removing whoever signed up and never came back.** Nobody can tell them from somebody on holiday.
+- **An app's title in the letter that looks like an address or a number:** it is left out there, as in invitations, and not refused.
+
+**Not known:** how many real people have an address at a throwaway domain; whether 1,000 letters are too few for a launch; how letters to strangers do at Google and Microsoft.
+
+**Decided by the lead (2026-12-28):** everybody goes into one organization at first; the app's limit stays, and part 3 makes it harder to use up, with a count of the letters that nobody answered from one network at one app, about 100, so that it takes ten networks and not four; turning sign-up on, and whatever lets in more, always waits for a person. Migrations: part 1 0052, part 4 0059, part 6 0060, part 7 0061. Part 1 comes before 42c. The captcha and its place are on the owner's list.
+
+## Result of part 1
+
+Somebody new signs up to an app that takes people: "New to Notes? Sign up" on the page of the sign-in, an address, six digits, a name, and Notes opens. Whoever is invited there joins as what the invitation says, by the same button. About 1,450 lines without tests, and 1,900 of tests.
+
+**Decided while building**
+
+- **The store takes the digits,** in the change that makes the person. A row of `email_codes` with the purpose `sign_up` names the app, and once the digits were right it is good for an hour (`shown_until`), in that browser. What nobody got in by leaves it as it was, so whoever finds the line full tries the same button again.
+- **It is `POST /apps/{app}/sign-up`, not `PUT`:** the API has none. Asked again it changes nothing. `owner` is asked for only the first time.
+- **The row outlives turning it off,** and turned on again it goes on with the same organization. When that closes the app the row goes, and the next time makes another.
+- **A yes holds although the customer that waits has another id by then.** An agent that asks again would otherwise ask for something else each time. What the yes is compared by leaves out the id and the short name of the customer to be made.
+- **Whoever is known is signed in by the digits.** Until part 2 they cannot sign up with what they have: where the app does not open for them, its page says that it takes people who are new, and that for them an admin opens it.
+- **The last button is counted for each network before the line of 100** in which everybody waits who signs up there: 50 at once, two more each second, and nothing gives them back. Before that, whoever had good digits could have kept the line full. It is done in the pages' time (3 s), so whoever waits in vain hears it soon, and their digits are still good.
+- **A letter counts for the network, the address and the app as one,** or for none of them. While an app had no letters left, each try cost the address one of its own, and after six it read that letters enough had gone to it.
+- **A wait of two seconds or less is told as that alone,** on every page of the sign-in: "Try again in a moment". It is also what somebody gets when there was no turn to count their try. Of 80 people who pressed once at the same moment, each from a network of their own while the counting was held up, 36 had read that they tried too often and 40 that many sign up from where they are.
+- **The yes begins with the strangers,** and says that whoever was ended in the app's own organization can come as somebody new. That stays so, since any second address does the same.
+- **The page for whoever is invited is the page of the name,** with one sentence more and another button.
+- **A file does not say whether people can sign up** (part 5), and an export does not mention it.
+
+**Two walls:** that the organization is the one the app names is asked in the statement and held by row security as well, so taking it out of the statement turned no test red. The same for the purpose of the digits, which the table's own checks hold. **One wall:** that the organization was made for the app is asked by the statements alone. The key to `app_organizations` asks only whether the app is open there. Nothing writes a row that names another one, and `sign_ups::nobody_signs_up_into_an_organization_that_was_not_made_for_the_app` writes it by hand.
+
+**Measured by a reader** (debug build, a busy Mac): with up to 10 networks that press the last button without a pause, at the most 1 honest person in 100 is turned away, with 40 networks some 10 to 20 in 100, and they get in on the third try with the same digits. A hall of 300 behind one address is in after 2 to 3 minutes.
+
+**Not checked:** how the pages are with 100,000 people behind them (the questions are held to what they read, `strangers.rs`, and the lock was measured in PR 187); a mail server that is slow; the app's limit used up by many networks against a real mail server.
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.

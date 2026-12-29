@@ -4,6 +4,9 @@ export const words = {
   optional: "Optional",
   gone: "The secret, which is not shown again",
   above: "The client secret, which stands above",
+  notYet: "Not there yet",
+  show: (field: string) => `Show ${field}`,
+  file: (field: string) => `Save ${field} as a file`,
   tried: (app: string, version: string | null) =>
     version === null
       ? `Signing in to ${app} this way was tried.`

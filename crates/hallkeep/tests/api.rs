@@ -552,6 +552,8 @@ async fn no_route_reaches_another_organization() {
             assert_eq!(said.status, 404, "{place}: {}", said.text);
             let code = said.problem();
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
+        } else if route.id == "end_organization" {
+            assert_eq!(said.problem(), "ended_by_owner", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);
@@ -1074,6 +1076,8 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "people?search=%20",
         "groups?search=",
         "apps?search=a%00",
+        "apps?saml_id=",
+        "apps?saml_id=a%00",
         "audit-log?reference=7KQ2",
         "audit-log?reference=%27%20OR%201=1",
         "people?ended=yes",
@@ -1499,7 +1503,17 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
-        let said = api.ask(&route.method, &right, &admin).await;
+        // An agent waits for a person there, also where it waits for nothing else.
+        let by = match route.id {
+            "let_people_sign_up" => &api.console(a.admin.person).await,
+            _ => &admin,
+        };
+        let said = api.ask(&route.method, &right, by).await;
+        // The one thing that no key does. `ending.rs` does it as an owner.
+        if route.id == "end_organization" {
+            assert_eq!(said.json()["code"], "ended_by_owner");
+            continue;
+        }
         assert_eq!(
             said.status,
             if route.creates { 201 } else { 200 },
@@ -1541,6 +1555,8 @@ async fn the_description_is_true() {
             "organization_made",
             json!({ "organization": wiki, "for_app": wiki }),
         ),
+        ("organization_ended", json!({ "organization": wiki })),
+        ("organization_brought_back", json!({ "organization": wiki })),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
@@ -1905,6 +1921,12 @@ async fn what_to_put_into_an_app_with_saml_is_read_before_it_is_added() {
         "{first:?}"
     );
     assert_eq!(first.len(), 2);
+    // Before it is added there is nothing to give access to, and what is done last waits for that.
+    assert!(!told["first"].to_string().contains("Give access"), "{told}");
+    let last = told["once_added"].as_str().unwrap();
+    assert!(last.contains("Requiring it of everybody"), "{last}");
+    let before = told["where"]["text"].as_str().unwrap();
+    assert!(!before.contains("Turn it on"), "{before}");
 
     let keys = format!("{SAML}/keys");
     let login = api.post(&keys, json!({}), &admin).await.good();
@@ -1986,6 +2008,7 @@ async fn an_app_with_saml_is_made_of_a_template_as_it_would_be_typed() {
     let pem = &app["saml_settings"]["certificates"][0]["pem"];
     assert_eq!(&entered(told, "x.509 Certificate"), pem);
     assert_eq!(told["first"].as_array().unwrap().len(), 2);
+    assert!(told["once_added"].is_string(), "{told}");
 
     // What waits for a person when it is typed waits from a template too: every workspace of Slack has
     // the one id, so another one says who is who.
@@ -2071,6 +2094,214 @@ async fn a_blank_sends_no_sign_in_to_another_host() {
     let said = api.post(APPS, both, &admin).await;
     assert_eq!(said.json()["field"], "saml", "{}", said.text);
     assert_eq!(api.get(APPS, &admin).await.good(), before);
+}
+
+/// By a file of settings it is the very app that the template makes when it is asked for, and the
+/// template counts when the app is made and never after.
+#[tokio::test]
+async fn an_app_with_saml_is_the_same_by_a_file() {
+    let api = Api::start().await;
+    let (a, b) = (
+        api.admin(&api.fixture.a).await,
+        api.admin(&api.fixture.b).await,
+    );
+    let by_api = api.post(APPS, slack("northwind-dental"), &a).await.good();
+    let there = "/api/v1/organizations/org-b";
+    let applied = async |text: &str| {
+        let file = json!({ "file": "apps.toml", "text": text });
+        let plan = api.post(&format!("{there}/plans"), file, &b).await.good();
+        let apply = format!("{there}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), &b).await.good();
+        plan
+    };
+    let text =
+        "[apps.slack]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    applied(text).await;
+    let at = format!("{there}/apps/slack");
+    let by_file = api.get(&at, &b).await.good();
+    for field in [
+        "title",
+        "launch_address",
+        "needs_full_name",
+        "enabled",
+        "saml",
+    ] {
+        assert_eq!(by_file[field], by_api[field], "{field}");
+    }
+
+    // What is changed by hand stays, and other blanks change nothing.
+    let change = json!({ "saml": { "signed": "assertion" } });
+    let changed = api.patch(&at, change, &b).await.good();
+    assert_eq!(changed["saml"]["signed"], "assertion");
+    let again = applied(&text.replace("northwind-dental", "other")).await;
+    assert_eq!(again["empty"], true, "{again}");
+    let notes = again["notes"].to_string();
+    assert!(
+        notes.contains("template_left") && notes.contains("is there already"),
+        "{notes}"
+    );
+    let is = api.get(&at, &b).await.good();
+    assert_eq!(is["saml"], changed["saml"]);
+    assert_eq!(is["launch_address"], by_api["launch_address"]);
+}
+
+/// Whoever shows an app can tell by it what the template says of the product. However it was added it has the
+/// name, an app that was written out has none, and neither a change nor a file gives it another.
+#[tokio::test]
+async fn an_app_keeps_the_name_of_the_template_that_made_it() {
+    let api = Api::start().await;
+    let (a, b) = (
+        api.admin(&api.fixture.a).await,
+        api.admin(&api.fixture.b).await,
+    );
+    let applied = async |organization: &str, by: &As, text: &str| {
+        let here = format!("/api/v1/organizations/{organization}");
+        let file = json!({ "file": "apps.toml", "text": text });
+        let plan = api.post(&format!("{here}/plans"), file, by).await.good();
+        let apply = format!("{here}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), by).await.good();
+        plan
+    };
+    let template = async |organization: &str, by: &As, app: &str| {
+        let at = format!("/api/v1/organizations/{organization}/apps/{app}");
+        api.get(&at, by).await.good()["template"].clone()
+    };
+
+    for (body, name) in [(grafana(), "grafana"), (slack("northwind-dental"), "slack")] {
+        let added = api.post(APPS, body, &a).await.good();
+        assert_eq!(added["template"], name, "{added}");
+        assert_eq!(template("org-a", &a, name).await, name);
+    }
+    let written =
+        json!({ "name": "own", "oidc": { "redirect_addresses": ["https://own.example.com/in"] } });
+    let written = api.post(APPS, written, &a).await.good();
+    assert_eq!(written["template"], Value::Null);
+    let change = json!({ "name": "graphs" });
+    let changed = api.patch(&format!("{APPS}/grafana"), change, &a).await;
+    assert_eq!(changed.good()["template"], "grafana");
+
+    let files = "[apps.graphs]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://graphs.example.com\" }\n[apps.chat]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    applied("org-b", &b, files).await;
+    assert_eq!(template("org-b", &b, "graphs").await, "grafana");
+    assert_eq!(template("org-b", &b, "chat").await, "slack");
+    // An app that is there is not made by a file, whatever the file names.
+    let named =
+        "[apps.own]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://own.example.com\" }\n";
+    applied("org-a", &a, named).await;
+    assert_eq!(template("org-a", &a, "own").await, Value::Null);
+
+    let exported = api.get(&format!("{HERE}/export"), &a).await.good();
+    let exported = exported["text"].as_str().unwrap();
+    assert!(
+        exported.contains("[apps.graphs]\n# Made from the template \"grafana\".\n"),
+        "{exported}"
+    );
+    assert!(!exported.contains("\ntemplate = "), "{exported}");
+}
+
+/// Once a file has added apps with SAML, it says where each is told what it has to be told: of an app
+/// that a template makes, the template says what has to be so there first.
+#[tokio::test]
+async fn a_file_says_where_to_read_what_each_new_app_with_saml_has_to_be_told() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let fix = async |file: &str, text: &str| {
+        let plan = json!({ "file": file, "text": text });
+        let plan = api
+            .post(&format!("{HERE}/plans"), plan, &admin)
+            .await
+            .good();
+        let apply = format!("{HERE}/plans/{}/apply", plan["id"].as_str().unwrap());
+        let done = api.post(&apply, json!({}), &admin).await.good();
+        let notes = done["notes"].as_array().unwrap().iter();
+        let mut told = notes.filter(|note| note["code"] == "saml_app_to_be_told");
+        told.next().unwrap()["fix"].as_str().unwrap().to_owned()
+    };
+    let chat = "[apps.chat]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    let one = fix("a.toml", chat).await;
+    assert!(
+        one.ends_with(
+            "/templates/slack\" says what has to be so in the app first, and what to put where."
+        ),
+        "{one}"
+    );
+    let two = "[apps.design]\ntemplate = \"figma\"\nblanks = { entity_id = \"https://f.example.com\", acs_address = \"https://f.example.com/acs\" }\n[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n";
+    let two = fix("b.toml", two).await;
+    for part in [
+        "/templates/figma\" says what has to be so",
+        "For an app that no template made",
+        "saml_settings",
+    ] {
+        assert!(two.contains(part), "{part}: {two}");
+    }
+}
+
+/// Names that come from elsewhere than a template says are of the kind that goes with that, by a file as
+/// by the API, and the plan says so.
+#[tokio::test]
+async fn a_file_takes_the_kind_of_name_that_goes_with_where_names_come_from() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    for (name, template, blanks, from, format) in [
+        (
+            "notes",
+            "notion",
+            json!({ "entity_id": "https://n.example.com", "acs_address": "https://n.example.com/acs" }),
+            "permanent_id",
+            "persistent",
+        ),
+        (
+            "code",
+            "github",
+            json!({ "organization": "northwind-dental" }),
+            "address",
+            "email",
+        ),
+        (
+            "chat",
+            "slack",
+            json!({ "workspace": "northwind-dental" }),
+            "permanent_id",
+            "persistent",
+        ),
+    ] {
+        let said: Vec<_> = blanks.as_object().unwrap().iter().collect();
+        let said: Vec<_> = said
+            .iter()
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        let text = format!(
+            "[apps.{name}]\ntemplate = \"{template}\"\nblanks = {{ {} }}\n[apps.{name}.saml]\nnaming = {{ from = \"{from}\" }}\n",
+            said.join(", ")
+        );
+        let file = json!({ "file": format!("{name}.toml"), "text": text });
+        let plan = api
+            .post(&format!("{HERE}/plans"), file, &admin)
+            .await
+            .good();
+        let says = plan["changes"][0]["says"].as_str().unwrap();
+        let is_told = says.contains(&format!("saml.naming.format is \"{format}\""));
+        // Slack's own kind is not told when nothing about it differs from what is usual.
+        assert!(is_told || template == "slack", "{says}");
+        let apply = format!("{HERE}/plans/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), &admin).await.good();
+        let is = api.get(&format!("{APPS}/{name}"), &admin).await.good();
+        assert_eq!(is["saml"]["naming"]["format"], format, "{is}");
+    }
+}
+
+/// Refusal: what is filled into a template in a file is held to the checks of an app that is written
+/// out, and told at the blanks.
+#[tokio::test]
+async fn a_file_takes_nothing_into_a_saml_template_that_is_not_taken_written() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let text = "[apps.aws]\ntemplate = \"aws-iam-identity-center\"\nblanks = { entity_id = \"https://aws.example.com\", acs_addresses = \"https://aws.example.com/acs https://aws.example.com/acs\" }\n";
+    let file = json!({ "file": "apps.toml", "text": text });
+    let said = api.post(&format!("{HERE}/plans"), file, &admin).await;
+    assert_eq!(said.problem(), "file_wrong", "{}", said.text);
+    let fault = said.json()["faults"][0].to_string();
+    assert!(fault.contains("apps.aws.blanks"), "{fault}");
 }
 
 /// A template is a way to say what an app is, and no way round what is checked of one.
@@ -5089,4 +5320,44 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
         .await
         .good();
     assert_eq!(looked(&off), (Value::Null, json!(false)));
+}
+
+/// Refusal: whoever says no to an offer of an organization that has ended since hears what they hear about an offer that
+/// nobody made, and not that it has ended. So does whoever says yes.
+#[tokio::test]
+async fn an_answer_to_an_offer_of_one_that_has_ended_does_not_tell_that_it_has() {
+    const THERE: &str = "/api/v1/organizations/org-b";
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (ours, theirs) = (api.admin(a).await, api.admin(b).await);
+    api.post(APPS, wiki2(), &ours).await.good();
+    let to = json!({ "to": b.organization });
+    let offers = format!("{APPS}/notes/offers");
+    let offer = api.post(&offers, to, &ours).await.good();
+    let operator = hallkeep_core::Acting::operator(a.organization);
+    let ended = api.fixture.store.end_organization(&operator, "org-a").await;
+    ended.unwrap();
+
+    let nobodys = uuid::Uuid::now_v7().to_string();
+    let log = format!("{THERE}/audit-log");
+    let logged = api.get(&log, &theirs).await.good();
+    let answers = async |offer: &str| {
+        let one = format!("{THERE}/offers/{offer}");
+        let yes = format!("{one}/accept");
+        let yes = api.post(&yes, json!({}), &theirs).await;
+        let no = api.delete(&one, &theirs).await;
+        [yes, no].map(|said| {
+            let code = said.problem();
+            let mut text = said.json();
+            text.as_object_mut().unwrap().remove("reference");
+            (said.status, code, text.to_string().replace(offer, ""))
+        })
+    };
+    let expected = answers(&nobodys).await;
+    assert_eq!(expected[1].0, 404);
+    let id = offer["id"].as_str().unwrap();
+    // Twice: a no that was refused leaves nothing behind that a second one would find gone.
+    assert_eq!(answers(id).await, expected);
+    assert_eq!(answers(id).await, expected);
+    assert_eq!(api.get(&log, &theirs).await.good(), logged);
 }

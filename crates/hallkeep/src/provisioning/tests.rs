@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use super::*;
 use app::{Breaks, How, LIKE_SLACK, Peer, Quirks, STRICT, StandIn, TOKEN};
 
+mod answers;
 #[path = "../../../scim/tests/common/mod.rs"]
 mod app;
 mod leaving;

@@ -126,3 +126,13 @@ CREATE POLICY upkeep_reads ON outside_begun FOR SELECT
     USING (scope_purpose() = 'upkeep' AND expires_at < now());
 CREATE POLICY upkeep_removes ON outside_begun FOR DELETE
     USING (scope_purpose() = 'upkeep' AND expires_at < now());
+
+-- What an organization had is removed 30 days after it ended (0050).
+CREATE POLICY removal_reads ON outside_secrets FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON outside_secrets FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_reads ON outside_begun FOR SELECT
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+CREATE POLICY removal_removes ON outside_begun FOR DELETE
+    USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));

@@ -212,16 +212,16 @@ struct StopsPage {
 /// The fields of the first and the last name, which may be left empty: as they were typed, with what is
 /// wrong beside each. Nothing is ever put into them from the name.
 #[derive(Clone, Default)]
-struct Typed {
-    given: String,
-    family: String,
-    wrong_given: Option<&'static str>,
-    wrong_family: Option<&'static str>,
+pub struct Typed {
+    pub given: String,
+    pub family: String,
+    pub wrong_given: Option<&'static str>,
+    pub wrong_family: Option<&'static str>,
 }
 
 impl Typed {
     /// What the two say, or the same fields with what is wrong.
-    fn read(given: &str, family: &str) -> (Self, Option<NameParts>) {
+    pub fn read(given: &str, family: &str) -> (Self, Option<NameParts>) {
         // What cannot be seen is nothing.
         let part = |typed: &str| match title(typed) {
             Err(NoTitle::Nothing) => Ok(None),

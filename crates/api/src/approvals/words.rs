@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use hallkeep_core::provisioning::Part;
+use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, Holder, InvitedBy, Key,
     Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
@@ -87,6 +87,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
         }
+        Event::SignUpTurnedOn { app, .. } => {
+            format!("Let anybody sign up to {}", short(&app.title))
+        }
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -126,6 +129,21 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             Part::Usual => format!("Look after the accounts in {}", short(&app.title)),
             Part::Deletions => format!("Delete accounts in {}", short(&app.title)),
         },
+        Event::AccountAnswered {
+            app,
+            member: one,
+            answer,
+            ..
+        } => {
+            let (app, whose) = (short(&app.title), member(one));
+            match answer {
+                YesTo::Theirs => format!("Say which account is that of {whose} in {app}"),
+                YesTo::TakeOver => format!("Give {whose} an account in {app} that is there"),
+                YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
+                YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
+                YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+            }
+        }
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
@@ -278,7 +296,13 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
         _ => None,
     };
-    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    let order = |event: &&Event| {
+        (
+            asked.risk_of(event),
+            !Asked::is_told_first(event),
+            !gets(event).is_some_and(stands_out),
+        )
+    };
     risky.sort_by_key(order);
     let get_a_role = asked.get_a_role();
     let (mut told, plain): (Vec<_>, Vec<_>) = asked
@@ -706,7 +730,31 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
+    // Whoever signs up can open the app, and no owner has to say so first.
+    if let Event::OrganizationMade {
+        organization,
+        for_app: Some(app),
+    } = event
+        && asked.events.iter().any(
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+        )
+    {
+        return format!(
+            "Make the organization {} for those who sign up, and open the app {} to it.",
+            quoted(&organization.title),
+            of(app)
+        );
+    }
     let will = will(event, &asked.known);
+    if let Event::AccountAnswered { member, .. } = event {
+        let mut accounts = asked.accounts.iter();
+        return match accounts.find(|account| account.member == member.id) {
+            Some(account) => format!("{will} {}", which(account)),
+            None => format!(
+                "{will} Only what the app has shown says which account that is. Look at it there first."
+            ),
+        };
+    }
     if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
         return will;
     }
@@ -732,6 +780,30 @@ fn shall(event: &Event, asked: &Asked) -> String {
         "{will} Whoever opens the app can then be sent to {}, which it did not have before. Whoever has that place can act there as them.",
         listed(&hosts)
     )
+}
+
+/// Which account it is, by all that tells it from the others that the app shows. An app can have two that are called
+/// alike and have the same address, and never two with one id.
+fn which(account: &AccountShown) -> String {
+    let mut says = Vec::new();
+    if let Some(name) = account.name.as_ref().filter(|name| !name.is_empty()) {
+        says.push(format!("the name {}", quoted(name)));
+    }
+    let is_said = account.addresses.contains(&account.user_name);
+    if !account.user_name.is_empty() && !is_said {
+        says.push(format!("the user name {}", quoted(&account.user_name)));
+    }
+    let addresses: Vec<_> = account.addresses.iter().map(|one| quoted(one)).collect();
+    if !addresses.is_empty() {
+        let are = if addresses.len() == 1 {
+            "address"
+        } else {
+            "addresses"
+        };
+        says.push(format!("the {are} {}", first_of(&addresses)));
+    }
+    says.push(format!("the id {}", quoted(&account.id)));
+    format!("The app shows it with {}.", listed(&says))
 }
 
 /// What nobody can make again once the app is gone.
@@ -860,6 +932,43 @@ fn will(event: &Event, known: &[Known]) -> String {
                 ),
             }
         }
+        Event::AccountAnswered {
+            app,
+            member: one,
+            answer,
+            had_by,
+            beside,
+        } => {
+            let (app, whose) = (of(app), person(one));
+            let had = had_by.as_ref().map(person);
+            let had = had.unwrap_or_else(|| "somebody else".to_owned());
+            let will = match answer {
+                YesTo::Theirs => format!(
+                    "Say that an account in the app {app} is that of {whose}, and keep it as it should be from now on."
+                ),
+                YesTo::TakeOver if had_by.is_some() => format!(
+                    "Give {whose} an account in the app {app} that has the id of {had}, who has left, with all that is in it."
+                ),
+                YesTo::TakeOver => format!(
+                    "Give {whose} an account in the app {app} that another system looks after, or that was somebody else's, with all that is in it."
+                ),
+                YesTo::HandOver => format!(
+                    "Give {whose} the account in the app {app} that is that of {had} here, with all that is in it. {had} loses it, and gets a new one if they can still open the app."
+                ),
+                YesTo::TurnOff => format!("Close the account of {whose} in the app {app}."),
+                YesTo::Delete => format!(
+                    "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back."
+                ),
+            };
+            if beside.is_empty() {
+                return will;
+            }
+            let beside: Vec<_> = beside.iter().map(person).collect();
+            format!(
+                "{will} It has an address in it that is that of {} here.",
+                first_of(&beside)
+            )
+        }
         Event::AppSecretMade { app } => format!(
             "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
             of(app)
@@ -979,6 +1088,12 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             other_one(to)
         ),
+        Event::SignUpTurnedOn { app, into } => format!(
+            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once. That includes people whose membership here you ended. They come as somebody new.",
+            of(app),
+            quoted(&into.title)
+        ),
+        Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -1308,6 +1423,7 @@ mod tests {
             alone_at: Vec::new(),
             about: BTreeSet::new(),
             names_given: Vec::new(),
+            accounts: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -1858,6 +1974,52 @@ mod tests {
         }
     }
 
+    /// The organization is made first and only follows from it, so whoever read that alone would say yes to a
+    /// customer, and to nothing about strangers.
+    #[test]
+    fn a_yes_to_strangers_says_so_before_anything_else() {
+        let into = Mention {
+            id: OrganizationId::new(),
+            name: "customer-1a2b".to_owned(),
+            title: "Customers of Wiki".to_owned(),
+        };
+        let made = Event::OrganizationMade {
+            organization: into.clone(),
+            for_app: Some(app("Wiki")),
+        };
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into,
+        };
+        let strangers = "Let anybody who has an email address sign up to the app \"Wiki\" (wiki), whom nobody here has invited. They become members of the organization \"Customers of Wiki\" and can open the app at once. That includes people whose membership here you ended. They come as somebody new.";
+        let mut first = asked(vec![made.clone(), on.clone()]);
+        first.risks = [Risk::OpensToOthers].into();
+        assert_eq!(
+            title(&first),
+            "Let anybody sign up to \"Wiki\", and 1 more thing"
+        );
+        assert_eq!(
+            says(&first, &ops()),
+            [
+                strangers,
+                "Make the organization \"Customers of Wiki\" for those who sign up, and open the app \"Wiki\" (wiki) to it."
+            ]
+        );
+        // Turned on once more, there is an organization by now.
+        let again = Asked {
+            events: vec![on.clone()],
+            ..first.clone()
+        };
+        assert_eq!(title(&again), "Let anybody sign up to \"Wiki\"");
+        assert_eq!(says(&again, &ops()), [strangers]);
+        // What is graver is told before it.
+        let graver = Event::SignInRulesChanged {
+            changes: Vec::new(),
+        };
+        let graver = asked(vec![made, on, graver]);
+        assert!(title(&graver).starts_with("Change how everyone signs in"));
+    }
+
     #[test]
     fn a_customer_is_asked_about_with_whoever_gets_in_there() {
         let made = Event::OrganizationMade {
@@ -2038,6 +2200,7 @@ mod tests {
             title: "Chat".to_owned(),
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection: SamlConnection {
                 id: "https://chat.example.com".to_owned(),
                 addresses: vec![SamlAddress {
@@ -2128,11 +2291,78 @@ mod tests {
         // What holds others, and what is said of the apps before it, which the store finds: see
         // `whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes`.
         tried.extend(["connection", "addresses", "naming", "another_account"]);
+        // The name of the template that it is made from is no setting: nothing hangs on it.
+        tried.insert("template");
         assert_eq!(has, tried);
         for (setting, other) in others {
             let mut app = plain.clone();
             other(&mut app);
             assert_ne!(asks(&app), asks(&plain), "{setting}");
         }
+    }
+
+    /// Refusal R26. A yes to somebody's account in an app is to the one that is shown: by its name, its addresses and its id,
+    /// with everybody whom it is taken from. Without that, whoever reads it is sent to look.
+    #[test]
+    fn a_yes_to_an_account_says_which_one_and_whose_it_was() {
+        let called = |name: &str| Named {
+            id: MembershipId::new(),
+            name: name.to_owned(),
+        };
+        let (robin, had) = (called("Robin"), called("Kim"));
+        let answered = |answer, had_by: Option<&Named<MembershipId>>, beside: &[Named<_>]| Asked {
+            accounts: vec![AccountShown {
+                member: robin.id,
+                id: "7".to_owned(),
+                name: Some("Kim L".to_owned()),
+                user_name: "kim".to_owned(),
+                addresses: vec![
+                    "kim@example.com".to_owned(),
+                    "office@example.com".to_owned(),
+                ],
+            }],
+            ..asked(vec![Event::AccountAnswered {
+                app: app("Wiki"),
+                member: robin.clone(),
+                answer,
+                had_by: had_by.cloned(),
+                beside: beside.to_vec(),
+            }])
+        };
+        let said = |asked: &Asked| without_marks(&says(asked, &ops()).join(" "));
+        let shown = "The app shows it with the name \"Kim L\", the user name \"kim\", the addresses \"kim@example.com\" and \"office@example.com\" and the id \"7\".";
+        for (asked, words) in [
+            (
+                answered(YesTo::TakeOver, Some(&had), &[]),
+                "Give \"Robin\" an account in the app \"Wiki\" (wiki) that has the id of \"Kim\", who has left, with all that is in it.",
+            ),
+            (
+                answered(YesTo::HandOver, Some(&had), &[]),
+                "Give \"Robin\" the account in the app \"Wiki\" (wiki) that is that of \"Kim\" here, with all that is in it. \"Kim\" loses it, and gets a new one if they can still open the app.",
+            ),
+            (
+                answered(YesTo::TurnOff, None, &[called("Kim")]),
+                "Close the account of \"Robin\" in the app \"Wiki\" (wiki). It has an address in it that is that of \"Kim\" here.",
+            ),
+        ] {
+            assert_eq!(said(&asked), format!("{words} {shown}"));
+        }
+        // One that says little is told by its id.
+        let mut bare = answered(YesTo::Delete, None, &[]);
+        for account in &mut bare.accounts {
+            *account = AccountShown {
+                member: robin.id,
+                id: "8".to_owned(),
+                name: None,
+                user_name: "robin@example.com".to_owned(),
+                addresses: vec!["robin@example.com".to_owned()],
+            };
+        }
+        let words = said(&bare);
+        let shown = "The app shows it with the address \"robin@example.com\" and the id \"8\".";
+        assert!(words.ends_with(shown), "{words}");
+        bare.accounts.clear();
+        let words = said(&bare);
+        assert!(words.ends_with("Look at it there first."), "{words}");
     }
 }

@@ -15,11 +15,11 @@ use std::pin::Pin;
 
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
-    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MayTry, Means,
-    NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OrganizationId, OutsideLogin,
-    OutsideLoginId, OutsidePeople, PendingRequest, PersonId, RequestId, SamlApps, SamlLogins,
-    Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose,
-    WhoseLogins, Work,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
+    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, OrganizationId,
+    OutsideLogin, OutsideLoginId, OutsidePeople, PendingRequest, PersonId, RequestId, SamlApps,
+    SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns, SignUps, StepId, Tokens, Tries, Try,
+    Visitor, Waiting, Whose, WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -345,6 +345,7 @@ const KEEP_CODE: Ask = |store, _| {
             address: NOBODYS.to_owned(),
             purpose: CodeFor::SignIn,
             person: None,
+            app: None,
             sealed: vec![1],
         };
         let job = job(Work::SendCode { code: id });
@@ -358,6 +359,22 @@ const TRY_CODE: Ask = |store, _| {
         let tried = store.try_code(id, made_up(), CodeFor::SignIn, now).await;
         assert!(tried.unwrap().is_none());
         assert_eq!(store.use_code(id, now).await, Ok(None));
+    })
+};
+const TAKES_PEOPLE: Ask = |store, known| {
+    Box::pin(async move {
+        // The one that anyone can know, and one that is made up.
+        assert_eq!(store.takes_people(known.app).await, Ok(None));
+        assert_eq!(store.takes_people(AppId::new()).await, Ok(None));
+    })
+};
+const SHOWN: Ask = |store, _| {
+    Box::pin(async move {
+        let (now, id) = (OffsetDateTime::now_utc(), Uuid::now_v7());
+        let browser = made_up();
+        let code = ShownCode { id, browser };
+        assert_eq!(store.code_to_sign_up_was_right(code, now).await, Ok(None));
+        assert_eq!(store.may_sign_up(code, now).await, Ok(MaySignUp::Over));
     })
 };
 const ASK_RECOVERY: Ask = |store, _| {
@@ -501,7 +518,6 @@ const HELD: &[(&str, Held)] = &[
     ("invitations::find_invitations", Together(&[INVITATION])),
     ("invitations::holder", Together(&[INVITATION])),
     ("invitations::new_person", After(&[Try::Link], &[JOIN])),
-    // Nobody can ask these yet. Ticket 41 counts whoever begins to sign up, before their address is shown.
     (
         "customers::asked_at_sign_up",
         Not("someone who is signed in, in turn"),
@@ -511,9 +527,19 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
-        "customers::was_here_with",
+        "customers::brought_by",
         Not("someone who has shown that an address is theirs"),
     ),
+    (
+        "customers::takes_shown",
+        Not("someone whose digits were right"),
+    ),
+    ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
+    (
+        "sign_ups::code_to_sign_up_was_right",
+        After(&[Try::EmailCode], &[SHOWN]),
+    ),
+    ("sign_ups::may_sign_up", After(&[Try::EmailCode], &[SHOWN])),
     (
         "customers::new_customer",
         Not("whoever manages the app, or signs up to it"),
@@ -529,6 +555,10 @@ const HELD: &[(&str, Held)] = &[
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
+    ("ending::ended_organizations", Not("the machine itself")),
+    ("ending::bring_back", Not("the machine itself")),
+    ("ending::remove_ended_within", Not("the program itself")),
+    ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
     ("people::record_of", Not("the machine itself")),
@@ -614,7 +644,15 @@ const HELD: &[(&str, Held)] = &[
     ),
     (
         "means::keep_code",
-        After(&[Try::EmailCodeSent], &[KEEP_CODE]),
+        After(
+            &[
+                Try::EmailCodeSent,
+                Try::SignUpFrom,
+                Try::SignUpLetter,
+                Try::SignUpOfApp,
+            ],
+            &[KEEP_CODE],
+        ),
     ),
     ("means::try_code", After(&[Try::EmailCode], &[TRY_CODE])),
     ("means::use_code", After(&[Try::EmailCode], &[TRY_CODE])),
@@ -711,7 +749,13 @@ impl Store {
 /// [`may_try`](hallkeep_core::Tries::may_try). Say here which.
 #[test]
 fn every_question_that_a_stranger_can_ask_is_among_them() {
-    let but = ["scope.rs", "strangers.rs", "walls.rs", "testing.rs"];
+    let but = [
+        "scope.rs",
+        "strangers.rs",
+        "walls.rs",
+        "testing.rs",
+        "ending/tests.rs",
+    ];
     let there = in_all_files(&but, |file, text| {
         let names = asks_in(text).into_iter();
         names.map(|name| format!("{file}::{name}")).collect()

@@ -16,6 +16,7 @@ import { words } from "./AddKnown.words.ts";
 import { ChooseAnother, letIn, missing, WhoCan } from "./adding.tsx";
 import { fresh, keep, unseen } from "./made.ts";
 import { usesOidc } from "./oidc.ts";
+import { AddBySaml } from "./saml/AddBySaml.tsx";
 import { words as said } from "./Top.words.ts";
 import { keepTold, toldFrom } from "./told.ts";
 
@@ -37,6 +38,7 @@ export const AddKnown = ({ name }: { name: string }) => {
     read.load.state === "ready"
       ? read.load.value.items.find((one) => one.name === name)
       : undefined;
+  if (found?.connects_with === "saml") return <AddBySaml name={name} />;
   return (
     <Thing of={read.load} kind={top.kind} title={() => words.title(found?.title ?? top.kind)}>
       {() =>

@@ -43,6 +43,7 @@
   ],
   "provisioning": { "scim": "unknown" },
   "notes": [
+    { "text": "Proxmox VE knows people by their address: before an address is given to somebody new, end the old account there.", "from": ["users"] },
     {
       "text": "The redirect address is the one in the browser. Each node or name by which people open the interface needs its own redirect address in Hallkeep.",
       "from": ["login-window"]

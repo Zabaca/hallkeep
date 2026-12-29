@@ -20,7 +20,9 @@
 {% else if let Some(trouble) = &trouble %}<p role="alert">{{ trouble.detail }}</p>
 {% if let Some(names) = &trouble.names %}<dl><dt>It says that it is</dt><dd><code>{{ names }}</code></dd></dl>
 <p>Which server a login leads to never changes. Add another login with that issuer, and remove this one.</p>
-{% else %}<p>{{ trouble.whose }}</p>
+{% else %}{% if let Some(entered) = &trouble.entered %}<dl><dt>Its issuer, as it was entered here</dt><dd><code>{{ entered }}</code></dd></dl>
+<p>Look at this first, letter for letter. Which server a login leads to never changes, so if it is wrong, add another login and remove this one. If it is right, go on with the next line.</p>
+{% endif %}<p>{{ trouble.whose }}</p>
 {% endif %}{% else if let Some(found) = &found %}<p>It was found, and it can do what is needed.</p>
 <dl><dt>It says that it is</dt><dd><code>{{ found }}</code></dd></dl>
 {% if !names_itself %}<p>It does not say who it is when it sends somebody back. Only the return address tells it from another server, so never enter that address at a second one.</p>

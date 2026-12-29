@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -103,6 +104,12 @@ pub struct OnlyIf {
     pub is: String,
 }
 
+impl OnlyIf {
+    fn in_a_line(&self) -> String {
+        format!("{}: {}", self.claim, self.is)
+    }
+}
+
 /// A login as it is set up. Its secret is not among this, only that there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutsideLoginSettings {
@@ -119,6 +126,38 @@ pub struct OutsideLoginSettings {
     pub tried_at: Option<OffsetDateTime>,
     pub version: i64,
     pub created_at: OffsetDateTime,
+}
+
+/// How a login is set up, as the log keeps it. Its title says nothing: whoever adds one makes it up, and once the login is
+/// removed the log is all that is left of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideLoginNoted {
+    /// By the name it is set by.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// The claim that it is narrowed by, with what it has to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
+    pub lets_in: String,
+}
+
+impl From<&OutsideLoginSettings> for OutsideLoginNoted {
+    fn from(login: &OutsideLoginSettings) -> Self {
+        let issuer = match &login.kind {
+            OutsideKind::OpenId { issuer } => Some(issuer.clone()),
+            OutsideKind::Google | OutsideKind::GitHub => None,
+        };
+        Self {
+            kind: login.kind.as_str().to_owned(),
+            issuer,
+            client_id: login.client_id.clone(),
+            only: login.only.as_ref().map(OnlyIf::in_a_line),
+            lets_in: login.lets_in.as_str().to_owned(),
+        }
+    }
 }
 
 /// The secret of a login, sealed with the key ring.
@@ -180,7 +219,7 @@ impl OutsideLoginSettings {
         set.maybe("client_id", &mut self.client_id, &client_id);
         set.set("only", &mut self.only, change.only.as_ref(), |only| {
             let only = only.as_ref();
-            only.map_or_else(String::new, |only| format!("{}: {}", only.claim, only.is))
+            only.map_or_else(String::new, OnlyIf::in_a_line)
         });
         set.set(
             "lets_in",

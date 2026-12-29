@@ -1,19 +1,19 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, useList } from "../api/read.ts";
 import { Advanced } from "../kit/Advanced.tsx";
-import { Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
-import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { nested } from "../save/draft.ts";
 import { NotShown, SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
-import { type FieldOf, useSaving } from "../save/use-saving.ts";
+import { useSaving } from "../save/use-saving.ts";
+import { AddressList } from "./AddressList.tsx";
 import { type OidcApp, usesOidc } from "./oidc.ts";
 import { words } from "./Settings.words.ts";
+import { Tick } from "./Tick.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Check = Answer<"get", "/apps/{app}/front-check">;
@@ -45,6 +45,8 @@ const OF_ANY = Object.keys({
   in_the_app: true,
   // Said before it is removed.
   for_good: true,
+  // Which template made it. It is no setting.
+  template: true,
 } satisfies Record<Exclude<keyof AppInFull, "oidc" | "saml">, true>);
 const KNOWN = [
   ...OF_ANY,
@@ -181,10 +183,13 @@ export const GeneralSettings = ({
   read,
   app,
   end,
+  children,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
   end?: ReactNode;
+  /** What else there is to know of how the app is connected. */
+  children?: ReactNode;
 }) => {
   const may = useOrganization().may("manage_apps");
   const open = useWasKept(`app.${app.id}`);
@@ -198,6 +203,7 @@ export const GeneralSettings = ({
       ) : (
         <Shown labels={labels} values={values} />
       )}
+      {children}
       <Elsewhere app={app.id} />
       {end}
     </Advanced>
@@ -375,80 +381,6 @@ const CheckSettings = ({ read, check }: { read: Read<Check>; check: Check }) => 
       </SavingForm>
       <NotShown of={check} known={CHECK_KNOWN} />
     </>
-  );
-};
-
-const Tick = ({
-  name,
-  label,
-  note,
-  value,
-  onChange,
-}: FieldOf<boolean> & { label: string; note: string }) => (
-  <label className="check">
-    <input
-      type="checkbox"
-      name={name}
-      checked={value}
-      onChange={(event) => onChange(event.target.checked)}
-    />
-    <b>{label}</b>
-    <span className="soft">{note}</span>
-  </label>
-);
-
-/** A list that is sent whole: one field for each, so that what is wrong is said at its own. */
-const AddressList = ({
-  name,
-  label,
-  help,
-  value,
-  onChange,
-}: FieldOf<readonly string[]> & { label: string; help?: string | undefined }) => {
-  const box = useRef<HTMLFieldSetElement>(null);
-  const added = useRef(false);
-  useEffect(() => {
-    if (!added.current) return;
-    added.current = false;
-    const all = box.current?.querySelectorAll("input");
-    moveFocus(all?.[value.length - 1]);
-  }, [value.length]);
-  return (
-    <fieldset className="field" ref={box}>
-      <legend>{label}</legend>
-      {help !== undefined && <p className="help">{help}</p>}
-      {value.map((one, at) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the API names what is wrong by its place
-        <div key={at} className="listed">
-          <Field
-            name={`${name}[${at}]`}
-            label={words.nth(label, at + 1)}
-            value={one}
-            onChange={(next) => onChange(value.map((old, i) => (i === at ? next : old)))}
-            mono
-          />
-          <button
-            type="button"
-            className="link-button"
-            aria-label={words.removeOf(label, at + 1)}
-            onClick={() => onChange(value.filter((_, i) => i !== at))}
-          >
-            {words.remove}
-          </button>
-        </div>
-      ))}
-      <div>
-        <Button
-          data-add={name}
-          onClick={() => {
-            added.current = true;
-            onChange([...value, ""]);
-          }}
-        >
-          {words.another}
-        </Button>
-      </div>
-    </fieldset>
   );
 };
 

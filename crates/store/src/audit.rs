@@ -322,13 +322,16 @@ impl Store {
         });
         for id in organizations.await? {
             let read = self.in_parts(async || {
-                self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
-                    let is_more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
-                        .bind(READ_AT_ONCE)
-                        .fetch_one(tx.connection())
-                        .await?;
-                    Ok((tx, u64::from(is_more)))
-                })
+                self.in_one_that_may_have_ended(
+                    OrganizationId::from_uuid(id),
+                    |mut tx| async move {
+                        let is_more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
+                            .bind(READ_AT_ONCE)
+                            .fetch_one(tx.connection())
+                            .await?;
+                        Ok((tx, u64::from(is_more)))
+                    },
+                )
                 .await
             });
             failed = failed.or(read.await.err());
@@ -356,8 +359,9 @@ impl Store {
             let (told, more) = part.await?;
             for (id, told) in &told {
                 let id = *id;
-                let noted =
-                    self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+                let noted = self.in_one_that_may_have_ended(
+                    OrganizationId::from_uuid(id),
+                    |mut tx| async move {
                         sqlx::query("SELECT note_told_before($1, $2, $3, $4)")
                             .bind(&told.apps)
                             .bind(&told.sign_ins)
@@ -366,7 +370,8 @@ impl Store {
                             .execute(tx.connection())
                             .await?;
                         Ok((tx, ()))
-                    });
+                    },
+                );
                 if let Err(error) = noted.await {
                     failed.insert(id, error);
                 }
@@ -377,7 +382,7 @@ impl Store {
             if failed.contains_key(&id) {
                 continue;
             }
-            self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+            self.in_one_that_may_have_ended(OrganizationId::from_uuid(id), |mut tx| async move {
                 sqlx::query("DELETE FROM told_to_read WHERE organization_id = $1")
                     .bind(id)
                     .execute(tx.connection())

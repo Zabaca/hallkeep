@@ -176,6 +176,11 @@
         "type": { "const": "oidc" },
         "hallkeep": { "$ref": "#/$defs/hallkeep" },
         "why": { "$ref": "#/$defs/text" },
+        "first": {
+          "description": "What has to be so before somebody begins, beside the plan: each a sentence that is said before the first setting.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/text" }
+        },
         "add": {
           "description": "The app as Hallkeep is told of it: the fields of \"oidc\" when the API adds an app.",
           "type": "object",
@@ -231,6 +236,10 @@
           "description": "What has to be so before somebody begins, beside the plan: each a sentence that is said before the first setting.",
           "type": "array",
           "items": { "$ref": "#/$defs/text" }
+        },
+        "once_added": {
+          "description": "What is done in the product once the app is added to Hallkeep, and no earlier: testing it, confirming it, turning it on. Until then every sign-in from it is refused.",
+          "$ref": "#/$defs/text"
         },
         "add": {
           "description": "The app as Hallkeep is told of it: fields of \"saml\" when the API adds an app, and the page where signing in begins. Both parts of an answer are signed, as usual, and nothing here changes what Hallkeep checks.",

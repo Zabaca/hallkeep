@@ -15,6 +15,7 @@ use tokio::runtime::Runtime;
 mod bodies;
 mod config;
 mod connections;
+mod ending;
 mod hosts;
 mod jobs;
 mod key_ring;
@@ -100,6 +101,24 @@ enum Command {
         /// Say that it does not count as anybody's any more, whether you vouched for it or a letter
         /// showed it, and sign them out everywhere
         #[arg(long, conflicts_with_all = ["yes", "organization"])]
+        take_back: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
+    /// End an organization, or bring one back. From its end nobody gets into it and its apps are off. For 30
+    /// days --take-back undoes that, and then all that it had is removed. Without a name it lists those that
+    /// have ended. Without --yes it says what would end, and changes nothing.
+    EndOrganization {
+        /// The short name of the organization
+        name: Option<String>,
+        /// You have taken out what is still needed, such as its audit log, and want it to end
+        #[arg(long, requires = "name")]
+        yes: bool,
+        /// Bring it back as it was, within 30 days of its end
+        #[arg(long, requires = "name", conflicts_with = "yes")]
         take_back: bool,
         /// Answer in JSON, for programs. An error is JSON too, on standard error
         #[arg(long)]
@@ -196,7 +215,9 @@ fn main() -> ExitCode {
 async fn run(command: Command) -> Result<String, (String, Exit)> {
     let json = matches!(
         &command,
-        Command::Vouch { json: true, .. } | Command::TestMail { json: true, .. }
+        Command::Vouch { json: true, .. }
+            | Command::EndOrganization { json: true, .. }
+            | Command::TestMail { json: true, .. }
     );
     let done = match command {
         Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
@@ -224,6 +245,17 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             database,
             ..
         } => links::vouch(&database, &address, organization.as_deref(), yes, json).await,
+        Command::EndOrganization {
+            name,
+            yes,
+            take_back,
+            database,
+            ..
+        } => match name.as_deref() {
+            None => ending::list(&database, json).await,
+            Some(name) if take_back => ending::take_back(&database, name, json).await,
+            Some(name) => ending::end(&database, name, yes, json).await,
+        },
         Command::TestMail {
             to, mail, address, ..
         } => mail::test(&mail, &address, &to, json).await,
@@ -295,10 +327,12 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .unwrap_or((&said, "failed"));
     let exit = match code {
         "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
-        "address_not_found" | "front_check_not_found" => Exit::NotFound,
-        "agent_has_another_role" | "name_taken" | "address_taken" | "address_only_shown" => {
-            Exit::Conflict
-        }
+        "address_not_found" | "front_check_not_found" | "organization_not_found" => Exit::NotFound,
+        "agent_has_another_role"
+        | "name_taken"
+        | "address_taken"
+        | "address_only_shown"
+        | "ended_too_long_ago" => Exit::Conflict,
         _ => Exit::Failed,
     };
     if json {

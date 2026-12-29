@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use hallkeep_core::{Mention, OutsideLoginId, PendingRequest, Sessions, Visitor, Waiting};
+use hallkeep_core::{
+    Mention, Organizations, OutsideLoginId, PendingRequest, Sessions, Visitor, Waiting,
+};
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
 use time::OffsetDateTime;
@@ -663,4 +665,54 @@ async fn a_session_by_an_outside_login_ends_with_it() {
     all.fixture.database.run(off).await;
     let left = session().await.map(|session| session.proofs.len());
     assert!(matches!(left, None | Some(0)), "{left:?}");
+}
+
+/// Refusals R53 and R60: when an organization has ended, nobody comes in by its logins, neither whoever sets off nor
+/// whoever is on the way, and nobody connects an account. What it knew of accounts is removed with it.
+#[tokio::test]
+async fn nobody_comes_in_to_an_organization_that_has_ended() {
+    let all = start().await;
+    let (a, database) = (&all.fixture.a, &all.fixture.database);
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    let browser = stranger();
+    let came = comes(&all, &member, "another", ADDRESS).await;
+    let (waits, _) = unknown(&all, &member, &came).await;
+    all.theirs.is("theirs", ADDRESS);
+    let query = leaves(&all, &browser).await;
+
+    // It is on the page before, or that it is not there after says nothing.
+    let through = format!("/sign-in?through={}", a.organization);
+    let page = all.asks(&browser, &through, None).await;
+    assert!(page.body.contains(&way(all.login.id)), "{}", page.body);
+
+    let name = format!(
+        "SELECT name FROM organizations WHERE id = '{}'",
+        a.organization
+    );
+    let name = database.value(name).await;
+    let store = &all.fixture.store;
+    store.end_organization(&all.by, &name).await.unwrap();
+
+    let page = all.returns(&browser, &query).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    assert_eq!(session_of(&page), None);
+    for (browser, path) in [(&browser, &way(all.login.id)), (&member, &waits)] {
+        let page = all.asks(browser, path, None).await;
+        assert_eq!(page.status, 404, "{path}: {}", page.body);
+    }
+    for path in ["/sign-in", &through] {
+        let page = all.asks(&browser, path, None).await;
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        assert!(!page.body.contains(&way(all.login.id)), "{}", page.body);
+    }
+    assert!(connected(&all).await.starts_with("theirs "));
+
+    // Offers that were taken back are kept for a day, and gone by then.
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE organization_ends SET ended_at = now() - interval '31 days';
+        DELETE FROM offers_taken_back";
+    database.run(long_ago).await;
+    assert_eq!(store.remove_ended().await.unwrap().len(), 1);
+    assert_eq!(connected(&all).await, "");
 }

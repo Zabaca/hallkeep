@@ -19,6 +19,8 @@ pub const SERVER_COUNTS_FOR: Duration = Duration::hours(1);
 
 /// More keys than this are not read. The largest servers show fewer than ten.
 pub const MOST_KEYS: usize = 100;
+/// Letters of each text that a key is shown by. The longest that can sign here, of 8,192 bits, has 1,366.
+pub(crate) const LONGEST_OF_A_KEY: usize = 1400;
 
 /// The longest that an address, a client id, a secret, or a value in a login's settings is.
 pub const LONGEST_SETTING: usize = 2048;
@@ -289,6 +291,9 @@ impl Login {
                 .then(|| document.text("issuer").and_then(claimed))
                 .flatten(),
         })?;
+        // A server's document is let go before its keys are asked for.
+        drop(document);
+        drop(answer);
         server.read_keys(sends, now).await?;
         Ok(server)
     }

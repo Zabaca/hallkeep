@@ -18,6 +18,7 @@
 - **From 07:** the database of `compose.yaml` has a known password, and only its own network keeps other containers away. OrbStack, and whoever adds a container to that network, gets past it. Postgres listens on no network at all, only on a socket in a volume that it shares with Hallkeep; an installation from before moves over by itself, with its data. Done when the test that is skipped on OrbStack today passes there.
 
 - **From 03, `first-key`:** `docs/signing-key.md` is one of the pages for people. When 53 has made its command, the page says that in place of the SQL.
+- **From 35:** a page for each app, made from its template file and never written by hand: what is put where, what to know first, the plan it needs, and whether it was signed in to for real or only read about. A template that changes changes its page.
 
 ## Done when
 

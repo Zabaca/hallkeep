@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::provisioning::{Kind, Part};
+use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, PlanId, PreviewId, Proven,
-    Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlSetUp,
-    SignInRefusal, SignedInBy,
+    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
+    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
+    SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -178,9 +178,25 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_app: Option<Mention<AppId>>,
     },
+    /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
+    OrganizationEnded {
+        organization: Mention<OrganizationId>,
+    },
+    /// Whoever runs Hallkeep took its end back.
+    OrganizationBroughtBack {
+        organization: Mention<OrganizationId>,
+    },
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
+        app: Mention<AppId>,
+    },
+    /// Anybody can sign up to the app from then on, and belongs to this organization by it.
+    SignUpTurnedOn {
+        app: Mention<AppId>,
+        into: Mention<OrganizationId>,
+    },
+    SignUpTurnedOff {
         app: Mention<AppId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
@@ -633,15 +649,30 @@ pub enum Event {
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
     },
+    /// Somebody read whose an account in an app seems to be, and said that it is this person's.
+    AccountAnswered {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        answer: YesTo,
+        /// Whose it was here until then, or who has left and whose id was in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<Named<MembershipId>>,
+        /// Others here who have one of the addresses that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        beside: Vec<Named<MembershipId>>,
+    },
 
     // 44
     /// It is turned off, and brings in nobody.
     OutsideLoginAdded {
         login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
     },
     OutsideLoginChanged {
         login: Named<OutsideLoginId>,
         changes: Vec<Change>,
+        /// As it is with them.
+        set_up: OutsideLoginNoted,
     },
     /// Whoever did this went there and came back, with the login as it is set up now. It signed nobody in.
     OutsideLoginTried {
@@ -649,6 +680,7 @@ pub enum Event {
     },
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
     },
     /// Whoever did this signs in by it from now on, with the account there that they came with.
     OutsideLoginConnected {
@@ -859,10 +891,14 @@ impl Event {
             // 32b. The one before signs no more.
             | Self::SamlKeyActivated { .. }
             | Self::SamlKeyEnded { .. }
+            // 40
+            | Self::OrganizationEnded { .. }
             // 44
             | Self::OutsideLoginRemoved { .. }
             // 12
-            | Self::RecoveryStopped { .. } => true,
+            | Self::RecoveryStopped { .. }
+            // 41
+            | Self::SignUpTurnedOff { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -871,7 +907,9 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
+            | Self::OrganizationBroughtBack { .. }
             | Self::SignedUp { .. }
+            | Self::SignUpTurnedOn { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -929,6 +967,7 @@ impl Event {
             | Self::SamlIdShared { .. }
             // 33. They can open the app as before.
             | Self::AccountsAgreed { .. }
+            | Self::AccountAnswered { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1039,8 +1078,11 @@ impl Event {
         "saml_answer_too_long",
         "saml_id_shared",
         "accounts_agreed",
+        "account_answered",
         // 40
         "signed_up",
+        "organization_ended",
+        "organization_brought_back",
         // 44
         "outside_login_added",
         "outside_login_changed",
@@ -1048,6 +1090,9 @@ impl Event {
         "outside_login_removed",
         "outside_login_connected",
         "outside_login_failed",
+        // 41
+        "sign_up_turned_on",
+        "sign_up_turned_off",
     ];
 }
 
@@ -1080,6 +1125,24 @@ mod tests {
             name: "Google".to_owned(),
         };
         let named_google = json!({ "id": id, "name": "Google" });
+        let bare = OutsideLoginNoted {
+            kind: "google".to_owned(),
+            issuer: None,
+            client_id: None,
+            only: None,
+            lets_in: "here_or_invited".to_owned(),
+        };
+        let whole = OutsideLoginNoted {
+            kind: "open_id".to_owned(),
+            issuer: Some("https://login.example.com".to_owned()),
+            client_id: Some("hallkeep".to_owned()),
+            only: Some("department: sales".to_owned()),
+            lets_in: "everybody".to_owned(),
+        };
+        let told_whole = json!({
+            "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
+            "only": "department: sales", "lets_in": "everybody",
+        });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
             field: "saml.person_id".to_owned(),
@@ -1901,6 +1964,31 @@ mod tests {
                     "counts": { "make": 40, "turn_off": 2 },
                 }),
             ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::TakeOver,
+                    had_by: None,
+                    beside: Vec::new(),
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
+                }),
+            ),
+            (
+                Event::AccountAnswered {
+                    app: app.clone(),
+                    member: member.clone(),
+                    answer: YesTo::HandOver,
+                    had_by: Some(member.clone()),
+                    beside: vec![member.clone()],
+                },
+                json!({
+                    "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
+                    "had_by": robin, "beside": [robin],
+                }),
+            ),
             // 40
             (
                 Event::SignedUp {
@@ -1911,10 +1999,26 @@ mod tests {
             ),
             // 44
             (
+                Event::OrganizationEnded {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_ended", "organization": northwind }),
+            ),
+            (
+                Event::OrganizationBroughtBack {
+                    organization: organization(),
+                },
+                json!({ "kind": "organization_brought_back", "organization": northwind }),
+            ),
+            (
                 Event::OutsideLoginAdded {
                     login: google.clone(),
+                    set_up: bare,
                 },
-                json!({ "kind": "outside_login_added", "login": named_google }),
+                json!({
+                    "kind": "outside_login_added", "login": named_google,
+                    "set_up": { "kind": "google", "lets_in": "here_or_invited" },
+                }),
             ),
             (
                 Event::OutsideLoginChanged {
@@ -1924,10 +2028,12 @@ mod tests {
                         from: String::new(),
                         to: "given".to_owned(),
                     }],
+                    set_up: whole.clone(),
                 },
                 json!({
                     "kind": "outside_login_changed", "login": named_google,
                     "changes": [{ "field": "client_secret", "from": "", "to": "given" }],
+                    "set_up": told_whole,
                 }),
             ),
             (
@@ -1939,8 +2045,9 @@ mod tests {
             (
                 Event::OutsideLoginRemoved {
                     login: google.clone(),
+                    set_up: whole,
                 },
-                json!({ "kind": "outside_login_removed", "login": named_google }),
+                json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
             ),
             (
                 Event::OutsideLoginConnected {
@@ -1956,6 +2063,17 @@ mod tests {
                 json!({
                     "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
                 }),
+            ),
+            (
+                Event::SignUpTurnedOn {
+                    app: app.clone(),
+                    into: organization(),
+                },
+                json!({ "kind": "sign_up_turned_on", "app": wiki, "into": northwind }),
+            ),
+            (
+                Event::SignUpTurnedOff { app: app.clone() },
+                json!({ "kind": "sign_up_turned_off", "app": wiki }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
@@ -2098,7 +2216,10 @@ mod tests {
                     "back": false, "since": "2027-01-10T12:00:00Z" }),
             ),
             ("saml_key_ended", json!({ "key": id })),
-            ("outside_login_removed", json!({ "login": named })),
+            (
+                "outside_login_removed",
+                json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
+            ),
         ] {
             assert!(ends(kind, told), "{kind}");
         }

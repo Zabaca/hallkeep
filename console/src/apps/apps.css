@@ -154,3 +154,28 @@
   border-inline-start: 2px solid var(--edge);
   overflow-wrap: anywhere;
 }
+
+/* What has to be so in an app before anything is done there. */
+ul.before {
+  display: grid;
+  gap: var(--space-2);
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+}
+
+/* What an app is told of a person: its word for it, what it is, and to take it away. */
+.told-of {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+@media (max-width: 40rem) {
+  .told-of {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .told-of > .field {
+    grid-column: 1 / -1;
+  }
+}
+/* What was read of an app, which can be long and without a space. */
+.found p {
+  overflow-wrap: anywhere;
+}
