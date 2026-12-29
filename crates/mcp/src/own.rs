@@ -596,6 +596,8 @@ const WORDS: &[&str] = &[
     "sign_out_not_told",
     "sign_out_outlasted",
     "sign_out_outlasted_before",
+    "sign_up_turned_off",
+    "sign_up_turned_on",
     "signed",
     "signed_in",
     "signed_out",

@@ -309,6 +309,56 @@ async fn another_organizations_look_is_not_shown() {
     assert_eq!(said.status, 404, "{}", said.body);
 }
 
+/// The page of a sign-in that was begun before the organization of its app ended, which now says nothing
+/// of whose the app is. It does not look as the one that is left does.
+#[tokio::test]
+async fn a_page_of_an_app_whose_organization_has_ended_takes_no_others_look() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let wiki = app(&mut owner, "Wiki").await;
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "sam@example.com",
+    ];
+    run(&server.database, &create);
+    let own = format!("{LOOK}/picture");
+    let said = owner.put_file(&own, "image/png", file(NOTED)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let picture = said.json()["shown"]["picture"]["address"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(fetch(&server, &picture).await.0, 200);
+    server
+        .database
+        .run(
+            "INSERT INTO looks (organization_id, colour, terms_address)
+            SELECT id, '#990000', 'https://southwind.example.net/terms' FROM organizations
+            WHERE name = 'southwind'",
+        )
+        .await;
+    let mut browser = server.browser();
+    let id = pending(&server, &mut browser, Some(wiki)).await;
+    run(
+        &server.database,
+        &["end-organization", "northwind-dental", "--yes"],
+    );
+    // Nor is its picture given out any more, to whoever has its address.
+    assert_eq!(fetch(&server, &picture).await.0, 404);
+    // With one left, a sign-in for no app looks as that one.
+    let page = browser.get("/sign-in").await;
+    assert!(page.body.contains("southwind.example.net"), "{}", page.body);
+    let page = browser.get(&format!("/sign-in?request={id}")).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("Wiki"), "{}", page.body);
+    for theirs in ["southwind.example.net", "990000", "/look/"] {
+        assert!(!page.body.contains(theirs), "{}", page.body);
+    }
+}
+
 /// A link on the page where people sign in leads them somewhere, so a person has to say yes to it. A
 /// colour leads nowhere, and neither does a link that is taken away.
 #[tokio::test]

@@ -32,6 +32,7 @@ mod kept;
 mod keys;
 mod problem;
 mod setup;
+mod signing;
 mod visit;
 mod ways;
 
@@ -112,6 +113,7 @@ struct Visiting<S, P> {
     storage: S,
     pages: P,
     ring: Arc<KeyRing>,
+    signing: signing::Signing,
     /// Read once: it never changes after setup.
     issuer: Issuer,
     /// Where it came from, because there is an end to what is written down for one network.
@@ -123,6 +125,7 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, ring: Arc<KeyRing>) ->
         storage,
         pages,
         ring,
+        signing: signing::Signing::new(),
         issuer: Arc::default(),
         from: None,
     };

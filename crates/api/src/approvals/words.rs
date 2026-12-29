@@ -87,6 +87,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppOfferAnswered { app, .. } => {
             format!("Take in {} from another organization", short(&app.title))
         }
+        Event::SignUpTurnedOn { app, .. } => {
+            format!("Let anybody sign up to {}", short(&app.title))
+        }
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -294,7 +297,13 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
         _ => None,
     };
-    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    let order = |event: &&Event| {
+        (
+            asked.risk_of(event),
+            !Asked::is_told_first(event),
+            !gets(event).is_some_and(stands_out),
+        )
+    };
     risky.sort_by_key(order);
     let get_a_role = asked.get_a_role();
     let (mut told, plain): (Vec<_>, Vec<_>) = asked
@@ -722,6 +731,21 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
+    // Whoever signs up can open the app, and no owner has to say so first.
+    if let Event::OrganizationMade {
+        organization,
+        for_app: Some(app),
+    } = event
+        && asked.events.iter().any(
+            |event| matches!(event, Event::SignUpTurnedOn { into, .. } if into.id == organization.id),
+        )
+    {
+        return format!(
+            "Make the organization {} for those who sign up, and open the app {} to it.",
+            quoted(&organization.title),
+            of(app)
+        );
+    }
     let will = will(event, &asked.known);
     if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
         return will;
@@ -1008,6 +1032,12 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             other_one(to)
         ),
+        Event::SignUpTurnedOn { app, into } => format!(
+            "Let anybody who has an email address sign up to the app {}, whom nobody here has invited. They become members of the organization {} and can open the app at once. That includes people whose membership here you ended. They come as somebody new.",
+            of(app),
+            quoted(&into.title)
+        ),
+        Event::SignUpTurnedOff { app } => format!("Let nobody new sign up to the app {}.", of(app)),
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -1887,6 +1917,52 @@ mod tests {
         }
     }
 
+    /// The organization is made first and only follows from it, so whoever read that alone would say yes to a
+    /// customer, and to nothing about strangers.
+    #[test]
+    fn a_yes_to_strangers_says_so_before_anything_else() {
+        let into = Mention {
+            id: OrganizationId::new(),
+            name: "customer-1a2b".to_owned(),
+            title: "Customers of Wiki".to_owned(),
+        };
+        let made = Event::OrganizationMade {
+            organization: into.clone(),
+            for_app: Some(app("Wiki")),
+        };
+        let on = Event::SignUpTurnedOn {
+            app: app("Wiki"),
+            into,
+        };
+        let strangers = "Let anybody who has an email address sign up to the app \"Wiki\" (wiki), whom nobody here has invited. They become members of the organization \"Customers of Wiki\" and can open the app at once. That includes people whose membership here you ended. They come as somebody new.";
+        let mut first = asked(vec![made.clone(), on.clone()]);
+        first.risks = [Risk::OpensToOthers].into();
+        assert_eq!(
+            title(&first),
+            "Let anybody sign up to \"Wiki\", and 1 more thing"
+        );
+        assert_eq!(
+            says(&first, &ops()),
+            [
+                strangers,
+                "Make the organization \"Customers of Wiki\" for those who sign up, and open the app \"Wiki\" (wiki) to it."
+            ]
+        );
+        // Turned on once more, there is an organization by now.
+        let again = Asked {
+            events: vec![on.clone()],
+            ..first.clone()
+        };
+        assert_eq!(title(&again), "Let anybody sign up to \"Wiki\"");
+        assert_eq!(says(&again, &ops()), [strangers]);
+        // What is graver is told before it.
+        let graver = Event::SignInRulesChanged {
+            changes: Vec::new(),
+        };
+        let graver = asked(vec![made, on, graver]);
+        assert!(title(&graver).starts_with("Change how everyone signs in"));
+    }
+
     #[test]
     fn a_customer_is_asked_about_with_whoever_gets_in_there() {
         let made = Event::OrganizationMade {
@@ -2067,6 +2143,7 @@ mod tests {
             title: "Chat".to_owned(),
             launch_address: None,
             needs_full_name: false,
+            template: None,
             connection: SamlConnection {
                 id: "https://chat.example.com".to_owned(),
                 addresses: vec![SamlAddress {
@@ -2157,6 +2234,8 @@ mod tests {
         // What holds others, and what is said of the apps before it, which the store finds: see
         // `whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes`.
         tried.extend(["connection", "addresses", "naming", "another_account"]);
+        // The name of the template that it is made from is no setting: nothing hangs on it.
+        tried.insert("template");
         assert_eq!(has, tried);
         for (setting, other) in others {
             let mut app = plain.clone();

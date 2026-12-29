@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use crate::{
     Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitationId, Keeps, KeyId,
     KeyRefused, KeyStorage, Method, NameParts, NewLink, NewMeans, NewPasskey, OrganizationId,
-    Permission, PersonId, Role, Rules, Through, ToJoin, decide_key,
+    Permission, PersonId, Role, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -227,9 +227,6 @@ pub struct NewCustomer {
 pub struct SignsUp<'a> {
     pub app: AppId,
     pub to: SignsUpTo,
-    /// Of somebody new, whoever calls has seen a code come back that went there by the installation's own mail
-    /// server. Of somebody whom Hallkeep knows it has to count as theirs already.
-    pub address: String,
     pub name: String,
     pub parts: NameParts,
     pub who: WhoSignsUp<'a>,
@@ -238,7 +235,8 @@ pub struct SignsUp<'a> {
 /// Where whoever signs up belongs from then on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignsUpTo {
-    /// One that was made for the app and has kept it open. They are a plain member there.
+    /// The one that the app takes people into, which was made for it and has kept it open. They are a plain member
+    /// there, or what an open invitation says.
     Customer(OrganizationId),
     /// One that is made in the same step and has this title. They are its owner.
     New(String),
@@ -250,10 +248,14 @@ pub enum WhoSignsUp<'a> {
     New {
         person: PersonId,
         means: Option<NewMeans>,
+        /// What shows their address, which is read from it. It is used up with this, and with nothing less.
+        shown: ShownCode,
     },
     /// Somebody who is signed in. They are asked what is theirs as when they accept an invitation.
     Known {
         by: &'a FullySignedIn,
+        /// It has to count as theirs already.
+        address: &'a str,
         keeps: &'a Keeps,
         passkey: Option<&'a NewPasskey>,
     },
@@ -263,8 +265,12 @@ pub enum WhoSignsUp<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
     Joined(OrganizationId),
-    /// The app takes nobody in there: it is off or gone, or the organization was not made for it or has closed it.
+    /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
+    /// for it or has closed it.
     NotOpen,
+    /// No digits showed the address: they were not right yet, were used, are over, or are another browser's or
+    /// another app's.
+    NotShown,
     /// The address does not count as theirs.
     NotTheirAddress,
     /// They belonged there and do not any more. An admin invites them, or they stay out.

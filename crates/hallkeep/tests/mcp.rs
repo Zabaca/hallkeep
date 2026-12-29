@@ -467,6 +467,14 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     }
     assert!(!added.contains("is added here"), "{added}");
     assert!(!added.contains("secret"), "{added}");
+    let (ok, shown, wrong) = command(&["app", "show", "github"]);
+    let made_from = shown
+        .lines()
+        .find(|line| line.contains("Made from template"));
+    assert!(
+        ok && made_from.is_some_and(|line| line.ends_with("github")),
+        "{wrong}{shown}"
+    );
 
     // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
     let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
@@ -1248,6 +1256,9 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
         DELETE FROM access_requests; DELETE FROM invitations; DELETE FROM managed;
         DELETE FROM known_files; DELETE FROM named_in_files; DELETE FROM named_in_plans;
         DELETE FROM saml_person_ids; DELETE FROM saml_names;
+        DELETE FROM sign_ups; DELETE FROM app_organizations WHERE served_organization_id IN
+            (SELECT id FROM organizations WHERE title LIKE 'Customers of %');
+        DELETE FROM organizations WHERE title LIKE 'Customers of %';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
@@ -1480,6 +1491,14 @@ fn about_a_person(
             .into_iter()
             .chain([(None, json!({ "second_step": true }))])
             .collect(),
+        // Whether the address of the owner is somebody's already is not said.
+        ("post", "/apps/{app}/sign-up") => ["guess@example.com", "new@example.com"]
+            .map(|owner| (None, json!({ "owner": owner })))
+            .into(),
+        ("delete", "/apps/{app}/sign-up") => after(
+            "/api/v1/organizations/{organization}/apps/{app}/sign-up",
+            &json!({ "owner": "guess@example.com" }),
+        ),
         // It counts who was told to two apps, as the log says of each.
         ("post", "/apps/{app}/saml/check") => vec![(
             None,

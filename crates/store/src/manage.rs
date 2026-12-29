@@ -1105,6 +1105,7 @@ pub(crate) mod tests {
             outlasts_sign_out: false,
             tell_sign_out_address: None,
             needs_full_name: false,
+            template: None,
         }
     }
 
@@ -1840,6 +1841,7 @@ mod lacking {
             outlasts_sign_out: false,
             tell_sign_out_address: None,
             needs_full_name: true,
+            template: None,
         }
     }
 

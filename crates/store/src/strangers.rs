@@ -15,10 +15,10 @@ use std::pin::Pin;
 
 use hallkeep_core::{
     Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
-    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MayTry, Means,
-    NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest, PersonId, RequestId,
-    SamlApps, SamlLogins, Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor,
-    Waiting, Whose, Work,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MaySignUp,
+    MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest,
+    PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal, SignIns,
+    SignUps, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -279,6 +279,7 @@ const KEEP_CODE: Ask = |store, _| {
             address: NOBODYS.to_owned(),
             purpose: CodeFor::SignIn,
             person: None,
+            app: None,
             sealed: vec![1],
         };
         let job = job(Work::SendCode { code: id });
@@ -292,6 +293,22 @@ const TRY_CODE: Ask = |store, _| {
         let tried = store.try_code(id, made_up(), CodeFor::SignIn, now).await;
         assert!(tried.unwrap().is_none());
         assert_eq!(store.use_code(id, now).await, Ok(None));
+    })
+};
+const TAKES_PEOPLE: Ask = |store, known| {
+    Box::pin(async move {
+        // The one that anyone can know, and one that is made up.
+        assert_eq!(store.takes_people(known.app).await, Ok(None));
+        assert_eq!(store.takes_people(AppId::new()).await, Ok(None));
+    })
+};
+const SHOWN: Ask = |store, _| {
+    Box::pin(async move {
+        let (now, id) = (OffsetDateTime::now_utc(), Uuid::now_v7());
+        let browser = made_up();
+        let code = ShownCode { id, browser };
+        assert_eq!(store.code_to_sign_up_was_right(code, now).await, Ok(None));
+        assert_eq!(store.may_sign_up(code, now).await, Ok(MaySignUp::Over));
     })
 };
 const ASK_RECOVERY: Ask = |store, _| {
@@ -435,7 +452,6 @@ const HELD: &[(&str, Held)] = &[
     ("invitations::find_invitations", Together(&[INVITATION])),
     ("invitations::holder", Together(&[INVITATION])),
     ("invitations::new_person", After(&[Try::Link], &[JOIN])),
-    // Nobody can ask these yet. Ticket 41 counts whoever begins to sign up, before their address is shown.
     (
         "customers::asked_at_sign_up",
         Not("someone who is signed in, in turn"),
@@ -445,9 +461,19 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
-        "customers::was_here_with",
+        "customers::brought_by",
         Not("someone who has shown that an address is theirs"),
     ),
+    (
+        "customers::takes_shown",
+        Not("someone whose digits were right"),
+    ),
+    ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
+    (
+        "sign_ups::code_to_sign_up_was_right",
+        After(&[Try::EmailCode], &[SHOWN]),
+    ),
+    ("sign_ups::may_sign_up", After(&[Try::EmailCode], &[SHOWN])),
     (
         "customers::new_customer",
         Not("whoever manages the app, or signs up to it"),
@@ -521,7 +547,15 @@ const HELD: &[(&str, Held)] = &[
     ),
     (
         "means::keep_code",
-        After(&[Try::EmailCodeSent], &[KEEP_CODE]),
+        After(
+            &[
+                Try::EmailCodeSent,
+                Try::SignUpFrom,
+                Try::SignUpLetter,
+                Try::SignUpOfApp,
+            ],
+            &[KEEP_CODE],
+        ),
     ),
     ("means::try_code", After(&[Try::EmailCode], &[TRY_CODE])),
     ("means::use_code", After(&[Try::EmailCode], &[TRY_CODE])),

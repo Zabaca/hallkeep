@@ -716,7 +716,8 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<System> {
-    /// Asks the same in the scope of each organization, and comes back, all in one trip.
+    /// Asks the same in the scope of each organization, and comes back, all in one trip. One that has ended has no
+    /// answer. It is not refused as at the door, or all others in the same trip would have none either.
     pub(crate) async fn of_each_organization(
         &mut self,
         organizations: &BTreeSet<Uuid>,
@@ -726,7 +727,12 @@ impl Tx<System> {
         for id in organizations {
             let there: Settings = InOrganization::new(OrganizationId::from_uuid(*id)).into();
             // A UUID cannot hold a quote.
-            asked += &format!("{}; {}; ", there.sql(), question(*id));
+            asked += &format!(
+                "{}; SELECT asked.* FROM ({}) asked WHERE NOT EXISTS (SELECT FROM organization_ends
+                    WHERE organization_id = '{id}' AND taken_back_at IS NULL); ",
+                there.sql(),
+                question(*id)
+            );
         }
         let back: Settings = self.scope.into();
         asked += &back.sql();
@@ -1146,6 +1152,7 @@ impl Store {
             limits.sql(deadline),
             settings.enter_sql()
         );
+        let since = Instant::now();
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
         let inner = match begun {
             Ok(Ok(inner)) => inner,
@@ -1154,11 +1161,12 @@ impl Store {
                 return Err(if open >= self.pool.options().get_max_connections() {
                     Error::Busy
                 } else {
-                    Error::Unavailable
+                    self.gives_up(since)
                 });
             }
             Ok(Err(error)) => return Err(error.into()),
         };
+        self.has_heard();
         Ok(Tx {
             inner,
             scope,
@@ -2002,6 +2010,24 @@ mod tests {
         assert!(waited >= Duration::from_millis(500), "{waited:?}");
         // The connections themselves would wait for ten.
         assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    /// Refusal: nobody is told that the database is away, and to look after Postgres, while others here hear from it.
+    #[tokio::test]
+    async fn a_database_that_others_hear_from_is_not_away() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let mut store = proxy.store(&fixture, Duration::from_secs(10)).await;
+        assert_eq!(create(&store, &fixture, "one").await.0, Ok(()));
+        proxy.hung.store(true, SeqCst);
+        store.patience = Duration::from_secs(1);
+        let (alone, _) = create(&store, &fixture, "never").await;
+        assert_eq!(alone, Err(Error::Unavailable));
+        // As another's transaction does that begins meanwhile.
+        let another = async { store.has_heard() };
+        let ((beside, _), ()) = tokio::join!(create(&store, &fixture, "never"), another);
+        assert_eq!(beside, Err(Error::Busy));
     }
 
     /// Postgres itself ends the connections, as when it is restarted.
