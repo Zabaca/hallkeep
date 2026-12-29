@@ -182,3 +182,41 @@ pub fn question(step: Step, before: Option<&Waits>, is_known: bool) -> Waits {
         _ => Waits::Step(step),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Refusal R40. Nothing is deleted without a word because one question about it is over, when that was about anything else
+    /// too, or about another account.
+    #[test]
+    fn a_question_is_over_only_when_nothing_else_was_asked() {
+        let closes = |id: &str, how: &str, is_open: bool, by: &str| {
+            serde_json::from_value::<Step>(json!({ "close": {
+                "account": {
+                    "id": id, "external_id": null, "user_name": "robin", "name": null,
+                    "addresses": [], "is_open": is_open
+                },
+                "by": by,
+                "strange": [],
+                "how": how
+            } }))
+            .unwrap()
+        };
+        let now = closes("7", "delete", true, "external_id");
+        for (was, is_over) in [
+            (closes("7", "deactivate", true, "external_id"), true),
+            (closes("8", "deactivate", true, "external_id"), false),
+            (closes("7", "delete", true, "external_id"), false),
+            (closes("7", "deactivate", false, "external_id"), false),
+            // Whether it is theirs was asked too.
+            (closes("7", "deactivate", true, "address"), false),
+        ] {
+            let is = was_only_whether_used(&Waits::Step(was.clone()), &now);
+            assert_eq!(is, is_over, "{was:?}");
+        }
+        assert!(!was_only_whether_used(&Waits::MayBeThere(None), &now));
+    }
+}

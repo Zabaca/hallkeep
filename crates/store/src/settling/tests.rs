@@ -1463,12 +1463,20 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
     let setup = Setup::new().await;
     let app = Ref::Id(setup.a().app);
     let to = |address: &str| Some(address.to_owned());
+    let mut closing = [Closing::Deactivate, Closing::Delete].into_iter().cycle();
     for (change, is_said) in [
         (
             ConnectionChange {
-                closing: Some(Closing::Delete),
                 puts_right: Some(true),
                 address: to(HERE),
+                ..ConnectionChange::default()
+            },
+            true,
+        ),
+        // The same place, written otherwise.
+        (
+            ConnectionChange {
+                address: to("https://APP.example.com:443/scim/v2/"),
                 ..ConnectionChange::default()
             },
             true,
@@ -1498,12 +1506,14 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
             continue;
         }
         // Nor does the next change bring it back.
-        let nights = ConnectionChange {
-            puts_right: Some(true),
-            ..ConnectionChange::default()
-        };
-        let changed = store.change_provisioning(&setup.by, &app, None, &nights);
-        changed.await.unwrap();
+        for closing in closing.by_ref().take(2) {
+            let next = ConnectionChange {
+                closing: Some(closing),
+                ..ConnectionChange::default()
+            };
+            let changed = store.change_provisioning(&setup.by, &app, None, &next);
+            changed.await.unwrap();
+        }
         assert!(!setup.is_said_whose().await, "{change:?}");
     }
     setup.said_whose(true).await;
