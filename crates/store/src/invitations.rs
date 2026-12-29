@@ -2064,7 +2064,7 @@ pub(crate) mod tests {
     }
 
     /// Joins and keeps all that is theirs.
-    async fn joins(
+    pub(crate) async fn joins(
         store: &Store,
         link: [u8; 32],
         by: &FullySignedIn,

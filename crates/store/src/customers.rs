@@ -757,7 +757,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::approvals::{to_ask, waits};
-    use crate::invitations::tests::person;
+    use crate::invitations::tests::{joins, person};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
     use crate::testing::{Fixture, Side, until, until_changes_wait};
@@ -1979,6 +1979,40 @@ pub(crate) mod tests {
         let joined = store.join_as_new([1; 32], &person(), now()).await;
         assert_eq!(joined.unwrap(), Accepted::Joined);
         assert_eq!(has_app(&fixture, new.id).await, "");
+    }
+
+    /// An admin's word, as their yes to a request for access is: it gives the app also to whoever is, or was, at
+    /// the app's own organization, by accepting and by signing up.
+    #[tokio::test]
+    async fn an_invitation_brings_the_app_also_to_whoever_the_apps_organization_has_or_had() {
+        for signing_up in [false, true] {
+            let fixture = Fixture::create().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let by = inside(store, a, &a.admin).await;
+            let operator = Acting::operator(a.organization);
+            let ended = store.end_membership(&operator, a.shared.membership, now());
+            ended.await.unwrap();
+            let there = [
+                (a.member.person, a.member.session, "member-a@example.com"),
+                (b.shared.person, b.shared.session, "shared@example.com"),
+            ];
+            for (link, (person, session, address)) in (1..).zip(there) {
+                let mut new = customer(a.app, link);
+                new.owner = address.to_owned();
+                store.make_customer(&by, &new, None, now()).await.unwrap();
+                let signed_in = full(store, person, session).await;
+                if signing_up {
+                    takes(&fixture, new.id).await;
+                    let to = SignsUpTo::Customer(new.id);
+                    let done = known(store, a.app, &to, &signed_in, address).await;
+                    assert_eq!(done, Ok(SignedUp::Joined(new.id)), "{address}");
+                } else {
+                    let done = joins(store, [link; 32], &signed_in, None).await;
+                    assert_eq!(done, Ok(Accepted::Joined), "{address}");
+                }
+                assert_eq!(has_app(&fixture, new.id).await, "-", "{address}");
+            }
+        }
     }
 
     #[tokio::test]
