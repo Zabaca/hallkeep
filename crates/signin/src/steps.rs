@@ -46,8 +46,8 @@ pub enum Step {
         state: PasskeyRegistration,
         link: [u8; 32],
         person: Uuid,
-        /// Whether what they had goes on working, as they chose.
-        keeps_old: bool,
+        /// Whether what they had goes on working, as they chose. None when there was nothing to ask about.
+        keeps_old: Option<bool>,
     },
     Add {
         state: PasskeyRegistration,
