@@ -16,6 +16,7 @@ hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
 hallkeep-look.workspace = true
 hallkeep-outside.workspace = true
+hallkeep-saml.workspace = true
 hallkeep-sign-up.workspace = true
 serde.workspace = true
 serde_json.workspace = true

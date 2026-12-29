@@ -61,4 +61,4 @@ pub use fault::{Fault, Whose};
 pub use login::{Login, SetUp};
 pub use metadata::{NotRead, Ours, Theirs};
 pub use returned::{LONGEST_POSTED, Returned};
-pub use said::{Claimed, Claims, LONGEST_CLAIM, Outsider, Said};
+pub use said::{Claimed, Claims, LONGEST_CLAIM, LONGEST_SUBJECT, Outsider, Said};

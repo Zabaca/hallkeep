@@ -7,6 +7,8 @@
 //!
 //! Nothing below [`Came`] knows how the other server speaks.
 
+use std::fmt;
+
 use askama::Template;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
@@ -15,12 +17,13 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    BegunSignIn, Connected, NobodyCame, OutsideAccount, OutsideButton, OutsideLogin,
+    BegunSignIn, Connected, FAULT_BY_SAML, NobodyCame, OutsideAccount, OutsideButton, OutsideLogin,
     OutsideLoginId, OutsideWay, PendingRequest, Proven, Session, SignInRefusal, SignedInBy, Try,
     UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
+use hallkeep_saml::outside::{Fault as FaultBySaml, Said as SaidBySaml};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -33,9 +36,9 @@ use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::sign_in::{Asked, onward, with_cookie};
 use crate::site::{Here, Part};
-use crate::{App, Storage};
+use crate::{App, Storage, outside_saml};
 
-const SIGN_IN: &str = "/sign-in";
+pub const SIGN_IN: &str = "/sign-in";
 const ACCOUNT: &str = "/outside/account";
 
 /// Said alike of a login that is off and of one that does not exist.
@@ -77,8 +80,8 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
 
 /// Where somebody was going when they left, and in which browser. An app's request can have a cookie of its own.
 #[derive(Clone, Serialize, Deserialize)]
-struct Going {
-    browser: [u8; 32],
+pub struct Going {
+    pub browser: [u8; 32],
     asked: Asked,
 }
 
@@ -106,7 +109,7 @@ struct Left {
 
 /// Who came, as it waits sealed for whoever says that it is theirs.
 #[derive(Serialize, Deserialize)]
-struct Came {
+pub struct Came {
     issuer: String,
     subject: String,
     /// As the other server says it. It is shown and kept, and nothing is found by it.
@@ -145,10 +148,31 @@ impl Came {
         })
     }
 
-    fn account(&self) -> OutsideAccount {
+    pub fn by_saml(said: &SaidBySaml, going: Going) -> Self {
+        let claims = said.claims();
+        let address = claims.address.as_ref().map(|one| one.as_they_say().clone());
+        let name = claims.name.as_ref().map(|name| name.as_they_say().clone());
+        let subject = said.who().name().to_owned();
+        Self {
+            called: address
+                .clone()
+                .or_else(|| name.clone())
+                .unwrap_or_else(|| subject.clone()),
+            name: name.filter(|_| address.is_some()),
+            issuer: said.who().issuer().to_owned(),
+            subject,
+            address,
+            // No server can say so by SAML, so nothing is missing where one does not.
+            is_unverified: false,
+            going,
+        }
+    }
+
+    fn account(&self, way: &OutsideWay) -> OutsideAccount {
         OutsideAccount {
             issuer: self.issuer.clone(),
             subject: self.subject.clone(),
+            by_saml: way.login.settings.kind.saml().is_some(),
         }
     }
 }
@@ -240,38 +264,38 @@ impl<S: Storage> App<S> {
         Ok(shown)
     }
 
-    fn seal(
+    pub fn seal(
         &self,
-        login: OutsideLogin,
+        login: OutsideLoginId,
         id: Uuid,
         what: &impl Serialize,
     ) -> Result<Vec<u8>, Problem> {
         let text = Zeroizing::new(serde_json::to_string(what).map_err(Problem::failed)?);
-        let place = outside_begun_place(login.id, id);
+        let place = outside_begun_place(login, id);
         let sealed = self.ring.seal(&place, text.as_bytes());
         Ok(sealed.map_err(Problem::failed)?.as_bytes().to_vec())
     }
 
-    fn unseal<T: DeserializeOwned>(
+    pub fn unseal<T: DeserializeOwned>(
         &self,
-        login: OutsideLogin,
+        login: OutsideLoginId,
         id: Uuid,
         sealed: Vec<u8>,
     ) -> Result<T, Problem> {
-        let place = outside_begun_place(login.id, id);
+        let place = outside_begun_place(login, id);
         let opened = self.ring.open(&place, &Sealed::from_bytes(sealed));
         let opened = opened.map_err(Problem::failed)?;
         serde_json::from_slice(opened.expose()).map_err(Problem::failed)
     }
 
     /// The login, when it is turned on.
-    async fn way(&self, login: OutsideLoginId) -> Result<Option<OutsideWay>, Problem> {
+    pub async fn way(&self, login: OutsideLoginId) -> Result<Option<OutsideWay>, Problem> {
         let way = self.storage.outside_way(login).await;
         way.map_err(Problem::stored::<S>)
     }
 
     /// The same, when it is also set up as it was then.
-    async fn way_as_it_was(&self, login: OutsideLogin) -> Result<Option<OutsideWay>, Problem> {
+    pub async fn way_as_it_was(&self, login: OutsideLogin) -> Result<Option<OutsideWay>, Problem> {
         let way = self.way(login.id).await?;
         Ok(way.filter(|way| way.proves() == login))
     }
@@ -297,24 +321,96 @@ pub fn over(here: &Here, fault: Fault) -> Result<Response, Problem> {
     show_as(StatusCode::BAD_REQUEST, &page)
 }
 
-/// Says whose it is to do something, and writes it down where that is an admin's to know.
-async fn not_in<S: Storage>(
+/// Why nobody came in, whichever way the other server speaks.
+pub struct Why {
+    pub fault: FaultOf,
+    /// It is by what stood in an address, where anybody can write anything.
+    pub brought_by_browser: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FaultOf {
+    OpenId(Fault),
+    Saml(FaultBySaml),
+}
+
+impl FaultOf {
+    fn whose(self) -> Whose {
+        match self {
+            Self::OpenId(fault) => fault.whose(),
+            Self::Saml(fault) => outside_saml::whose(fault),
+        }
+    }
+
+    /// As it is written down.
+    fn name(self) -> String {
+        match self {
+            Self::OpenId(fault) => fault.name(),
+            Self::Saml(fault) => format!("{FAULT_BY_SAML}{}", fault.name()),
+        }
+    }
+
+    /// Somebody was turned away there, which can be the login's fault.
+    fn is_turned_away(self) -> bool {
+        matches!(
+            self,
+            Self::OpenId(Fault::TheyRefused) | Self::Saml(FaultBySaml::TheyRefused)
+        )
+    }
+}
+
+impl fmt::Display for FaultOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OpenId(fault) => fault.fmt(f),
+            Self::Saml(fault) => fault.fmt(f),
+        }
+    }
+}
+
+impl From<NotSaid> for Why {
+    fn from(why: NotSaid) -> Self {
+        Self {
+            fault: FaultOf::OpenId(why.fault),
+            brought_by_browser: why.brought_by_browser,
+        }
+    }
+}
+
+impl From<Fault> for Why {
+    fn from(fault: Fault) -> Self {
+        NotSaid::from(fault).into()
+    }
+}
+
+impl From<FaultBySaml> for Why {
+    fn from(fault: FaultBySaml) -> Self {
+        Self {
+            fault: FaultOf::Saml(fault),
+            brought_by_browser: false,
+        }
+    }
+}
+
+/// Says whose it is to do something, and writes it down where that is an admin's to know. Without `going` it is not
+/// known where they were going.
+pub async fn not_in<S: Storage>(
     app: &App<S>,
     here: &Here,
     way: &OutsideWay,
-    going: &Going,
-    why: NotSaid,
+    going: Option<&Going>,
+    why: Why,
 ) -> Result<Response, Problem> {
     let fault = why.fault;
     let (login, place) = (&way.login.settings.title, &way.place);
     let (title, detail) = match (fault.whose(), fault) {
         (Whose::Ours, _) => return Err(Problem::failed(fault)),
-        (_, Fault::NotAgreed) => (
+        (_, FaultOf::OpenId(Fault::NotAgreed)) => (
             format!("Nothing was sent from {login}"),
             "You said no there, or closed the page.".to_owned(),
         ),
         (Whose::Person, _) => ("Nothing came of it".to_owned(), fault.to_string()),
-        (Whose::Theirs, Fault::NoAnswer) => (
+        (Whose::Theirs, FaultOf::OpenId(Fault::NoAnswer)) => (
             format!("{login} did not answer"),
             "Your account is fine. Try again in a moment.".to_owned(),
         ),
@@ -328,8 +424,7 @@ async fn not_in<S: Storage>(
             "Your account is fine. An admin can mend it.".to_owned(),
         ),
     };
-    // That they were refused can be the login's fault, and an admin has to find it.
-    let reference = if fault.whose() == Whose::Person && fault != Fault::TheyRefused {
+    let reference = if fault.whose() == Whose::Person && !fault.is_turned_away() {
         None
     } else {
         let reference = new_reference().map_err(Problem::failed)?;
@@ -347,10 +442,13 @@ async fn not_in<S: Storage>(
     let page = NotInPage {
         frame: Frame::of(here),
         title,
-        detail,
+        detail: match going {
+            Some(_) => detail,
+            None => format!("{detail} Begin again in the app that you came from."),
+        },
         reference,
-        again: Some(going.again(here, way.login.settings.id)),
-        another_way: going.another_way(here),
+        again: going.map(|going| going.again(here, way.login.settings.id)),
+        another_way: going.map_or_else(|| here.link(SIGN_IN), |going| going.another_way(here)),
     };
     show_as(StatusCode::BAD_REQUEST, &page)
 }
@@ -381,7 +479,11 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
         browser: here.browser(),
         asked: Asked::of(asked),
     };
-    let failed = |fault| not_in(&app, &here, &way, &going, NotSaid::from(fault));
+    let failed = |fault: Fault| not_in(&app, &here, &way, Some(&going), fault.into());
+    let choose = another.is_ok_and(|Query(sent)| sent.another.is_some());
+    if way.login.settings.kind.saml().is_some() {
+        return outside_saml::leaves(&app, &here, &way, going.clone(), choose).await;
+    }
     let used = match whole(&app, &here, way.organization, &way.login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault).await,
@@ -394,7 +496,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
         Err(not) => return failed(not.fault).await,
     };
     let wants = AskedThere {
-        choose: another.is_ok_and(|Query(sent)| sent.another.is_some()),
+        choose,
         ..AskedThere::default()
     };
     let (to, begun) = match used.begin(&server, wants, browser(&here)?, now) {
@@ -410,7 +512,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
         id,
         state: begun.by().0,
         login,
-        sealed: app.seal(login, id, &left)?,
+        sealed: app.seal(login.id, id, &left)?,
     };
     let kept = app
         .storage
@@ -433,12 +535,12 @@ pub async fn comes<S: Storage, O: Sends>(
     let Some(way) = app.way_as_it_was(login).await? else {
         return over(here, Fault::Over);
     };
-    let left: Left = app.unseal(login, begun.id, begun.sealed)?;
+    let left: Left = app.unseal(login.id, begun.id, begun.sealed)?;
     let going = left.going;
     let Some(there) = here.as_browser(going.browser) else {
         return over(here, Fault::AnotherBrowser);
     };
-    let failed = |why| not_in(app, here, &way, &going, why);
+    let failed = |why: NotSaid| not_in(app, here, &way, Some(&going), why.into());
     let Some(Ok(used)) = whole(app, here, way.organization, &way.login)? else {
         return over(here, Fault::Over);
     };
@@ -459,20 +561,36 @@ pub async fn comes<S: Storage, O: Sends>(
     let account = OutsideAccount {
         issuer: said.who().issuer().to_owned(),
         subject: said.who().subject().to_owned(),
+        by_saml: false,
     };
+    let came = || Came::of(&said, going.clone());
+    came_in(app, (here, &there), &way, &going, &account, came).await
+}
+
+/// Signs in whoever is known by this account, or asks whose it is. `there` is the browser as it set off, whose cookie
+/// can be an app's request's own and gone soon. `came` is asked only of an account that nobody is known by.
+pub async fn came_in<S: Storage>(
+    app: &App<S>,
+    (here, there): (&Here, &Here),
+    way: &OutsideWay,
+    going: &Going,
+    account: &OutsideAccount,
+    came: impl FnOnce() -> Result<Came, Fault>,
+) -> Result<Response, Problem> {
+    let login = way.proves();
     let now = OffsetDateTime::now_utc();
-    let known = app.storage.person_of_account(login, &account, now).await;
+    let known = app.storage.person_of_account(login, account, now).await;
     let Some((person, version)) = known.map_err(Problem::stored::<S>)? else {
-        return match Came::of(&said, going.clone()) {
+        return match came() {
             Ok(came) => waits(app, here, login, &came).await,
-            Err(fault) => failed(fault.into()).await,
+            Err(fault) => not_in(app, here, way, Some(going), fault.into()).await,
         };
     };
     let by = SignedInBy::OutsideLogin(login);
     let shown = there.shown(app, person, by, None, version, now).await?;
     let why = match shown {
         Ok(cookie) => {
-            let onward = app.goes_to(&there, &going.asked).await?;
+            let onward = app.goes_to(there, &going.asked).await?;
             return Ok(with_cookie(&onward.to, cookie));
         }
         Err(why) => why,
@@ -508,7 +626,7 @@ async fn waits<S: Storage>(
         id,
         browser: here.browser(),
         login,
-        sealed: app.seal(login, id, came)?,
+        sealed: app.seal(login.id, id, came)?,
     };
     let now = OffsetDateTime::now_utc();
     let kept = app.storage.keep_unknown_account(&unknown, here.from, now);
@@ -534,7 +652,7 @@ async fn waiting<S: Storage>(app: &App<S>, here: Here, id: &str) -> Result<Waiti
     let here = here.as_browser(unknown.browser).ok_or_else(is_over)?;
     let way = app.way_as_it_was(unknown.login).await?;
     let way = way.ok_or_else(is_over)?;
-    let came = app.unseal(unknown.login, id, unknown.sealed.clone())?;
+    let came = app.unseal(unknown.login.id, id, unknown.sealed.clone())?;
     Ok(Waiting {
         here,
         unknown,
@@ -642,7 +760,7 @@ async fn connect<S: Storage>(
         Err(Problem::SignInAgain) => return is.first_shows(&app, SIGN_IN).await,
         fresh => fresh?,
     };
-    let (account, address) = (is.came.account(), is.came.address.as_deref());
+    let (account, address) = (is.came.account(&is.way), is.came.address.as_deref());
     let now = OffsetDateTime::now_utc();
     let connected = app
         .storage

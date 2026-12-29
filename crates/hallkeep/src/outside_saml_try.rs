@@ -29,19 +29,19 @@ use url::{Url, form_urlencoded};
 
 use crate::outside_try::{All, Browser, ISSUER, Log, Page, cookie, leads_nowhere};
 
-const THEM: &str = "https://sso.northwind.example/metadata";
-const SIGN_IN: &str = "https://sso.northwind.example/sign-in?of=people";
+pub const THEM: &str = "https://sso.northwind.example/metadata";
+pub const SIGN_IN: &str = "https://sso.northwind.example/sign-in?of=people";
 const PERSISTENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
-const OVER: &str = "This sign-in is over";
-const ELSEWHERE: &str = "begun in another browser";
+pub const OVER: &str = "This sign-in is over";
+pub const ELSEWHERE: &str = "begun in another browser";
 
 /// The other server's key, with the certificate that an admin has of it.
-struct Key {
+pub struct Key {
     pair: EcdsaKeyPair,
-    certificate: TheirCertificate,
+    pub certificate: TheirCertificate,
 }
 
-fn key(all: &All) -> Key {
+pub fn key(all: &All) -> Key {
     let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let named = rcgen::CertificateParams::new(vec!["sso.northwind.example".to_owned()]).unwrap();
     let certificate = STANDARD.encode(named.self_signed(&pair).unwrap().der());
@@ -58,14 +58,14 @@ fn key(all: &All) -> Key {
 
 /// What an answer says. The parts are text, so that a test puts there what it wants.
 #[derive(Clone)]
-struct Says {
-    assertion: String,
-    asked: String,
-    them: String,
-    us: String,
-    back_to: String,
-    name: String,
-    issued: OffsetDateTime,
+pub struct Says {
+    pub assertion: String,
+    pub asked: String,
+    pub them: String,
+    pub us: String,
+    pub back_to: String,
+    pub name: String,
+    pub issued: OffsetDateTime,
 }
 
 fn at(time: OffsetDateTime) -> String {
@@ -91,7 +91,7 @@ impl Says {
     }
 
     /// The field of the form, signed with this key.
-    fn signed(&self, key: &Key) -> String {
+    pub fn signed(&self, key: &Key) -> String {
         const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
         const DS: &str = "http://www.w3.org/2000/09/xmldsig#";
         let hashed = STANDARD.encode(digest(&SHA256, self.text("").as_bytes()));
@@ -125,7 +125,7 @@ impl Says {
     }
 }
 
-fn form(answer: &str) -> String {
+pub fn form(answer: &str) -> String {
     form_urlencoded::Serializer::new(String::new())
         .append_pair("SAMLResponse", answer)
         .append_pair("RelayState", "theirs")
@@ -136,16 +136,16 @@ fn answers_at(login: OutsideLoginId) -> String {
     format!("/outside/saml/{login}/answer")
 }
 
-struct Saml {
-    all: All,
-    key: Key,
+pub struct Saml {
+    pub all: All,
+    pub key: Key,
     /// Another of the login's, which the server does not use.
-    unused: Key,
-    login: OutsideLoginSettings,
+    pub unused: Key,
+    pub login: OutsideLoginSettings,
 }
 
 impl Saml {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let all = All::start().await;
         let (key, unused) = (key(&all), key(&all));
         let both = vec![key.certificate.clone(), unused.certificate.clone()];
@@ -158,7 +158,7 @@ impl Saml {
         }
     }
 
-    fn page(&self) -> String {
+    pub fn page(&self) -> String {
         self.all.page_of(&self.all.fixture.a, self.login.id)
     }
 
@@ -175,8 +175,13 @@ impl Saml {
         assert_eq!(page.status, 200, "{}", page.body);
         let (_, to) = page.body.split_once("content=\"0;url=").unwrap();
         let to = to.split('"').next().unwrap().replace("&#38;", "&");
+        self.request_in(&to).0
+    }
+
+    /// The id of the request that a browser is sent off with, and the request.
+    pub fn request_in(&self, to: &str) -> (String, String) {
         assert!(to.starts_with(SIGN_IN), "{to}");
-        let to = Url::parse(&to).unwrap();
+        let to = Url::parse(to).unwrap();
         let (_, request) = to
             .query_pairs()
             .find(|(name, _)| name == "SAMLRequest")
@@ -189,7 +194,8 @@ impl Saml {
             assert!(read.contains(&ours), "{ours}: {read}");
         }
         let (_, id) = read.split_once(" ID=\"").unwrap();
-        id.split('"').next().unwrap().to_owned()
+        let id = id.split('"').next().unwrap().to_owned();
+        (id, read)
     }
 
     fn us(&self) -> String {
@@ -197,7 +203,7 @@ impl Saml {
     }
 
     /// What an honest server says to this request.
-    fn says(&self, asked: &str) -> Says {
+    pub fn says(&self, asked: &str) -> Says {
         Says {
             // One of its own each time.
             assertion: format!("_of{asked}"),
@@ -210,7 +216,7 @@ impl Saml {
         }
     }
 
-    async fn posts(&self, form: String) -> Page {
+    pub async fn posts(&self, form: String) -> Page {
         self.posts_at(&answers_at(self.login.id), form).await
     }
 
@@ -243,14 +249,14 @@ impl Saml {
     }
 
     /// Where the browser is sent on to with an answer that holds.
-    async fn posted(&self, says: &Says) -> String {
+    pub async fn posted(&self, says: &Says) -> String {
         let to = sent_to(&self.posts(form(&says.signed(&self.key))).await);
         assert!(to.starts_with("/outside/answer/hk_code_"), "{to}");
         to
     }
 
     /// Why nothing came of it, as the address says it.
-    async fn refused(&self, form: String) -> String {
+    pub async fn refused(&self, form: String) -> String {
         why(&sent_to(&self.posts(form).await))
     }
 
@@ -279,14 +285,18 @@ impl Saml {
         assert!(page.body.contains("Northwind works"), "{}", page.body);
     }
 
-    async fn waiting(&self) -> String {
+    pub async fn waiting(&self) -> String {
         let all = "SELECT coalesce(string_agg(concat_ws(' ', id, what, md5(sealed), expires_at), '|' ORDER BY id), '')
             FROM outside_begun WHERE by_saml";
         self.all.fixture.database.value(all).await
     }
 }
 
-async fn add(all: &All, them: &str, certificates: Vec<TheirCertificate>) -> OutsideLoginSettings {
+pub async fn add(
+    all: &All,
+    them: &str,
+    certificates: Vec<TheirCertificate>,
+) -> OutsideLoginSettings {
     let new = NewOutsideLogin {
         id: OutsideLoginId::new(),
         kind: OutsideKind::Saml(TheirSaml::default()),
@@ -316,7 +326,7 @@ fn sent_to(page: &Page) -> String {
     to.strip_prefix(ISSUER).unwrap().to_owned()
 }
 
-fn why(to: &str) -> String {
+pub fn why(to: &str) -> String {
     let (path, why) = to.split_once("?why=").expect(to);
     assert!(path.ends_with("/no"), "{to}");
     why.to_owned()

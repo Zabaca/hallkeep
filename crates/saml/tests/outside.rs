@@ -574,11 +574,12 @@ fn an_answer_for_one_login_does_not_count_at_another() {
 
 #[test]
 fn a_name_that_is_empty_or_not_plain_is_refused() {
-    let longest = "a".repeat(256);
-    for good in ["robin", "Zo\u{eb} 山田", "a&amp;b", &longest] {
+    // It ends by bytes, since it is kept as it is.
+    let (longest, in_letters) = ("a".repeat(255), "山".repeat(85));
+    for good in ["robin", "Zo\u{eb} 山田", "a&amp;b", &longest, &in_letters] {
         assert_eq!(refused(&called(good)), None, "{good:?}");
     }
-    let too_long = "a".repeat(257);
+    let (too_long, too_many) = ("a".repeat(256), "山".repeat(86));
     for bad in [
         "",
         " ",
@@ -592,6 +593,7 @@ fn a_name_that_is_empty_or_not_plain_is_refused() {
         "ro\u{202e}bin",
         "ro\u{a0}bin",
         &too_long,
+        &too_many,
         &"a".repeat(150_000),
     ] {
         assert_eq!(refused(&called(bad)), Some(Fault::NoName), "{bad:.20?}");

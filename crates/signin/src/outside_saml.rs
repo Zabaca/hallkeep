@@ -1,5 +1,5 @@
-//! An organization's own server that speaks SAML, tried (ticket 45, part e; refusal R68). What a try is stands in
-//! `outside`.
+//! An organization's own server that speaks SAML, for a try and for a sign-in (ticket 45, part e; refusal R68). What a
+//! try is stands in `outside`, and what becomes of somebody who came in `coming`.
 //!
 //! The answer is posted by a page of the other server's, for which a browser shows no cookie. **So whoever posts one
 //! is nobody:** they get no cookie, end nothing that waits, and nothing is read for them while nobody waits. An
@@ -18,15 +18,17 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    Acting, Attempt, BegunTry, CameFrom, OrganizationId, OutsideLoginId, OutsideLoginSettings,
-    OutsideLoginToTry, Permission, PersonId, SamlAnswer, SamlCounts, TheirSaml, Try, host_in,
-    outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
+    Acting, Attempt, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideAccount,
+    OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideWay, Permission, PersonId,
+    SamlAnswer, SamlCounts, TheirSaml, Try, host_in, outside_saml_answers_at, outside_saml_id,
+    outside_tried_at, shown_fingerprint,
 };
-use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place, text_print};
-use hallkeep_outside::{Fault as Theirs, WHOEVER_RUNS_IT, found_at, they_learn, who_could_come};
+use hallkeep_keys::{RandomToken, TokenKind, text_print};
+use hallkeep_outside::{
+    Fault as Theirs, WHOEVER_RUNS_IT, Whose as WhoseThere, found_at, they_learn, who_could_come,
+};
 use hallkeep_saml::Certificate;
 use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use url::form_urlencoded;
@@ -34,10 +36,11 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::approvals::stored_or_missing;
+use crate::coming::Going;
 use crate::outside::{
     BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, Turns, leading_nowhere, not_gone, who_here,
 };
-use crate::pages::{Frame, GoingOnPage, show};
+use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::Problem;
 use crate::site::{Here, Part};
 use crate::{App, Storage, coming};
@@ -164,14 +167,18 @@ fn missing(server: &TheirSaml) -> Vec<&'static str> {
     missing.map(|(_, what)| what).collect()
 }
 
+/// In the words of the other crate, which the pages go by.
+pub fn whose(fault: Fault) -> WhoseThere {
+    match fault.whose() {
+        Whose::Admin => WhoseThere::Admin,
+        Whose::Theirs => WhoseThere::Theirs,
+        Whose::Person => WhoseThere::Person,
+        Whose::Ours => WhoseThere::Ours,
+    }
+}
+
 fn trouble(fault: Fault) -> Trouble {
-    let whose = match fault.whose() {
-        Whose::Admin => hallkeep_outside::Whose::Admin,
-        Whose::Theirs => hallkeep_outside::Whose::Theirs,
-        Whose::Person => hallkeep_outside::Whose::Person,
-        Whose::Ours => hallkeep_outside::Whose::Ours,
-    };
-    Trouble::said(whose, fault.to_string())
+    Trouble::said(whose(fault), fault.to_string())
 }
 
 /// The page from which it is tried.
@@ -229,38 +236,19 @@ struct Kept {
     browser: [u8; 32],
 }
 
+/// The same of a sign-in.
+#[derive(Serialize, Deserialize)]
+struct Left {
+    begun: Begun,
+    going: Going,
+}
+
 /// An answer that held when it was posted.
 #[derive(Serialize, Deserialize)]
 struct Posted {
     answer: Zeroizing<String>,
     /// When that was, in seconds: it is held against the clock as of then.
     at: i64,
-}
-
-impl<S: Storage> App<S> {
-    fn sealed(
-        &self,
-        login: OutsideLoginId,
-        row: Uuid,
-        what: &impl Serialize,
-    ) -> Result<Vec<u8>, Problem> {
-        let text = serde_json::to_vec(what).map(Zeroizing::new);
-        let text = text.map_err(Problem::failed)?;
-        let sealed = self.ring.seal(&outside_begun_place(login, row), &text);
-        Ok(sealed.map_err(Problem::failed)?.as_bytes().to_vec())
-    }
-
-    fn opened<T: DeserializeOwned>(
-        &self,
-        login: OutsideLoginId,
-        row: Uuid,
-        sealed: Vec<u8>,
-    ) -> Result<T, Problem> {
-        let place = outside_begun_place(login, row);
-        let opened = self.ring.open(&place, &Sealed::from_bytes(sealed));
-        let opened = opened.map_err(Problem::failed)?;
-        serde_json::from_slice(opened.expose()).map_err(Problem::failed)
-    }
 }
 
 pub async fn go<S: Storage>(
@@ -293,7 +281,7 @@ pub async fn go<S: Storage>(
         login: login.id,
         version: login.version,
         person,
-        sealed: app.sealed(login.id, row, &kept)?,
+        sealed: app.seal(login.id, row, &kept)?,
     };
     let kept = app.storage.begin_saml_try(&kept, now).await;
     kept.map_err(stored_or_missing::<S>)?;
@@ -302,6 +290,32 @@ pub async fn go<S: Storage>(
         app: login.title,
         to,
     })
+}
+
+/// Sends somebody off who comes to sign in. With `another` they are asked there who they are, whoever is signed in.
+pub async fn leaves<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    way: &OutsideWay,
+    going: Going,
+    another: bool,
+) -> Result<Response, Problem> {
+    let now = OffsetDateTime::now_utc();
+    let ready = app.saml.login(&here.site.issuer, &way.login.settings);
+    let (begun, to) = match ready.and_then(|ready| ready.begin(now, another)) {
+        Ok(begun) => begun,
+        Err(fault) => return coming::not_in(app, here, way, Some(&going), fault.into()).await,
+    };
+    let (id, login) = (Uuid::now_v7(), way.proves());
+    let kept = BegunSignIn {
+        id,
+        state: text_print(begun.request()),
+        login,
+        sealed: app.seal(login.id, id, &Left { begun, going })?,
+    };
+    let kept = app.storage.begin_saml_sign_in(&kept, here.from, now).await;
+    kept.map_err(Problem::stored::<S>)?;
+    Ok(Redirect::to(&to).into_response())
 }
 
 /// Takes what the other server's page posts. What is cheap comes first, since anybody can post here.
@@ -361,7 +375,7 @@ async fn answer<S: Storage>(
         value: *value.hash().as_bytes(),
         login,
         request: text_print(returned.asked()),
-        sealed: app.sealed(login, row, &kept)?,
+        sealed: app.seal(login, row, &kept)?,
     };
     let kept = app.storage.keep_saml_answer(&kept, now).await;
     Ok(match kept.map_err(Problem::stored::<S>)? {
@@ -407,48 +421,128 @@ async fn came_back<S: Storage>(
     let Some(returned) = returned.map_err(Problem::stored::<S>)? else {
         return over(Theirs::Over);
     };
-    let (login, organization) = (returned.begun.login, returned.begun.organization);
-    let kept: Kept = app.opened(login, returned.begun.id, returned.begun.sealed)?;
+    let posted = Answer {
+        row: returned.id,
+        sealed: returned.sealed,
+        value,
+    };
+    match returned.begun {
+        BegunOutside::Try(begun) => tries(app, here, begun, posted, now).await,
+        BegunOutside::SignIn(begun) => signs_in(app, here, begun, posted, now).await,
+    }
+}
+
+/// An answer that is kept.
+struct Answer {
+    row: Uuid,
+    sealed: Vec<u8>,
+    value: [u8; 32],
+}
+
+impl Answer {
+    /// Reads it once more, as of when it was posted, with the certificates of now.
+    async fn read<S: Storage>(
+        &mut self,
+        app: &App<S>,
+        here: &Here,
+        login: &OutsideLoginSettings,
+        begun: &Begun,
+    ) -> Result<Result<Said, Fault>, Problem> {
+        let posted: Posted = app.unseal(login.id, self.row, std::mem::take(&mut self.sealed))?;
+        let at = OffsetDateTime::from_unix_timestamp(posted.at).map_err(Problem::failed)?;
+        let (answer, origin) = (Arc::new(posted.answer), &here.site.issuer);
+        let read = app.saml.read(here.from, origin, login.clone(), answer, at);
+        Ok(read.await?.and_then(|returned| returned.of(begun)))
+    }
+
+    /// Whether it counts, which it does once.
+    async fn counts<S: Storage>(
+        &self,
+        app: &App<S>,
+        said: &Said,
+        now: OffsetDateTime,
+    ) -> Result<bool, Problem> {
+        let counts = SamlCounts {
+            assertion: text_print(said.assertion()),
+            until: said.remember_until(),
+            certificate: said.certificate().fingerprint(),
+        };
+        let taken = app.storage.take_saml_answer(self.value, &counts, now).await;
+        taken.map_err(Problem::stored::<S>)
+    }
+}
+
+async fn signs_in<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    begun: BegunSignIn,
+    mut posted: Answer,
+    now: OffsetDateTime,
+) -> Result<Response, Problem> {
+    let login = begun.login;
+    let Some(way) = app.way_as_it_was(login).await? else {
+        return coming::over(here, Theirs::Over);
+    };
+    let left: Left = app.unseal(login.id, begun.id, begun.sealed)?;
+    let going = left.going;
+    let Some(there) = here.as_browser(going.browser) else {
+        return coming::over(here, Theirs::AnotherBrowser);
+    };
+    let read = posted.read(app, here, &way.login.settings, &left.begun);
+    let said = match read.await? {
+        Ok(said) => said,
+        Err(fault) => return coming::not_in(app, here, &way, Some(&going), fault.into()).await,
+    };
+    // Before anybody is signed in. If the program ends in between, they sign in once more.
+    if !posted.counts(app, &said, now).await? {
+        return coming::over(here, Theirs::Over);
+    }
+    let account = OutsideAccount {
+        issuer: said.who().issuer().to_owned(),
+        subject: said.who().name().to_owned(),
+        by_saml: true,
+    };
+    let came = || Ok(coming::Came::by_saml(&said, going.clone()));
+    coming::came_in(app, (here, &there), &way, &going, &account, came).await
+}
+
+async fn tries<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    begun: BegunTry,
+    mut posted: Answer,
+    now: OffsetDateTime,
+) -> Result<Response, Problem> {
+    let over = |fault| coming::over(here, fault);
+    let (login, organization) = (begun.login, begun.organization);
+    let kept: Kept = app.unseal(login, begun.id, begun.sealed)?;
     if here.as_browser(kept.browser).is_none() {
         return over(Theirs::AnotherBrowser);
     }
     let Some(session) = here.session(app).await? else {
         return over(Theirs::Over);
     };
-    if session.person != returned.begun.person {
+    if session.person != begun.person {
         return over(Theirs::AnotherBrowser);
     }
     let by = app.inside(&session, organization).await?;
     let by = by.ok_or_else(|| Problem::from(&NOT_TO_TRY))?;
     let OutsideLoginToTry { settings, .. } = app.to_try(&by, &login.to_string()).await?;
-    let origin = &here.site.issuer;
-    let again = outside_tried_at(origin, organization, login);
+    let again = outside_tried_at(&here.site.issuer, organization, login);
     let failed = |trouble: Trouble| {
         let why = &trouble.detail;
         tracing::info!(%login, "an outside login was tried, and nothing came of it: {why}");
         not_gone(here, &settings.title, again.clone(), trouble)
     };
     let is_over = || Trouble::said(Theirs::Over.whose(), Theirs::Over.to_string());
-    if settings.version != returned.begun.version {
+    if settings.version != begun.version {
         return failed(is_over());
     }
-    let posted: Posted = app.opened(login, returned.id, returned.sealed)?;
-    let at = OffsetDateTime::from_unix_timestamp(posted.at).map_err(Problem::failed)?;
-    let answer = Arc::new(posted.answer);
-    let read = app
-        .saml
-        .read(here.from, origin, settings.clone(), answer, at);
-    let said = match read.await?.and_then(|returned| returned.of(&kept.begun)) {
+    let said = match posted.read(app, here, &settings, &kept.begun).await? {
         Ok(said) => said,
         Err(fault) => return failed(trouble(fault)),
     };
-    let counts = SamlCounts {
-        assertion: text_print(said.assertion()),
-        until: said.remember_until(),
-        certificate: said.certificate().fingerprint(),
-    };
-    let taken = app.storage.take_saml_answer(value, &counts, now).await;
-    if !taken.map_err(Problem::stored::<S>)? {
+    if !posted.counts(app, &said, now).await? {
         return failed(is_over());
     }
     let tried = app
@@ -499,8 +593,22 @@ struct Why {
     why: Option<String>,
 }
 
-/// Why nothing came of an answer. **The address can be anybody's,** so it says one of our own names or nothing, and
-/// what that means is told to an admin alone, while something waits at the login.
+/// Somebody whom the other server sent on its own, or who took too long, is asked to begin here. Nothing of what came
+/// is used.
+#[derive(Template)]
+#[template(path = "outside_one_step.html")]
+struct OneStepPage {
+    frame: Frame,
+    /// The title of the login.
+    login: String,
+    place: String,
+    on: String,
+    another_way: String,
+}
+
+/// Why nothing came of an answer. **The address can be anybody's,** so it says one of our own names or nothing. What
+/// that means is told to an admin alone, while somebody waits at the login. Others are told of a login that is on
+/// whose it is to mend.
 async fn no<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
@@ -508,34 +616,60 @@ async fn no<S: Storage>(
     query: Result<Query<Why>, QueryRejection>,
 ) -> Result<Response, Problem> {
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
-    let fault = query
-        .ok()
-        .and_then(|Query(Why { why })| Fault::named(&why?));
-    if let (Some(fault), Ok(login)) = (fault, login.parse())
-        && let Some((organization, title)) = tried_by(&app, &here, login).await?
-    {
-        let again = outside_tried_at(&here.site.issuer, organization, login);
-        return not_gone(&here, &title, again, trouble(fault));
+    let over = || coming::over(&here, Theirs::Over);
+    let why = query.ok().and_then(|Query(Why { why })| why);
+    let fault = why.as_deref().and_then(Fault::named);
+    let Ok(login) = login.parse::<OutsideLoginId>() else {
+        return over();
+    };
+    if fault.is_none() && why.as_deref() != Some(OVER) {
+        return over();
     }
-    coming::over(&here, Theirs::Over)
+    let waits = app.storage.saml_waits(login, OffsetDateTime::now_utc());
+    let waits = waits.await.map_err(Problem::stored::<S>)?;
+    if let (Some(fault), Some(waits)) = (fault, &waits)
+        && is_admin(&app, &here, waits.organization).await?
+    {
+        let again = outside_tried_at(&here.site.issuer, waits.organization, login);
+        return not_gone(&here, &waits.login.title, again, trouble(fault));
+    }
+    let Some(way) = app.way(login).await? else {
+        return over();
+    };
+    match fault.filter(|_| waits.is_some()) {
+        None | Some(Fault::AnotherRequest) => show_as(
+            StatusCode::BAD_REQUEST,
+            &OneStepPage {
+                frame: Frame::of(&here),
+                login: way.login.settings.title,
+                place: way.place,
+                on: here.link(&coming::way_to(login)),
+                another_way: here.link(coming::SIGN_IN),
+            },
+        ),
+        // Whoever runs Hallkeep has it in the program's log, from when the answer was there.
+        Some(fault) if fault.whose() == Whose::Ours => over(),
+        Some(fault) => {
+            let why = coming::Why {
+                brought_by_browser: true,
+                ..fault.into()
+            };
+            coming::not_in(&app, &here, &way, None, why).await
+        }
+    }
 }
 
-/// Whose the login is and what it is called, for somebody who may try it, while anybody does.
-async fn tried_by<S: Storage>(
+/// Whether whoever is here may try a login of this organization.
+async fn is_admin<S: Storage>(
     app: &App<S>,
     here: &Here,
-    login: OutsideLoginId,
-) -> Result<Option<(OrganizationId, String)>, Problem> {
+    of: OrganizationId,
+) -> Result<bool, Problem> {
     let Some(session) = here.session(app).await? else {
-        return Ok(None);
+        return Ok(false);
     };
-    let waits = app.storage.saml_waits(login, OffsetDateTime::now_utc());
-    let Some(waits) = waits.await.map_err(Problem::stored::<S>)? else {
-        return Ok(None);
-    };
-    let by = app.inside(&session, waits.organization).await?;
-    let may = by.is_some_and(|by| by.may(Permission::ChangeOrganization));
-    Ok(may.then_some((waits.organization, waits.login.title)))
+    let by = app.inside(&session, of).await?;
+    Ok(by.is_some_and(|by| by.may(Permission::ChangeOrganization)))
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 <body>
 <main class="door">
 <div class="ask">
-{% let place = "Hallkeep" %}{% include "place.html" %}
+{% let site = "Hallkeep" %}{% include "place.html" %}
 <div><h1>Where do you want to open {{ app }}?</h1>{% if let Some(by) = &line.by %}{% let owner = by.owner.as_str() %}{% include "says.html" %}{% endif %}</div>
 <div class="last">
 {% include "links.html" %}

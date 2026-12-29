@@ -11,7 +11,7 @@
 <body>
 <main class="door">
 <div class="ask">
-{% let look = &frame.look %}{% let place = frame.place.as_str() %}{% include "place.html" %}
+{% let look = &frame.look %}{% let site = frame.place.as_str() %}{% include "place.html" %}
 <div>
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}

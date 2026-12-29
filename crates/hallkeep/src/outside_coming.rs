@@ -21,7 +21,7 @@ use crate::outside_try::{All, Browser, Does, ISSUER, Page, THEIRS, add, cookie, 
 const ADDRESS: &str = "robin@northwind.example";
 
 /// Turns it on for whoever may only be let in by it or by a passkey.
-async fn on(all: &All, login: OutsideLoginId) {
+pub async fn on(all: &All, login: OutsideLoginId) {
     let of = all.fixture.a.organization;
     let on = format!(
         "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{login}';
@@ -36,18 +36,18 @@ async fn start() -> All {
     all
 }
 
-fn stranger() -> Browser {
+pub fn stranger() -> Browser {
     Browser {
         known_by: cookie(TokenKind::Browser).0,
         session: None,
     }
 }
 
-fn way(login: OutsideLoginId) -> String {
+pub fn way(login: OutsideLoginId) -> String {
     format!("/outside/go/{login}")
 }
 
-fn location(page: &Page) -> &str {
+pub fn location(page: &Page) -> &str {
     assert_eq!(page.status, 303, "{}", page.body);
     page.headers["location"].to_str().unwrap()
 }
@@ -70,7 +70,7 @@ async fn comes(all: &All, browser: &Browser, subject: &str, address: &str) -> Pa
 }
 
 /// The cookie of the session that a page gave.
-fn session_of(page: &Page) -> Option<String> {
+pub fn session_of(page: &Page) -> Option<String> {
     let name = cookie(TokenKind::Session).0;
     let name = name.split_once('=').unwrap().0;
     let set = page.headers.get_all("set-cookie").iter();
@@ -80,7 +80,7 @@ fn session_of(page: &Page) -> Option<String> {
 }
 
 /// Who is signed in with it.
-async fn who(all: &All, page: &Page) -> Option<String> {
+pub async fn who(all: &All, page: &Page) -> Option<String> {
     let session = session_of(page)?;
     let token = session.split_once('=').unwrap().1;
     let hash = TokenHash::of_presented(TokenKind::Session, token).unwrap();
@@ -100,7 +100,7 @@ fn field(body: &str, name: &str) -> String {
 }
 
 /// Presses the button of a page about an account.
-async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
+pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
     let mut form = format!("form={}", field(body, "form"));
     if button == "connect" {
         form += &format!("&session={}", field(body, "session"));
@@ -110,7 +110,7 @@ async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str)
 }
 
 /// The page of an account that nobody here is known by, and its address.
-async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
+pub async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
     leads_nowhere(came);
     let at = location(came).to_owned();
     assert!(
@@ -123,7 +123,7 @@ async fn unknown(all: &All, browser: &Browser, came: &Page) -> (String, Page) {
 }
 
 /// Connects an account to whoever is signed in in this browser.
-async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
+pub async fn connects(all: &All, browser: &Browser, subject: &str) -> Page {
     let came = comes(all, browser, subject, ADDRESS).await;
     let (at, page) = unknown(all, browser, &came).await;
     assert!(page.body.contains("Connect this People account to"));
@@ -138,7 +138,7 @@ async fn connected(all: &All) -> String {
 }
 
 /// How many entries of the log are of this kind.
-async fn noted(all: &All, kind: &str) -> String {
+pub async fn noted(all: &All, kind: &str) -> String {
     let count = format!("SELECT count(*) FROM audit_log WHERE kind = '{kind}'");
     all.fixture.database.value(count).await
 }
