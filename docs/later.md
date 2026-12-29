@@ -453,7 +453,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Making customers: twelve in a row with one owner's address send twelve letters there | 42e's limit of 5, which does not come after the switch | PR 214 |
 | Making customers: no test notices when `CustomerChanged` is no longer in the list of what is about an app; a key for named apps is then refused more, not less | A case | PR 214 |
 | Provisioning, deletions: when the program stops between turning an account off and writing that down, it stays closed and is never asked about | The nightly look finds it; ask then | PR 215 |
-| Provisioning, deletions: an account closed by hand in the app before the yes is carried out is not deleted, and the question is gone | Say so in the log | PR 215 |
 | Provisioning, deletions: one refused without a question has an empty `answer`, so nobody can answer it; and a 409 to a deletion is explained as a taken address | With 33g | PR 215 |
 | The pages for signing up take no look (colour, links for terms and privacy), and their last line does not say whose app it is | With 41's part 7, what was agreed to, or 43d | PR 201 |
 | The test `with_few_letters_at_once` can be red on a machine under heavy load: its mail server takes 1.5 s, and a letter under way for two beats of a second counts as late, our own wait for the database included. No new fault: the head of `beat.rs` says that 2 or 3 at once and a server slower than two seconds tell | 1,000 ms in the test in place of 1,500: tried, and still red with the fault it was written for | hk-b17 |
