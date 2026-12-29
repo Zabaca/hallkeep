@@ -59,6 +59,7 @@ test("what an app says of itself goes into the fields and out of them as it was"
     ],
     certificates: [{ pem: pem("AA==") }, { pem: pem("BB==") }],
     naming: { from: "permanent_id" },
+    name_formats: ["persistent"],
   });
   const sent = toSend({ ...usual, ...read, checks: true, anyway: true });
   expect(sent.addresses).toEqual([
@@ -76,15 +77,17 @@ test("what an app says of itself goes into the fields and out of them as it was"
   expect(moved.addresses).toEqual([{ address: "https://notes.example.com/three" }]);
   // Its certificates count for nothing where its requests are not checked.
   expect(moved).not.toHaveProperty("certificates");
-  expect(
-    readFrom({ id: "a", addresses: [], certificates: [], naming: { from: "address" } }),
-  ).toEqual({
-    id: "a",
-    addresses: [""],
-    numbers: [],
-    naming: "address",
-    certificates: "",
-  });
+});
+
+test("what an app does not say of itself is not filled in", () => {
+  const said = { id: "a", addresses: [], certificates: [], naming: { from: "address" } };
+  for (const none of [[], ["transient"], ["transient", "other"]]) {
+    expect(readFrom({ ...said, name_formats: none })).toEqual({ id: "a" });
+  }
+  // It asks for that kind, so it goes over what was chosen.
+  for (const kind of [["email"], ["unspecified"], ["transient", "email"]]) {
+    expect(readFrom({ ...said, name_formats: kind })).toEqual({ id: "a", naming: "address" });
+  }
 });
 
 test("an app's word for something can have any sign in it", () => {

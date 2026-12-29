@@ -67,20 +67,33 @@ const namings = {
   permanent_id: { format: "persistent", from: "permanent_id" },
 } as const;
 
-/** What an app says of itself, in the fields. What it does not say stays as it was. */
+/** The kinds of name that people can be given here. */
+const MADE = ["email", "unspecified", "persistent"];
+
+/** What an app says of itself, in the fields. What it does not say is left out, and stays as it was. */
 export const readFrom = (said: {
   id: string;
   addresses: readonly { address: string; number: number | null }[];
   certificates: readonly { pem: string }[];
   naming: { from: string };
-}): Pick<Fields, "id" | "addresses" | "numbers" | "naming" | "certificates"> => ({
+  name_formats: readonly string[];
+}): Partial<Pick<Fields, "id" | "addresses" | "numbers" | "naming" | "certificates">> => ({
   id: said.id,
-  addresses: said.addresses.length === 0 ? [""] : said.addresses.map((one) => one.address),
-  numbers: said.addresses.flatMap((one) =>
-    one.number === null ? [] : [`${one.number} ${one.address}`],
-  ),
-  naming: said.naming.from === "permanent_id" ? "permanent_id" : "address",
-  certificates: said.certificates.map((one) => one.pem.trim()).join("\n"),
+  ...(said.addresses.length === 0
+    ? {}
+    : {
+        addresses: said.addresses.map((one) => one.address),
+        numbers: said.addresses.flatMap((one) =>
+          one.number === null ? [] : [`${one.number} ${one.address}`],
+        ),
+      }),
+  // Where it asks for none that is made here, the API says what Hallkeep would take, and not the app.
+  ...(said.name_formats.some((one) => MADE.includes(one))
+    ? { naming: said.naming.from === "permanent_id" ? "permanent_id" : "address" }
+    : {}),
+  ...(said.certificates.length === 0
+    ? {}
+    : { certificates: said.certificates.map((one) => one.pem.trim()).join("\n") }),
 });
 
 /** The connection as the API takes it. What is left empty is said at its field. */
