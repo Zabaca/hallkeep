@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
-    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted, PlanId,
-    PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId,
-    SamlSetUp, SignInRefusal, SignedInBy,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
+    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
+    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
+    SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -32,6 +32,24 @@ pub enum Actor {
 pub struct Named<I> {
     pub id: I,
     pub name: String,
+}
+
+/// A date of leaving as it was, and whoever had set it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateBefore {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    #[serde(with = "Tagged")]
+    pub by: Maker,
+}
+
+/// Whoever did something, written as the API says who did: `kind`, and for a person or an agent `id` and `name`.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Maker", tag = "kind", rename_all = "snake_case")]
+enum Tagged {
+    Person(Named<MembershipId>),
+    Agent(Named<AgentId>),
+    Operator,
 }
 
 /// A setting that was changed, as text.
@@ -181,6 +199,12 @@ pub enum Event {
         /// the log of whoever owns the app, and it does not say which one that was.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         had_app: bool,
+        /// What the app calls it, when that was said with it. Only in the log of whoever owns the app.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+        /// Another customer that the app called so before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
     },
     /// Nobody gets into it from here on. It stands in the log of the organization itself, for when it is brought back.
     OrganizationEnded {
@@ -216,6 +240,20 @@ pub enum Event {
         app: Mention<AppId>,
         changes: Vec<Change>,
     },
+    /// Whoever manages an app wrote down its own id for a customer of it, or took it off.
+    CustomerChanged {
+        app: Mention<AppId>,
+        customer: Mention<OrganizationId>,
+        /// None when it has none any more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        their_id: Option<String>,
+        /// The one that it had before. None when it had none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
+        /// Another customer that the app called by the new one before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        had_by: Option<HadBy>,
+    },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
         owner: Named<MembershipId>,
@@ -232,6 +270,38 @@ pub enum Event {
     MembershipEnded {
         member: Named<MembershipId>,
         roles: BTreeSet<Role>,
+        /// The date on which they were to leave, when the program ended it by that.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "time::serde::rfc3339::option"
+        )]
+        on_date: Option<OffsetDateTime>,
+    },
+    /// Somebody is to leave on this date. Nothing of theirs has changed. `roles` are those the member has.
+    LeaveDateSet {
+        member: Named<MembershipId>,
+        roles: BTreeSet<Role>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+        /// The date that this takes the place of, where there was one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instead_of: Option<DateBefore>,
+    },
+    LeaveDateTakenBack {
+        member: Named<MembershipId>,
+        roles: BTreeSet<Role>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+        /// Whoever had set it.
+        #[serde(with = "Tagged")]
+        set_by: Maker,
+    },
+    /// The date came and they were the only owner, so nothing was done.
+    LeaveDateHeld {
+        member: Named<MembershipId>,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
     },
 
     GroupAdded {
@@ -616,6 +686,12 @@ pub enum Event {
         /// The member is among them when they get back what they were called.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         was: Vec<SamlIdHolder>,
+        /// Who of them had it at another account of the service.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        there: Vec<SamlNameHeld>,
+        /// Those have it there still.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
         changes: Vec<Change>,
     },
 
@@ -718,6 +794,12 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// Somebody should have no account in an app any more, and theirs is left as it is, since they still have the app
+    /// without this organization. It says no more than that.
+    AccountStays {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+    },
 
     // 44
     /// It is turned off, and brings in nobody.
@@ -738,6 +820,33 @@ pub enum Event {
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
+    },
+    /// Nobody comes in by it from then on, and what it proved counts for nothing.
+    OutsideLoginTurnedOff {
+        login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
+        /// Counted for whoever says yes to an agent, and in no entry of the log. Whoever turns one off themselves
+        /// does not wait for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        let_in: Option<OutsideLetIn>,
+    },
+    /// Whoever did this signs in by it from now on, with the account there that they came with.
+    OutsideLoginConnected {
+        login: Named<OutsideLoginId>,
+    },
+    /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
+    /// another organization and did not say that it is theirs.
+    OutsideLoginDisconnected {
+        login: Named<OutsideLoginId>,
+    },
+    /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
+    OutsideLoginFailed {
+        login: Named<OutsideLoginId>,
+        /// The name of the fault in the crate for outside logins.
+        why: String,
+        /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        brought_by_browser: bool,
     },
 }
 
@@ -876,6 +985,8 @@ pub struct Gravest {
     /// The key for SAML that every app would have to know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saml_key: Option<SamlKeyId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_login: Option<Named<OutsideLoginId>>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -903,6 +1014,8 @@ impl Event {
             Self::SessionEnded
             | Self::RoleTaken { .. }
             | Self::MembershipEnded { .. }
+            // 34c. It ends them later, and goes before what only changes something as an end does.
+            | Self::LeaveDateSet { .. }
             | Self::GroupRemoved { .. }
             | Self::GroupMemberRemoved { .. }
             | Self::AppRemoved { .. }
@@ -943,6 +1056,7 @@ impl Event {
             | Self::OrganizationEnded { .. }
             // 44
             | Self::OutsideLoginRemoved { .. }
+            | Self::OutsideLoginTurnedOff { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -960,6 +1074,7 @@ impl Event {
             | Self::LookChanged { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::SignUpChanged { .. }
+            | Self::CustomerChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -973,6 +1088,9 @@ impl Event {
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
             | Self::SigningKeyRemoved { .. }
+            // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
+            | Self::LeaveDateTakenBack { .. }
+            | Self::LeaveDateHeld { .. }
             // 10b
             | Self::TriesRefused { .. }
             // 11
@@ -1020,10 +1138,14 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
-            // 44. Nobody came in by it yet.
+            | Self::AccountStays { .. }
+            // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
-            | Self::OutsideLoginTried { .. } => false,
+            | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginDisconnected { .. }
+            | Self::OutsideLoginFailed { .. } => false,
         }
     }
 
@@ -1042,6 +1164,9 @@ impl Event {
         "role_given",
         "role_taken",
         "membership_ended",
+        "leave_date_set",
+        "leave_date_taken_back",
+        "leave_date_held",
         "group_added",
         "group_removed",
         "group_member_added",
@@ -1132,6 +1257,7 @@ impl Event {
         "accounts_agreed",
         "account_answered",
         "account_deletion_sent",
+        "account_stays",
         // 40
         "signed_up",
         // 43
@@ -1143,10 +1269,16 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_login_turned_off",
+        "outside_login_connected",
+        "outside_login_disconnected",
+        "outside_login_failed",
         // 41
         "sign_up_turned_on",
         "sign_up_changed",
         "sign_up_turned_off",
+        // 42
+        "customer_changed",
     ];
 }
 
@@ -1185,6 +1317,7 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            on: false,
         };
         let whole = OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -1192,10 +1325,11 @@ mod tests {
             client_id: Some("hallkeep".to_owned()),
             only: Some("department: sales".to_owned()),
             lets_in: "everybody".to_owned(),
+            on: true,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
-            "only": "department: sales", "lets_in": "everybody",
+            "only": "department: sales", "lets_in": "everybody", "on": true,
         });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
@@ -1243,6 +1377,7 @@ mod tests {
             id: member.id,
             name: "Kim Park".to_owned(),
             left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+            at: None,
         };
         for (event, stored) in [
             (
@@ -1310,6 +1445,8 @@ mod tests {
                     organization: organization(),
                     for_app: None,
                     had_app: false,
+                    their_id: None,
+                    had_by: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind }),
             ),
@@ -1318,14 +1455,21 @@ mod tests {
                     organization: organization(),
                     for_app: Some(app.clone()),
                     had_app: false,
+                    their_id: Some("shop-7".to_owned()),
+                    had_by: None,
                 },
-                json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki }),
+                json!({
+                    "kind": "organization_made", "organization": northwind, "for_app": wiki,
+                    "their_id": "shop-7",
+                }),
             ),
             (
                 Event::OrganizationMade {
                     organization: organization(),
                     for_app: Some(app.clone()),
                     had_app: true,
+                    their_id: None,
+                    had_by: None,
                 },
                 json!({ "kind": "organization_made", "organization": northwind, "for_app": wiki, "had_app": true }),
             ),
@@ -1440,8 +1584,34 @@ mod tests {
                 Event::MembershipEnded {
                     member: member.clone(),
                     roles: BTreeSet::from([Role::Member]),
+                    on_date: None,
                 },
                 json!({ "kind": "membership_ended", "member": robin, "roles": ["member"] }),
+            ),
+            (
+                Event::LeaveDateSet {
+                    member: member.clone(),
+                    roles: BTreeSet::new(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                    instead_of: None,
+                },
+                json!({ "kind": "leave_date_set", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
+            ),
+            (
+                Event::LeaveDateTakenBack {
+                    member: member.clone(),
+                    roles: BTreeSet::new(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                    set_by: Maker::Operator,
+                },
+                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z", "set_by": { "kind": "operator" } }),
+            ),
+            (
+                Event::LeaveDateHeld {
+                    member: member.clone(),
+                    at: OffsetDateTime::UNIX_EPOCH,
+                },
+                json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
             ),
             (
                 Event::GroupAdded {
@@ -1947,6 +2117,8 @@ mod tests {
                     app: app.clone(),
                     member: member.clone(),
                     was: Vec::new(),
+                    there: Vec::new(),
+                    kept: false,
                     changes: called.clone(),
                 },
                 json!({
@@ -1959,11 +2131,17 @@ mod tests {
                     app: app.clone(),
                     member: member.clone(),
                     was: vec![kim()],
+                    there: vec![SamlNameHeld {
+                        app: app.clone(),
+                        person: member.clone(),
+                    }],
+                    kept: true,
                     changes: called,
                 },
                 json!({
                     "kind": "saml_person_id_changed", "app": wiki, "member": robin,
                     "was": [{ "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" }],
+                    "there": [{ "app": wiki, "person": robin }], "kept": true,
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),
@@ -2102,6 +2280,13 @@ mod tests {
                     "agreed": false,
                 }),
             ),
+            (
+                Event::AccountStays {
+                    app: app.clone(),
+                    member: member.clone(),
+                },
+                json!({ "kind": "account_stays", "app": wiki, "member": robin }),
+            ),
             // 40
             (
                 Event::SignedUp {
@@ -2164,10 +2349,59 @@ mod tests {
             ),
             (
                 Event::OutsideLoginRemoved {
-                    login: google,
-                    set_up: whole,
+                    login: google.clone(),
+                    set_up: whole.clone(),
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideLoginTurnedOff {
+                    login: google.clone(),
+                    set_up: whole,
+                    let_in: Some(OutsideLetIn {
+                        people: 3,
+                        no_way: 1,
+                        ..OutsideLetIn::default()
+                    }),
+                },
+                json!({
+                    "kind": "outside_login_turned_off", "login": named_google, "set_up": told_whole,
+                    "let_in": { "people": 3, "joined_lately": 0, "address_not_said": 0, "sets_up": 0,
+                        "no_way": 1, "agents": 0 },
+                }),
+            ),
+            (
+                Event::OutsideLoginConnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_connected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginDisconnected {
+                    login: google.clone(),
+                },
+                json!({ "kind": "outside_login_disconnected", "login": named_google }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google.clone(),
+                    why: "client_refused".to_owned(),
+                    brought_by_browser: false,
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                }),
+            ),
+            (
+                Event::OutsideLoginFailed {
+                    login: google,
+                    why: "client_refused".to_owned(),
+                    brought_by_browser: true,
+                },
+                json!({
+                    "kind": "outside_login_failed", "login": named_google, "why": "client_refused",
+                    "brought_by_browser": true,
+                }),
             ),
             (
                 Event::SignUpTurnedOn {
@@ -2194,6 +2428,20 @@ mod tests {
             (
                 Event::SignUpTurnedOff { app: app.clone() },
                 json!({ "kind": "sign_up_turned_off", "app": wiki }),
+            ),
+            // 42
+            (
+                Event::CustomerChanged {
+                    app: app.clone(),
+                    customer: organization(),
+                    their_id: Some("shop-7".to_owned()),
+                    was: Some("shop-3".to_owned()),
+                    had_by: None,
+                },
+                json!({
+                    "kind": "customer_changed", "app": wiki, "customer": northwind, "their_id": "shop-7",
+                    "was": "shop-3",
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
@@ -2263,6 +2511,10 @@ mod tests {
             ("session_ended", json!({})),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
+            (
+                "leave_date_set",
+                json!({ "member": named, "roles": [], "at": "2027-01-31T17:00:00Z" }),
+            ),
             ("group_removed", json!({ "group": mention })),
             (
                 "group_member_removed",
@@ -2343,6 +2595,10 @@ mod tests {
             ("saml_key_ended", json!({ "key": id })),
             (
                 "outside_login_removed",
+                json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
+            ),
+            (
+                "outside_login_turned_off",
                 json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
             ),
         ] {

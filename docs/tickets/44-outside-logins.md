@@ -171,7 +171,7 @@ The left side of the first row is safe because a login that is off believes nobo
 | Their document and keys | in memory, for each login | an hour |
 
 - **Walls:** the settings and the secret are read in the organization's scope, and by a purpose of its own that finds one login by its id for the sign-in page and gives neither the secret nor the narrowing. `outside_people` is found by login and subject under a purpose of its own, and otherwise belongs to the person; the organization's admins see since when somebody is connected and the address that came, and not the subject.
-- **A stranger can have us ask the other server** only with a state that this browser was given ten minutes ago at most, once each. Counted for each network, as every sign-in that is begun. At most 50 such questions are on their way at once in each copy, and none holds a connection to Postgres while it waits. When all are taken: "Many are signing in with Google just now".
+- **A stranger can have us ask the other server** only with a state that this browser was given ten minutes ago at most, once each. Counted for each network, as every sign-in that is begun. At most 50 such questions are on their way at once in each copy, of which 10 for one organization, and none holds a connection to Postgres while it waits. When all are taken: "Many are signing in with Google just now".
 - **What they send back is outside input:** the crate's limits hold, and the page shows it as text.
 - **Whoever runs the other server learns** when their people sign in, and through which organization's client. The page of settings says so. They learn nothing of other organizations (R22), and an unknown account is told nothing about any address.
 
@@ -309,6 +309,72 @@ Built 2026-12-28: an owner or an admin adds a login by the API, enters its retur
 - **No real server through the program:** the made-up one stands where the sender is, since the program takes no certificate that the machine does not trust. Keycloak and a second Hallkeep are asked by the crate's own tests only. Nobody has signed in to Google or GitHub, still.
 - In a real browser (`tests/browser/journeys/onward.spec.ts`, three of them) somebody goes as far as GitHub's address, where the browser is stopped, and comes back with a no. A yes is walked only without a browser.
 - That fifty questions at once are the right number, and how long a small server takes.
+
+## Result of part 2a, the way in
+
+Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all that somebody meets who comes by an outside login, and 2b is the switch. **Nobody can turn a login on yet but with SQL, as whoever runs the database:** a trigger of 0062 refuses it to the program, whatever a route, a file, a key or a yes would say, and 2b takes that trigger away in a migration of its own.
+
+**Where things are:** the pages in `signin` `coming.rs` (from "who came" on, nothing there knows OpenID), what is kept in `store` `outside_people.rs`, the walks in `hallkeep` `outside_coming.rs`.
+
+**Decided here**
+
+- **Coming back, an unknown account is led on to a page of its own,** `/outside/account/{id}`, for this browser and for an hour. So the code leaves the address, and the page can be loaded again after signing in.
+- **"Just now" is what somebody showed by themselves.** A yes to an agent, a risky change, an app with `prompt=login` or `max_age` and one with `ForceAuthn` pass over an outside login, however short ago. Whoever may only come by one, where the rules take nothing else, shows a passkey for these. `auth_time` comes with part 5.
+- **An organization's own rules do not have to take what somebody connects with:** showing who they are here is enough, by means of their own in full.
+- **The button is not shown** where means of one's own are asked for, nor to whoever came by that login within the last fifteen minutes and was asked for more: it would lead round in a circle.
+- **The other server's faults are written down** for the admins, with the number that the page shows, and as often as other refusals of strangers. Somebody's own no is not.
+- **One account is one row in an organization.** With two logins there at one server, connecting it by the second moves it there, and only the person themselves can. By the first they are then asked to connect again. Two such logins are of no use that I can see.
+- **The turns to ask another server are counted by organization:** 50 at once in each copy as before, of which one organization has 10 at most, and whoever waits for one of these takes none of all others'. So one slow server holds up its own organization alone. Five that are slow at the same time, each with ten people who wait, still hold up everybody, for as long as an answer may take.
+- **An organization that has ended** has no button, no way out and no way back in, by the walls of 0062, and what is known of its accounts is removed with it.
+- `?through=` shows the logins of the organization that it names, also on the way to an app that does not open through it.
+
+**Changed after the first reading** (hk-r10b-2, 2026-12-29)
+
+- **What takes away the ways in of a person takes the connected accounts too.** A recovery that removes what was there takes them all off, whoever joins after they were ended is asked about each like about a passkey, and `/ways-in` names each (which login, where, the address, since when, last used) and takes it off. The question of a recovery names them too, for whoever would keep what they had.
+- **The row stays without its login,** so that whoever is ended later is known by it still. So an account that was taken off can be connected again by that person alone. If it was somebody else's all along, they cannot connect it to themselves there: the page sends them to an admin, who can do nothing about it before part 4.
+- **It counts at every place that ends or lists what gets somebody in, or here is why not.** Taking one off ends all other sessions, the recovery links that wait and what the login proved in the session that goes on, like a passkey. A new passkey, a new password and "Sign out everywhere else" leave accounts as they leave the other passkeys, and their pages promise no more. The advice to add a second passkey does not count them: they are no means of one's own. The report on leaving is about apps and keys, and whoever was ended comes in by no account. An admin's page of a person says nothing of how they sign in; since when they are connected comes with part 4.
+- **The pages before Connect say when the other server does not call the address verified,** and show the name there beside the address.
+- That a waiting account is taken only as of the edition that it came by is looked at twice, there and by whether the login still stands as it was. A test holds the first by itself: `outside_people::nothing_is_connected_but_by_whoever_belongs_there_as_it_is_now`.
+- **The account and the number that a session is held against are read at one moment** (hk-r11-1, the same day), so nobody who is on their way back when an account goes gets in by it. Every other place that reads that number was looked through: each reads it in one statement with what was shown, or behind the hold on the person.
+
+**And after the second** (hk-r12-1, the same day)
+
+- **Each button says whose login it is:** "Go on with Google", and under it "The login of Northwind", on the page of an app and at `/sign-in?through=`. A test in the program holds it, `oidc::a_button_for_an_outside_login_says_whose_it_is`.
+- **"You said no there" is said only to whoever said no.** Anybody else whom the other server turns away reads that it let nobody in, with a number, and an admin finds the entry by it.
+- **The log keeps apart what the other server told us and what a browser brought in the address.** Of the second it says that anybody can write that and that the login should be tried before anything is changed. The entry has `brought_by_browser` for it.
+- However often somebody goes round, one network writes 300 such entries at once at most, and `outside_coming::only_so_many_faults_of_a_server_are_written_down` holds that now.
+- `outside_try::what_a_browser_brings_back_is_written_down_nowhere` was red now and then beside other tests in one process. `tracing` asks only the one listener there is, on the thread that comes by a line first, so another test's thread could settle that nobody listens. The test keeps a second listener now.
+
+**Checked with:** the made-up server of part 1, and one check after the other broken by hand, twenty-two of them. All but one were seen by a test. That one, that the browser is the one that left, is looked at twice, here and in the crate, and one of the two is enough. The page of an unknown account took 48 to 49 ms at the median for each of four kinds of address, 150 times each in turn.
+
+**Not checked**
+
+- That ten at once are enough for a large organization on a Monday morning. A sign-in asks two or three times, and with an answer in 200 ms ten turns are some twenty sign-ins a second.
+- **No real server through the program, and nobody signed in to Google or GitHub,** as in part 1.
+- In three real browsers somebody leaves by the link and comes back with a no. The pages after a yes were looked at once in one browser, at two widths, light and dark, and held to WCAG AA by axe. No test does that again.
+
+## Result of part 2b-1, turning off
+
+Built 2026-12-29, on part 2a. Part 2b is cut in two: this one turns a login off, and 2b-2 turns one on (0075). Until then only whoever runs the database turns one on, and this has no migration.
+
+- `POST /outside-logins/{outside_login}/turn-off` is an admin's word and **works at once**. Nothing is counted before it: the other server may have been broken into. The edition goes with it, and with that everything that it proved. One that is off stays off and says nothing twice.
+- `GET /outside-logins/{outside_login}/let-in` says whom it let in, and **the same before and after:** who is connected and since when, how many of them have to set something up or need a recovery, and the agents that go on, by any key that they have or had. Named agents end in the same step (`end_agents`) or later.
+- When none that is on is left, **the rules take no outside login any more.** Rules that took nothing else become the usual ones, with their second step.
+- **Refused when no owner could come in any more** who came by it, with what to do then. An owner who comes by another login that is on, or has means of their own, is enough. An owner of the last seven days counts to nobody but themselves, so they turn it off signed in, and the refusal says so to the operator too.
+- **An agent waits for a person, also where agents need no yes.** Whoever says yes reads the counts. They are not held against the yes: whoever turns it off means it, however many came by it until then. Where the request has become another one meanwhile, whoever reads it anew reads the counts of now. Whoever reads the list of requests and may not ask for the counts is told that an admin reads them, and the log has none. When somebody else turned it off first, the request says who.
+- While one is on only its title changes. One that somebody is connected to, or whose agents go on, is not removed: by it they are found. Part 4 removes such a one.
+
+**Other than on paper**
+
+- **No name stands beside "has nothing else".** Section 5 names the owner among them. What somebody has to sign in with is theirs (ticket 24), so it is counted, and whoever joined within seven days or has not said that their address is theirs is counted apart.
+- **A new secret for one that is on is in 2b-2,** with everything else that takes an owner's word. Until then it is refused like any other change.
+- The agents are listed by the logins that stood behind a key. **Not listed:** whom somebody invited while they were in by the login, and what they changed. The audit log has it, and the text of the address says so. A passkey is not among it, since adding one asks for means of one's own.
+
+**Not there yet**
+
+- Apps are told nothing. Whoever is in one stays there until it asks again. The page of the yes says so.
+- The console has no button for it: part 4.
+- What an organization of thousands waits for the counts was not measured. They end after five seconds. Whoever turns it off themselves waits for no count.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 

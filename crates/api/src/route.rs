@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::RequestExt;
@@ -18,9 +18,10 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hallkeep_core::marks::KEEPS_MARKS;
+use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing, Words,
-    json_takes, without_marks,
+    Acting, Actor, ByName, DrawsPreview, Once, Page, Permission, Postbox, Ref, SamlSetup, Thing,
+    Words, json_takes, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use hallkeep_look::picture;
@@ -81,6 +82,8 @@ pub struct Route<S> {
     pub answers: Shape,
     /// Whether it takes a configuration file. Its body is then read only for a few at a time.
     at_a_desk: bool,
+    /// Whether no agent can do it, so that none ever waits for a person to allow it.
+    for_people: bool,
     /// Whether the body may also be a picture file itself. It is read as the JSON that holds it.
     pub takes_picture: bool,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
@@ -171,6 +174,7 @@ impl<S: Storage> Route<S> {
             longest: LONGEST_BODY,
             answers,
             at_a_desk: false,
+            for_people: false,
             takes_picture: false,
             creates: false,
             versioned: false,
@@ -257,7 +261,15 @@ impl<S: Storage> Route<S> {
     /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
     /// judged by what it does. A file is only planned at a desk.
     pub fn can_wait(&self) -> bool {
-        self.method != Method::GET && !self.at_a_desk
+        self.method != Method::GET && !self.at_a_desk && !self.for_people
+    }
+
+    /// What only a person does. The handler turns agents away.
+    pub fn for_people(self) -> Self {
+        Self {
+            for_people: true,
+            ..self
+        }
     }
 
     /// The permission it needs. None only for `/me`.
@@ -396,13 +408,17 @@ impl<S: Storage> Route<S> {
             version,
             asked_at: now,
             secret: None,
+            new_id: None,
         });
         let secrets = Secrets::default();
+        let new_id = NewId::default();
         let call = Call {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            draws: app.draws.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -417,6 +433,7 @@ impl<S: Storage> Route<S> {
             now,
             asked_at: now,
             secrets: secrets.clone(),
+            new_id: new_id.clone(),
         };
         let is_person = matches!(call.by.actor(), Actor::Person(_));
         let for_them = move |problem: Problem| match is_person {
@@ -440,7 +457,8 @@ impl<S: Storage> Route<S> {
                 ))
             }
             (Ok(answer), _) => Ok(Answer { warning, ..answer }),
-            (Err(problem), Some(request)) => {
+            (Err(problem), Some(mut request)) => {
+                request.new_id = new_id.get();
                 approvals::keep(app, &by, request, secrets, problem, &issuer).await
             }
             (Err(problem), None) => Err(for_them(problem)),
@@ -468,6 +486,8 @@ impl<S: Storage> Route<S> {
             ring: app.ring.clone(),
             post: app.post.clone(),
             saml: app.saml.clone(),
+            draws: app.draws.clone(),
+            provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
@@ -482,6 +502,7 @@ impl<S: Storage> Route<S> {
             now: OffsetDateTime::now_utc(),
             asked_at: request.asked_at,
             secrets: Secrets::made_before(request.secret),
+            new_id: NewId::kept(request.new_id),
         };
         let answer = run(call).await;
         answer.map_err(|problem| problem.with_less(&self.parameters).filled_in(&names))
@@ -706,6 +727,8 @@ pub struct Call<S> {
     pub ring: Arc<KeyRing>,
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
+    pub draws: Arc<dyn DrawsPreview>,
+    pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,
@@ -725,6 +748,32 @@ pub struct Call<S> {
     pub asked_at: OffsetDateTime,
     /// What is made here and shown once.
     pub secrets: Secrets,
+    /// The id of what is made here, where whoever is asked about it is shown it.
+    pub new_id: NewId,
+}
+
+/// The id of the one thing that a request makes. It is kept with a request that waits for a person, so that
+/// their yes makes the one that they were shown.
+#[derive(Clone, Default)]
+pub struct NewId(Arc<Mutex<Option<Uuid>>>);
+
+impl NewId {
+    fn kept(id: Option<Uuid>) -> Self {
+        Self(Arc::new(Mutex::new(id)))
+    }
+
+    /// The one that was kept, and otherwise `fresh`, which is kept from now on.
+    pub fn or(&self, fresh: Uuid) -> Uuid {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(fresh)
+    }
+
+    fn get(&self) -> Option<Uuid> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl<S> Call<S> {

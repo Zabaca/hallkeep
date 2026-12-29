@@ -27,7 +27,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, Way, show, show_as};
+use crate::pages::{Frame, Way, said_of, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -37,7 +37,7 @@ use crate::when::{When, day, moment};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
-const BACK: &str = "/invitation";
+pub const BACK: &str = "/invitation";
 const SIGN_IN: &str = "/sign-in";
 
 /// The same whether a link was used, ended or never was one.
@@ -333,6 +333,16 @@ impl Row {
                 let more = "Whoever reads its mail can get in".to_owned();
                 (address.clone(), more)
             }
+            Opens::Account(account) => {
+                let used = account.last_used_at.as_ref().map(day);
+                let used = used.map_or_else(
+                    || "not used since".to_owned(),
+                    |day| format!("last used on {day}"),
+                );
+                let made = day(&account.connected_at);
+                let more = format!("An account elsewhere, connected on {made}, {used}");
+                (said_of(account), more)
+            }
         };
         Self {
             key: one.key(),
@@ -420,7 +430,7 @@ async fn page_again<S: Storage>(
     }
     if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
-        let frame = frame.looking(&page.invited.look);
+        let frame = frame.looking(&page.invited.shown.look, &page.invited.shown.owner);
         return show(&JoinPage {
             frame,
             typed: parts,
@@ -436,11 +446,12 @@ async fn page_again<S: Storage>(
 fn by_link(link: &str, invited: Invited) -> Joins {
     Joins {
         at: format!("/invitation/{link}"),
-        to: invited.to,
         way: Way {
             by: None,
-            look: invited.look,
+            look: invited.shown.look,
+            owner: invited.shown.owner,
         },
+        to: invited.to,
         fields: Vec::new(),
     }
 }
@@ -488,7 +499,7 @@ async fn shown<S: Storage>(
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
         return show(&InvitationPage {
-            frame: frame.looking(&invited.look),
+            frame: frame.looking(&invited.shown.look, &invited.shown.owner),
             link,
             name,
             typed,
@@ -561,7 +572,7 @@ async fn join_page<S: Storage>(
 ) -> Result<JoinPage, Problem> {
     let home = app.storage.home(session).await;
     Ok(JoinPage {
-        frame: Frame::of(here).looking(&invited.look),
+        frame: Frame::of(here).looking(&invited.shown.look, &invited.shown.owner),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
@@ -904,7 +915,7 @@ async fn password_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let (_, invited) = with_password(&app, &here, &link).await?;
     show(&JoinPasswordPage {
-        frame: Frame::of(&here).looking(&invited.look),
+        frame: Frame::of(&here).looking(&invited.shown.look, &invited.shown.owner),
         link,
         name: invited.name.clone().unwrap_or_default(),
         address: invited.address.clone(),
@@ -940,7 +951,7 @@ async fn password<S: Storage>(
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
-            frame: Frame::of(&here).looking(&invited.look),
+            frame: Frame::of(&here).looking(&invited.shown.look, &invited.shown.owner),
             link: link.clone(),
             name: typed.name.trim().to_owned(),
             address: invited.address.clone(),

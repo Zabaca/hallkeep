@@ -26,6 +26,7 @@ table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 access_requests   | siud | s    |      |      |
+accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
@@ -34,6 +35,7 @@ app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_person_ids    | sid  | s    | s    |      |
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
+app_their_ids     | siud |      |      |      |
 approvals         | siu  |      |      |      | find_invitation s
 apps              | siud | s    |      |      | find_app s
 apps_that_worked  | siu  |      |      |      | find_token s
@@ -65,6 +67,7 @@ last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
+leaving_dates     | siud |      |      |      | jobs s
 log_to_read       | s    |      |      |      | upkeep s
 looks             | siud | s    |      |      |
 mail_settings     | siud |      |      |      | jobs s
@@ -80,8 +83,9 @@ oidc_connections  | siud |      |      |      | find_app s
 organization_ends |      |      |      |      | operator s
 organizations     | su   | s    |      |      | setup si, operator si, new_customer i, upkeep s
 outside_begun     | i    |      |      |      | sign_in sd
-outside_editions  | sid  | s    |      |      |
+outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
+outside_people    |      | siu  | s    |      | find_person s
 outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
@@ -142,6 +146,13 @@ fn person(id: PersonId) -> Settings {
     Settings {
         person: Some(id.as_uuid()),
         ..Settings::default()
+    }
+}
+
+fn still_has(id: PersonId) -> Settings {
+    Settings {
+        system: Some(System::StillHas),
+        ..person(id)
     }
 }
 
@@ -259,6 +270,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                     column,
                     theirs,
                     own,
+                    "a person in B, asked whether they still have an app,",
+                    still_has(someone),
+                ),
+                (
+                    column,
+                    theirs,
+                    own,
                     "a person joining B",
                     joining(b.organization, someone),
                 ),
@@ -272,6 +290,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 own,
                 "another member",
                 person(a.member.person),
+            ));
+            attacks.push((
+                column,
+                theirs,
+                own,
+                "another member, asked whether they still have an app,",
+                still_has(a.member.person),
             ));
             if table.organization.is_none() {
                 attacks.push((
@@ -434,11 +459,13 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
 }
 
 /// Everybody typed their password too in each session, which is all that they may take out of one. Each password
-/// was brought here and its day is over, or upkeep would find none.
+/// was brought here and its day is over, or upkeep would find none. Each date of leaving has come, or the program
+/// would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
         SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
-        UPDATE passwords SET unused_until = now() - interval '1 day'";
+        UPDATE passwords SET unused_until = now() - interval '1 day';
+        UPDATE leaving_dates SET leaves_at = now()";
     fixture.database.run(typed).await;
 }
 
@@ -1459,6 +1486,8 @@ async fn keys_do_not_reach_across_organizations() {
     .await;
     let expected = [
         "access_app_id_role_id_fkey",
+        // The role in an app that an invitation brings, as in `access`.
+        "invitations_gives_role_fkey",
         "sign_ups_app_id_into_organization_id_fkey",
     ];
     assert_eq!(foreign, expected);
@@ -1664,6 +1693,8 @@ async fn rules_hold_whatever_the_program_does() {
         ("a role in an app held as a role inside Hallkeep", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{id}', '{member}', '{app_role}')"), FOREIGN_KEY),
         ("the same, by saying it is not inside", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id, inside) VALUES ('{id}', '{member}', '{app_role}', false)"), CHECK),
         ("an agent with a role in an app", org, format!("UPDATE agents SET role_id = '{app_role}'"), FOREIGN_KEY),
+        ("an invitation that brings an app that is not open there", org, format!("UPDATE invitations SET gives_app = '{}'", fixture.b.app), FOREIGN_KEY),
+        ("an invitation that brings a role of another app", org, format!("UPDATE invitations SET gives_app = '{app}', gives_role = '{}'", fixture.b.app_role), FOREIGN_KEY),
         ("a role inside Hallkeep that Hallkeep does not know", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'boss', 'Boss')"), CHECK),
         ("one account in an app of two people", org, format!("INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) SELECT organization_id, app_id, '{admin}', account_id FROM app_accounts"), UNIQUE),
         ("a yes to an account that is nobody's here", org, format!("INSERT INTO provisioning_steps (organization_id, preview_id, place, step, agreed_by, agreed_at) SELECT organization_id, preview_id, 1, step, {new}, now() FROM provisioning_steps"), CHECK),

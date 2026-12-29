@@ -9,6 +9,8 @@ use crate::{Acting, AppId, Change, Mention, OrganizationId, Ref, Storage};
 pub struct Look {
     /// The one colour, written `#rrggbb`.
     pub colour: Option<String>,
+    /// One line of its own words, said under the name of whose it is.
+    pub line: Option<String>,
     pub help_address: Option<String>,
     /// Where the terms stand. What somebody agreed to is kept by whoever asked them.
     pub terms_address: Option<String>,
@@ -82,6 +84,7 @@ impl Look {
             picture,
             picture_dark,
             colour: self.colour.or(under.colour),
+            line: self.line.or(under.line),
             help_address: self.help_address.or(under.help_address),
             terms_address: self.terms_address.or(under.terms_address),
             privacy_address: self.privacy_address.or(under.privacy_address),
@@ -120,6 +123,7 @@ impl Look {
             picture: picture_light,
             picture_dark,
             colour: part("colour", &self.colour, &change.colour),
+            line: part("line", &self.line, &change.line),
             help_address: part("help_address", &self.help_address, &change.help_address),
             terms_address: part("terms_address", &self.terms_address, &change.terms_address),
             privacy_address: part(
@@ -136,6 +140,7 @@ impl Look {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LookChange {
     pub colour: Option<Option<String>>,
+    pub line: Option<Option<String>>,
     pub help_address: Option<Option<String>>,
     pub terms_address: Option<Option<String>>,
     pub privacy_address: Option<Option<String>>,
@@ -154,6 +159,26 @@ pub struct LookNow {
     pub shown: Look,
     /// The app's, or the organization's.
     pub version: i64,
+}
+
+/// What the first page of a sign-in is drawn from, for whoever changes how it looks.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    /// This server's address as it was stored.
+    pub issuer: String,
+    /// What the pages call the place.
+    pub place: String,
+    /// The title of the app, when the page is one app's.
+    pub app: Option<String>,
+    /// The title of the organization whose look it is.
+    pub owner: String,
+    pub look: Look,
+}
+
+/// The sign-in pages are another part's. The API is handed this to draw one.
+pub trait DrawsPreview: Send + Sync {
+    /// A whole HTML page, with nobody's form and no script. What went wrong is for the log.
+    fn sign_in(&self, of: &Preview) -> Result<String, String>;
 }
 
 /// What a page of the way in shows of an app: whose it is, and how it looks.

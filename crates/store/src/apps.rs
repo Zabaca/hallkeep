@@ -386,11 +386,16 @@ impl Tx<InOrganization> {
                     WHERE c.organization_id = $1 AND c.app_id = one.app)
                 AND (own.ids > 0 OR EXISTS (SELECT FROM saml_names n
                     WHERE n.organization_id = $1 AND n.app_id = one.app)),
-                (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = one.app
-                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')),
+                (SELECT count(*) FROM (
+                    SELECT k.membership_id FROM app_accounts k WHERE k.organization_id = $1
+                        AND k.app_id = one.app
+                        AND (k.account_id IS NOT NULL OR k.known_as <> '{}')
+                    UNION SELECT o.membership_id FROM accounts_once_known o
+                    WHERE o.organization_id = $1 AND o.app_id = one.app) AS who),
                 EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
                     AND k.app_id = one.app AND k.account_id IS NOT NULL)
+                OR EXISTS (SELECT FROM accounts_once_known o
+                    WHERE o.organization_id = $1 AND o.app_id = one.app)
             FROM unnest($2::uuid[]) AS one (app)
             CROSS JOIN LATERAL (SELECT count(*) AS ids FROM (
                 SELECT m.person_id FROM saml_person_ids i

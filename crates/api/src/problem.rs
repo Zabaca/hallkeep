@@ -91,6 +91,9 @@ codes! {
     // 34
     DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
     DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
+    NoLeaveDate "no_leave_date" NOT_FOUND "No date is set on which they leave",
+    LeaveDatePassed "leave_date_passed" CONFLICT "The time has come",
+    LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -142,6 +145,12 @@ codes! {
 
     // 14
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
+    // 42
+    CustomerNotFound "customer_not_found" NOT_FOUND "The app has no such customer",
+    TheirIdTaken "their_id_taken" CONFLICT "The app's id for a customer is in use",
+    TheirIdIsAnother "their_id_is_another" CONFLICT "The app calls the customer something else by now",
+    TheirIdWasAnothers "their_id_was_anothers" CONFLICT "The app called another customer by this id before",
+    CustomerAppOff "customer_app_off" FORBIDDEN "The app is turned off",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
     TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
@@ -231,13 +240,19 @@ codes! {
     // 33
     AppNotProvisioned "app_not_provisioned" CONFLICT "Hallkeep does not look after the accounts in the app",
     TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
+    AddressConnected "address_connected" CONFLICT "Another app is connected at this address",
+    AppDoesNotAnswer "app_does_not_answer" CONFLICT "The app does not answer as it should",
     AppProvisioningStopped "app_provisioning_stopped" CONFLICT "Nothing more is asked of the app",
     PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
     QuestionOutdated "question_outdated" CONFLICT "What was asked about an App account is something else by now",
     AnsweredOneByOne "answered_one_by_one" UNPROCESSABLE_ENTITY "These App accounts take a yes each",
+    AccountStays "account_stays" CONFLICT "This App account is still in use",
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
+    NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
@@ -488,6 +503,12 @@ impl Problem {
             ),
             // 24
             Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
+            // 42
+            Thing::Customer => (
+                Code::CustomerNotFound,
+                "customer of the app",
+                "apps/{app}/customers",
+            ),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -500,7 +521,8 @@ impl Problem {
             | Thing::Approval
             | Thing::SignIn
             | Thing::AccessRequest
-            | Thing::Entry => "id",
+            | Thing::Entry
+            | Thing::Customer => "id",
         };
         Self::new(
             code,
@@ -693,6 +715,35 @@ impl From<Failure> for Problem {
                 "Choose another name, or change the one that is there.",
             )
             .as_problem(),
+            Failure::TheirIdTaken => Fault::new(
+                "their_id",
+                Code::TheirIdTaken,
+                "Another customer of this app has this their_id already. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers?their_id=...\" shows which one. Give another, or take it from that one first.",
+            )
+            .as_problem(),
+            Failure::TheirIdIsAnother => Fault::new(
+                "in_place_of",
+                Code::TheirIdIsAnother,
+                "The app calls this customer something else than \"in_place_of\" says. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/apps/{app}/customers\" shows what it is called now. See whether your change still fits, and send that as \"in_place_of\".",
+            )
+            .as_problem(),
+            Failure::TheirIdWasAnothers(had) => {
+                let whose = crate::approvals::words::whose(&had, |title| format!("\"{title}\""));
+                Fault::new(
+                    "had_by",
+                    Code::TheirIdWasAnothers,
+                    format!("The app called {whose} by this \"their_id\" before, and would find under it what it keeps of them. Nothing was changed."),
+                    format!("If it is this customer's from now on, send the same again with \"had_by\": \"{}\".", had.customer),
+                )
+                .as_problem()
+            }
+            Failure::CustomerAppOff => Self::new(
+                Code::CustomerAppOff,
+                "The app is turned off, so nobody could open it. Nothing was changed.",
+                "An admin of the app's organization turns it on, with \"enabled\": true.",
+            ),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
                 "The person is in the group already. Nothing was changed.",

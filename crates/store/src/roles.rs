@@ -5,9 +5,10 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
-    OrganizationFailure, OrganizationId, Permission, PersonId, Role, RoleChange, SessionId,
-    Standing, Through, highest, within_key, within_makers, would_let_in,
+    Acting, Actor, AgentId, Departure, Event, InvitationFilter, InvitationKind, KeyId, KeyLowered,
+    MembershipId, Named, NotAllowed, OrganizationFailure, OrganizationId, Page, Permission,
+    PersonId, Role, RoleChange, SessionId, Standing, Through, highest, within_key, within_makers,
+    would_let_in,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -21,6 +22,16 @@ use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
 use crate::tokens::Ended;
+
+/// In whose name a membership ends: whoever asks for it, or whoever set the date that has come.
+#[derive(Clone, Copy)]
+pub(crate) struct EndOf {
+    pub actor: Actor,
+    /// What they ask through, so that the report says when their own key stops. The machine for a date.
+    pub through: Through,
+    /// The date on which the member was to leave.
+    pub due: Option<OffsetDateTime>,
+}
 
 /// The member that a change is about.
 pub(crate) struct Whom {
@@ -113,9 +124,26 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, Departure, Ended)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
+        let of = EndOf {
+            actor: by.actor(),
+            through: by.through(),
+            due: None,
+        };
+        self.end(whom, of, now).await
+    }
+
+    /// The end itself, once it has been judged.
+    pub(crate) async fn end(
+        mut self,
+        whom: Whom,
+        of: EndOf,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Departure, Ended)> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        let id = whom.name.id;
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since whoever left has nothing any more.
-        let has = self.what_ends(by, &whom, Done::Ends).await?;
+        let has = self.what_ends(of.through, &whom, Done::Ends).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -125,15 +153,28 @@ impl Tx<InOrganization> {
         let event = Event::MembershipEnded {
             member: whom.name,
             roles: whom.held,
+            on_date: of.due,
         };
-        self.record(by.actor(), &event).await?;
-        let departure = self.save_departure(by, has, now).await?;
+        self.record(of.actor, &event).await?;
+        let departure = self.save_departure(of.actor, of.due, has, now).await?;
         // Whoever leaves by themselves may end the session that they do it with.
         self.confirm().await?;
 
         let mut tx = self.as_person(whom.person).await?;
-        tx.part_with(by.organization(), now).await?;
-        let tx = tx.in_organization(by.organization()).await?;
+        tx.part_with(organization, now).await?;
+        let mut tx = tx.in_organization(organization).await?;
+        // They could come back at once by an invitation that waited for them under this address.
+        let open = InvitationFilter {
+            state: Some(InvitationKind::Open),
+            address: Some(departure.address.clone()),
+        };
+        let first = Page {
+            after: None,
+            limit: 100,
+        };
+        for one in tx.invitations(&open, &first, now).await?.items {
+            tx.end_one(of.actor, &one, now).await?;
+        }
         Ok((tx, departure, Ended::by_the_database()))
     }
 

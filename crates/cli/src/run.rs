@@ -17,8 +17,8 @@ use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
-    approvals, asking, config_files, explain, front_check, import, look, mcp, organization, people,
-    saml, sign_up,
+    approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
+    organization, people, saml, sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -318,6 +318,7 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
         }
         AppCommand::OpenedTo { app } => organization::opened_to(server, app).await,
         AppCommand::Close { app, to } => organization::close(server, app, to).await,
+        AppCommand::Customers { command } => customers::run(server, command).await,
         AppCommand::FromOthers => organization::from_others(server).await,
         AppCommand::GiveUp { id } => organization::give_up(server, id).await,
         AppCommand::Remove {
@@ -1283,6 +1284,16 @@ fn people(people: &[Value]) -> String {
             if !text(person, "/ended_at").is_empty() {
                 roles = "has left".to_owned();
             }
+            let leaves = time(person, "/leaving/at");
+            if !leaves.is_empty() {
+                // One that is held passed, and they stayed.
+                let verb = if flag(person, "/leaving/held") {
+                    "was to leave"
+                } else {
+                    "leaves"
+                };
+                roles = format!("{roles}; {verb} {leaves}");
+            }
             [
                 text(person, "/name"),
                 text(person, "/address"),
@@ -1385,6 +1396,21 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 if !left.is_empty() {
                     about.push(("Left", left));
                 }
+                let leaves = time(person, "/leaving/at");
+                if !leaves.is_empty() {
+                    let by = whoever(person, "/leaving/by");
+                    let held = if flag(person, "/leaving/held") {
+                        ". That time came and they were the only owner, so nothing was done"
+                    } else {
+                        ""
+                    };
+                    let label = if held.is_empty() {
+                        "Leaves"
+                    } else {
+                        "Was to leave"
+                    };
+                    about.push((label, format!("{leaves}, set {by}{held}")));
+                }
                 let started = time(person, "/recovery/started_at");
                 if !started.is_empty() {
                     let by = whoever(person, "/recovery/by");
@@ -1485,7 +1511,7 @@ pub(crate) fn maker(key: &Value) -> String {
 }
 
 /// Who did something. Whoever did it at the machine itself has no name.
-fn whoever(of: &Value, at: &str) -> String {
+pub(crate) fn whoever(of: &Value, at: &str) -> String {
     let kind = text(of, &format!("{at}/kind"));
     if kind == "operator" {
         return "at the machine".to_owned();

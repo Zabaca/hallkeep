@@ -7,10 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// The walks, one for each way on to an app, or to the program that an agent works in.
+/// The walks, one for each way on to an app, or to the program that an agent works in. No browser can come back from
+/// an outside login that says yes without a server on the net, so those are walked beside the pages.
 const WALKS: &str = concat!(
     include_str!("../../../tests/browser/journeys/onward.spec.ts"),
     include_str!("../../../tests/browser/connect.spec.ts"),
+    include_str!("../src/outside_coming.rs"),
 );
 
 enum Leads {
@@ -40,6 +42,11 @@ const FORMS: &[(&str, Leads)] = &[
     (
         "/outside/try/{organization}/{login}",
         On("trying an outside login leads on to the other server, and back"),
+    ),
+    ("/outside/account/{id}/sign-in", Here),
+    (
+        "/outside/account/{id}/connect",
+        On("connecting_an_account_leads_on_to_the_app"),
     ),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),
@@ -110,6 +117,7 @@ const FORMS: &[(&str, Leads)] = &[
     ("/ways-in/sessions/end-others", Here),
     ("/ways-in/passkeys/{id}/name", Here),
     ("/ways-in/passkeys/{id}/remove", Here),
+    ("/ways-in/accounts/{id}/remove", Here),
     (
         "/ways-in/password",
         On("a password that is set on the way leads on to the app"),
@@ -296,7 +304,8 @@ fn every_form_says_where_it_leads_and_each_way_to_an_app_is_walked() {
     assert_eq!(said, there);
     for (address, leads) in FORMS {
         if let On(walk) = leads {
-            let is_walked = WALKS.contains(&format!("test(\"{walk}\""));
+            let is_walked = WALKS.contains(&format!("test(\"{walk}\""))
+                || WALKS.contains(&format!("async fn {walk}()"));
             assert!(is_walked, "{address}: nothing walks \"{walk}\"");
         }
     }

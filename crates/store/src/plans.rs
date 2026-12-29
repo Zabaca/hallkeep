@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
-use crate::saml::SamlShares;
+use crate::saml::{Becomes, InPlan, SamlShares};
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -252,8 +252,7 @@ impl Store {
                 .count_saml(&to_count, &say_again, planned.tells.saml)
                 .await?;
             // Before anything of these apps is held: whoever is on their way in holds this first.
-            let connects: Vec<_> = planned.steps.iter().filter_map(connects).collect();
-            tx.hold_saml_sign_ins(&connects).await?;
+            tx.hold_connecting(&planned.steps).await?;
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
             let (marks, named, made) = (planned.marks, planned.named, planned.made);
@@ -266,7 +265,8 @@ impl Store {
                     tx.hold_ways(part).await?;
                 }
                 for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
-                    // On the heap: it holds every kind of change there is, too much for a thread's stack.
+                    // On the heap, since it is as large as the largest of all steps, and stands on the stack under
+                    // each of them.
                     tx = Box::pin(work.run(tx, run)).await?;
                 }
             }
@@ -489,7 +489,7 @@ impl<'a> Work<'a> {
 
     /// Once all apps have the ids that the plan gives them, whichever of them came first.
     async fn tell_shared(&mut self, tx: &mut Tx<InOrganization>) -> Result<()> {
-        tx.tell_shared_ids(self.by, &mem::take(&mut self.shares))
+        tx.tell_shared_ids(self.by, self.judged, mem::take(&mut self.shares))
             .await
     }
 
@@ -728,6 +728,11 @@ impl<'a> Work<'a> {
             Step::ChangeSettings(change) => {
                 tx.change_settings(self.judged, by, None, &change).await?;
             }
+            Step::ChangeLook(app, change) => {
+                // Apart, or what it holds would be on the stack of every step.
+                let app = app.map(Ref::Id);
+                Box::pin(tx.change_look(by, app.as_ref(), None, &change)).await?;
+            }
             // Each of these is changed or removed further on, and the log says it there.
             Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,
             Step::ChangeGroup(id, change) => {
@@ -787,11 +792,26 @@ impl<'a> Work<'a> {
     }
 }
 
-/// The app whose sign-ins by SAML wait for this.
-fn connects(step: &Step) -> Option<AppId> {
-    match step {
-        Step::ChangeSaml(id, _) => Some(*id),
-        _ => None,
+impl Tx<InOrganization> {
+    /// The sign-ins by SAML that wait for these steps: at the apps that they change, and at those that are one place
+    /// with them then.
+    async fn hold_connecting(&mut self, steps: &[Step]) -> Result<()> {
+        let mut all = Vec::new();
+        for step in steps {
+            match step {
+                Step::AddSamlApp(_, new) => all.push((None, new.connection.clone())),
+                Step::ChangeSaml(id, change) => {
+                    let was = self.saml_connection(*id).await?;
+                    all.push((Some(*id), was.changed(change).0));
+                }
+                _ => {}
+            }
+        }
+        if all.is_empty() {
+            return Ok(());
+        }
+        let all: Vec<_> = all.iter().map(|(app, is)| (*app, is)).collect();
+        self.hold_places(&all).await
     }
 }
 
@@ -833,11 +853,20 @@ impl Tx<InOrganization> {
         apart: &[AppId],
         mut told: Vec<SamlPlanned>,
     ) -> Result<Vec<SamlPlanned>> {
+        let mut beside = InPlan {
+            say_again: apart.to_vec(),
+            ..InPlan::default()
+        };
+        for (id, change) in changes {
+            let was = self.saml_app(&Ref::Id(*id)).await?;
+            let is = Becomes::of(*id, &was.connection, change);
+            beside.become_so.push(is);
+        }
         for (id, change) in changes {
             let app = Ref::Id(*id);
-            let does = self.saml_change_would(&app, change, apart).await?;
+            let does = self.saml_change_would(&app, change, &beside).await?;
             for one in told.iter_mut().filter(|one| one.app == Some(*id)) {
-                one.does.moves = does.moves;
+                one.does.moves = does.moves.clone();
                 one.does.renamed = does.renamed;
             }
         }

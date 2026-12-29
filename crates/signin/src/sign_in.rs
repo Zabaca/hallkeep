@@ -11,7 +11,7 @@ use hallkeep_core::{
     RequestId, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
@@ -72,7 +72,7 @@ impl Own {
 
 /// What can be asked of a page in its address, and goes along from page to page until they are where
 /// they were going. Anything else in it is passed over.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Asked {
     /// The id of a pending request. It is text here, so that one that is no id is none.
     #[serde(default)]
@@ -325,8 +325,8 @@ impl<S: Storage> App<S> {
     pub async fn signing_in_to(&self, app: Option<&Mention<AppId>>) -> Result<Way, Problem> {
         let mut way = self.named(app).await?;
         if app.is_none() {
-            let look = self.storage.only_look().await;
-            way.look = look.map_err(Problem::stored::<S>)?;
+            let only = self.storage.only_look().await;
+            (way.owner, way.look) = only.map_err(Problem::stored::<S>)?;
         }
         Ok(way)
     }
@@ -360,7 +360,7 @@ impl<S: Storage> App<S> {
 
     /// Someone with something that worked is refused for being disabled, or because it was taken away or
     /// replaced in that moment.
-    async fn no_session(
+    pub async fn no_session(
         &self,
         here: &Here,
         person: PersonId,
@@ -477,6 +477,10 @@ async fn shown<S: Storage>(
         or_new_passkey: false,
     });
     let ways = offered.ways;
+    let request_now = request.as_ref().map(|(_, request)| request);
+    let outside = app
+        .outside_buttons(&asked, request_now, session.as_ref())
+        .await?;
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
@@ -494,6 +498,7 @@ async fn shown<S: Storage>(
         frame: frame.on(way),
         app: on_the_way_to.map(|app| app.title),
         takes_new,
+        preview: false,
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,
@@ -504,6 +509,7 @@ async fn shown<S: Storage>(
         instead: offered
             .instead
             .map(|next| (next, here.link(&asked.at(page_of(next))))),
+        outside,
         takes_password: here.site.takes.password && ways.password,
         takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
         asked,

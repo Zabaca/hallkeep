@@ -14,7 +14,9 @@ export const words = {
   directly: "by themselves",
   and: " and ",
   label: "Who can use it",
+  roles: "roles",
   as: (role: string) => `as ${role}`,
+  whoAs: (who: string, role: string) => `${who} as ${role}`,
   take: "Take access away",
   takeFrom: (who: string) => `Take access away from ${who}`,
   taking: "Taking away…",
@@ -22,11 +24,13 @@ export const words = {
   findHelp: "Type the name of a person or a group.",
   offered: "People and groups who could be let in",
   give: "Let in",
+  giveAs: (role: string) => `Let in as ${role}`,
   giving: "Letting in…",
   notGiven: (who: string, what: string) => `${who} was not let in: ${what}`,
   me: "You",
   noMatch: "No person or group here is called that.",
   already: "They can use it already.",
+  alreadyAs: (role: string) => `They have it as ${role} already.`,
   others: "There are others. Type more of the name.",
   lacking: {
     // Only those of this organization are counted, also for an app that others use.

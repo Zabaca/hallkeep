@@ -537,7 +537,22 @@ async fn link<S: Storage>(
     let (address, hash) = (address(token.expose()), *token.hash().as_bytes());
     let who = call.storage.whoami(&call.by).await.map_err(failed)?;
     let until = call.now + INVITATION_LASTS;
-    let mail = write(call, to, &who.name, &who.organization.title, address, until);
+    let customer_of = call
+        .storage
+        .whose_customer(&call.by)
+        .await
+        .map_err(failed)?;
+    let customer_of = customer_of.as_ref();
+    let customer_of = customer_of.map(|of| (of.owner_title.as_str(), of.title.as_str()));
+    let mail = write(
+        call,
+        to,
+        &who.name,
+        &who.organization.title,
+        customer_of,
+        address,
+        until,
+    );
     let organization = call.by.organization();
     let job = match through {
         MailRoute::Organization => own_letter(&call.ring, organization, &mail),
@@ -564,6 +579,7 @@ pub fn write<S>(
     to: &str,
     name: &str,
     title: &str,
+    customer_of: Option<(&str, &str)>,
     address: String,
     until: OffsetDateTime,
 ) -> Mail {
@@ -578,6 +594,22 @@ pub fn write<S>(
         // The name of a program says nothing to whoever gets this.
         (_, _, Some(title)) => format!("{title} invites you to join."),
         _ => "You are invited to join an organization.".to_owned(),
+    };
+    // A customer can call itself like any other organization, so the letter says whose customer it is.
+    let invites = match customer_of {
+        Some((owner, app)) => {
+            let it = title.unwrap_or("The organization");
+            let owner = Some(owner).filter(|owner| !could_be_a_link(owner));
+            let app = Some(app).filter(|app| !could_be_a_link(app));
+            let of = match (owner, app) {
+                (Some(owner), Some(app)) => format!("of {owner}'s app {app}"),
+                (Some(owner), None) => format!("of an app of {owner}"),
+                (None, Some(app)) => format!("of the app {app} of another organization"),
+                (None, None) => "of another organization's app".to_owned(),
+            };
+            format!("{invites} {it} is a customer {of}.")
+        }
+        None => invites,
     };
     let title = title.unwrap_or("an organization");
     let until_when = day_and_time(until);

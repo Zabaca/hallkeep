@@ -98,6 +98,8 @@ impl SignIns for Store {
                 organization,
                 for_app: None,
                 had_app: false,
+                their_id: None,
+                had_by: None,
             };
             tx.record(Actor::Operator, &event).await?;
 
@@ -938,7 +940,7 @@ mod tests {
             browser: BROWSER,
             person,
             means: NewMeans::Passkey(passkey.clone()),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let done = store.recover(&recovery, at).await;
@@ -1525,7 +1527,9 @@ mod tests {
             R5 person app_refused f t, R5 person app_refused t f"
         );
         assert_eq!(store.is_set_up().await, Ok(true));
-        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        // Also the log, which nothing empties while its rules hold.
+        let empties = "SET session_replication_role = replica; TRUNCATE issuers CASCADE";
+        fixture.database.run(empties).await;
         assert_eq!(store.is_set_up().await, Ok(false));
     }
 

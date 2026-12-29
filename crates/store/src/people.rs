@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, FIRST_LINK_LASTS, GroupId, Invitation, InvitationId,
-    LINK_LASTS, Lacking, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
+    LINK_LASTS, Lacking, LeaveDate, MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter,
+    MemberKnown, MembershipId, Mention, Named, NewLink, OrganizationId, Page, Permission, PersonId,
     RecoveryUnderWay, Role, Sorted, Thing, Through, Whoami, Words, highest, plain_part,
 };
 use sqlx::Row;
@@ -20,6 +20,7 @@ use crate::called::{Called, name_in, name_part_in};
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
+use crate::leave_dates::set_by;
 use crate::manage::{each, mention, missing, rows_of, sorted};
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
@@ -81,6 +82,13 @@ macro_rules! select_members {
             "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.given_name::text, m.family_name::text,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
+                l.leaves_at, l.leave_held, l.leave_is_theirs, l.leave_by_member, l.leave_by_agent,
+                coalesce(
+                    (SELECT w.name::text FROM memberships w
+                        WHERE w.organization_id = m.organization_id AND w.id = l.leave_by_member),
+                    (SELECT w.name::text FROM agents w
+                        WHERE w.organization_id = m.organization_id AND w.id = l.leave_by_agent)
+                ) AS leave_by_name,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
                     (SELECT w.name::text FROM memberships w
@@ -99,10 +107,35 @@ macro_rules! select_members {
                     WHERE i.organization_id = m.organization_id
                         AND g.organization_id = m.organization_id
                 ) AS groups
-            FROM memberships m WHERE m.organization_id = $1 ",
+            FROM memberships m
+            LEFT JOIN LATERAL (
+                SELECT d.leaves_at, d.held_at IS NOT NULL AS leave_held, d.is_theirs AS leave_is_theirs,
+                    d.set_by_membership AS leave_by_member, d.set_by_agent AS leave_by_agent
+                FROM leaving_dates d
+                WHERE d.organization_id = m.organization_id AND d.membership_id = m.id
+                    AND d.done_at IS NULL OFFSET 0) l ON true
+            WHERE m.organization_id = $1 ",
             $($rest),*
         )
     };
+}
+
+fn leave_date(row: &PgRow) -> Result<Option<LeaveDate>> {
+    let Some(at) = row.try_get("leaves_at")? else {
+        return Ok(None);
+    };
+    let name: Option<Called> = row.try_get("leave_by_name")?;
+    let name = name.map(|Called(name)| name);
+    Ok(Some(LeaveDate {
+        at,
+        by: set_by(
+            row.try_get("leave_by_member")?,
+            row.try_get("leave_by_agent")?,
+            name,
+        ),
+        is_held: row.try_get("leave_held")?,
+        is_theirs: row.try_get("leave_is_theirs")?,
+    }))
 }
 
 fn read(row: &PgRow) -> Result<Member> {
@@ -128,6 +161,7 @@ fn read(row: &PgRow) -> Result<Member> {
         groups: groups.into_iter().map(group).collect(),
         created_at: row.try_get("created_at")?,
         ended_at: row.try_get("ended_at")?,
+        leaving: leave_date(row)?,
         changed: match row.try_get("changed_at")? {
             Some(at) => Some(MemberChanged {
                 at,
@@ -271,6 +305,8 @@ impl Store {
                 organization: organization.clone(),
                 for_app: None,
                 had_app: false,
+                their_id: None,
+                had_by: None,
             };
             tx.record(by.actor(), &event).await?;
             let to = To {
@@ -278,6 +314,7 @@ impl Store {
                 name: None,
                 role: Role::Owner,
                 groups: &[],
+                with_app: None,
             };
             let id = InvitationId::new();
             let mut tx = tx
@@ -532,10 +569,12 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// `among` leaves in only these, whom the caller has looked up.
     pub(crate) async fn people(
         &mut self,
         filter: &MemberFilter,
         page: &Page<ByName>,
+        among: Option<&[Uuid]>,
     ) -> Result<Sorted<Member>> {
         let looked = Looked::for_words(filter.search.as_ref());
         let group = filter.group.map(GroupId::as_uuid);
@@ -543,7 +582,8 @@ impl Tx<InOrganization> {
         // which reads everybody to find one address.
         let total = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
-            members_like!()
+            members_like!(),
+            " AND ($8::uuid[] IS NULL OR m.id = ANY ($8))"
         ))
         .bind(self.organization())
         .bind(&filter.address)
@@ -552,6 +592,7 @@ impl Tx<InOrganization> {
         .bind(looked.typed)
         .bind(&looked.plain)
         .bind(&filter.called)
+        .bind(among)
         .persistent(false)
         .fetch_one(self.connection())
         .await?;
@@ -562,6 +603,7 @@ impl Tx<InOrganization> {
             "AND ",
             members_like!(),
             " AND ($8::text IS NULL OR (m.name_key, m.address_key, m.id) > ($8, $9, $10))
+            AND ($12::uuid[] IS NULL OR m.id = ANY ($12))
             ORDER BY m.name_key, m.address_key, m.id LIMIT $11"
         ))
         .bind(self.organization())
@@ -575,6 +617,7 @@ impl Tx<InOrganization> {
         .bind(after.map(|after| &after.address))
         .bind(after.map(|after| after.id))
         .bind(rows_of(page))
+        .bind(among)
         .persistent(false)
         .fetch_all(self.connection())
         .await?;
@@ -762,16 +805,30 @@ impl Tx<InOrganization> {
         rows.into_iter().map(of).collect()
     }
 
-    /// Someone whose membership has not ended.
+    /// Someone whose membership has not ended. It reads their name and no more: a large change asks for each
+    /// of hundreds, and all that is shown of somebody takes several times as long to ask for.
     pub(crate) async fn person_now(&mut self, id: MembershipId) -> Result<Named<MembershipId>> {
-        let person = self.person_here(id).await?;
-        if person.ended_at.is_some() {
-            return Err(missing(Thing::Person));
-        }
+        let row = sqlx::query(
+            "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
         Ok(Named {
             id,
-            name: person.name,
+            name: name_in(&row.ok_or(missing(Thing::Person))?, "name")?,
         })
+    }
+
+    /// That there is such a person here, also one whose membership has ended.
+    pub(crate) async fn is_known(&mut self, id: MembershipId) -> Result<()> {
+        let row = sqlx::query("SELECT FROM memberships WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+        row.map(drop).ok_or(missing(Thing::Person))
     }
 
     pub(crate) async fn whoami(&mut self, actor: Actor) -> Result<Whoami> {

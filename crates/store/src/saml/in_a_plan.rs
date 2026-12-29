@@ -2,15 +2,18 @@
 //! held to by itself, and here is what a plan adds to that.
 
 use hallkeep_core::{
-    Acting, AppId, At, Holder, Management, Mention, Misfit, Plan, PlanFailure, Plans, Ref, Risk,
-    SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes, SamlFailure,
-    SamlLogins, SamlMove, Spot, Wanted, WantedApp, WantedSaml,
+    Acting, AppId, At, Holder, Management, Mention, Misfit, NotAllowed, Plan, PlanFailure, Plans,
+    Ref, Risk, SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes,
+    SamlFailure, SamlLogins, SamlMove, SamlNameThere, Spot, Wanted, WantedApp, WantedSaml,
 };
 
-use super::tests::{ANSWERS, add, admin, connection, key, new, now, shown, waits};
+use super::names::remember;
+use super::tests::{
+    ANSWERS, add, admin, agent_of_owners, connection, is_owner, key, new, now, shown, waits,
+};
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::tests::agent;
+use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, Side, patient};
 use hallkeep_core::{Event, Failure, PlanFault, Role};
 use sqlx::{AssertSqlSafe, Executor};
@@ -58,7 +61,12 @@ fn made(to: &str) -> Wanted {
 
 /// A plan that moves the fixture's app.
 pub(super) async fn moves(store: &Store, by: &Acting, side: &Side, to: &str) -> Plan {
-    let app = store.app(by, &Ref::Id(side.app)).await.unwrap();
+    moves_app(store, by, &Ref::Id(side.app), to).await
+}
+
+/// A plan that moves this one.
+pub(super) async fn moves_app(store: &Store, by: &Acting, app: &Ref<AppId>, to: &str) -> Plan {
+    let app = store.app(by, app).await.unwrap();
     let saml = WantedSaml {
         addresses: answers_at(to),
         ..WantedSaml::default()
@@ -174,6 +182,73 @@ async fn an_agent_waits_with_a_plan_as_with_the_change_alone() {
     }
 }
 
+/// Refusal R44. A plan is judged when it is done, by what all of its apps are then: whichever of them says that it is
+/// another account, and whichever moves.
+#[tokio::test]
+async fn two_apps_come_to_one_place_in_a_plan_by_a_role_that_reaches_who_shares_a_name() {
+    const FIRST: &str = "https://notes.example.com/first";
+    const SECOND: &str = "https://notes.example.com/second";
+    const OTHER: &str = "https://other.example.com";
+    // The id that the second one has before and where, whether the first one says so, and what the second becomes.
+    for (id, was_at, says, (gets, to)) in [
+        (OTHER, SECOND, false, (ID, SECOND)),
+        (OTHER, SECOND, true, (ID, SECOND)),
+        (
+            OTHER,
+            "https://other.example.com/saml",
+            false,
+            (OTHER, "https://notes.example.com/first/"),
+        ),
+        (ID, SECOND, true, (ID, "https://notes.example.com/third")),
+        (ID, SECOND, true, (ID, "https://notes.example.com/first/?x")),
+    ] {
+        let how = format!("{id} {says} {gets} {to}");
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = new("first", connection(ID, FIRST));
+        let mut second = new("second", connection(id, was_at));
+        second.another_account = id == ID;
+        let first = add(store, &by, &first).await.unwrap().app.id;
+        let second = add(store, &by, &second).await.unwrap().app.id;
+        // Each knows one of them by the address of the member.
+        let address = "SELECT address::text FROM memberships WHERE id = ";
+        let address = format!("{address}'{}'", a.member.membership);
+        let address = fixture.database.value(address).await;
+        remember(&fixture, a, first, &address, 1, &a.member).await;
+        remember(&fixture, a, second, &address, 1, &a.admin).await;
+        for one in [&a.member, &a.shared] {
+            is_owner(&fixture, one).await;
+        }
+        let owner = inside(store, a, &a.shared).await;
+        let robot = agent_of_owners(store, a, "runs-it", [6; 32]).await;
+
+        let mut wanted = made(FIRST);
+        wanted.apps.extend(made(to).apps);
+        for ((app, name), id) in wanted
+            .apps
+            .iter_mut()
+            .zip(["first", "second"])
+            .zip([ID, gets])
+        {
+            app.name = name.to_owned();
+            app.title = Some(name.to_uppercase());
+            app.saml.as_mut().unwrap().id = Some(at(id.to_owned()));
+            app.saml.as_mut().unwrap().another_account = says && name == "first";
+        }
+        let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+        let before = everything(&fixture).await;
+        let refused = apply(store, &by, &plan).await;
+        assert_eq!(refused, Err(NotAllowed::AboveOwnRole.into()), "{how}");
+        assert_eq!(everything(&fixture).await, before, "{how}");
+        let asks = store.make_plan(&robot, &wanted, now()).await.unwrap();
+        let needs = store.would_wait(&robot, asks.id, now()).await;
+        assert_eq!(needs, Ok(Some(Role::Owner)), "{how}");
+        let plan = store.make_plan(&owner, &wanted, now()).await.unwrap();
+        apply(store, &owner, &plan).await.unwrap();
+    }
+}
+
 /// Refusal R44. What was said of the people of an app holds its id also against a plan, before it is made and
 /// when it is said after that.
 #[tokio::test]
@@ -192,7 +267,9 @@ async fn an_app_with_ids_given_by_hand_keeps_its_own_in_a_plan() {
     let given = store.grant(&by, &app, &to, None, None, now()).await;
     given.unwrap();
     let set = async |called| {
-        let set = store.set_saml_person_id(&by, &app, who, called, &[]).await;
+        let set = store
+            .set_saml_person_id(&by, &app, who, called, &[], None)
+            .await;
         set.unwrap();
     };
     set(Some("boss")).await;
@@ -413,14 +490,37 @@ async fn a_word_of_one_app_in_a_plan_is_none_of_two_others() {
 /// for them holds nothing of the app yet. Otherwise each would wait for the other.
 #[tokio::test]
 async fn a_plan_that_waits_for_a_sign_in_holds_nothing_of_the_app() {
+    for beside in [None, Some("is made"), Some("moves")] {
+        waits_and_holds_nothing(beside).await;
+    }
+}
+
+/// The app is connected otherwise by the plan, or another one gets to its place.
+async fn waits_and_holds_nothing(beside: Option<&str>) {
     let fixture = shown().await;
     let (store, a) = (patient(&fixture.store), &fixture.a);
     let by = admin(&fixture, a).await;
-    let mut wanted = made("https://notes.example.com/aside");
+    let to = beside.map_or("https://notes.example.com/aside", |_| ANSWERS);
+    let mut wanted = made(to);
     let notes = new("notes", connection(ID, ANSWERS));
     let id = add(&store, &by, &notes).await.unwrap().app.id;
     // That is changed before how it is connected.
     wanted.apps[0].title = Some("Renamed".to_owned());
+    if let Some(how) = beside {
+        const OTHER: &str = "https://other.example.com";
+        if how == "moves" {
+            let second = new(
+                "second",
+                connection(OTHER, "https://other.example.com/saml"),
+            );
+            add(&store, &by, &second).await.unwrap();
+        }
+        let mut second = made(ANSWERS).apps.remove(0);
+        second.name = "second".to_owned();
+        second.title = Some("SECOND".to_owned());
+        second.saml.as_mut().unwrap().id = Some(at(OTHER.to_owned()));
+        wanted.apps.push(second);
+    }
     let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
 
     let mut comes = fixture.database.superuser().await;
@@ -451,12 +551,13 @@ async fn how_many_wait_is_counted_when_the_plan_is_made_and_when_it_is_done() {
     second.another_account = true;
     let first = add(store, &by, &first).await.unwrap().app;
     let second = add(store, &by, &second).await.unwrap().app.id;
-    let boss = async |app: AppId, who| {
+    let boss = async |app: AppId, who, was: &[_]| {
         let app = Ref::Id(app);
-        let set = store.set_saml_person_id(&by, &app, who, Some("boss"), &[]);
+        let kept = Some(SamlNameThere::Kept);
+        let set = store.set_saml_person_id(&by, &app, who, Some("boss"), was, kept);
         set.await.unwrap();
     };
-    boss(first.id, a.member.membership).await;
+    boss(first.id, a.member.membership, &[]).await;
     let wanted = made("https://notes.example.com/aside");
     let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
     let told = |plan: &Plan| {
@@ -466,16 +567,23 @@ async fn how_many_wait_is_counted_when_the_plan_is_made_and_when_it_is_done() {
         assert_eq!((one.app, &*one.name), (Some(first.id), "notes"));
         one.does.clone()
     };
+    let names = "SELECT string_agg(name, ',' ORDER BY name) FROM memberships WHERE id IN";
+    let (sam, me) = (a.member.membership, a.admin.membership);
+    let names = format!("{names} ('{sam}', '{me}')");
+    let names = fixture.database.value(names).await;
+    let names: Vec<_> = names.split(',').map(str::to_owned).collect();
     let moves = |people| SamlDoes {
         moves: SamlMove {
             apps: 1,
             people,
-            of_others: false,
+            who: names.clone().split_off(if people == 0 { 2 } else { 0 }),
+            at: vec!["SECOND".to_owned(); usize::from(people > 0)],
+            ..SamlMove::default()
         },
         ..SamlDoes::default()
     };
     assert_eq!(told(&plan), moves(0));
-    boss(second, a.admin.membership).await;
+    boss(second, a.admin.membership, &[a.member.membership]).await;
     // Whoever looks at the plan sees what was so then.
     let shown = store.plan(&by, plan.id, now()).await.unwrap();
     assert_eq!(told(&shown), moves(0));
@@ -489,6 +597,47 @@ async fn how_many_wait_is_counted_when_the_plan_is_made_and_when_it_is_done() {
     assert_eq!(told(&applied), moves(2));
     let shown = store.plan(&by, plan.id, now()).await.unwrap();
     assert_eq!(told(&shown), moves(2));
+}
+
+/// Two apps that get to one place by the same plan meet there, and one that gets there by its id alone is counted too.
+#[tokio::test]
+async fn who_waits_by_a_plan_is_counted_as_it_leaves_all_of_its_apps() {
+    const OTHER: &str = "https://other.example.com";
+    const THIRD: &str = "https://third.example.com/saml";
+    const SECOND: &str = "https://notes.example.com/second";
+    for (to, id, says, who_waits) in [
+        ([THIRD, "https://third.example.com/saml/"], OTHER, false, 2),
+        ([ANSWERS, SECOND], ID, false, 1),
+        ([ANSWERS, SECOND], ID, true, 1),
+        ([THIRD, SECOND], OTHER, false, 0),
+    ] {
+        let how = format!("{to:?} {id} {says}");
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = new("first", connection(ID, ANSWERS));
+        let second = new("second", connection(OTHER, SECOND));
+        let first = add(store, &by, &first).await.unwrap().app.id;
+        let second = add(store, &by, &second).await.unwrap().app.id;
+        let address = "SELECT address::text FROM memberships WHERE id = ";
+        let address = format!("{address}'{}'", a.member.membership);
+        let address = fixture.database.value(address).await;
+        remember(&fixture, a, first, &address, 1, &a.member).await;
+        remember(&fixture, a, second, &address, 1, &a.admin).await;
+        let mut wanted = made(to[0]);
+        wanted.apps.extend(made(to[1]).apps);
+        for (app, (name, id)) in wanted.apps.iter_mut().zip([("first", ID), ("second", id)]) {
+            app.name = name.to_owned();
+            app.title = Some(name.to_uppercase());
+            app.saml.as_mut().unwrap().id = Some(at(id.to_owned()));
+            app.saml.as_mut().unwrap().another_account = says && name == "second";
+        }
+        let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+        let most = plan.tells.saml.iter().map(|one| one.does.moves.people);
+        assert_eq!(most.max(), Some(who_waits), "{how}: {:?}", plan.tells.saml);
+        let applied = apply(store, &by, &plan).await.unwrap();
+        assert_eq!(applied.tells.saml, plan.tells.saml, "{how}");
+    }
 }
 
 /// Refusal R44. An address that another app got in the meantime is told before anything is done.

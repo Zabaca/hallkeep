@@ -1041,7 +1041,7 @@ mod tests {
         let app = Ref::Id(a.app);
         // As it is with an organization that is made by hand: nobody is asked here.
         store
-            .make_customer(&agent, &customer(a.app, 5), now())
+            .make_customer(&agent, &customer(a.app, 5), None, now())
             .await
             .unwrap();
         let new = customer(a.app, 1);

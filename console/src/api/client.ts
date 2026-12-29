@@ -9,7 +9,7 @@ import { inOurWords } from "./words.ts";
  */
 
 type Root = "/api/v1/organizations/{organization}";
-type Method = "get" | "post" | "patch" | "delete";
+type Method = "get" | "post" | "put" | "patch" | "delete";
 
 /** The routes inside an organization, by the rest of their path. */
 type Inside = { [P in keyof paths as P extends `${Root}${infer Rest}` ? Rest : never]: paths[P] };
@@ -186,6 +186,8 @@ export const apiOf = (organization: string) => ({
     body: Body<"post", P>,
     extra?: Extra,
   ) => request<Answer<"post", P>>("post", address(organization, path, params), body, extra),
+  put: <P extends Path<"put">>(path: P, params: Params<P>, body: Body<"put", P>, extra?: Extra) =>
+    request<Answer<"put", P>>("put", address(organization, path, params), body, extra),
   patch: <P extends Path<"patch">>(
     path: P,
     params: Params<P>,
