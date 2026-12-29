@@ -31,7 +31,7 @@ impl From<MembershipId> for Who {
 /// Where [`Everybody`] is read. Only the `store` crate implements this.
 pub trait EverybodyStorage: Storage {
     /// Each member of the organization and each open invitation, whether or not they have the app, and whoever
-    /// has left for as long as an account in it is known as theirs. All of it is from one moment.
+    /// has left for as long as an account in it is known as theirs, or was when it was connected before. All of it is from one moment.
     fn everybody_rows(
         &self,
         owner: OrganizationId,
@@ -51,6 +51,8 @@ pub struct Somebody {
     pub account: Option<String>,
     pub known_as: Vec<String>,
     pub other_id: Option<String>,
+    /// The app's ids of the accounts that were known as theirs when the app was connected before.
+    pub had: Vec<String>,
     /// Whose account is to become theirs, by a yes that counts and that nobody has carried out yet.
     pub gets_from: Option<MembershipId>,
 }
@@ -66,6 +68,7 @@ pub struct Everybody {
     all: Vec<Somebody>,
     by_address: HashMap<String, Vec<usize>>,
     by_account: HashMap<String, Vec<usize>>,
+    by_had: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
     give_away: HashSet<MembershipId>,
 }
@@ -89,6 +92,7 @@ impl Everybody {
     fn of(all: Vec<Somebody>) -> Self {
         let by_address = places(&all, |one| compared(one.address.as_ref()?));
         let by_account = places(&all, |one| one.account.clone());
+        let by_had = places(&all, |one| one.had.clone());
         let by_id = places(&all, |one| match one.who {
             Who::Member(id) => Some(id.as_uuid()),
             Who::Invited(_) => None,
@@ -99,6 +103,7 @@ impl Everybody {
             all,
             by_address,
             by_account,
+            by_had,
             by_id,
         }
     }
@@ -133,6 +138,11 @@ impl Everybody {
         self.at(self.by_account.get(id))
     }
 
+    /// Whose account this was when the app was connected before.
+    pub fn who_had(&self, id: &str) -> impl Iterator<Item = &Somebody> {
+        self.at(self.by_had.get(id))
+    }
+
     /// Whose id of ours this is, as an app writes it.
     pub fn with_id(&self, id: &str) -> impl Iterator<Item = &Somebody> {
         self.at(Uuid::try_parse(id).ok().and_then(|id| self.by_id.get(&id)))
@@ -144,13 +154,13 @@ impl Everybody {
     }
 }
 
-fn places<K: Eq + Hash>(
+fn places<K: Eq + Hash, I: IntoIterator<Item = K>>(
     all: &[Somebody],
-    key: impl Fn(&Somebody) -> Option<K>,
+    keys: impl Fn(&Somebody) -> I,
 ) -> HashMap<K, Vec<usize>> {
     let mut places: HashMap<K, Vec<usize>> = HashMap::new();
     for (at, one) in all.iter().enumerate() {
-        if let Some(key) = key(one) {
+        for key in keys(one) {
             places.entry(key).or_default().push(at);
         }
     }

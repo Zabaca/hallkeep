@@ -760,6 +760,7 @@ async fn side(
         "INSERT INTO saml_requests (organization_id, app_id, hash, expires_at) VALUES ($1, $2, $8, now() + interval '1 hour')",
         "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right) VALUES ($1, $2, 'https://wiki.example.com/scim', 'sealed', '{}', 'deactivate', false)",
         "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin')",
+        "INSERT INTO accounts_once_known (organization_id, app_id, membership_id, account_id) VALUES ($1, $2, $7, 'robin before')",
         "INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts) VALUES ($1, $2, $6, $8, '{}')",
         "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step) VALUES ($1, $6, 0, $7, '{}')",
         "INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made) SELECT $1, id, person_id, 'authentik', id::text, name || ' there', false FROM memberships WHERE organization_id = $1",

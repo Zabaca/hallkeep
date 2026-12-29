@@ -29,6 +29,7 @@ access_requests   | siud | s    |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
+accounts_once_known | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s

@@ -243,6 +243,8 @@ struct Found<'a> {
 pub struct Other {
     who: Who,
     person: Person,
+    /// What was known as theirs when the app was connected before.
+    had: Vec<String>,
 }
 
 impl Other {
@@ -274,6 +276,7 @@ impl From<&Somebody> for Other {
         let account = one.account.clone();
         Self {
             who: one.who,
+            had: one.had.clone(),
             person: Person {
                 id,
                 account: account.and_then(|id| AccountId::try_from(id).ok()),
@@ -299,6 +302,7 @@ pub fn others(everybody: &Everybody, people: &[Person], accounts: &[AppAccount])
         // A name can stand for an address that is not there.
         addresses.extend(says(account).into_iter().map(|one| form(one)));
         found.extend(everybody.with_account(account.id.as_str()));
+        found.extend(everybody.who_had(account.id.as_str()));
         let id = account.external_id.as_ref();
         found.extend(id.into_iter().flat_map(|id| everybody.with_id(id)));
     }
@@ -328,11 +332,12 @@ pub fn steps(
     // Whom somebody has given an account that another id stays in for good. It says nothing more of whoever's it is.
     let mut given: HashMap<usize, Who> = HashMap::new();
     // Those who had it and whom nothing in it leads to any more. It is not theirs, and still known as theirs. Our id of
-    // somebody says the same in an app that is said to keep none, which is no more than what somebody has set.
+    // somebody says the same in an app that is said to keep none, which is no more than what somebody has set, and so does
+    // what was known when the app was connected before.
     let mut had: HashMap<usize, Vec<Who>> = HashMap::new();
     // Those whom nothing but an address leads to it.
     let mut others_there: HashMap<usize, Vec<Who>> = HashMap::new();
-    let mut look = |who: Who, person: &Person| {
+    let mut look = |who: Who, person: &Person, before: &[String]| {
         let address = address(person);
         let found = accounts.of_person(person, ways);
         for one in &found {
@@ -349,9 +354,12 @@ pub fn steps(
             };
             all.entry(one.at).or_default().push(who);
         }
-        if ways.external_ids == ExternalIds::NotKept {
-            let with_id = accounts.places.with_id_of(person).iter().copied();
-            for at in with_id.filter(|at| found.iter().all(|one| one.at != *at)) {
+        let places = &accounts.places;
+        let with_id = places.with_id_of(person).iter();
+        let with_id = with_id.filter(|_| ways.external_ids == ExternalIds::NotKept);
+        let before = before.iter().filter_map(|id| places.by_id.get(id));
+        for at in with_id.chain(before).copied() {
+            if found.iter().all(|one| one.at != at) {
                 had.entry(at).or_default().push(who);
             }
         }
@@ -364,14 +372,14 @@ pub fn steps(
     let mut somebodys = BTreeSet::new();
     let mut asked = Vec::with_capacity(people.len());
     for person in people {
-        let (address, mut found) = look(person.id.into(), person);
+        let (address, mut found) = look(person.id.into(), person, &[]);
         // What is said does not hang on the order in which the app sent them.
         found.sort_by(|one, other| one.account.id.cmp(&other.account.id));
         somebodys.extend(found.iter().map(|one| one.at));
         asked.push((person, address, found));
     }
     for other in others {
-        look(other.who, &other.person);
+        look(other.who, &other.person, &other.had);
     }
 
     // Each once, in an order of their own.

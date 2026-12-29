@@ -654,6 +654,15 @@ impl Store {
             if !still_have.is_empty() {
                 return Ok((tx, false));
             }
+            // By nobody's word it would not have been found to be theirs while it was another's before.
+            match found {
+                Found::There(_) => {}
+                Found::Gone => {
+                    tx.forget_who_had(app, was.known.id.as_deref(), None)
+                        .await?
+                }
+                _ => tx.forget_who_had(app, id, Some(member)).await?,
+            }
             if id.is_some() && others.next().is_some() {
                 tx.take_account(app, member, id).await?;
                 tx.begin_finds(owner.as_uuid(), Some(app), None).await?;
@@ -830,6 +839,28 @@ impl Tx<InOrganization> {
             })
         };
         rows.iter().map(read).collect()
+    }
+
+    /// Whose the account with this id was when the app was connected before counts no more, unless it was this person's: it is
+    /// gone, the app has made it anew, or a person has said whose it is now.
+    pub(crate) async fn forget_who_had(
+        &mut self,
+        app: AppId,
+        id: Option<&str>,
+        unless: Option<MembershipId>,
+    ) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM accounts_once_known
+            WHERE organization_id = $1 AND app_id = $2 AND account_id = $3
+                AND membership_id IS DISTINCT FROM $4",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id)
+        .bind(unless.map(MembershipId::as_uuid))
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// Whoever else has the account with this id has none any more, and is looked after anew. Says who it was.
