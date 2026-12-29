@@ -3388,13 +3388,12 @@ async fn a_yes_takes_back_no_date_that_somebody_else_set_for_whoever_says_it() {
     let asked = place.ask(Method::DELETE, &date, None, &agent).await;
     let mut admin = place.signed_in(place.a.admin.person).await;
     let said = answers(&mut admin, &asked.page(), "yes").await;
-    assert!(
-        said.body
-            .contains("Somebody else set the date on which you leave"),
-        "{} {}",
-        said.status,
-        said.body
-    );
+    for told in [
+        "Somebody else set the date on which you leave",
+        "Ask another person who may end your membership",
+    ] {
+        assert!(said.body.contains(told), "{} {}", said.status, said.body);
+    }
     let person = format!("/people/{}", leaver.as_uuid());
     assert!(place.get(&person, &agent).await["leaving"].is_object());
     // It waits for somebody who may say so.
@@ -3433,6 +3432,12 @@ async fn a_yes_that_moves_a_date_says_which_one_goes_and_counts_only_while_it_st
     }
     assert_eq!(answers(&mut admin, &path, "yes").await.status, 303);
     assert_ne!(place.get(&person, &agent).await["leaving"], stands);
+    // The log says it too.
+    let log = place.get("/audit-log?kind=leave_date_set", &agent).await;
+    let moved = &log["items"][0];
+    let sentence = moved["sentence"].as_str().unwrap();
+    assert!(sentence.contains("instead of"), "{sentence}");
+    assert_eq!(moved["details"]["instead_of"]["by"]["kind"], "person");
 
     let back = place.ask(Method::DELETE, &date, None, &agent).await;
     let page = admin.get(&back.page()).await;

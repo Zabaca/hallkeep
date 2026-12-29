@@ -188,6 +188,17 @@ fn kinds() -> Schema {
     kinds.into()
 }
 
+/// A date of leaving as it was.
+#[derive(ToSchema)]
+#[schema(as = DateBefore)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct DateBefore {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-31T17:00:00Z")]
+    at: OffsetDateTime,
+    by: ActorShown,
+}
+
 /// What the entry is about, with the names of that time. Which of these are there depends on the kind.
 #[derive(ToSchema)]
 #[schema(as = AuditDetails)]
@@ -232,6 +243,12 @@ pub struct Details {
     /// Those that the member had until then.
     #[schema(nullable = false)]
     roles: Option<Vec<RoleShown>>,
+    /// The date of leaving that a new one took the place of.
+    #[schema(nullable = false)]
+    instead_of: Option<DateBefore>,
+    /// Whoever had set the date of leaving that was taken back.
+    #[schema(nullable = false)]
+    set_by: Option<ActorShown>,
     #[schema(nullable = false)]
     changes: Option<Vec<Changed>>,
     /// Why the app was refused. Of a no to an agent, why, in the words of whoever said it.
@@ -1069,9 +1086,12 @@ pub fn did(event: &Event) -> String {
             format!("ended the membership of {}{on}", member.name)
         }
         Event::LeaveDateSet {
-            member, at, was, ..
+            member,
+            at,
+            instead_of,
+            ..
         } => {
-            let instead = was.as_ref().map_or_else(String::new, |was| {
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
                 let by = who_set(&was.by);
                 format!(", instead of {}, which {by} set", day_and_time(was.at))
             });

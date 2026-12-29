@@ -220,7 +220,7 @@ impl Tx<InOrganization> {
             member: whom.name,
             roles: whom.held,
             at,
-            was: before,
+            instead_of: before,
         };
         self.record(by.actor(), &event).await?;
         let now = self.dated(id).await?;

@@ -39,7 +39,17 @@ pub struct Named<I> {
 pub struct DateBefore {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
+    #[serde(with = "Tagged")]
     pub by: Maker,
+}
+
+/// Whoever did something, written as the API says who did: `kind`, and for a person or an agent `id` and `name`.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Maker", tag = "kind", rename_all = "snake_case")]
+enum Tagged {
+    Person(Named<MembershipId>),
+    Agent(Named<AgentId>),
+    Operator,
 }
 
 /// A setting that was changed, as text.
@@ -239,7 +249,7 @@ pub enum Event {
         at: OffsetDateTime,
         /// The date that this takes the place of, where there was one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        was: Option<DateBefore>,
+        instead_of: Option<DateBefore>,
     },
     LeaveDateTakenBack {
         member: Named<MembershipId>,
@@ -247,6 +257,7 @@ pub enum Event {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
         /// Whoever had set it.
+        #[serde(with = "Tagged")]
         set_by: Maker,
     },
     /// The date came and they were the only owner, so nothing was done.
@@ -1460,7 +1471,7 @@ mod tests {
                     member: member.clone(),
                     roles: BTreeSet::new(),
                     at: OffsetDateTime::UNIX_EPOCH,
-                    was: None,
+                    instead_of: None,
                 },
                 json!({ "kind": "leave_date_set", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z" }),
             ),
@@ -1471,7 +1482,7 @@ mod tests {
                     at: OffsetDateTime::UNIX_EPOCH,
                     set_by: Maker::Operator,
                 },
-                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z", "set_by": "Operator" }),
+                json!({ "kind": "leave_date_taken_back", "member": robin, "roles": [], "at": "1970-01-01T00:00:00Z", "set_by": { "kind": "operator" } }),
             ),
             (
                 Event::LeaveDateHeld {

@@ -1800,7 +1800,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         "{said}"
     );
     owner
-        .types("person take-role samira@example.com auditor --yes")
+        .types("person take-role samira@example.com auditor")
         .good();
     let said = owner
         .types(&format!("person end robin@example.com --on {at}"))
@@ -1824,6 +1824,12 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     );
     let list = owner.types("person list").good();
     assert!(list.contains(&format!("; leaves {day}")), "{list}");
+    // Before it moves, and after, it says which date goes and who set it.
+    let said = owner.types(&later).bad(2, "not_sure");
+    assert!(
+        said.contains("set person Robin Vega, and this takes its place"),
+        "{said}"
+    );
     assert_eq!(owner.types("person stay samira@example.com").exit, 9);
     assert_eq!(boss.delete(&path).await.status, 200);
     owner

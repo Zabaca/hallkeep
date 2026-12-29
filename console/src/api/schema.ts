@@ -1431,7 +1431,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the date on which a person leaves, or moves it.
-         * @description Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep ends their membership as "DELETE .../people/{person}" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts. It is refused as that "DELETE" would be now. The last owner is looked at again at that time: they stay, and owners are told. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it. Needs the permission `manage_people`.
+         * @description Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep begins to end their membership as "DELETE .../people/{person}" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. Where many leave at one moment it takes longer, about 10 a second. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts: it answers once that is done, after 30 seconds at most, and goes on with the rest. It is refused as that "DELETE" would be now. The last owner is looked at again at that time: they stay, and the date says that it is held. Whoever leaves does not take back or move a date that somebody else set for them. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it. Needs the permission `manage_people`.
          */
         put: operations["set_leave_date"];
         post?: never;
@@ -2817,6 +2817,8 @@ export interface components {
              * @example wiki.example.com
              */
             host?: string;
+            /** @description The date of leaving that a new one took the place of. */
+            instead_of?: components["schemas"]["DateBefore"];
             /** @description The organization that whoever signs up to the app becomes a member of. */
             into?: components["schemas"]["Short"];
             /**
@@ -2894,6 +2896,8 @@ export interface components {
             scopes?: string[];
             /** @description What the app sent that was wrong. It is cut, and never a secret, a code or a token. */
             sent?: string | null;
+            /** @description Whoever had set the date of leaving that was taken back. */
+            set_by?: components["schemas"]["Actor"];
             /** @description How the outside login is set up, after a change as it is with it. Of one that was removed, how it was. */
             set_up?: components["schemas"]["OutsideLoginSetUp"];
             /**
@@ -3068,6 +3072,15 @@ export interface components {
          * @enum {string}
          */
         Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "outside_login_not_found" | "too_many_outside_logins";
+        /** @description A date of leaving as it was. */
+        DateBefore: {
+            /**
+             * Format: date-time
+             * @example 2027-01-31T17:00:00Z
+             */
+            at: string;
+            by: components["schemas"]["Actor"];
+        };
         /** @description A date that whoever runs the organization should know of. */
         DateToKnow: {
             date: components["schemas"]["LeaveDate"];

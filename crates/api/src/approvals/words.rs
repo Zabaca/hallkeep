@@ -102,11 +102,11 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::LeaveDateSet {
             member: one,
             at,
-            was,
+            instead_of,
             ..
         } => {
             let on = day_and_time(*at);
-            let instead = was.as_ref().map_or_else(String::new, |was| {
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
                 let set = which_was_set(&was.by, short);
                 format!(", instead of {}, {set}", day_and_time(was.at))
             });
@@ -944,9 +944,9 @@ fn will(event: &Event, known: &[Known]) -> String {
             member,
             roles,
             at,
-            was,
+            instead_of,
         } => {
-            let instead = was.as_ref().map_or_else(String::new, |was| {
+            let instead = instead_of.as_ref().map_or_else(String::new, |was| {
                 let set = which_was_set(&was.by, quoted);
                 format!(", instead of {}, {set}", day_and_time(was.at))
             });

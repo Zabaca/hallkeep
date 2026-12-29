@@ -2066,6 +2066,10 @@
             "example": "wiki.example.com",
             "type": "string"
           },
+          "instead_of": {
+            "$ref": "#/components/schemas/DateBefore",
+            "description": "The date of leaving that a new one took the place of."
+          },
           "into": {
             "$ref": "#/components/schemas/Short",
             "description": "The organization that whoever signs up to the app becomes a member of."
@@ -2171,6 +2175,10 @@
               "string",
               "null"
             ]
+          },
+          "set_by": {
+            "$ref": "#/components/schemas/Actor",
+            "description": "Whoever had set the date of leaving that was taken back."
           },
           "set_up": {
             "$ref": "#/components/schemas/OutsideLoginSetUp",
@@ -2716,6 +2724,24 @@
           "too_many_outside_logins"
         ],
         "type": "string"
+      },
+      "DateBefore": {
+        "description": "A date of leaving as it was.",
+        "properties": {
+          "at": {
+            "example": "2027-01-31T17:00:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Actor"
+          }
+        },
+        "required": [
+          "at",
+          "by"
+        ],
+        "type": "object"
       },
       "DateToKnow": {
         "description": "A date that whoever runs the organization should know of.",
@@ -22438,7 +22464,7 @@
         "summary": "Takes back the date on which a person was to leave, and answers with what it was."
       },
       "put": {
-        "description": "Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep ends their membership as \"DELETE .../people/{person}\" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts. It is refused as that \"DELETE\" would be now. The last owner is looked at again at that time: they stay, and owners are told. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it. Needs the permission `manage_people`.",
+        "description": "Nothing of theirs changes until then, and nobody tells them. At that time Hallkeep begins to end their membership as \"DELETE .../people/{person}\" does, in your name, and writes the report, also if you may not end them by then, or your key has ended. Where many leave at one moment it takes longer, about 10 a second. If Hallkeep is not running then, nobody signs in through it either, and it ends them as it starts: it answers once that is done, after 30 seconds at most, and goes on with the rest. It is refused as that \"DELETE\" would be now. The last owner is looked at again at that time: they stay, and the date says that it is held. Whoever leaves does not take back or move a date that somebody else set for them. Whoever leaves sooner, or comes back, has no date. An agent's request always waits until a person allows it. Needs the permission `manage_people`.",
         "operationId": "set_leave_date",
         "parameters": [
           {
