@@ -1,7 +1,7 @@
 //! The end of an organization, and the way back from it, for whoever runs Hallkeep (refusal R53).
 
 use hallkeep_core::{Acting, EndedOrganization, Mention, OrganizationId, Organizations, plain_or};
-use hallkeep_store::{AddressWent, NoWayBack, Store};
+use hallkeep_store::{AddressWent, Store};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -112,7 +112,7 @@ pub async fn take_back(
         };
         let went = went.map(|all| {
             let all = all.iter();
-            let all = all.map(|one| json!({ "name": one.name, "address": one.address, "no_way_back": one.no_way_back.map(code_of) }));
+            let all = all.map(|one| json!({ "name": one.name, "address": one.address }));
             all.collect::<Vec<_>>()
         });
         let mut said = json!({
@@ -134,23 +134,21 @@ pub async fn take_back(
     ))
 }
 
-/// As "hallkeep vouch" says it when it refuses for that.
-const fn code_of(why: NoWayBack) -> &'static str {
-    match why {
-        NoWayBack::OnlyShown => "address_only_shown",
-        NoWayBack::SeveralHaveIt => "address_unclear",
-    }
-}
-
 /// Who is signed in to Hallkeep itself as before, and who is not because their address is somebody else's now.
 fn who_is_still_in(organization: &str, went: &Result<Vec<AddressWent>, String>) -> String {
     const STILL: &str = "was signed in to Hallkeep itself still is where that has not run out, and so is a program that acts for them.";
+    let vouches = |address: &str| {
+        let address = plain_or(address, "ADDRESS");
+        format!(
+            "\n    hallkeep vouch {address} --take-back\n    hallkeep vouch {address} --organization {organization} --yes"
+        )
+    };
     let went = match went {
         Ok(went) => went,
-        // Without the look nobody knows whether it could be given back, so nothing here takes it from anybody.
         Err(why) => {
             return format!(
-                "Whether the address of somebody here has become somebody else's since it ended could not be looked up: {why}. Whoever it happened to is signed out, and cannot sign in here by that address. If somebody tells you so, \"hallkeep vouch ADDRESS\" says whose it is now, and changes nothing."
+                "Whether the address of somebody here has become somebody else's since it ended could not be looked up: {why}. Whoever it happened to is signed out, and cannot sign in here by that address. If somebody tells you so, these two give it back to them. What was begun elsewhere with the address in the meantime is then without it:{}",
+                vouches("ADDRESS")
             );
         }
     };
@@ -159,42 +157,12 @@ fn who_is_still_in(organization: &str, went: &Result<Vec<AddressWent>, String>) 
         1 => ("1 person of it".to_owned(), "the address of"),
         many => (format!("{many} people of it"), "the addresses of"),
     };
-    let cost = if went.iter().any(|one| one.no_way_back.is_none()) {
-        " Where two commands stand below a name, they give it back to them. They cost something: what was begun elsewhere with the address in the meantime is then without it, and whoever is signed in there is signed out. So ask them first."
-    } else {
-        ""
-    };
     let list: String = went
         .iter()
-        .map(|one| {
-            let way = way_back(organization, one);
-            format!("\n  {}, {}{way}", one.name, one.address)
-        })
+        .map(|one| format!("\n  {}, {}{}", one.name, one.address, vouches(&one.address)))
         .collect();
     format!(
-        "But for who is named below, whoever {STILL}\n\nSince it ended, somebody else has shown that {whose} {many} is theirs. Most often that is the same person, who signed up or was invited elsewhere meanwhile and began there as somebody new. They cannot sign in here by it.{cost}{list}"
-    )
-}
-
-/// The commands that give somebody their address back. None where the second would be refused: after the first it
-/// would be nobody's.
-fn way_back(organization: &str, one: &AddressWent) -> String {
-    let why = match one.no_way_back {
-        None => {
-            let address = plain_or(&one.address, "ADDRESS");
-            return format!(
-                "\n    hallkeep vouch {address} --take-back\n    hallkeep vouch {address} --organization {organization} --yes"
-            );
-        }
-        Some(NoWayBack::OnlyShown) => {
-            "they never gave it themselves, and belong to another organization too"
-        }
-        Some(NoWayBack::SeveralHaveIt) => {
-            "somebody else here has it as well, and nothing tells which of them is meant"
-        }
-    };
-    format!(
-        "\n    It cannot be given back to them: {why}. So leave it with whom it counts for now, or it would be nobody's."
+        "But for who is named below, whoever {STILL}\n\nSince it ended, somebody else has shown that {whose} {many} is theirs. Most often that is the same person, who signed up or was invited elsewhere meanwhile and began there as somebody new. They cannot sign in here by it. Below each name are the two commands that give it back to them. They cost something: what was begun elsewhere with the address in the meantime is then without it, and whoever is signed in there is signed out. So ask them first.{list}"
     )
 }
 
