@@ -249,7 +249,6 @@ The three of the app go by the operator's number, 1,000 if nothing is said.
 - **Letters to people who sign up have a quarter of the places** while others wait, and all that others leave. The order was that they never go before a code of somebody known. With none at all, a flood of codes would have kept everybody new out for as long as it lasts, and a quarter costs those who sign in a third more time at most.
 - **A throwaway address is refused before anything is counted or looked up,** and the page says that this kind is given up soon, not that no letter comes: a few on the list pass letters on. Whoever is signed in and invited is let in with it, since an admin chose that address. The page for an address says the same to all, invited or not: whoever is invited opens the link in that letter.
 - **A line for a whole ending** (`com`, `co.uk`) is refused at the start, in the shipped list by a test, and a file may begin with a byte order mark.
-- **Digits give back the letter they came in, once.**
 
 **Whom it still hits by mistake:** more than 120 people with one company's addresses behind one address on one morning. They read when to try again, and that another network helps. An operator can name the domain among the shared ones. The last button takes two a second from one network after the first 50, so an office that presses faster reads "Try again in a moment" and keeps its digits.
 
