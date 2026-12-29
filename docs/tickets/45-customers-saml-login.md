@@ -120,7 +120,7 @@ Built 2026-12-29: `Login::begin`, `outside::Ours` and `outside::Theirs` in `crat
 
 ## Result of 45d, set up by the API
 
-Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, changed and removed by the API, and it stays off. Nobody can go there with it, not to try it either: the page of a try says so until 45e.
+Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, changed and removed by the API, and it stays off. Since 45e-1 an owner or an admin can try it.
 
 | What 45e and 45g have to know | |
 |---|---|
@@ -138,6 +138,28 @@ Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, ch
 - **A title is asked for.** The server has no name yet when our side is made, and "SAML" on a button tells nobody anything.
 - **The address where people sign in goes through the rule for links** (`link_address`), so a host that a browser reads in another way than it is written is refused. An address of numbers that says what it is stands, since a server inside a company can have one. Its host stands by itself in the answers of the API, in the log and in what somebody says yes to.
 - **The log keeps the address and the fingerprints** with each change, since they are all that is left of a login that was removed.
+
+## Result of 45e-1, the try
+
+Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to their own server and comes back, and is shown who came, what kind of name, which certificate signed and which others never did. Nobody is signed in, connected or let in by it, and nobody can sign in by such a login yet: that is 45e-2.
+
+| What 45e-2 and 45g have to know | |
+|---|---|
+| The address for answers | `outside_saml::route_for_strangers` in `signin`, in front of `site::enter`: no cookie is read or set there. In this order: the network's share, whether anybody waits at the login, the form, a turn, the reading, the row |
+| Where it goes on | To `/outside/answer/{value}` with an answer that holds, else to `/outside/saml/{login}/no?why=`. Both are behind `site::enter`. Nothing in the first is taken out until it is known that this browser and this person set off |
+| In `core` and the store | `OutsideSaml`: `begin_saml_try`, `saml_waits`, `keep_saml_answer`, `saml_answer`, `take_saml_answer`. All look for a `saml_try` alone. A sign-in needs its own, so that a try never becomes one |
+| Migration 0085 | An index of who waits at a login by SAML |
+| `signin` uses the crate `saml` | It reads and begins there. What `saml-sign-in` does is the other way round, for apps |
+
+**Decided here**
+
+- **A try is taken out and its assertion written down in one transaction,** and that it was tried in the next. If the program ends in between, somebody tries once more.
+- **The time of the post is kept to the second,** and both readings use that same time, so the clock alone never makes the second one say something else than the first.
+- **Why an answer was refused is told only while something waits at the login,** and only to somebody who may try it. Everybody else, and an admin afterwards, reads that the sign-in is over.
+- **A certificate that a change names by its fingerprint and that somebody took away meanwhile** refuses the change as too old, and does not come back by it.
+- **An issuer with `{` in it is refused:** it is the one from a file for everybody, with a place to fill in.
+
+**Not done, or not checked:** the memory of two readings in a container of 256 MB, which 45e-2 measures, when strangers can make somebody wait. No real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
 
 ## On paper (2026-12-29), agreed
 

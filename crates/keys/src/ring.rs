@@ -10,7 +10,7 @@ use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::{digest, hmac, rand};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hallkeep_core::PersonId;
+use hallkeep_core::{AppId, OrganizationId, PersonId};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -72,6 +72,9 @@ pub enum Purpose {
     /// What is kept of somebody who was sent to another login server until they are back. Its owner is the
     /// outside login.
     OutsideBegun,
+    /// Nothing sealed: the mark of an address that letters of an app went to, by which they are counted. Its owner
+    /// is the organization of the app, and its row the app.
+    LettersToAnAddress,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -84,6 +87,14 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn letters_to(organization: OrganizationId, app: AppId) -> Self {
+        Self {
+            purpose: Purpose::LettersToAnAddress,
+            owner: organization.as_uuid(),
+            row: app.as_uuid(),
+        }
+    }
+
     pub fn second_step(person: PersonId, step: Uuid) -> Self {
         Self {
             purpose: Purpose::SecondStep,
@@ -392,6 +403,7 @@ impl Purpose {
             Self::AppToken => "app token",
             Self::OutsideSecret => "outside secret",
             Self::OutsideBegun => "outside begun",
+            Self::LettersToAnAddress => "letters to an address",
         }
     }
 }

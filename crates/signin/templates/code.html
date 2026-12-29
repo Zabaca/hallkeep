@@ -2,14 +2,14 @@
 {% block script %}{% endblock %}
 {% block title %}Type the six digits{% endblock %}
 {% block question %}Look at your email{% endblock %}
-{% block more %}<p class="lede">{% if purpose == CodeFor::SignIn %}If the address is known here, a letter with six digits is on its way to it. It can take a minute.{% else if purpose == CodeFor::SignUp %}A letter is on its way to {% if let Some(to) = to %}<b class="address">{{ to }}</b>{% else %}the address that you typed{% endif %}. It can take a minute.{% else %}A letter with six digits is on its way. It can take a minute.</p>
+{% block more %}<p class="lede">{% if purpose == CodeFor::SignIn %}If the address is known here, a letter with six digits is on its way to it. It can take a minute.{% else if purpose == CodeFor::SignUp || purpose == CodeFor::Join %}A letter is on its way to {% if let Some(to) = to %}<b class="address">{{ to }}</b>{% else %}the address that you typed{% endif %}. It can take a minute.{% else %}A letter with six digits is on its way. It can take a minute.</p>
 <p class="lede">Is the mailbox yours alone? Whoever reads its mail can get in as you once you type them.{% endif %}</p>{% endblock %}
 {% block answer %}
 <form method="post" action="{{ frame.issuer }}{{ send_to }}">
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
 {% include "wrong.html" %}
 <div class="f"><label for="code">The six digits</label><input class="in digits" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="code-hint" autofocus required><p class="hint" id="code-hint">They work for ten minutes, in this browser. Nobody from here ever asks you for them.</p></div>
-<button class="b yes">{% if purpose == CodeFor::SignIn %}Sign in{% else if purpose == CodeFor::SignUp %}Go on{% else %}This address is mine{% endif %}</button>
+<button class="b yes">{% if purpose == CodeFor::SignIn %}Sign in{% else if purpose == CodeFor::SignUp || purpose == CodeFor::Join %}Go on{% else %}This address is mine{% endif %}</button>
 </form>
 <p class="other">No letter? Look in the spam folder, or <a href="{{ frame.issuer }}{{ again }}">{% if purpose == CodeFor::SignIn %}ask for another code{% else %}have another sent{% endif %}</a>.{% if purpose == CodeFor::SignUp %} If the letter says that you are here already, <a href="{{ frame.issuer }}{{ asked.at("/sign-in") }}">sign in</a>.{% endif %}</p>
 {% endblock %}
