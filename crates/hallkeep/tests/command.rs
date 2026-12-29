@@ -1628,6 +1628,37 @@ async fn whoever_asked_for_access_is_answered_with_the_command() {
         "{said}"
     );
     owner.types(&decline).bad(5, "access_request_not_found");
+
+    // All from one domain, and of them only who came by themselves.
+    let mut sql = "SET session_replication_role = replica;".to_owned();
+    for (n, address, is_stranger) in [
+        (1, "a@flood.example", true),
+        (2, "b@flood.example", true),
+        (3, "invited@flood.example", false),
+        (4, "a@sub.flood.example", true),
+    ] {
+        sql.push_str(&format!(
+            "INSERT INTO people (id, name) VALUES (md5('p{n}')::uuid, 'N{n}');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, is_stranger)
+                SELECT md5('m{n}')::uuid, organization_id, md5('p{n}')::uuid, 'N{n}', '{address}', {is_stranger}
+                FROM apps WHERE name = 'notes';
+            INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+                SELECT md5('r{n}')::uuid, organization_id, id, md5('m{n}')::uuid, md5('p{n}')::uuid, now(), now() + '1 day'
+                FROM apps WHERE name = 'notes';"
+        ));
+    }
+    server.database.run(&sql).await;
+    let all = "access-request decline --domain flood.example";
+    let said = owner.types(&format!("{all} --app wiki")).good();
+    assert!(said.contains("Nobody who signed up"), "{said}");
+    let said = owner.types(&format!("{all} --app notes")).good();
+    assert!(said.contains("The answer is no for 2 requests."), "{said}");
+    let left = "SELECT string_agg(m.address, ' ' ORDER BY m.address) FROM access_requests r
+        JOIN memberships m ON m.id = r.membership_id";
+    let left = server.database.value(left).await;
+    assert_eq!(left, "a@sub.flood.example invited@flood.example");
+    assert_eq!(owner.types(&format!("{all} {notes}")).exit, 2);
+    assert_eq!(owner.types("access-request decline").exit, 2);
 }
 
 /// Whoever takes a role is told which keys rest on it, and the key says why it is refused.
