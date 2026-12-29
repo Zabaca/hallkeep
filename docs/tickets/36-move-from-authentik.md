@@ -668,3 +668,26 @@ With 850 it is more than the 600 that were guessed. The name comes first, since 
 
 - *Putting a name right by the next yes, without a button,* is what I would do. The other way is a button for each person, which 200 names make a day's work.
 - *The ids go with the person,* which differs from what was written before ("only with the app"): then the app had to go and come again. As no app was told, nothing is lost by it.
+
+## 36d-3, before any code
+
+Written 2026-12-28 on top of 36d-2c. Read in the code that is there; nothing was run.
+
+**What it does.** An admin sees who was brought and has not come, and writes to those who need a letter.
+
+- **The list.** "Has not come yet" becomes a choice in the list of people, beside those who left. It has whoever a move made, who belongs here and never signed in (`known_elsewhere.came_at`). Each line says how they can come: with their password from there until a day, or only by a letter, and whether one is under way. The API has the same (`GET /people?not_come=true`), so an agent that may read can say it too.
+- **The console's home** has one line with the number and the way there, from 30 days before the first password ends. That is day 60 with the usual 90. "Day 60" itself would come too late for whoever set 45 days. Whoever comes by letter alone counts from day 60 after they were brought.
+- **Letters to several.** Whoever may start a recovery marks people in that list, 100 at most at once, and one press sends each the letter that they could be sent one by one today. Those without a password that still counts are marked first. Whoever has a role inside Hallkeep cannot be marked, since a letter alone brings none of them in for days. Each letter is judged by itself and has its own entry in the log, and the answer names whoever got none, with the reason. Nobody is written to unasked.
+- **Owners whose password stays past its days,** as the page of a move names them (`owners_who_wait`), stand over the list with what ends that: another owner signs in, or says that their address is theirs. Only owners see it, since it says that no other owner counts yet.
+
+**What it needs of 36d-2c: nothing in the database.** `came_at`, the end of a password and the letter of seven days are on main since 31. Taking people back is not built, so the list has no button for it and says that whoever was brought by mistake is ended as anybody else. If it is built one day, this list is its place.
+
+**What it needs beside that**
+
+- **A small migration.** The day on which a password ends stands behind the walls of the person, and no organization can read it. A policy shows it to the organization whose move made them, for as long as they have not come. It never shows the hash, and nothing at all once they came: from then on their password is theirs. The first refusals to test are these two, and that another organization to which they belong reads nothing.
+- **The daily limit for letters.** A recovery does not count toward it today, because nobody is to wait who cannot get in. These would count: nobody waits at the door for them, and without it an admin's stolen session could write to a whole company at once.
+- An agent asks for a yes for each recovery today. Letters to several are for people alone, in the console, in the first version.
+
+**Size:** about 850 lines without tests: the store 200, the API 200, the console 400, words and the guide 50. Two readers, for the letters and the walls. The guess before was 800.
+
+**For the lead:** the number of the migration, and whether these letters count toward the daily limit (built so if nothing is said).
