@@ -19,6 +19,7 @@ hallkeep-console.workspace = true
 hallkeep-core.workspace = true
 hallkeep-front-check.workspace = true
 hallkeep-keys.workspace = true
+hallkeep-look.workspace = true
 hallkeep-mcp.workspace = true
 hallkeep-oidc.workspace = true
 hallkeep-outside.workspace = true

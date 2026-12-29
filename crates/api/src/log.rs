@@ -1163,6 +1163,14 @@ pub fn did(event: &Event) -> String {
             member.name,
             day_and_time(*at)
         ),
+        Event::NameRemoved { member, stays } => {
+            let stays = if *stays {
+                ", and what apps call them stays"
+            } else {
+                ""
+            };
+            format!("took out the name and address of {}{stays}", member.name)
+        }
         Event::GroupAdded { group } => format!("added the group {}", group.title),
         Event::GroupRemoved { group } => {
             format!("removed the group {} and the access it had", group.title)

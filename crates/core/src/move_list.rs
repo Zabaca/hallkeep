@@ -392,7 +392,7 @@ pub struct KeptOtherwise {
     pub id_there: Option<String>,
     /// Of whom authentik tells the app today what is kept here for them.
     pub now_of: Option<String>,
-    /// The app was told of them by it already, so it stays.
+    /// The app was told of them by it already, or can have been, so it stays.
     pub told: bool,
     /// The next yes puts the one of today in its place.
     pub put_right: bool,
@@ -417,7 +417,8 @@ pub struct KeptId {
     pub called: String,
     /// Whether they are still a member.
     pub is_here: bool,
-    /// Whether the app was told of them by it.
+    /// Whether the app was told of them by it, or can have been. Of an app that was ever open to others that is
+    /// everybody.
     pub told: bool,
 }
 

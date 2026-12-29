@@ -1,0 +1,64 @@
+# What `scripts/try-app --move` puts over compose.yaml, ../compose.yaml and the app: the authentik from which the app
+# is moved, at an https address of its own. Paths are from the folder of the whole project.
+services:
+  hallkeep:
+    # The files that `hallkeep import authentik people` writes.
+    tmpfs: ["/tmp:mode=1777"]
+
+  proxy:
+    volumes:
+      - ./tests/browser/apps/move/authentik.caddy:/etc/caddy/more/authentik.caddy:ro
+    networks:
+      default:
+        aliases: [auth.example.com]
+
+  authentik-postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    # Its passwords are read over TLS alone, and Postgres takes no key that others can read.
+    command:
+      - sh
+      - -c
+      - >-
+        install -o postgres -m 600 /certs/leaf.key /tmp/leaf.key &&
+        exec docker-entrypoint.sh postgres -c fsync=off
+        -c ssl=on -c ssl_cert_file=/certs/leaf.crt -c ssl_key_file=/tmp/leaf.key
+    volumes: ["${TRIES}/certs:/certs:ro"]
+    networks:
+      default:
+        aliases: [database.example.com]
+    mem_limit: 1g
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs: ["/var/lib/postgresql"]
+    healthcheck:
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=authentik]
+      interval: 1s
+      retries: 60
+
+  authentik: &authentik
+    # The same as in scripts/test-authentik.
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+    command: server
+    mem_limit: 2g
+    shm_size: 512m
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: authentik-postgres
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: not-asked-for
+      AUTHENTIK_SECRET_KEY: only-for-a-run-that-is-thrown-away-0123456789-0123456789
+      AUTHENTIK_BOOTSTRAP_TOKEN: only-for-a-run-that-is-thrown-away
+      AUTHENTIK_BOOTSTRAP_PASSWORD: only-for-a-run-that-is-thrown-away
+      AUTHENTIK_BOOTSTRAP_EMAIL: admin@example.com
+      AUTHENTIK_WEB__BASE_URL: https://auth.example.com
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    ports: ["127.0.0.1:${AUTHENTIK_PORT}:9000"]
+    depends_on:
+      authentik-postgres: { condition: service_healthy }
+
+  authentik-worker:
+    <<: *authentik
+    command: worker
+    ports: []

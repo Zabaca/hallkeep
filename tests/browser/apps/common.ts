@@ -43,8 +43,12 @@ export const insideAs = (user: string, service: string, ...words: string[]) =>
 let key = "";
 
 /** A command of Hallkeep's, with a key of the owner's. */
-export function hk(...words: string[]): string {
-  return compose("exec", "-T", "-e", `HALLKEEP_KEY=${key}`, "hallkeep", "hallkeep", ...words);
+export const hk = (...words: string[]): string => hkWith({}, ...words);
+
+/** The same with variables of its own. */
+export function hkWith(variables: Record<string, string>, ...words: string[]): string {
+  const all = Object.entries({ HALLKEEP_KEY: key, ...variables }).flatMap((one) => ["-e", one.join("=")]);
+  return compose("exec", "-T", ...all, "hallkeep", "hallkeep", ...words);
 }
 
 export interface Person {

@@ -1610,7 +1610,7 @@ pub(crate) mod tests {
         drop(db);
         fixture
             .database
-            .run("DELETE FROM app_accounts; DELETE FROM app_person_ids; DELETE FROM saml_person_ids; DELETE FROM saml_connections")
+            .run("DELETE FROM app_accounts; DELETE FROM saml_person_ids; DELETE FROM saml_connections; SET session_replication_role = replica; DELETE FROM app_person_ids")
             .await;
         store.remove_app(&by, &app, None).await.unwrap();
         assert_eq!(store.whose_customer(&there).await, Ok(None));
@@ -2790,7 +2790,7 @@ pub(crate) mod tests {
         // What waits to be removed for good is none of this test's.
         fixture
             .database
-            .run("DELETE FROM app_accounts; DELETE FROM app_person_ids; DELETE FROM saml_person_ids; DELETE FROM saml_connections")
+            .run("DELETE FROM app_accounts; DELETE FROM saml_person_ids; DELETE FROM saml_connections; SET session_replication_role = replica; DELETE FROM app_person_ids")
             .await;
         store.remove_app(&by, &Ref::Id(a.app), None).await.unwrap();
 

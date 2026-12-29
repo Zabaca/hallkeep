@@ -63,6 +63,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("last_told", ITS_OWN),
     ("leaving_dates", ITS_OWN),
     ("log_to_read", ITS_OWN),
+    ("told_addresses", ITS_OWN),
     ("told_to_read", ITS_OWN),
     ("mail_settings", ITS_OWN),
     ("managed", ITS_OWN),

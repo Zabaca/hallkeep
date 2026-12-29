@@ -35,6 +35,7 @@ mod departures;
 mod ending;
 mod error;
 mod explain;
+mod forgetting;
 mod front_check;
 mod grants;
 mod groups;

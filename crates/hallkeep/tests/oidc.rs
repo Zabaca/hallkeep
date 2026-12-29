@@ -455,6 +455,110 @@ async fn an_address_is_told_only_when_the_person_showed_it_to_be_theirs() {
     assert_eq!(server.database.value(logged).await, "2");
 }
 
+/// The addresses of these that it is written down of that the wiki was told them.
+async fn kept_as_told(server: &Server) -> String {
+    let kept = "SELECT coalesce(string_agg(one, ' ' ORDER BY one), '')
+        FROM unnest('{robin@example.com,later@example.com,old@example.com}'::text[]) one
+        WHERE EXISTS (SELECT FROM told_addresses t JOIN apps a ON a.id = t.app_id
+            WHERE a.name = 'wiki' AND t.address = told_address(a.id, one))";
+    server.database.value(kept).await
+}
+
+/// Refusal R40. Whether an account in an app can be somebody's is told by the addresses that the app was told of them, so
+/// each is written down where it is told, and none that was not.
+#[tokio::test]
+async fn an_address_is_kept_as_told_where_an_app_is_told_it() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now(); UPDATE oidc_connections SET offline_access = true")
+        .await;
+    let forgets = "DELETE FROM told_addresses";
+    let opens = async |browser: &mut Browser, scope: &str| {
+        let page = browser.get(&app.asking(&[("scope", scope)])).await;
+        app.tokens(&server, &app.code(&page)).await
+    };
+
+    // An app that does not ask is not told, neither here nor there.
+    let tokens = opens(&mut browser, "openid profile").await;
+    userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(kept_as_told(&server).await, "");
+    // By default only userinfo has it, so the code alone tells nothing.
+    let tokens = opens(&mut browser, "openid email offline_access").await;
+    assert_eq!(kept_as_told(&server).await, "");
+    for _ in 0..2 {
+        let told = userinfo(&server, &tokens["access_token"]).await.json();
+        assert_eq!(told["email"], "robin@example.com");
+        assert_eq!(kept_as_told(&server).await, "robin@example.com");
+        assert_eq!(count(&server, "told_addresses").await, "1");
+    }
+
+    server.database.run(forgets).await;
+    let in_id_token = "UPDATE oidc_connections SET profile_in_id_token = true";
+    server.database.run(in_id_token).await;
+    let tokens = opens(&mut browser, "openid email offline_access").await;
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+
+    // They show another one since. The app hears of it with the next refresh, and goes on knowing the first.
+    let later = "UPDATE person_emails SET address = 'Later@example.com';
+        UPDATE memberships SET address = 'Later@example.com', address_said = true";
+    let later = format!("SET session_replication_role = replica; {later}");
+    server.database.run(&later).await;
+    let id = app.id.to_string();
+    let fields = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+        ("client_id", &id),
+        ("client_secret", app.secret.as_ref().unwrap()),
+    ];
+    // The second time the same token is answered again, as to an app that did not get the first answer.
+    for _ in 0..2 {
+        let new = server.browser().send_form("/oauth/token", &fields).await;
+        assert_eq!(new.status, 200, "{}", new.body);
+        let said = claims(&server, &app, &new.json()["id_token"], "JWT").await;
+        assert_eq!(said["email"], "Later@example.com");
+        let kept = kept_as_told(&server).await;
+        assert!(kept.contains("later@example.com"), "{kept}");
+        server.database.run("DELETE FROM told_addresses WHERE address = told_address(app_id, 'later@example.com')").await;
+    }
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+
+    // An app that knew them by an address before is told that one as their id, whatever it asks for.
+    server.database.run(forgets).await;
+    let kept = "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+        SELECT organization_id, id, (SELECT id FROM people), 'Old@example.com' FROM apps WHERE name = 'wiki'";
+    server.database.run(kept).await;
+    opens(&mut browser, "openid").await;
+    assert_eq!(kept_as_told(&server).await, "old@example.com");
+}
+
+/// Nobody is kept out of an app because it cannot be written down which address it is told.
+#[tokio::test]
+async fn an_app_is_told_an_address_also_where_it_cannot_be_written_down() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    let page = browser.get(&app.asking(&[("scope", ALL_SCOPES)])).await;
+    let tokens = app.tokens(&server, &app.code(&page)).await;
+    server.only_reads(true).await;
+    let page = userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(page.json()["email"], "robin@example.com");
+    let logged = server.logged().await;
+    assert!(logged.contains("address_told_not_noted"), "{logged}");
+    server.only_reads(false).await;
+    assert_eq!(kept_as_told(&server).await, "");
+    // It is written down as soon as it can be.
+    userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(kept_as_told(&server).await, "robin@example.com");
+}
+
 /// Changes the owner's address, as an admin would.
 async fn write(browser: &mut Browser, server: &Server, address: &str) {
     let member = "SELECT m.id FROM memberships m JOIN organizations o ON o.id = m.organization_id

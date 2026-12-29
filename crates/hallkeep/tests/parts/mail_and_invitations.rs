@@ -13,6 +13,8 @@ PATCH  /api/v1/organizations/{organization}/people/{person}               manage
 GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/departure     read_audit_log
+GET    /api/v1/organizations/{organization}/people/{person}/name          read_audit_log
+DELETE /api/v1/organizations/{organization}/people/{person}/name          manage_people
 PUT    /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
 GET    /api/v1/organizations/{organization}/leaving                       read
@@ -36,7 +38,7 @@ DELETE /api/v1/organizations/{organization}/mail                          change
                 'invitations', '[]'::jsonb, 'log_since', '2026-01-10T09:30:00Z', 'unread', '[]'::jsonb)
             FROM memberships WHERE organization_id = '{organization}' AND name LIKE 'admin%'",
     ],
-    held: 6,
+    held: 8,
     headers: &[
         "change_mail If-Match",
         "change_person If-Match",
