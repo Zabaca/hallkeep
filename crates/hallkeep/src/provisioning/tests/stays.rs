@@ -6,6 +6,8 @@ use super::leaving::is_open;
 use super::yes::one;
 use super::*;
 
+const OPEN: &str = "SELECT count(*) FROM jobs WHERE kind = 'settle_account' AND done_at IS NULL";
+
 const KIM: &str = "shared@example.com";
 
 /// How somebody has the app without this organization.
@@ -331,6 +333,8 @@ async fn an_account_is_given_to_nobody_when_it_is_used_again_right_before() {
             let before = one(&peer, &id).await;
             let has_come = AtomicBool::new(false);
             let way = Way::new(&peer, async |now, method| {
+                let is_first = !has_come.load(Ordering::Relaxed);
+                assert!(is_first || method == Method::Get, "{what}: sent after that");
                 if now == at && method == Method::Get {
                     world.has_it_elsewhere(Through::AnotherOrganization).await;
                     has_come.store(true, Ordering::Relaxed);
@@ -347,6 +351,8 @@ async fn an_account_is_given_to_nobody_when_it_is_used_again_right_before() {
                 WHERE m.name = 'admin' AND k.account_id IS NOT NULL";
             if one(&peer, &id).await == before {
                 assert_eq!(world.value(given).await, "0", "{what}");
+                // The yes is over at once, and comes to no end of its own.
+                assert_eq!(world.value(OPEN).await, "0", "{what}");
             } else {
                 // It was sent before that, and only read after it.
                 assert!(way.asked.load(Ordering::Relaxed) > 0 && at > 1, "{what}");

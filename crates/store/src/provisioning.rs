@@ -519,7 +519,7 @@ pub(crate) use tests::every_change;
 mod tests {
     use std::sync::Arc;
 
-    use hallkeep_core::provisioning::{Everybody, ExternalIds, Ways};
+    use hallkeep_core::provisioning::{Everybody, ExternalIds, Found, Ways};
     use hallkeep_core::{
         ApprovalFailure, KnownKind, Management as _, NotAllowed, Risk, Role, Thing,
     };
@@ -889,6 +889,18 @@ mod tests {
         // Somebody has said since that it is Robin's.
         knows(robin, "8").await;
         assert_eq!(had().await, [one(robin, "7")]);
+        // Found again it is as it was, and when it is gone nobody had it.
+        for (found, still) in [
+            (Found::There("7"), vec![one(robin, "7")]),
+            (Found::Gone, Vec::new()),
+        ] {
+            let was = store.to_settle(a.organization, a.app, robin).await;
+            let was = was.unwrap().unwrap();
+            let kept = store.keep_found(a.organization, a.app, &was, found).await;
+            assert!(kept.unwrap());
+            assert_eq!(had().await, still);
+        }
+        knows(robin, "8").await;
         store.remove_provisioning(&by, &app, None).await.unwrap();
         let there = "SELECT string_agg(to_jsonb(o)::text, ' ') FROM accounts_once_known o";
         let there = fixture.database.value(there).await;
