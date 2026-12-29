@@ -9,7 +9,7 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
-use url::{Host, Url};
+use url::{Host, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::{
@@ -244,6 +244,49 @@ pub fn saml_server(address: &str) -> String {
         None | Some(80 | 443) => host,
         Some(port) => format!("{host}:{port}"),
     }
+}
+
+/// Where at its server an address is, however it is written: without its query, the slash at its end and what
+/// follows a `;`, and with capitals, percent signs, `\\` and dots as most servers read them. Of some that are
+/// written strangely one server makes another place than the next, so of two that differ here it is not known
+/// that they are two. An app that tells its organizations apart by the query is one place.
+///
+/// Like [`saml_server`], it is only for whether an app can be in the place of another.
+pub fn saml_place(address: &str) -> String {
+    let server = saml_server(address);
+    let Ok(url) = Url::parse(address) else {
+        return server;
+    };
+    let mut steps: Vec<String> = Vec::new();
+    for raw in url.path().split('/') {
+        let raw = raw.split(';').next().unwrap_or_default();
+        for step in decoded(raw).to_lowercase().split(['/', '\\']) {
+            match step.split(';').next().unwrap_or_default().trim() {
+                "" | "." => {}
+                ".." => drop(steps.pop()),
+                step => steps.push(step.to_owned()),
+            }
+        }
+    }
+    format!("{server}/{}", steps.join("/"))
+}
+
+/// Without percent signs, also where they stand for others.
+fn decoded(text: &str) -> String {
+    const MOST: usize = 3;
+    let mut text = text.to_owned();
+    for _ in 0..MOST {
+        // These three stand for themselves in a path.
+        let plain = text.replace('+', "%2B").replace('&', "%26");
+        let plain = plain.replace('=', "%3D");
+        let once = form_urlencoded::parse(plain.as_bytes()).next();
+        let once = once.map(|(name, _)| name.into_owned()).unwrap_or_default();
+        if once == text {
+            break;
+        }
+        text = once;
+    }
+    text
 }
 
 /// An IPv4 address can be written as one of IPv6 (`::ffff:192.0.2.7`), and a browser goes to the same server.
@@ -905,6 +948,44 @@ mod tests {
             "",
         ] {
             assert_ne!(saml_server(another), saml_server(NOTES), "{another}");
+        }
+    }
+
+    #[test]
+    fn one_place_is_written_in_many_ways() {
+        const NOTES: &str = "https://notes.example.com/sso/saml";
+        for same in [
+            "https://notes.example.com/sso/saml/",
+            "https://notes.example.com/sso/saml?x=1",
+            "https://notes.example.com/sso/saml#here",
+            "https://notes.example.com:443/sso/saml",
+            "http://NOTES.example.com./SSO/Saml",
+            "https://notes.example.com//sso//saml",
+            "https://notes.example.com/sso/x/../saml",
+            "https://notes.example.com/sso/x/%2e%2e/./saml",
+            "https://notes.example.com/sso/s%61ml",
+            "https://notes.example.com/sso/s%2561ml",
+            "https://notes.example.com/sso%2Fsaml",
+            "https://notes.example.com/sso%5Csaml",
+            "https://notes.example.com\\sso\\saml",
+            "https://notes.example.com/sso;x=1/saml;y",
+            "https://notes.example.com/sso/saml%3By",
+            "https://notes.example.com/sso/saml%20",
+        ] {
+            assert_eq!(saml_place(same), saml_place(NOTES), "{same}");
+        }
+        for another in [
+            "https://notes.example.com/sso",
+            "https://notes.example.com/saml",
+            "https://notes.example.com/sso/saml/2",
+            "https://notes.example.com/sso/sam+l",
+            "https://notes.example.com/sso/saml&",
+            "https://notes.example.com/sso/saml=1",
+            "https://notes.example.com:8443/sso/saml",
+            "https://other.example.com/sso/saml",
+            "saml",
+        ] {
+            assert_ne!(saml_place(another), saml_place(NOTES), "{another}");
         }
     }
 

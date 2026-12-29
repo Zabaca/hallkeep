@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use hallkeep_core::{
     Acting, AppId, MembershipId, NotAllowed, OrganizationId, Role, SamlAccount, SamlApp,
     SamlAppBefore, SamlAppNow, SamlChange, SamlConnection, SamlDoes, SamlFailure, SamlMove,
-    SamlNaming, saml_server,
+    SamlNaming, saml_place, saml_server,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -366,18 +366,36 @@ impl Tx<InOrganization> {
 
     /// The highest role of whoever was known to one of these and is nobody there with this change: another account
     /// under the same id, as that was said just now; the app itself, when it gets another id; and one with another
-    /// id, at an address that the app gets. An app knows whoever it was told of, under whatever id it had then, as
+    /// id, at an address that the app gets, however it is written. An app knows whoever it was told of, under whatever id it had then, as
     /// [`Tx::known_by_name`] has it, and here those who have left are among them. Nobody here reaches somebody who
     /// never belonged here, so for them it is an owner's.
+    ///
+    /// So it is where two are said to be two accounts and take answers in one place, whether anybody is known there
+    /// yet or not.
     async fn role_to_set_aside(&mut self, shares: &SamlShares) -> Result<Role> {
         let is = &shares.is;
         let gets_id = shares.had_id() != Some(&*is.id);
         let had = shares.had.as_ref();
-        let gets = is
-            .addresses
-            .iter()
-            .filter(|one| gets_id || !had.is_some_and(|had| had.has_address(&one.address)));
-        let gets: Vec<_> = gets.map(|one| one.address.clone()).collect();
+        let places = |of: &SamlConnection| -> HashSet<_> {
+            let each = of.addresses.iter();
+            each.map(|one| saml_place(&one.address)).collect()
+        };
+        let all = places(is);
+        let mut gets = all.clone();
+        if let Some(had) = had.filter(|_| !gets_id) {
+            let had = places(had);
+            gets.retain(|one| !had.contains(one));
+        }
+        // Whoever comes to that one later is known there alone, and nobody would be asked about them then.
+        let others = self.where_those_are(&shares.apart).await?;
+        if others.iter().any(|one| all.contains(&saml_place(one))) {
+            return Ok(Role::Owner);
+        }
+        let mut there = Vec::new();
+        if !gets.is_empty() {
+            there = self.saml_addresses_ever().await?;
+            there.retain(|one| gets.contains(&saml_place(one)));
+        }
         let known: Vec<Option<Uuid>> = sqlx::query_scalar(
             "SELECT DISTINCT m.id FROM saml_app_ids k
             JOIN saml_names n ON n.organization_id = $1 AND n.app_id = k.app_id
@@ -391,7 +409,7 @@ impl Tx<InOrganization> {
         .bind(&is.id)
         .bind(each(&shares.apart, |one| one.as_uuid()))
         .bind(gets_id)
-        .bind(gets)
+        .bind(there)
         .fetch_all(self.connection())
         .await?;
         if known.contains(&None) {
@@ -412,7 +430,7 @@ impl Tx<InOrganization> {
     ) -> Result<()> {
         let SamlShares { app, is, over, .. } = shares;
         let addresses = each(&is.addresses, |one| one.address.clone());
-        let same = self.at_the_same_server(app.id, &addresses).await?;
+        let same = self.at_the_same_server(&addresses).await?;
         let rows = sqlx::query(
             "SELECT k.app_id AS id, coalesce(a.name::text, k.name, '') AS name,
                 coalesce(a.title::text, k.title, '') AS title, k.entity_id, k.addresses, k.attributes,
@@ -451,25 +469,35 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await
     }
 
-    /// The addresses that other apps have or had at a server where one of these is.
-    async fn at_the_same_server(
-        &mut self,
-        app: AppId,
-        addresses: &[String],
-    ) -> Result<Vec<String>> {
+    /// The addresses that apps have or had at a server where one of these is.
+    async fn at_the_same_server(&mut self, addresses: &[String]) -> Result<Vec<String>> {
         let servers: Vec<_> = addresses.iter().map(|one| saml_server(one)).collect();
-        let all: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT unnest(addresses) FROM saml_app_ids
-            WHERE organization_id = $1 AND app_id <> $2",
+        let mut all = self.saml_addresses_ever().await?;
+        all.retain(|one| servers.contains(&saml_server(one)));
+        Ok(all)
+    }
+
+    /// Where these take answers now.
+    async fn where_those_are(&mut self, apps: &[AppId]) -> Result<Vec<String>> {
+        let all = sqlx::query_scalar(
+            "SELECT address FROM saml_addresses WHERE organization_id = $1 AND app_id = ANY ($2)",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
+        .bind(each(apps, |app| app.as_uuid()))
         .fetch_all(self.connection())
         .await?;
-        let all = all.into_iter();
-        Ok(all
-            .filter(|one| servers.contains(&saml_server(one)))
-            .collect())
+        Ok(all)
+    }
+
+    /// Where any app of the organization takes or took answers.
+    async fn saml_addresses_ever(&mut self) -> Result<Vec<String>> {
+        let all = sqlx::query_scalar(
+            "SELECT DISTINCT unnest(addresses) FROM saml_app_ids WHERE organization_id = $1",
+        )
+        .bind(self.organization())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(all)
     }
 }
 
@@ -1739,6 +1767,83 @@ mod tests {
                 assert_eq!(did, Ok(()), "{how:?}, left {leaves}");
             }
         }
+    }
+
+    /// Refusal R44. An address is the one that it is, however it is written.
+    #[tokio::test]
+    async fn an_address_that_is_written_otherwise_is_the_same_place() {
+        let fixture = shown().await;
+        let store = &fixture.store;
+        let (by, owner, _) = notes_of_an_owner(&fixture, false).await;
+        let other = |to: &str| new("other", connection("https://other.example.com", to));
+        for to in [
+            "https://notes.example.com/saml/",
+            "https://notes.example.com/saml?x=1",
+            "https://NOTES.example.com:443/SAML",
+            "https://notes.example.com/s%61ml",
+        ] {
+            let added = add(store, &by, &other(to)).await.map(drop);
+            assert_eq!(added, Err(NotAllowed::AboveOwnRole.into()), "{to}");
+        }
+        // Another place at the same server is another app's, and it goes there from its own.
+        let own = other("https://notes.example.com/own");
+        let own = add(store, &by, &own).await.unwrap();
+        let own = Ref::Id(own.app.id);
+        let there = answers_at("https://notes.example.com/saml/");
+        let moved = store.change_saml_app(&by, &own, None, &there).await;
+        assert_eq!(moved.map(drop), Err(NotAllowed::AboveOwnRole.into()));
+        let moved = store.change_saml_app(&owner, &own, None, &there).await;
+        moved.unwrap();
+        // Once it is there, it is no news how that is written.
+        let again = answers_at("https://notes.example.com/saml?x=1");
+        let again = store.change_saml_app(&by, &own, None, &again).await;
+        again.unwrap();
+    }
+
+    /// Refusal R44. Whoever comes later to one of two accounts is known to that one alone. So where both take
+    /// answers in one place an owner says that they are two, before anybody is known and whichever says it.
+    #[tokio::test]
+    async fn two_accounts_in_one_place_are_two_by_an_owners_word() {
+        const THERE: &str = "https://notes.example.com/saml?x=1";
+        let above = Error::from(NotAllowed::AboveOwnRole);
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        is_owner(&fixture, &a.shared).await;
+        let (by, owner) = (admin(&fixture, a).await, inside(store, a, &a.shared).await);
+        let first = new("first", connection(ID, ANSWERS));
+        let first = Ref::Id(add(store, &by, &first).await.unwrap().app.id);
+        let mut second = new("second", connection(ID, THERE));
+        second.another_account = true;
+        let added = add(store, &by, &second).await.map(drop);
+        assert_eq!(added, Err(above.clone()));
+        // Elsewhere at the server it is none of the first. Neither gets to the other's place from there.
+        second.connection = connection(ID, "https://notes.example.com/elsewhere");
+        let second = Ref::Id(add(store, &by, &second).await.unwrap().app.id);
+        for (app, to) in [
+            (&second, THERE),
+            (&first, "https://notes.example.com/elsewhere/"),
+        ] {
+            let moves = SamlChange {
+                another_account: true,
+                ..answers_at(to)
+            };
+            let moved = store.change_saml_app(&by, app, None, &moves).await;
+            assert_eq!(moved.map(drop), Err(above.clone()), "{to}");
+        }
+        // Without that word it goes there, and is the first one as much as that is.
+        let there = answers_at(THERE);
+        let moved = store.change_saml_app(&by, &second, None, &there).await;
+        moved.unwrap();
+        let apart = SamlChange {
+            another_account: true,
+            ..SamlChange::default()
+        };
+        for app in [&first, &second] {
+            let said = store.change_saml_app(&by, app, None, &apart).await;
+            assert_eq!(said.map(drop), Err(above.clone()));
+        }
+        let said = store.change_saml_app(&owner, &second, None, &apart).await;
+        said.unwrap();
     }
 
     /// Refusal R44. Nobody here has a role that reaches somebody who belongs to another organization alone, so an
