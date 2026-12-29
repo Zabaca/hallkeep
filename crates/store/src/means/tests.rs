@@ -2620,10 +2620,41 @@ async fn nobody_comes_in_by_an_account_that_a_recovery_removes() {
     send(&fixture, Some(a), LINK).await;
     comes_as_it_goes(&fixture, a.outside, "0042", async {
         let recovery = RecoverWith {
-            keeps_old: false,
+            keeps_old: Some(false),
             ..recover_with(a.member.person, a_passkey(9))
         };
         assert!(store.recover(&recovery, now()).await.unwrap().is_some());
     })
     .await;
+}
+
+/// Refusal: an account at another server is something from before, so it does not stay without a question either.
+#[tokio::test]
+async fn an_account_that_is_connected_is_asked_about() {
+    use crate::outside_people::tests::connects;
+
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let person = a.member.person;
+    fixture.database.run("DELETE FROM outside_people").await;
+    let done = connects(store, &a.member, a.outside, "0042").await;
+    assert_eq!(done, hallkeep_core::Connected::Done);
+    let brought = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM passkeys; DELETE FROM passwords; DELETE FROM second_steps; DELETE FROM known_elsewhere;
+        INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+            SELECT organization_id, id, person_id, 'authentik', '1', 'one', true FROM memberships
+            WHERE person_id = '{}' AND organization_id = '{}'",
+        person.as_uuid(),
+        a.organization
+    );
+    fixture.database.run(&brought).await;
+    send(&fixture, Some(a), LINK).await;
+    let recovery = RecoverWith {
+        keeps_old: None,
+        ..recover_with(person, a_passkey(9))
+    };
+    assert_eq!(store.recover(&recovery, now()).await, Ok(None));
+    fixture.database.run("DELETE FROM outside_people").await;
+    assert!(store.recover(&recovery, now()).await.unwrap().is_some());
 }
