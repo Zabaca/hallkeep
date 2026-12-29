@@ -1834,6 +1834,15 @@
       },
       "AreKnownAgain": {
         "properties": {
+          "no_ids_until": {
+            "description": "Until when no id can be kept for this app, since it was open to another organization within the last day.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "people": {
             "description": "In the order in which they were sent.",
             "items": {
@@ -1843,7 +1852,8 @@
           }
         },
         "required": [
-          "people"
+          "people",
+          "no_ids_until"
         ],
         "type": "object"
       },
@@ -15549,6 +15559,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "no_ids_until": null,
                   "people": [
                     {
                       "known": "same",

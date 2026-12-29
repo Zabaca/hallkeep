@@ -1918,11 +1918,18 @@ impl Move {
         self.server.database.run(other).await;
     }
 
-    async fn closes_to_southwind(&self) {
-        let closed = "UPDATE app_sessions SET ended_at = now() WHERE organization_id <>
-                (SELECT organization_id FROM apps WHERE name = 'wiki');
-            DELETE FROM app_organizations WHERE organization_id <> served_organization_id";
-        self.server.database.run(closed).await;
+    /// As its owner closes it.
+    async fn closes_to_southwind(&mut self) {
+        let here = "/api/v1/organizations/northwind-dental/apps/wiki/organizations";
+        let open = self.owner.0.get(here).await.json();
+        let open = open["items"].as_array().unwrap().iter();
+        let mut open = open.map(|one| one["id"].as_str().unwrap());
+        let own = self
+            .value("SELECT id FROM organizations WHERE name = 'northwind-dental'")
+            .await;
+        let other = open.find(|one| *one != own).unwrap();
+        let closed = self.owner.0.delete(&format!("{here}/{other}")).await;
+        assert!((200..300).contains(&closed.status), "{}", closed.body);
     }
 
     /// Max, signed in.
@@ -1980,8 +1987,9 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
             let of = |line: &&str| names.iter().any(|name| line.contains(name));
             let lines: Vec<_> = page.lines().filter(of).map(ToOwned::to_owned).collect();
             let (_, _, mut check) = there.checks(&key, "wiki");
-            // That it is open to others is said of the app, and no more once it is closed.
+            // That it is open to others is said of the app, and until when none is kept once it is closed.
             check["other_organizations"].take();
+            check["no_ids_until"].take();
             let read = (lines, check);
             assert_eq!(*before.get_or_insert_with(|| read.clone()), read);
         }
@@ -2000,52 +2008,69 @@ async fn a_sign_in_name_stays_for_everybody_once_an_app_is_open_to_others() {
     }
 }
 
-/// Refusal R41: who came to an app from another organization is told to nobody here when the ids are kept, neither
-/// by a name nor by who is left out. After a day it goes on.
+/// Refusal R41: who came to an app from another organization, and whether anybody did, is told to nobody here when the
+/// ids are kept. The page, `check` and the command say one time, a day after the closing, and after it they go on.
 #[tokio::test(flavor = "multi_thread")]
-async fn that_an_app_was_opened_from_elsewhere_is_said_of_the_app_alone() {
-    let mut there = Move::of_three().await;
-    // They are brought, and the app is made after that, so no id is kept yet.
-    let id = there.agreed().await;
-    let folder = tempfile::tempdir().unwrap();
-    let folder = folder.path().join("from-authentik");
-    there.brings(&id, &format!("--into {}", folder.display()));
-    there.applies(&folder).await;
-    let key = there.key().await;
-    there.opens_to_southwind().await;
-    let mut max = there.max().await;
-    there.opens_from(&mut max, "southwind").await;
-    there.closes_to_southwind().await;
-
-    let (id, path) = there.asks();
-    there.says_yes(&path).await;
-    let done = there.brings(&id, "");
-    let wiki = &done["apps"][0];
-    assert_eq!(wiki["code"], "app_serves_others", "{wiki:#}");
-    assert_eq!((&wiki["kept"], &wiki["of"]), (&json!(0), &json!(3)));
-    assert_eq!(wiki["not_kept"], json!([]));
-    let fix = wiki["fix"].as_str().unwrap();
-    assert!(fix.contains("try again a day after"), "{fix}");
-    let kept = "SELECT count(*) FROM audit_log WHERE kind = 'app_person_id_kept'";
-    assert_eq!(there.value(kept).await, "0");
-    let (exit, _, check) = there.checks(&key, "wiki");
-    assert_eq!(exit, 11, "{check:#}");
-    let (_, path) = there.asks();
-    let page = there.owner.0.get(&path).await.body;
-    for name in THREE {
-        assert!(!wiki.to_string().contains(name), "{wiki:#}");
-        // What is said of one of them is said of all.
-        for text in [&page, &check.to_string()] {
-            let times = |name| text.matches(name).count();
-            assert_eq!(times(name), times(THREE[0]), "{name}: {text}");
+async fn that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here() {
+    for opens in [false, true] {
+        let mut there = Move::of_three().await;
+        // They are brought, and the app is made after that, so no id is kept yet.
+        let id = there.agreed().await;
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("from-authentik");
+        there.brings(&id, &format!("--into {}", folder.display()));
+        there.applies(&folder).await;
+        let key = there.key().await;
+        there.opens_to_southwind().await;
+        if opens {
+            let mut max = there.max().await;
+            there.opens_from(&mut max, "southwind").await;
         }
-    }
+        there.closes_to_southwind().await;
 
-    let day =
-        "SET session_replication_role = replica; DELETE FROM auth_codes; DELETE FROM app_sessions";
-    there.server.database.run(day).await;
-    let (id, path) = there.asks();
-    there.says_yes(&path).await;
-    let done = there.brings(&id, "");
-    assert_eq!(done["apps"][0]["kept"], 3, "{done:#}");
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        there.says_yes(&path).await;
+        let done = there.brings(&id, "");
+        let wiki = &done["apps"][0];
+        assert_eq!(wiki["code"], "app_served_others", "{wiki:#}");
+        assert_eq!((&wiki["kept"], &wiki["of"]), (&json!(0), &json!(3)));
+        assert_eq!(wiki["not_kept"], json!([]));
+        let kept = "SELECT count(*) FROM audit_log WHERE kind = 'app_person_id_kept'";
+        assert_eq!(there.value(kept).await, "0");
+        let (exit, _, check) = there.checks(&key, "wiki");
+        assert_eq!(exit, 11, "{check:#}");
+        let until = check["no_ids_until"].as_str().unwrap();
+        let form = &time::format_description::well_known::Rfc3339;
+        let until = OffsetDateTime::parse(until, form).unwrap();
+        let said = hallkeep_core::day_and_time(until);
+        assert!(
+            wiki["fix"].as_str().unwrap().contains(&said),
+            "{said}: {wiki:#}"
+        );
+        let of_wiki = format!("What Wiki knows people by is not copied before {said}");
+        assert!(page.contains(&of_wiki), "{page}");
+        // What is said of one of them is said of all.
+        for text in [&page, &check.to_string(), &wiki.to_string()] {
+            let times = THREE.map(|name| text.matches(name).count());
+            assert_eq!(times, [times[0]; 3], "{text}");
+        }
+
+        let day = "SET session_replication_role = replica;
+            UPDATE audit_log SET at = at - interval '1442 minutes' WHERE kind = 'app_closed_to'";
+        there.server.database.run(day).await;
+        let (id, path) = there.asks();
+        assert!(
+            !there
+                .owner
+                .0
+                .get(&path)
+                .await
+                .body
+                .contains("is not copied before")
+        );
+        there.says_yes(&path).await;
+        let done = there.brings(&id, "");
+        assert_eq!(done["apps"][0]["kept"], 3, "{opens}: {done:#}");
+    }
 }

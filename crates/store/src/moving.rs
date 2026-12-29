@@ -5,11 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout, AskedAgain, Beside,
-    Brought, CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp, IdsLookedAt, KeptId,
-    KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move, MoveId, MoveRefused,
-    MoveShown, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId,
-    Ref, Role, Thing, Through, WhyLoginStays, WhyStays, can_be_called, who_waits_in_vain,
+    Acting, Actor, AllKnownAgain, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
+    AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp,
+    IdsLookedAt, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move,
+    MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits,
+    Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays, WhyStays, can_be_called,
+    who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -249,6 +250,32 @@ impl Store {
             });
             let came = came.collect();
             Ok((tx, came))
+        })
+        .await
+    }
+
+    /// Until when no id is kept for the apps that were open to others a short while ago, by their names.
+    pub async fn no_ids_until(
+        &self,
+        of: OrganizationId,
+    ) -> Result<BTreeMap<String, OffsetDateTime>> {
+        self.in_organization(of, |mut tx| async move {
+            let closed = tx.closed_lately(None).await?;
+            let ids: Vec<Uuid> = closed.keys().copied().collect();
+            // One that is open to somebody else still is not one of these.
+            let names: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT a.id, a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = ANY($2)
+                    AND NOT EXISTS (SELECT FROM app_organizations o
+                        WHERE o.organization_id = $1 AND o.app_id = a.id AND o.served_organization_id <> $1)",
+            )
+            .bind(tx.organization())
+            .bind(ids)
+            .fetch_all(tx.connection())
+            .await?;
+            let named = names.into_iter();
+            let named = named.filter_map(|(id, name)| Some((name, *closed.get(&id)?)));
+            let named = named.collect();
+            Ok((tx, named))
         })
         .await
     }
@@ -565,8 +592,7 @@ impl Store {
                 Err(error) if error == missing(Thing::App) => return Ok((tx, None)),
                 Err(error) => return Err(error),
             };
-            let (mut tx, refused) = tx.keeps_no_ids(id).await?;
-            if let Some(refused) = refused {
+            if let Some(refused) = tx.keeps_no_ids(id).await? {
                 return Ok((tx, Some(Err(refused))));
             }
             let mut looked = IdsLookedAt::default();
@@ -618,8 +644,7 @@ impl Store {
                 .bind(id.as_uuid())
                 .execute(tx.connection())
                 .await?;
-            let (mut tx, refused) = tx.keeps_no_ids(id).await?;
-            if let Some(refused) = refused {
+            if let Some(refused) = tx.keeps_no_ids(id).await? {
                 return Ok((tx, Err((None, refused))));
             }
             let new = match tx.ids_to_keep(id, known).await? {
@@ -1078,10 +1103,9 @@ impl Tx<InOrganization> {
 
     /// Why no id can be kept for this app at all.
     ///
-    /// Whoever opened it through another organization is known to it by the id that all apps are told, and cannot
-    /// have another. That is seen as long as their sign-ins are kept, also when it is closed to that one by now. It is
-    /// said of the app and never of one person: who of the members here belongs to another one is not told here.
-    async fn keeps_no_ids(mut self, app: AppId) -> Result<(Self, Option<MoveRefused>)> {
+    /// Who opened it through another organization cannot be seen from this one. Nor is it said by whether an id is
+    /// kept, so it goes by the closing alone.
+    async fn keeps_no_ids(&mut self, app: AppId) -> Result<Option<MoveRefused>> {
         let (uses_saml, serves_others): (bool, bool) = sqlx::query_as(
             "SELECT EXISTS (SELECT FROM saml_connections WHERE organization_id = $1 AND app_id = $2),
                 EXISTS (SELECT FROM app_organizations
@@ -1091,28 +1115,47 @@ impl Tx<InOrganization> {
         .bind(app.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        if uses_saml {
-            return Ok((self, Some(MoveRefused::UsesSaml)));
-        }
-        if serves_others {
-            return Ok((self, Some(MoveRefused::ServesOthers)));
-        }
-        self.only_by_index().await?;
-        let organization = OrganizationId::from_uuid(self.organization());
-        let mut everywhere = self.enter(System::FindToken).await?;
-        // Those that are over and those that are not have an index each.
-        let was_opened: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM app_sessions
-                    WHERE app_id = $1 AND organization_id <> $2 AND ended_at IS NULL)
-                OR EXISTS (SELECT FROM app_sessions
-                    WHERE app_id = $1 AND organization_id <> $2 AND ended_at IS NOT NULL)",
+        Ok(match (uses_saml, serves_others) {
+            (true, _) => Some(MoveRefused::UsesSaml),
+            (_, true) => Some(MoveRefused::ServesOthers),
+            _ => {
+                let until = self.closed_lately(Some(app)).await?;
+                until
+                    .get(&app.as_uuid())
+                    .copied()
+                    .map(MoveRefused::ServedOthers)
+            }
+        })
+    }
+
+    /// The apps that were closed to another organization within the last day, each with the end of the day after the
+    /// last closing. The log has it, whichever of the two closed it, and nothing that the other one does makes it
+    /// longer. An offer that was taken back before its answer is written there in the same way: then the last that the
+    /// log has of the two before it is the offer.
+    async fn closed_lately(&mut self, app: Option<AppId>) -> Result<HashMap<Uuid, OffsetDateTime>> {
+        // Up to the full minute, as it is said.
+        let rows: Vec<(Uuid, OffsetDateTime)> = sqlx::query_as(
+            "SELECT app, until FROM (
+                SELECT (l.details #>> '{app,id}')::uuid AS app,
+                    max(date_trunc('minute', l.at + interval '1 day 1 minute')) AS until
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'app_closed_to' AND l.at > now() - interval '25 hours'
+                    AND ($2::uuid IS NULL OR l.details #>> '{app,id}' = $2::text)
+                    AND l.details #>> '{organization,id}' <> $1::text
+                    AND (SELECT o.kind FROM audit_log o
+                        WHERE o.organization_id = $1 AND o.kind IN ('app_offered', 'app_offer_answered')
+                            AND o.id < l.id AND o.details #>> '{app,id}' = l.details #>> '{app,id}'
+                            AND coalesce(o.details #>> '{to,id}', o.details #>> '{by,id}')
+                                = l.details #>> '{organization,id}'
+                        ORDER BY o.id DESC LIMIT 1) IS DISTINCT FROM 'app_offered'
+                GROUP BY 1) AS closed
+            WHERE until > now()",
         )
-        .bind(app.as_uuid())
-        .bind(organization.as_uuid())
-        .fetch_one(everywhere.connection())
+        .bind(self.organization())
+        .bind(app.map(AppId::as_uuid))
+        .fetch_all(self.connection())
         .await?;
-        let tx = everywhere.in_organization(organization).await?;
-        Ok((tx, was_opened.then_some(MoveRefused::ServesOthers)))
+        Ok(rows.into_iter().collect())
     }
 
     /// Those of these members of whom the app was told from here.
@@ -1139,7 +1182,7 @@ impl Tx<InOrganization> {
         mut self,
         app: AppId,
         asked: &[AskedAgain],
-    ) -> Result<(Self, Vec<KnownAgain>)> {
+    ) -> Result<(Self, AllKnownAgain)> {
         /// Whose membership it is, and the id that is kept for the app. Then who they were there, and what they signed
         /// in as, if the app is told that.
         type Kept = (Uuid, Option<String>, Option<String>, Option<String>);
@@ -1186,8 +1229,13 @@ impl Tx<InOrganization> {
                 None => KnownAgain::NoneKept,
             })
         };
-        let judged = asked.iter().map(judge).collect::<Result<_>>()?;
-        Ok((self, judged))
+        let each = asked.iter().map(judge).collect::<Result<_>>()?;
+        let no_ids_until = match self.keeps_no_ids(app).await? {
+            Some(MoveRefused::ServedOthers(until)) => Some(until),
+            _ => None,
+        };
+        let known = AllKnownAgain { each, no_ids_until };
+        Ok((self, known))
     }
 
     /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
@@ -1479,8 +1527,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 pub(crate) mod tests {
     use hallkeep_core::{
         Acting, FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey,
-        NewMeans, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy, StartedBy,
-        ToldThere, UNUSED_PASSWORD_LASTS, decide_key,
+        NewMeans, OfferId, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy,
+        StartedBy, ToldThere, UNUSED_PASSWORD_LASTS, decide_key,
     };
     use sqlx::Executor;
     use time::Duration;
@@ -1715,14 +1763,35 @@ pub(crate) mod tests {
         }
 
         /// Nobody opened the app yet.
-        async fn nobody_opened_it_from(&self, organization: OrganizationId) {
-            let none = format!(
-                "SET session_replication_role = replica;
-                DELETE FROM last_opened WHERE organization_id = '{organization}';
-                DELETE FROM auth_codes;
-                DELETE FROM app_sessions WHERE organization_id = '{organization}'"
+        /// The app, offered to the other organization.
+        async fn offers(&self) -> OfferId {
+            let (a, b) = (&self.fixture.a, &self.fixture.b);
+            let by = Acting::operator(a.organization);
+            let app = Ref::Id(a.app);
+            let store = &self.fixture.store;
+            let offered = store
+                .offer_app(&by, &app, b.organization, None, now())
+                .await;
+            offered.unwrap().into_inner().id
+        }
+
+        /// As the page has it, and as whoever checks is told.
+        async fn until(&self) -> Option<OffsetDateTime> {
+            let (store, a) = (&self.fixture.store, &self.fixture.a);
+            let until = store.no_ids_until(a.organization).await.unwrap();
+            let by = Acting::operator(a.organization);
+            let known = store.known_again(&by, &Ref::Id(a.app), &[]).await.unwrap();
+            let until: Vec<_> = until.into_values().collect();
+            assert_eq!(until, Vec::from_iter(known.no_ids_until));
+            known.no_ids_until
+        }
+
+        async fn closed_ago(&self, minutes: i64) {
+            let ago = format!(
+                "SET session_replication_role = replica; UPDATE audit_log
+                SET at = now() - interval '{minutes} minutes' WHERE kind = 'app_closed_to'"
             );
-            self.fixture.database.run(none).await;
+            self.fixture.database.run(ago).await;
         }
 
         async fn nobody_opened_it(&self) {
@@ -2192,80 +2261,114 @@ pub(crate) mod tests {
         assert!(read < 200 * MANY, "{read}");
     }
 
-    /// Refusal: whoever opened the app through another organization is known to it by the id from here, also once it
-    /// is closed to that one, and gets no second. It is said of the app, whoever that was, and of nobody by name.
+    /// Refusal R41: what is kept after an app was closed to another organization is the same whether nobody opened it
+    /// from there, somebody who belongs here too, or somebody who does not. It names nobody, and the one time that is
+    /// said is that of the closing.
     #[tokio::test]
-    async fn whoever_opened_it_through_another_organization_gets_no_second_id() {
-        use hallkeep_core::{CodeTaken, Connections, Decision, decide_access};
-        let moving = Moving::begin().await;
-        let (fixture, store) = (&moving.fixture, &moving.fixture.store);
-        let (a, b, database) = (&fixture.a, &fixture.b, &fixture.database);
-        moving.came(&a.member, "1").await;
-        moving.came(&a.shared, "2").await;
-        let opens = async |through: &Side, who: &Member, hash: [u8; 32]| {
-            let served = Some(through.organization);
-            let decided = decide_access(store, who.person, a.app, served, who.session, now()).await;
-            let Decision::Granted(granted) = decided.unwrap() else {
-                panic!("no access")
-            };
-            let code = hallkeep_core::NewCode {
-                may_ask: false,
-                hash,
-                expires_at: now() + Duration::minutes(1),
-                redirect_address: "https://wiki.example.com/callback".to_owned(),
-                code_challenge: None,
-                nonce: None,
-                scopes: vec!["openid".to_owned()],
-                claims: hallkeep_core::ClaimsAsked::default(),
-                answers: None,
-            };
-            store.issue_code(granted, &code, now()).await.unwrap();
-            match store.take_code(a.app, a.organization, hash, now()).await {
-                Ok(CodeTaken::Taken(row)) => row.sign_in.profile.subject.clone(),
-                other => panic!("{other:?}"),
+    async fn an_app_that_was_open_to_others_tells_nobody_who_opened_it_from_there() {
+        for opens in ["nobody", "one of ours", "a stranger"] {
+            let moving = Moving::begin().await;
+            let (fixture, store) = (&moving.fixture, &moving.fixture.store);
+            let (a, b, database) = (&fixture.a, &fixture.b, &fixture.database);
+            for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+                moving.came(member, id).await;
             }
-        };
-        let by = Acting::operator(a.organization);
-        let both = [("1", "robin"), ("2", "kim")];
-        let mut first = None;
-        // The second of them belongs here too, and the first is a stranger to this organization.
-        for (at, who) in [(41, &b.member), (42, &b.shared)] {
             moving.nobody_opened_it().await;
-            fixture
-                .open_app(a.app, a.organization, b.organization)
-                .await;
-            let access = format!(
-                "INSERT INTO access (id, organization_id, app_id, membership_id)
-                VALUES (gen_random_uuid(), '{}', '{}', '{}') ON CONFLICT DO NOTHING",
-                b.organization, a.app, who.membership
-            );
-            database.run(access).await;
-            first = opens(b, who, [at; 32]).await;
-            // As the refusal says to.
-            let closed = store.close_app(&by, &Ref::Id(a.app), b.organization).await;
-            closed.unwrap();
-            for known in [&both[..], &both[..1], &both[1..]] {
-                let kept = moving.keep(known, false).await;
-                assert_eq!(kept, Err((None, MoveRefused::ServesOthers)), "{known:?}");
+            let ids = [("1", "robin"), ("2", "kim")];
+            let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+            let other = inside(store, b, &b.admin).await;
+            let offer = moving.offers().await;
+            store.accept_offer(&other, offer).await.unwrap();
+            let who = match opens {
+                "one of ours" => Some(&b.shared),
+                "a stranger" => Some(&b.member),
+                _ => None,
+            };
+            if let Some(who) = who {
+                let access = format!(
+                    "INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+                    b.organization, a.app, who.membership
+                );
+                database.run(access).await;
+                let through = Some(b.organization);
+                let opened = crate::oidc::tests::opened(store, a.app, who, through).await;
+                assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued), "{opens}");
             }
+            assert_eq!(moving.until().await, None, "{opens}");
+            // Whichever of the two closes it.
+            if opens == "nobody" {
+                store.close_app(&by, &app, b.organization).await.unwrap();
+            } else {
+                store.give_up_app(&other, a.app).await.unwrap();
+            }
+            for hours in [0, 23] {
+                moving.closed_ago(hours * 60).await;
+                let until = moving.until().await.unwrap();
+                let left = until - OffsetDateTime::now_utc();
+                let day = Duration::hours(24 - hours);
+                assert!(left > day - Duration::minutes(1), "{opens}: {left}");
+                assert!(left <= day + Duration::minutes(1), "{opens}: {left}");
+                let kept = moving.keep(&ids, true).await;
+                assert_eq!(
+                    kept,
+                    Err((None, MoveRefused::ServedOthers(until))),
+                    "{opens}"
+                );
+                assert_eq!(moving.count("app_person_ids").await, "0", "{opens}");
+            }
+            // The sign-ins from there can still be kept by then, and say nothing of anybody either.
+            moving.closed_ago(24 * 60 + 2).await;
+            assert_eq!(moving.until().await, None, "{opens}");
+            assert_eq!(moving.keep(&ids, true).await, Ok(()), "{opens}");
+            assert_eq!(moving.count("app_person_ids").await, "2", "{opens}");
         }
-        assert_eq!(opens(a, &a.shared, [43; 32]).await, first);
+    }
 
-        // The day after, as the refusal says, and not before.
-        moving.nobody_opened_it_from(a.organization).await;
-        for (ago, kept) in [(23, Err((None, MoveRefused::ServesOthers))), (25, Ok(()))] {
-            // The closing asks for their end, which the program does right after it.
-            let ends = store.end_sign_ins_to_app(b.organization, a.app, None);
-            ends.await.unwrap();
-            let ended = format!(
-                "SET session_replication_role = replica;
-                UPDATE app_sessions SET ended_at = now() - interval '{ago} hours'
-                WHERE ended_at IS NOT NULL"
-            );
-            database.run(ended).await;
-            store.remove_expired().await.unwrap();
-            assert_eq!(moving.keep(&both, false).await, kept, "{ago}");
-        }
+    /// What was open to nobody else holds nothing up: an offer that was taken back, also after an earlier closing, and
+    /// an app that is closed to its own organization.
+    #[tokio::test]
+    async fn an_offer_that_was_taken_back_holds_no_ids_up() {
+        let moving = Moving::begin().await;
+        let (store, a, b) = (&moving.fixture.store, &moving.fixture.a, &moving.fixture.b);
+        moving.came(&a.member, "1").await;
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        let other = inside(store, b, &b.admin).await;
+        let closes = async |to| {
+            store.close_app(&by, &app, to).await.unwrap();
+        };
+        moving.offers().await;
+        closes(b.organization).await;
+        assert_eq!(moving.until().await, None);
+
+        // Accepted once it counts, and an offer after that makes the day no longer and no shorter.
+        let offer = moving.offers().await;
+        store.accept_offer(&other, offer).await.unwrap();
+        closes(b.organization).await;
+        moving.closed_ago(60).await;
+        let until = moving.until().await;
+        assert!(until.is_some());
+        moving.offers().await;
+        assert_eq!(moving.until().await, until);
+        closes(b.organization).await;
+        assert_eq!(moving.until().await, until);
+        moving.closed_ago(24 * 60 + 2).await;
+        moving.offers().await;
+        closes(b.organization).await;
+        assert_eq!(moving.until().await, None);
+
+        // Nobody offered a customer anything, and it is one that the app was open to.
+        let customer = crate::customers::tests::customer(a.app, 1);
+        let made = hallkeep_core::Customers::make_customer(store, &by, &customer, None, now());
+        made.await.unwrap();
+        closes(customer.id).await;
+        assert!(moving.until().await.is_some());
+        moving.closed_ago(24 * 60 + 2).await;
+
+        closes(a.organization).await;
+        assert_eq!(moving.until().await, None);
+        moving.nobody_opened_it().await;
+        assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
     }
 
     /// Refusal: an app is never said to know somebody again whom it would take for somebody else, and what can still
@@ -2284,7 +2387,7 @@ pub(crate) mod tests {
             let there = if who == a.member.membership { "1" } else { "2" };
             let one = [asked(who, there, id, name)];
             let known = store.known_again(&by, &Ref::Id(a.app), &one).await;
-            known.map(|known| known[0])
+            known.map(|known| known.each[0])
         };
         let (one, two) = (a.member.membership, a.shared.membership);
         assert_eq!(ask(one, "kim", None).await, Ok(KnownAgain::NoneKept));
@@ -2306,19 +2409,16 @@ pub(crate) mod tests {
         let all = [(two, "lee"), (one, "x"), (two, "x")];
         let there = |who| if who == one { "1" } else { "2" };
         let all = all.map(|(who, id)| asked(who, there(who), id, None));
+        let known = store.known_again(&by, &Ref::Id(a.app), &all).await;
         assert_eq!(
-            store.known_again(&by, &Ref::Id(a.app), &all).await,
-            Ok(vec![
-                KnownAgain::Same,
-                KnownAgain::Another,
-                KnownAgain::Another
-            ])
+            known.unwrap().each,
+            [KnownAgain::Same, KnownAgain::Another, KnownAgain::Another]
         );
 
         // Somebody else there has the address of the first by now, and with it all that the app knows them by.
         let by_now = [asked(one, "3", "kim", None)];
         let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
-        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
+        assert_eq!(known.unwrap().each, [KnownAgain::SomebodyElse]);
 
         // Once it was told, what is the same stays so, and the rest is there for good.
         let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
@@ -2326,7 +2426,7 @@ pub(crate) mod tests {
         assert_eq!(ask(one, "kim", Some("1 there")).await, Ok(KnownAgain::Same));
         assert_eq!(ask(one, "x", None).await, Ok(KnownAgain::ToldAlready));
         let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
-        assert_eq!(known, Ok(vec![KnownAgain::SomebodyElse]));
+        assert_eq!(known.unwrap().each, [KnownAgain::SomebodyElse]);
         assert_eq!(
             ask(one, "kim", Some("another")).await,
             Ok(KnownAgain::ToldAlready)
@@ -2387,7 +2487,7 @@ pub(crate) mod tests {
             } else {
                 KnownAgain::NoneKept
             };
-            assert_eq!(before.as_ref().map(|all| all[0]), Ok(first));
+            assert_eq!(before.as_ref().map(|all| all.each[0]), Ok(first));
             fixture
                 .open_app(a.app, a.organization, b.organization)
                 .await;
@@ -2406,7 +2506,7 @@ pub(crate) mod tests {
             let opened = crate::oidc::tests::opened(store, a.app, &a.shared, own).await;
             assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
             let after = store.known_again(&by, &app, &all).await.unwrap();
-            assert_eq!(after[2], KnownAgain::ToldAlready);
+            assert_eq!(after.each[2], KnownAgain::ToldAlready);
         }
     }
 

@@ -2904,6 +2904,12 @@ export interface components {
             more: number;
         };
         AreKnownAgain: {
+            /**
+             * Format: date-time
+             * @description Until when no id can be kept for this app, since it was open to another organization within the last day.
+             * @example null
+             */
+            no_ids_until: string | null;
             /** @description In the order in which they were sent. */
             people: components["schemas"]["IsKnownAgain"][];
         };
@@ -12185,6 +12191,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "no_ids_until": null,
                      *       "people": [
                      *         {
                      *           "known": "same",

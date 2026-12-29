@@ -517,6 +517,7 @@ mod tests {
             lose_nothing: Default::default(),
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
+            no_ids_until: None,
         }];
         list
     }

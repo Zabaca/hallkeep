@@ -412,6 +412,7 @@ impl Reading {
             lose_nothing: BTreeSet::new(),
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
+            no_ids_until: None,
         };
         let ids = list.ids_of(&comes);
         let mut without = without(&ids);

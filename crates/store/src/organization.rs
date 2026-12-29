@@ -5,13 +5,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, AskedAgain, EndedOrganization,
-    Event, Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAgain,
-    KnownAt, Listed, MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method,
-    NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
-    OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
-    Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
-    Served, Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening,
+    AccessId, Acting, Actor, AllKnownAgain, AppId, AppRole, AppRoleChange, AppRow, AskedAgain,
+    EndedOrganization, Event, Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY,
+    KeyLowered, KnownAt, Listed, MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow,
+    Mention, Method, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp,
+    Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations,
+    Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange,
+    RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening,
     would_let_in,
 };
 use serde_json::Value;
@@ -269,7 +269,7 @@ impl Organizations for Store {
         by: &Acting,
         app: &Ref<AppId>,
         asked: &[AskedAgain],
-    ) -> Result<Vec<KnownAgain>> {
+    ) -> Result<AllKnownAgain> {
         self.read_one_moment(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             tx.key_is_for(by, app).await?;

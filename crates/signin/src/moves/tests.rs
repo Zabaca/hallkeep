@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
     AppComes, AppHere, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf,
-    KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere, PersonComes,
-    Rules, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    KeptId, KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere,
+    PersonComes, Rules, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -69,6 +69,7 @@ fn list(count: usize) -> MoveList {
             lose_nothing: BTreeSet::new(),
             kept_otherwise: Vec::new(),
             nobody_knows: Vec::new(),
+            no_ids_until: None,
         }],
         let_past: Vec::new(),
         unused_days: 90,
@@ -948,4 +949,37 @@ fn whoever_is_known_to_an_app_by_another_id_than_today_is_named() {
         ]
     );
     assert_eq!(of(&read, "kept-right-wiki").mark, None);
+}
+
+/// Refusal: of an app of which no id is kept yet it is not said that everybody finds their own things.
+#[test]
+fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
+    let mut list = list(4);
+    let until = time::macros::datetime!(2027-01-11 09:30 UTC);
+    let name = list.apps[0].name.get_or_insert("wiki".to_owned()).clone();
+    let kept = |who: std::ops::Range<usize>| {
+        let one = |at| KeptId {
+            app: name.clone(),
+            id_there: Some(id(at)),
+            name: String::new(),
+            address: String::new(),
+            called: format!("of {at}"),
+            is_here: true,
+            told: false,
+        };
+        who.map(one).collect::<Vec<_>>()
+    };
+    let untils = BTreeMap::from([(name.clone(), until)]);
+    list.set_no_ids_until(&untils, &kept(0..3));
+    let read = read_with_mail(&list);
+    let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
+    let says = says(&chapter.items);
+    assert_eq!(
+        says,
+        ["What Wiki knows people by is not copied before 11 January 2027 at 09:30 UTC"]
+    );
+    assert_eq!(chapter.items[0].mark, Some(Mark::BeforeSwitch));
+    // Where everybody has one already nothing is held up.
+    list.set_no_ids_until(&untils, &kept(0..4));
+    assert_eq!(list.apps[0].no_ids_until, None);
 }

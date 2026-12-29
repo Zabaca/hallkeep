@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use hallkeep_core::{
     AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, KeptOtherwise, MoveList,
     OwnerWaits, PersonComes, Rules, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    day_and_time,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -893,7 +894,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         };
         let loses_nobody = !list.is_told_another_login(app)
             && list.who_loses(app).next().is_none()
-            && list.knows_by_the_one_here(app).next().is_none();
+            && list.knows_by_the_one_here(app).next().is_none()
+            && app.no_ids_until.is_none();
         // Of one that nobody can open yet it would sound as if they could.
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
@@ -902,6 +904,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 ..Line::default()
             });
         }
+        items.extend(app.no_ids_until.map(|until| no_ids_before(app, until)));
         items.extend(kept_otherwise(app));
         items.extend(without(list, app));
         items.extend(nobody_knows(list, app));
@@ -1239,6 +1242,21 @@ fn kept_otherwise(app: &AppComes) -> impl Iterator<Item = Item> {
     let both = wrong.into_iter().chain(open);
     let both = both.map(|item| item.open().mark(Mark::BeforeSwitch));
     both.chain(right)
+}
+
+/// It goes by the closing alone, and says so of the app whoever came from there.
+fn no_ids_before(app: &AppComes, until: OffsetDateTime) -> Item {
+    let (title, until) = (&app.title, day_and_time(until));
+    Item {
+        says: format!("What {title} knows people by is not copied before {until}"),
+        ..Item::default()
+    }
+    .then("It was open to another organization a short while ago, and who opened it from there cannot be seen here.")
+    .then(format!(
+        "This yes does not change that. {title} must not be switched before it is copied: people could start from nothing in it. Whoever runs the move gives the command again after that time, and needs a new yes if this one is over by then."
+    ))
+    .open()
+    .mark(Mark::BeforeSwitch)
 }
 
 /// Those whom an app would not know again, when it knows others.
