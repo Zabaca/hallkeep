@@ -25,7 +25,9 @@ export const words = {
   when: "Change it when it ends soon, or when somebody may have the key that belongs to it.",
   make: "Make a new certificate",
   making: "Making…",
-  nobodyNotices: "Nobody notices: each app stays with the old one until you change it.",
+  /** passport-saml-metadata, as it comes, does it. */
+  notices:
+    "Each app stays with the old one until you change it, and people notice nothing. One kind of app is different: it reads our metadata again by itself and keeps only the last certificate. Then it lets nobody in until you change it here, so change that one first.",
   made: "A new certificate is there, and no app uses it yet.",
   use: "Begin to use it",
   using: "Beginning…",
@@ -33,7 +35,7 @@ export const words = {
   dropping: "Taking it away…",
   dropped: "The new certificate is gone. Nothing else is changed.",
   begun:
-    "The new certificate is made. Each app still uses the old one, so nothing is different for anybody yet.",
+    "The new certificate is made. Each app still uses the old one. If one lets nobody in from now on, it took the new certificate by itself: change that one first.",
   begunAlone: "The new certificate is made. No app used the old one.",
 
   how: (n: number, all: number, more: boolean) =>
@@ -88,8 +90,7 @@ export const words = {
   /** `one` is what it is called, when it is one alone. */
   know: (n: number, more: boolean, one: string | undefined) =>
     `I know that nobody gets in to ${one === undefined ? `these ${more ? "" : `${n} `}until each` : `${one} until it`} has the new one`,
-  knowNote:
-    "Whoever is in an app already stays in, and so does somebody who came in with the key.",
+  knowNote: "Whoever is in an app already stays in, and so does somebody who came in with the key.",
   tickFirst: "Tick this first.",
   allNow: (n: number, more: boolean, one: string | undefined) =>
     n === 0

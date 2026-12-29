@@ -4,6 +4,8 @@ export const words = {
     `Nobody of ${organization} has been sent to ${app}, as far as the log goes back.`,
   last: (who: string, app: string, organization: string, when: string) =>
     `${who} was the last of ${organization} who was sent to ${app}, ${when}.`,
+  since: (app: string, organization: string, when: string) =>
+    `Nobody of ${organization} has been sent to ${app} since its certificate was changed here, ${when}.`,
   somebody: "Somebody",
   onlyIt: (app: string) => `Only ${app} knows whether it let them in.`,
   stopped: (app: string, when: string) => `A sign-in to ${app} stopped here, ${when}.`,

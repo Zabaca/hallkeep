@@ -72,6 +72,9 @@ test("each app goes over to a new certificate by itself, and back, and then the 
   const next = (await login(page, hallkeep)).keys.find((key) => key.state === "active");
   const now = next?.certificate ?? { pem: "", fingerprint: "" };
   expect(now.pem).not.toBe(old.pem);
+  // Nothing is changed for Wiki by that.
+  await page.goto(`${home}/apps?open=app.wiki`);
+  await expect(beside(page)).toContainText("was the last of Northwind Dental who was sent to Wiki");
   expect(await comes()).toContain(inside(old.pem));
 
   await page.goto(certificate);
@@ -82,8 +85,14 @@ test("each app goes over to a new certificate by itself, and back, and then the 
   await expect(page.getByRole("link", { name: "Open Wiki" })).toBeVisible();
   await expect(row(page, "Wiki")).toContainText("The new one, since today at");
   await expect(beside(page)).toContainText("1 of 2 apps uses the new certificate");
+  // Its own page tells that nobody has tried it yet, and only until somebody has.
+  await page.goto(`${home}/apps?open=app.wiki`);
+  const untried = "Nobody of Northwind Dental has been sent to Wiki since its certificate was changed here, today at";
+  await expect(beside(page)).toContainText(untried);
   expect((await login(page, hallkeep)).apps_staying.map((app) => app.name)).toEqual(["notes"]);
   expect(await comes()).toContain(inside(now.pem));
+  await page.goto(`${home}/apps?open=app.wiki`);
+  await expect(beside(page)).toContainText("was the last of Northwind Dental who was sent to Wiki");
 
   await page.goto(certificate);
   await page.getByRole("button", { name: "Put Wiki back to the old one" }).click();
@@ -112,7 +121,8 @@ test("when somebody may have the key, all go over at once, after a tick that say
   device: _,
   page,
 }) => {
-  const { wiki, comes, certificate } = await two(hallkeep, page);
+  const { home, wiki, comes, certificate } = await two(hallkeep, page);
+  expect(await comes()).not.toBe("");
   const [stolen] = (await login(page, hallkeep)).keys;
   await page.goto(certificate);
   await unfold(page, "Somebody may have the key");
@@ -129,6 +139,8 @@ test("when somebody may have the key, all go over at once, after a tick that say
   expect(keys.length).toBe(1);
   expect(keys[0]?.id).not.toBe(stolen?.id);
   await expect(beside(page)).toContainText(keys[0]?.certificate.fingerprint ?? "none");
+  await page.goto(`${home}/apps?open=app.wiki`);
+  await expect(beside(page)).toContainText("since its certificate was changed here, today at");
   const said = await comes();
   expect(said).toContain(inside(keys[0]?.certificate.pem ?? "none"));
   expect(said).not.toContain(inside(stolen?.certificate.pem ?? ""));
@@ -224,8 +236,11 @@ test("a key that does not open is changed for every app at once", async ({ hallk
   const { wiki, comes, certificate } = await two(hallkeep, page);
   await hallkeep.database`SET session_replication_role = replica`;
   await hallkeep.database`UPDATE saml_keys SET private_key = 'nothing'`;
+  // One that was made meanwhile is taken, and is not begun with while every app stays with this one.
+  await ask(page, hallkeep, "POST", "/saml/keys");
   await page.goto(certificate);
   await expect(beside(page)).toContainText("The key that signs does not open");
+  await expect(page.getByRole("button", { name: "Begin to use it" })).toHaveCount(0);
   await expect(page.getByText("Somebody may have the key")).toHaveCount(0);
   await page.getByRole("button", { name: "Make a new certificate and change all 2 apps now" }).click();
   await expect(page.getByText("The old key is ended, and 2 apps let nobody in until")).toBeVisible();

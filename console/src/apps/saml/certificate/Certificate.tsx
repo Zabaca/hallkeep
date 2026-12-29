@@ -125,7 +125,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
           <Trusting apps={all} more={more} />
           <More of={list} />
           {active.certificate !== null && <OneCertificate of={active.certificate} />}
-          {may && stage === "made" && beside !== undefined && (
+          {may && stage === "made" && beside !== undefined && active.certificate !== null && (
             <div className="stack-tight">
               <p>{words.made}</p>
               <ActionButton
@@ -134,7 +134,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
                 busyLabel={words.using}
                 action={() => done(begin(api), begun(all))}
               />
-              <p className="help">{words.nobodyNotices}</p>
+              <p className="help">{words.notices}</p>
               <ActionButton
                 label={words.drop}
                 busyLabel={words.dropping}
@@ -151,7 +151,7 @@ const Whole = ({ login, apps, list }: { login: Login; apps: App[]; list: ReadLis
                 busyLabel={words.making}
                 action={() => done(begin(api), begun(all))}
               />
-              <p className="help">{words.nobodyNotices}</p>
+              <p className="help">{words.notices}</p>
             </div>
           )}
           {may && active.certificate === null && (
