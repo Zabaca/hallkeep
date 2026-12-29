@@ -2,9 +2,9 @@
 //! held to by itself, and here is what a plan adds to that.
 
 use hallkeep_core::{
-    Acting, AppId, At, Holder, Management, Mention, Misfit, NotAllowed, Plan, PlanFailure, Plans, Ref, Risk,
-    SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes, SamlFailure,
-    SamlLogins, SamlMove, Spot, Wanted, WantedApp, WantedSaml,
+    Acting, AppId, At, Holder, Management, Mention, Misfit, NotAllowed, Plan, PlanFailure, Plans,
+    Ref, Risk, SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes,
+    SamlFailure, SamlLogins, SamlMove, Spot, Wanted, WantedApp, WantedSaml,
 };
 
 use super::tests::{ANSWERS, add, admin, connection, is_owner, key, new, now, shown, waits};
@@ -182,9 +182,9 @@ async fn who_was_known_is_set_aside_in_a_plan_by_a_role_that_reaches_them() {
         let (store, a) = (&fixture.store, &fixture.a);
         let by = admin(&fixture, a).await;
         let first = new("first", connection(ID, ANSWERS));
-        let first = add(store, &by, &first).await.unwrap().app.id;
+        let first = Ref::Id(add(store, &by, &first).await.unwrap().app.id);
         let who = a.member.membership;
-        let set = store.set_saml_person_id(&by, &Ref::Id(first), who, Some("boss"), &[]);
+        let set = store.set_saml_person_id(&by, &first, who, Some("boss"), &[]);
         set.await.unwrap();
         for one in [&a.member, &a.shared] {
             is_owner(&fixture, one).await;

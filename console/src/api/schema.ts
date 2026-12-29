@@ -5015,7 +5015,8 @@ export interface components {
             /**
              * @description Another app has or had this id, and this one is another account at the service, with people of its own,
              *     such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
-             *     person at the other. It cannot be taken back. It is over when one of the two gets another address.
+             *     person at the other. It cannot be taken back. It is over when one of the two gets another address. It takes
+             *     a role that reaches everybody whom the other one knows, so an owner's where one of them is an owner.
              */
             another_account?: boolean;
             /**
@@ -5055,7 +5056,8 @@ export interface components {
             addresses?: components["schemas"]["SamlAddressToSet"][];
             /**
              * @description With true, it is another account at its service than every app that has or had its id, with people of
-             *     its own. It cannot be taken back.
+             *     its own. It cannot be taken back. It takes a role that reaches everybody whom those know, so an owner's
+             *     where one of them is an owner.
              */
             another_account?: boolean;
             /**
@@ -5073,7 +5075,10 @@ export interface components {
              *     which Hallkeep does not check, and nobody would get in.
              */
             checks_requests?: boolean;
-            /** @description An app whose people were given ids by hand, or that was said to be another account, keeps its id. */
+            /**
+             * @description An app whose people were given ids by hand, or that was said to be another account, keeps its id. Once
+             *     people came to it, another id takes a role that reaches each of them.
+             */
             id?: string;
             /** @description Whoever is called something else is somebody else to the app. */
             naming?: components["schemas"]["SamlNamingToSet"];

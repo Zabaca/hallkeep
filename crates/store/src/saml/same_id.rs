@@ -1777,6 +1777,16 @@ mod tests {
         // An address of its own beside them, with an id of its own.
         let own = connection("https://own.example.com", "https://notes.example.com/own");
         add(store, &by, &new("own", own)).await.unwrap();
+        // One that an owner put at the address of the first is changed in all else by whoever manages apps.
+        let there = connection("https://there.example.com", ANSWERS);
+        let there = add(store, &owner, &new("there", there)).await.unwrap();
+        let there = Ref::Id(there.app.id);
+        let anyway = SamlChange {
+            answers_anyway: Some(true),
+            ..answers_at(ANSWERS)
+        };
+        let changed = store.change_saml_app(&by, &there, None, &anyway);
+        changed.await.unwrap();
     }
 
     /// What the first app is told of people is still known when it is gone.

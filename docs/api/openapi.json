@@ -6774,7 +6774,7 @@
             "type": "array"
           },
           "another_account": {
-            "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address.",
+            "description": "Another app has or had this id, and this one is another account at the service, with people of its own,\nsuch as a second workspace. Without this the two count as one: whoever has a name at the one is the same\nperson at the other. It cannot be taken back. It is over when one of the two gets another address. It takes\na role that reaches everybody whom the other one knows, so an owner's where one of them is an owner.",
             "type": "boolean"
           },
           "answers_anyway": {
@@ -6840,7 +6840,7 @@
             "type": "array"
           },
           "another_account": {
-            "description": "With true, it is another account at its service than every app that has or had its id, with people of\nits own. It cannot be taken back.",
+            "description": "With true, it is another account at its service than every app that has or had its id, with people of\nits own. It cannot be taken back. It takes a role that reaches everybody whom those know, so an owner's\nwhere one of them is an owner.",
             "type": "boolean"
           },
           "answers_anyway": {
@@ -6868,7 +6868,7 @@
             "type": "boolean"
           },
           "id": {
-            "description": "An app whose people were given ids by hand, or that was said to be another account, keeps its id.",
+            "description": "An app whose people were given ids by hand, or that was said to be another account, keeps its id. Once\npeople came to it, another id takes a role that reaches each of them.",
             "maxLength": 1024,
             "type": "string"
           },
