@@ -442,6 +442,7 @@ impl SamlApps for Store {
         session: SessionId,
         owner: OrganizationId,
         app: AppId,
+        through: OrganizationId,
     ) -> Result<Option<SamlWouldTell>> {
         let browser = Caller::SignedIn(session.as_uuid());
         let (store, turn) = self.for_person(person, browser).await?;
@@ -457,7 +458,7 @@ impl SamlApps for Store {
             .await?;
             let member = member.ok_or_else(|| missing(Thing::Person))?;
             let member = MembershipId::from_uuid(member);
-            let (there, would) = there.would_tell(&app, person, member).await?;
+            let (there, would) = there.would_tell(&app, person, member, through).await?;
             Ok((there.as_person(person).await?, would))
         });
         let would = would.await;
@@ -820,21 +821,23 @@ impl Tx<InOrganization> {
         .await?;
         let app = self.saml_app(&Ref::Id(app)).await?;
         let (tx, would) = self
-            .would_tell(&app, PersonId::from_uuid(person), member)
+            .would_tell(&app, PersonId::from_uuid(person), member, here)
             .await?;
         Ok((tx, would.stop))
     }
 
-    /// What one of the organization's own app would be told of a member, whatever the decision says of them.
+    /// What one of the organization's own app would be told of a member who comes `through` this organization or
+    /// another, whatever the decision says of them.
     async fn would_tell(
         self,
         app: &SamlApp,
         person: PersonId,
         member: MembershipId,
+        through: OrganizationId,
     ) -> Result<(Self, SamlWouldTell)> {
         let here = OrganizationId::from_uuid(self.organization());
         let mut tx = self.as_person(person).await?;
-        let profile = tx.profile(here, Some(app.app.id), Some(here)).await?;
+        let profile = tx.profile(here, Some(app.app.id), Some(through)).await?;
         let mut tx = tx.in_organization(here).await?;
         // A permanent id is made as they come, so nobody can have it yet.
         let is_made_then = app.connection.naming.from == SamlNameFrom::PermanentId;

@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use hallkeep_core::{
     Compared, Missing, Reason, SamlNameFrom, SamlNaming, SamlSigned, SamlSource, SamlStop,
+    TriedThrough,
 };
 
 use crate::assets;
@@ -38,6 +39,9 @@ impl ByRequest {
                 "if they have shown that their address is theirs and said that it may be told, since {app} knows people by it"
             ));
         }
+        if self.dated.is_some() {
+            asks.push(format!("if the clock of {app} is right"));
+        }
         if self.asks_for_way {
             asks.push(format!("if they sign in the way that {app} asks for"));
         }
@@ -63,8 +67,19 @@ pub struct TrialPage {
     pub is_its_own: bool,
     /// The request names an organization. One by SAML never does.
     pub is_named: bool,
+    /// The organization that all of it is said of. None when the named one is not theirs.
+    pub through: Option<TriedThrough>,
+    pub not_asked: Option<NotAsked>,
     /// What there is to say of an app with SAML alone.
     pub saml: Option<ByRequest>,
+}
+
+/// They would have to choose an organization, and the app wants nobody to be asked.
+pub struct NotAsked {
+    /// How it says so.
+    pub since: &'static str,
+    /// What it is told in place of who they are.
+    pub told: &'static str,
 }
 
 /// What the app would be told, and where.
@@ -89,8 +104,8 @@ impl Told {
 /// How an app with SAML asks, and what stands in the way of whoever has access.
 pub struct ByRequest {
     pub kept_out: Option<KeptOut>,
-    /// Older than one is answered, which is not held against it here.
-    pub is_old: bool,
+    /// When the app says that it made it, if it is older than one is answered. It is not held against it here.
+    pub dated: Option<String>,
     pub is_answered_anyway: bool,
     pub asks_for_way: bool,
     /// Whether it knows people by their address.
@@ -179,9 +194,51 @@ impl TrialPage {
         self.saml.as_ref()?.kept_out.as_ref()
     }
 
-    /// Whether an explanation finds by itself what is in the way.
+    fn is_kept_out(&self) -> bool {
+        self.kept_out().is_some() || self.not_asked.is_some()
+    }
+
+    /// As the app dates its request, which is past.
+    fn dated(&self) -> Option<&String> {
+        self.saml.as_ref()?.dated.as_ref()
+    }
+
+    /// The one that asks something of them.
+    fn organization(&self) -> &str {
+        let through = self.through.as_ref();
+        through.map_or("Your organization", |through| &through.title)
+    }
+
+    /// Through which organization they come, as a sentence or two.
+    fn way_in(&self) -> Option<String> {
+        let TriedThrough { title, choices, .. } = self.through.as_ref()?;
+        let app = &self.app;
+        if choices.is_empty() {
+            return Some(format!("This is said of you as somebody of {title}."));
+        }
+        let all = choices.join(", ");
+        let asked = self.not_asked.as_ref().map_or_else(
+            || "are asked each time which one it is".to_owned(),
+            |NotAsked { since, told }| {
+                format!(
+                    "would have to choose one. {app} wants no page shown ({since}), so you are not asked, and it is told that you did not get in ({told})"
+                )
+            },
+        );
+        Some(format!(
+            "You have access through more than one organization ({all}), and {asked}. What is said here is so for {title}."
+        ))
+    }
+
+    /// Whether an explanation finds by itself what is in the way. It is asked of the app's own organization, and knows
+    /// nothing of what another one has or asks for.
     fn is_explained(&self) -> bool {
-        self.refused.is_some() || matches!(self.kept_out(), Some(KeptOut::Stop(_)))
+        let is_own = self.through.as_ref().is_none_or(|through| through.is_own);
+        match &self.refused {
+            Some(Reason::AppOff) => true,
+            Some(_) => is_own,
+            None => is_own && matches!(self.kept_out(), Some(KeptOut::Stop(_))),
+        }
     }
 
     /// What is in their way beside the access that they need.
@@ -193,7 +250,8 @@ impl TrialPage {
                 "With all your groups and roles, what {app} is told of you is longer than an app takes. Whoever manages {app} can have it told of fewer."
             ),
             KeptOut::Stop(SamlStop::AddressNeeded) => format!(
-                "{app} knows people by their address, and has none of yours. Look at the page \"How you sign in\": nothing has shown yet that the address there is yours, or you have not said there that it is."
+                "{app} knows people by their address, and has none of yours. Look at the page \"How you sign in\": nothing has shown yet that the address which {} has of you is yours, or you have not said there that it is.",
+                self.organization()
             ),
             KeptOut::Stop(SamlStop::NameOfSomeoneElse { was, elsewhere }) => {
                 let mut whose: Vec<_> = was.iter().map(|one| one.name.as_str()).collect();
@@ -221,8 +279,11 @@ impl TrialPage {
         match (&self.fault, &self.refused) {
             (Some(_), _) => format!("{app} is not set up right yet"),
             (None, Some(_)) => format!("{app} does not open for you yet"),
-            (None, None) if self.kept_out().is_some() => {
+            (None, None) if self.is_kept_out() => {
                 format!("{app} does not open for you yet")
+            }
+            (None, None) if self.dated().is_some() => {
+                format!("{app} opens for you if its clock is right")
             }
             (None, None) => format!("{app} opens for you"),
         }
@@ -235,7 +296,7 @@ impl TrialPage {
         let Some(reason) = &self.refused else {
             let told = if self.fault.is_some() {
                 "You are signed in, and nothing else is in your way."
-            } else if self.kept_out().is_some() {
+            } else if self.is_kept_out() || self.dated().is_some() {
                 "You are signed in, and have access."
             } else {
                 "You are signed in, and you get in."
@@ -256,9 +317,11 @@ impl TrialPage {
             Reason::ProofMissing(missing) => match missing {
                 Missing::SignIn => "You signed in too long ago.".to_owned(),
                 Missing::AnotherWay | Missing::Method(_) => {
-                    "Your organization asks for another way to sign in.".to_owned()
+                    format!("{} asks for another way to sign in.", self.organization())
                 }
-                Missing::SecondStep => "Your organization asks for a second step.".to_owned(),
+                Missing::SecondStep => {
+                    format!("{} asks for a second step.", self.organization())
+                }
             },
         }
     }
@@ -310,9 +373,19 @@ mod tests {
             refused,
             is_its_own: false,
             is_named: false,
+            through: Some(through(&[])),
+            not_asked: None,
             saml: None,
         };
         page.render().unwrap()
+    }
+
+    fn through(choices: &[&str]) -> TriedThrough {
+        TriedThrough {
+            title: "North <wind>".to_owned(),
+            is_own: true,
+            choices: choices.iter().map(|&one| one.to_owned()).collect(),
+        }
     }
 
     #[test]
@@ -361,6 +434,10 @@ mod tests {
     }
 
     fn by_saml(kept_out: Option<KeptOut>, refused: Option<Reason>) -> String {
+        of_saml(kept_out, refused).render().unwrap()
+    }
+
+    fn of_saml(kept_out: Option<KeptOut>, refused: Option<Reason>) -> TrialPage {
         let told = InAnswer {
             address: "https://wiki.example.com/acs?a=1&b=2".to_owned(),
             name: Some("<script>".to_owned()),
@@ -382,7 +459,7 @@ mod tests {
             signed: SamlSigned::Assertion,
             certificate: "AB:CD".to_owned(),
         };
-        let page = TrialPage {
+        TrialPage {
             app: "Wiki".to_owned(),
             name: "wiki".to_owned(),
             fault: None,
@@ -390,15 +467,65 @@ mod tests {
             told: Some(Told::Saml(Box::new(told))),
             is_its_own: true,
             is_named: false,
+            through: Some(through(&[])),
+            not_asked: None,
             saml: Some(ByRequest {
                 kept_out,
-                is_old: false,
+                dated: None,
                 is_answered_anyway: false,
                 asks_for_way: true,
                 is_by_address: true,
             }),
-        };
-        page.render().unwrap()
+        }
+    }
+
+    /// Each of these would be "opens for you" beside something that keeps them out, or can.
+    #[test]
+    fn what_is_not_known_or_depends_on_a_choice_is_said() {
+        let said = |page: &TrialPage| page.render().unwrap();
+        let mut page = of_saml(None, None);
+        assert!(said(&page).contains("This is said of you as somebody of North &#60;wind&#62;."));
+        page.through = Some(through(&["North <wind>", "South"]));
+        let asked = said(&page);
+        for part in [
+            "<h1>Wiki opens for you</h1>",
+            "(North &#60;wind&#62;, South), and are asked",
+            "is so for North &#60;wind&#62;.",
+        ] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+        page.not_asked = Some(NotAsked {
+            since: "IsPassive",
+            told: "NoPassive",
+        });
+        let unasked = said(&page);
+        assert!(unasked.contains("does not open for you yet") && unasked.contains("(NoPassive)"));
+        assert!(!unasked.contains("you get in."), "{unasked}");
+
+        let mut page = of_saml(None, None);
+        if let Some(saml) = &mut page.saml {
+            saml.dated = Some("6 January 2027 at 23:30 UTC".to_owned());
+        }
+        let old = said(&page);
+        for part in [
+            "<h1>Wiki opens for you if its clock is right</h1>",
+            "Wiki dated it 6 January 2027 at 23:30 UTC",
+            "its clock is wrong, and nobody gets in",
+            "if the clock of Wiki is right",
+        ] {
+            assert!(old.contains(part), "{part}: {old}");
+        }
+        assert!(!old.contains("you get in."), "{old}");
+        page.refused = Some(Missing::SecondStep.into());
+        let refused = said(&page);
+        assert!(refused.contains("hallkeep explain --person"));
+        page.through = Some(TriedThrough {
+            is_own: false,
+            ..through(&[])
+        });
+        assert!(!said(&page).contains("hallkeep explain --person"));
+        assert!(refused.contains("does not open for you yet"));
+        assert!(refused.contains("North &#60;wind&#62; asks for a second step"));
     }
 
     #[test]

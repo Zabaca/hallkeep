@@ -18,8 +18,8 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::{
     AppId, CameFrom, Compared, OrganizationId, PendingRequest, Reason, SamlApp, SamlConnection,
-    SamlFault, SamlKeys, SamlNaming, SamlSigned, SamlSource, SamlStop, Session, compare,
-    decide_trying, shown_fingerprint,
+    SamlFault, SamlKeys, SamlNaming, SamlSigned, SamlSource, SamlStop, Session, TriedThrough,
+    compare, decide_trying, shown_fingerprint,
 };
 use hallkeep_saml::{AnswerAt, Asked, REQUEST_COUNTS_FOR, Refusal, Sent, WhyNot};
 use hallkeep_visits::{By, Failed, GoOn, redirect};
@@ -53,8 +53,13 @@ pub struct Trial {
     pub told: Option<WouldBeTold>,
     /// Whether this was the app's own request, and not a sign-in that begins here.
     pub is_its_own: bool,
-    /// Whether the request is too old to be answered, which is not held against it here.
-    pub is_old: bool,
+    /// When the app says that it made a request that is too old to be answered. That is not held against it here,
+    /// and it is right only if it was tried then.
+    pub dated: Option<OffsetDateTime>,
+    /// None when what stands in the way is not of one organization.
+    pub through: Option<TriedThrough>,
+    /// The app wants no page shown, and they would have to choose an organization on one.
+    pub is_not_asked: bool,
     /// Whether it asks for a kind of name or a way to sign in that it does not get, and is answered anyway.
     pub is_answered_anyway: bool,
     /// Whether it asks for a way to sign in, and lets nobody in who took another.
@@ -63,7 +68,8 @@ pub struct Trial {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrialFault {
-    /// What the log would call it. None where the request is right, and another app's.
+    /// What the log would call it. None where it holds nothing against the request: it is another app's, or it can
+    /// have only one answer.
     pub code: Option<SamlFault>,
     pub detail: String,
     /// What was sent, when it can be shown, and what would have been right.
@@ -110,7 +116,7 @@ struct Wish {
 /// A request that holds, or a sign-in that begins here.
 struct Holds {
     request: KeptRequest,
-    is_old: bool,
+    dated: Option<OffsetDateTime>,
 }
 
 pub async fn begin<S: Storage, P: Pages>(
@@ -177,6 +183,17 @@ impl TrialFault {
             wrong.sent = Some(whole.clone());
         }
         Self::of(wrong)
+    }
+
+    /// It asks for no page, and for something that nobody does without one.
+    fn of_nobody() -> Self {
+        Self {
+            code: None,
+            detail: "It asks for a new sign-in (ForceAuthn) and for an answer without a page (IsPassive) at once. Nobody signs in without a page, so the answer is always that nobody could (NoPassive). The app has to leave out one of the two.".to_owned(),
+            sent: None,
+            allowed: Vec::new(),
+            compared: None,
+        }
     }
 
     /// It names another app than the one that is tried. `other` is the title of the one that it names.
@@ -276,7 +293,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             kept_out: None,
             told: None,
             is_its_own: wish.sent.is_some(),
-            is_old: false,
+            dated: None,
+            through: tried.through.clone(),
+            is_not_asked: false,
             is_answered_anyway: false,
             asks_for_way: false,
         };
@@ -284,22 +303,30 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             Some(sent) => self.held(&app, &keys, sent, now).await?,
             None => Ok(Holds {
                 request: KeptRequest::begun_here(&app, now),
-                is_old: false,
+                dated: None,
             }),
         };
-        let Holds { request, is_old } = match held {
+        let Holds { request, dated } = match held {
             Ok(held) => held,
             Err(fault) => {
                 trial.fault = Some(fault);
                 return Ok(Some(trial));
             }
         };
-        trial.is_old = is_old;
+        trial.dated = dated;
 
         // In the order in which it is looked at when the app sends someone.
+        if request.quietly && !request.takes(now, false) {
+            trial.fault = Some(TrialFault::of_nobody());
+            return Ok(Some(trial));
+        }
+        let choices = trial.through.as_ref().map(|through| &through.choices);
+        trial.is_not_asked = request.quietly && choices.is_some_and(|choices| !choices.is_empty());
         let connection = &app.connection;
-        let Some(decided) = Decided::tried(tried, connection) else {
-            return Ok(None);
+        let through = tried.tells.as_ref().map(|tells| tells.organization.id);
+        let (Some(through), Some(decided)) = (through, Decided::tried(tried, connection)) else {
+            // They come through another organization, whose rules they have not met.
+            return Ok(Some(trial));
         };
         let is_name = is_name_as_asked(connection, &request);
         let is_way = decided.is_as_asked(&request);
@@ -323,7 +350,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
 
         let would = self
             .storage
-            .saml_would_tell(person, session.id, app.owner, id)
+            .saml_would_tell(person, session.id, app.owner, id, through)
             .await;
         let Some(would) = would.map_err(Failed::stored::<S>)? else {
             return Ok(None);
@@ -394,14 +421,14 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             Err(why) => return refused(Wrong::no_app(why, &at)),
         }
         let sent_at = asked.sent_at();
-        let is_old = sent_at.is_some_and(|sent_at| now - sent_at > REQUEST_COUNTS_FOR);
-        let as_if = sent_at.filter(|_| is_old).unwrap_or(now);
+        let dated = sent_at.filter(|sent_at| now - *sent_at > REQUEST_COUNTS_FOR);
+        let as_if = dated.unwrap_or(now);
         let set_up = app(connection).map_err(Failed::new)?;
         let held = asked.of(&set_up, &sign_in_at(keys), as_if);
         Ok(match held {
             Ok(request) => Ok(Holds {
                 request: KeptRequest::of(saved, request, now),
-                is_old,
+                dated,
             }),
             Err(Refusal::NotRegistered | Refusal::NoAddress) => {
                 Err(TrialFault::of_address(&at, connection))

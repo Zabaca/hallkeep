@@ -3,12 +3,12 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::{Outage, SamlFault, SamlNameFrom};
+use hallkeep_core::{Outage, SamlFault, SamlNameFrom, day_and_time};
 use hallkeep_oidc::{PageProblem, Pages, SignedOut, Trial};
 use hallkeep_saml_sign_in::Posting;
 use hallkeep_signin::{
-    AnswerPage, ByRequest, ChoosePage, InAnswer, KeptOut, Problem, SignedOutPage, TrialFault,
-    TrialPage, TrialTold,
+    AnswerPage, ByRequest, ChoosePage, InAnswer, KeptOut, NotAsked, Problem, SignedOutPage,
+    TrialFault, TrialPage, TrialTold,
 };
 use hallkeep_visits::Choosing;
 use time::Duration;
@@ -78,6 +78,11 @@ impl Pages for Drawn {
             }),
             is_its_own: trial.is_its_own,
             is_named: trial.is_named,
+            through: trial.through,
+            not_asked: trial.is_not_asked.then_some(NotAsked {
+                since: "prompt=none",
+                told: "interaction_required",
+            }),
             saml: None,
         };
         page.answer()
@@ -151,7 +156,7 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
         let naming = trial.told.as_ref().map(|told| &told.naming);
         let saml = ByRequest {
             kept_out,
-            is_old: trial.is_old,
+            dated: trial.dated.map(day_and_time),
             is_answered_anyway: trial.is_answered_anyway,
             asks_for_way: trial.asks_for_way,
             is_by_address: naming.is_some_and(|naming| naming.from == SamlNameFrom::Address),
@@ -173,6 +178,11 @@ impl hallkeep_saml_sign_in::Pages for Drawn {
             told: told.map(|told| TrialTold::Saml(Box::new(told))),
             is_its_own: trial.is_its_own,
             is_named: false,
+            through: trial.through,
+            not_asked: trial.is_not_asked.then_some(NotAsked {
+                since: "IsPassive",
+                told: "NoPassive",
+            }),
             saml: Some(saml),
         };
         page.answer()

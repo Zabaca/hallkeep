@@ -2438,6 +2438,69 @@ async fn trying_a_connection_says_nothing_false_of_a_named_organization() {
     }
 }
 
+/// Where the app names none, it is said of the organization that they have access in, by whose rules they get in.
+#[tokio::test]
+async fn trying_a_connection_goes_through_the_organization_that_they_have_access_in() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let of = "UPDATE memberships SET name = 'Robin of the South' WHERE organization_id = ";
+    server.database.run(format!("{of}'{south}'")).await;
+    let trial = |changes: &[(&str, &str)]| {
+        app.asking(changes)
+            .replace("/oauth/authorize", "/oauth/try")
+    };
+
+    // In both: they are asked, and it is said of the app's own.
+    let page = browser.get(&trial(&[])).await.body;
+    for part in [
+        "<h1>Wiki opens for you</h1>",
+        "(Northwind Dental, Southwind &#60;Dental&#62;), and are asked each time",
+        "is so for Northwind Dental.",
+        "northwind-dental",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    let quiet = [("prompt", "none")];
+    let page = browser.get(&trial(&quiet)).await.body;
+    assert!(page.contains("does not open for you yet"), "{page}");
+    assert!(page.contains("(interaction_required)"), "{page}");
+    let told = browser.get(&app.asking(&quiet)).await;
+    assert_eq!(app.error(&told), "interaction_required");
+
+    // In the other one alone.
+    let here = format!("DELETE FROM access WHERE organization_id <> '{south}'");
+    server.database.run(here).await;
+    let page = browser.get(&trial(&quiet)).await.body;
+    for part in [
+        "<h1>Wiki opens for you</h1>",
+        "as somebody of Southwind &#60;Dental&#62;.",
+        &south,
+        "Robin of the South",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(
+        !page.contains("northwind-dental") && !page.contains("Robin Vega"),
+        "{page}"
+    );
+    app.code(&browser.get(&app.asking(&quiet)).await);
+
+    // It asks for more than they have shown.
+    let strict = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}' WHERE name = 'southwind'"#;
+    server.database.run(strict).await;
+    let page = browser.get(&trial(&[])).await.body;
+    assert!(page.contains("does not open for you yet"), "{page}");
+    assert!(
+        page.contains("Southwind &#60;Dental&#62; asks for another way to sign in"),
+        "{page}"
+    );
+    assert!(!page.contains("would be told of you"), "{page}");
+    let to = browser.get(&app.asking(&[])).await.onward();
+    assert!(!to.starts_with("https://wiki"), "{to}");
+}
+
 /// Asking for access where the app named an organization asks for it in that one: that the app opens through
 /// another is no yes to it, and the asking reaches somebody.
 #[tokio::test]

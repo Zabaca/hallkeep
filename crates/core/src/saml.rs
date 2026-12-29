@@ -824,7 +824,8 @@ pub trait SamlApps: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SamlOpened, Self::Error>> + Send;
 
-    /// What the app of their own organization would be told of somebody by [`open_by_saml`](Self::open_by_saml).
+    /// What an app would be told of somebody by [`open_by_saml`](Self::open_by_saml) who comes `through` this
+    /// organization, and who is a member of the one that the app belongs to as well.
     /// Nothing is written down, and they get no id. None if there is no such app any more. It names whose name
     /// they would have, so whoever asks has seen that they may know ([`decide_trying`](crate::decide_trying)).
     fn saml_would_tell(
@@ -833,6 +834,7 @@ pub trait SamlApps: Storage {
         session: SessionId,
         owner: OrganizationId,
         app: AppId,
+        through: OrganizationId,
     ) -> impl Future<Output = Result<Option<SamlWouldTell>, Self::Error>> + Send;
 }
 

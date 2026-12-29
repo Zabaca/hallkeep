@@ -232,7 +232,10 @@ async fn a_test_sign_in_finds_what_an_app_with_saml_sends_wrongly() {
                 // It is always old by the time that somebody has pasted it.
                 SamlFault::TooOld => has(
                     &page,
-                    &["Wiki opens for you", "It is older than one is answered"],
+                    &[
+                        "<h1>Wiki opens for you if its clock is right</h1>",
+                        "its clock is wrong, and nobody gets in",
+                    ],
                 ),
                 // Others get in, and they do once they sign in like that.
                 SamlFault::WayNotMet => has(
@@ -307,6 +310,255 @@ async fn what_an_app_with_saml_sent_stands_beside_what_is_right() {
     let sent = world.sends(SamlFault::WayNotThere).await;
     let page = world.tries(&world.try_sent(&sent)).await;
     has(&page, &["Wiki opens for you", "is answered all the same"]);
+}
+
+/// The app asks for no page and for a new sign-in at once: right by itself, and there is only one answer to it.
+#[tokio::test]
+async fn a_request_that_nobody_ever_gets_in_with_is_not_said_to_be_right() {
+    let mut world = World::new().await;
+    let both = "IsPassive=\"true\" ForceAuthn=\"true\"";
+    let sent = world.wiki.asking(both, "");
+    let page = world.tries(&world.try_sent(&sent)).await;
+    has(
+        &page,
+        &[
+            "Wiki is not set up right yet",
+            "(ForceAuthn)",
+            "(NoPassive)",
+            "Nobody gets in before it is mended",
+        ],
+    );
+    // No page of a sign-in has a reference for it.
+    assert!(!page.body.contains("explain REFERENCE") && !page.body.contains("Nothing is wrong"));
+    let told = world.browser.get(&sent).await;
+    assert_eq!(world.wiki.error(&told), "NoPassive");
+    for one in ["IsPassive=\"true\"", "ForceAuthn=\"true\""] {
+        let sent = world.wiki.asking(one, "");
+        let page = world.tries(&world.try_sent(&sent)).await;
+        has(
+            &page,
+            &["Wiki opens for you</h1>", "Nothing is wrong with it"],
+        );
+    }
+}
+
+/// It says when the app dated its request, since an app whose clock is behind gets nobody in.
+#[tokio::test]
+async fn an_old_request_is_said_with_its_time() {
+    let mut world = World::new().await;
+    let then = OffsetDateTime::now_utc() - time::Duration::HOUR;
+    let sent = world.at("ID=\"_1\" Version=\"2.0\"", then);
+    let page = world.tries(&world.try_sent(&sent)).await;
+    let dated = format!("Wiki dated it {}", hallkeep_core::day_and_time(then));
+    has(&page, &["Wiki opens for you if its clock is right", &dated]);
+    assert_ne!(world.browser.get(&sent).await.status, 200);
+}
+
+const SOUTH: &str = "00000000-0000-7000-8000-0000000000b0";
+
+impl World {
+    /// Another organization that the app is open to, where they are called something else and have access.
+    async fn has_a_south(&self) {
+        self.run(IS_THEIRS).await;
+        self.run(&format!(
+            "SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title) VALUES ('{SOUTH}', 'south', 'Southwind');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), id, 'robin@south.example.com', now() FROM people WHERE name = 'Robin Vega';
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), '{SOUTH}', id, 'Robin of the South', 'robin@south.example.com', true
+                FROM people WHERE name = 'Robin Vega';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, '{SOUTH}' FROM apps;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), '{SOUTH}', a.id, m.id FROM apps a, memberships m
+                WHERE m.organization_id = '{SOUTH}'"
+        ))
+        .await;
+    }
+
+    async fn is_said(&self, here: bool, south: bool) {
+        self.run(&format!(
+            "SET session_replication_role = replica; UPDATE person_emails SET verified_at = now();
+            UPDATE memberships SET address_said = CASE organization_id WHEN '{SOUTH}' THEN {south} ELSE {here} END"
+        ))
+        .await;
+    }
+}
+
+/// Refusal R49. Somebody can look after an app here and have it through another organization, by whose rules they get
+/// in and as whom the app knows them. What is said is held against what comes of the request.
+#[tokio::test]
+async fn a_test_sign_in_goes_through_the_organization_that_they_have_access_in() {
+    let mut world = World::with(|connection| {
+        by_address(connection);
+        connection.attributes = vec![SamlAttribute {
+            name: "cn".to_owned(),
+            from: SamlSource::Name,
+        }];
+    })
+    .await;
+    let _kim = world.colleague().await;
+    world.has_a_south().await;
+    world
+        .run(&format!(
+            "DELETE FROM access WHERE organization_id <> '{SOUTH}'"
+        ))
+        .await;
+    let as_south = "This is said of you as somebody of Southwind.";
+
+    // It opens, whatever they have said of their address here.
+    for here in [true, false] {
+        world.is_said(here, true).await;
+        let sent = world.wiki.asking("", "");
+        let page = world.tries(&world.try_sent(&sent)).await;
+        let name = in_code("robin@south.example.com");
+        has(
+            &page,
+            &[
+                "Wiki opens for you</h1>",
+                as_south,
+                &name,
+                "Robin of the South",
+            ],
+        );
+        assert!(!page.body.contains("robin@example.com") && !page.body.contains("Robin Vega"));
+        let answer = world.wiki.answer(&world.browser.get(&sent).await);
+        assert_eq!(answer.name(), "robin@south.example.com");
+        assert!(answer.said.contains("Robin of the South"));
+    }
+
+    // And not where the address there is not theirs to tell, though the one here is.
+    let not_shown = "SET session_replication_role = replica;
+        UPDATE person_emails SET verified_at = NULL WHERE address = 'robin@south.example.com'";
+    for is_said in [true, false] {
+        world.is_said(true, is_said).await;
+        if is_said {
+            world.run(not_shown).await;
+        }
+        let sent = world.wiki.asking("", "");
+        let page = world.tries(&world.try_sent(&sent)).await;
+        has(
+            &page,
+            &[
+                "does not open for you yet",
+                as_south,
+                "the address which Southwind has of you",
+            ],
+        );
+        assert!(!page.body.contains("robin@example.com"), "{}", page.body);
+        assert!(!page.body.contains("hallkeep explain --person"));
+        let real = world.browser.get(&sent).await;
+        assert!(!real.body.contains("SAMLResponse"), "{}", real.body);
+    }
+
+    // The name there is somebody else's.
+    world.is_said(true, true).await;
+    let kims = "SET session_replication_role = replica;
+        UPDATE saml_names SET person_id = (SELECT id FROM people WHERE name = 'Kim Aziz')";
+    world.run(kims).await;
+    let sent = world.wiki.asking("", "");
+    let page = world.tries(&world.try_sent(&sent)).await;
+    has(
+        &page,
+        &[
+            "does not open for you yet",
+            as_south,
+            "is what it calls Kim Aziz",
+        ],
+    );
+    assert_eq!(world.browser.get(&sent).await.status, 403);
+    world
+        .run("SET session_replication_role = replica; DELETE FROM saml_names")
+        .await;
+
+    // What each takes is what counts there: a password in the south, and a passkey here.
+    world.proven("password").await;
+    let takes = |methods: &str| {
+        format!(
+            "UPDATE organizations SET rules = '{{\"methods\": [\"{methods}\"], \"second_step\": false}}'
+            WHERE id = '{SOUTH}'"
+        )
+    };
+    world.run(&takes("passkey")).await;
+    let sent = world.wiki.asking("", "");
+    let page = world.tries(&world.try_sent(&sent)).await;
+    has(
+        &page,
+        &[
+            "does not open for you yet",
+            as_south,
+            "Southwind asks for another way to sign in",
+        ],
+    );
+    // An explanation is of this organization, and would say to give them access here.
+    assert!(!page.body.contains("hallkeep explain --person"));
+    assert!(!page.body.contains("would be told of you"), "{}", page.body);
+    let to = world.browser.get(&sent).await.onward();
+    assert!(to.starts_with("/no-access"), "{to}");
+    world.run(&takes("password")).await;
+    let sent = world.wiki.asking("", "");
+    let page = world.tries(&world.try_sent(&sent)).await;
+    let answer = world.wiki.answer(&world.browser.get(&sent).await);
+    let class = within(&answer.said, "AuthnContextClassRef").unwrap();
+    has(&page, &["Wiki opens for you</h1>", as_south, class]);
+}
+
+/// Whoever has access through several is asked each time, and an app that wants nobody to be asked gets no name.
+#[tokio::test]
+async fn a_test_sign_in_says_when_they_have_to_choose_an_organization() {
+    let mut world = World::with(by_address).await;
+    world.has_a_south().await;
+    let sent = world.wiki.asking("", "");
+    let page = world.tries(&world.try_sent(&sent)).await;
+    has(
+        &page,
+        &[
+            "Wiki opens for you</h1>",
+            "(Northwind Dental, Southwind), and are asked each time",
+            "is so for Northwind Dental.",
+            &in_code("robin@example.com"),
+        ],
+    );
+    let to = world.browser.get(&sent).await.onward();
+    let asked = world.browser.get(&to).await;
+    assert!(
+        asked.body.contains("Where do you want to open Wiki?"),
+        "{}",
+        asked.body
+    );
+
+    let quiet = world.wiki.asking("IsPassive=\"true\"", "");
+    let page = world.tries(&world.try_sent(&quiet)).await;
+    has(
+        &page,
+        &[
+            "does not open for you yet",
+            "you are not asked",
+            "(NoPassive)",
+        ],
+    );
+    assert_eq!(
+        world.wiki.error(&world.browser.get(&quiet).await),
+        "NoPassive"
+    );
+
+    // With access here alone nobody is asked, and it is said of this one.
+    world
+        .run(&format!(
+            "DELETE FROM access WHERE organization_id = '{SOUTH}'"
+        ))
+        .await;
+    let page = world.tries(&world.try_sent(&quiet)).await;
+    has(
+        &page,
+        &[
+            "Wiki opens for you</h1>",
+            "as somebody of Northwind Dental.",
+        ],
+    );
+    assert!(!page.body.contains("Southwind"), "{}", page.body);
+    world.wiki.answer(&world.browser.get(&quiet).await);
 }
 
 /// Refusal R35. Who has access and would not get in all the same reads why.
