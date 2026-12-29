@@ -317,8 +317,11 @@ pub enum WhoSignsUp<'a> {
     /// Somebody who is signed in. They are asked what is theirs as when they accept an invitation.
     Known {
         by: &'a FullySignedIn,
-        /// It has to count as theirs already.
+        /// It has to count as theirs already, and where the app names domains they have shown it in this browser
+        /// a moment ago as well.
         address: &'a str,
+        /// The hash of the browser's cookie.
+        browser: [u8; 32],
         keeps: &'a Keeps,
         passkey: Option<&'a NewPasskey>,
     },
@@ -330,11 +333,14 @@ pub struct ToSignUp {
     pub joins: ToJoin,
     /// What an invitation says that is open there for the address, once that counts as theirs.
     pub invited: Option<InvitedThere>,
+    /// Somebody there says yes before the app opens. Not for whoever is invited.
+    pub waits: bool,
 }
 
 /// What came of signing up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedUp {
+    /// They belong there. Whether the app is open to them yet is for the settings of its sign-up to say.
     Joined(OrganizationId),
     /// The app takes nobody in there: nobody turned that on, it is off or gone, or the organization was not made
     /// for it or has closed it.
@@ -348,6 +354,13 @@ pub enum SignedUp {
     NotShown,
     /// The address does not count as theirs.
     NotTheirAddress,
+    /// The app takes addresses of some domains, and it was long ago that they showed this one. Nothing is said
+    /// yet of whether it is of one.
+    ShowAgain,
+    /// The app takes addresses of other domains.
+    WrongDomain,
+    /// They would wait for a yes, and wait for as many answers as anybody can.
+    WaitsForMost,
     /// They belonged there and do not any more. An admin invites them, or they stay out.
     HasLeft,
     /// They stay out for one of the reasons for which nobody accepts an invitation. Nothing was changed.
@@ -515,6 +528,7 @@ pub trait Customers: KeyStorage<Error: Into<Failure>> {
         app: AppId,
         to: &SignsUpTo,
         address: &str,
+        browser: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<ToSignUp, SignedUp>, Self::Error>> + Send;
 

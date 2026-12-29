@@ -3,7 +3,11 @@
 //! It is off until somebody who manages the app turns it on, and then everybody who comes goes into one
 //! organization that is made for them. They show an address first, by six digits that come back in the browser
 //! that asked for them. Until then nobody is told anything about the address, whoever has it.
+//!
+//! Whoever turns it on can say of which domains the addresses have to be, and that somebody there says yes before
+//! the app opens ([`SignUpRules`]).
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use time::OffsetDateTime;
@@ -11,9 +15,68 @@ use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    Storage, title,
+    Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
+    SIGN_UP_DOMAINS, SIGN_UP_WAITS, Storage, title,
 };
+
+/// So many domains an app can name.
+pub const MOST_SIGN_UP_DOMAINS: usize = 100;
+
+/// Whom an app takes that people can sign up to, and how. An invitation that is open there goes before both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignUpRules {
+    /// What stands after the @ of an address, in small letters. Each is meant exactly, and nothing below it. None
+    /// means every one.
+    pub domains: BTreeSet<String>,
+    /// They belong there, and the app opens to them once somebody who may give access there does.
+    pub waits: bool,
+}
+
+impl SignUpRules {
+    pub fn takes(&self, address: &str) -> bool {
+        let domain = address.rsplit_once('@').map(|(_, domain)| domain);
+        let is_named = |domain: &str| self.domains.contains(&domain.to_ascii_lowercase());
+        self.domains.is_empty() || domain.is_some_and(is_named)
+    }
+
+    /// The domains as the log has them, with a space between two.
+    fn named(&self) -> String {
+        let all: Vec<_> = self.domains.iter().map(String::as_str).collect();
+        all.join(" ")
+    }
+
+    /// What is another one afterwards.
+    pub fn changes(&self, to: &Self) -> Vec<Change> {
+        let change = |field: &str, from: String, to: String| Change {
+            field: field.to_owned(),
+            from,
+            to,
+        };
+        let mut changes = vec![
+            change(SIGN_UP_DOMAINS, self.named(), to.named()),
+            change(SIGN_UP_WAITS, self.waits.to_string(), to.waits.to_string()),
+        ];
+        changes.retain(|one| one.from != one.to);
+        changes
+    }
+}
+
+/// What is said of them. What is not stays as it is, also from before it was turned off.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignUpRulesChange {
+    pub domains: Option<BTreeSet<String>>,
+    pub waits: Option<bool>,
+}
+
+impl SignUpRulesChange {
+    pub fn of(&self, rules: &SignUpRules) -> SignUpRules {
+        let domains = self.domains.as_ref().unwrap_or(&rules.domains);
+        SignUpRules {
+            domains: domains.clone(),
+            waits: self.waits.unwrap_or(rules.waits),
+        }
+    }
+}
 
 /// An app that takes people in, as whoever is not signed in may know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +87,11 @@ pub struct TakesPeople {
     /// Where they belong from then on.
     pub into: OrganizationId,
     pub into_title: String,
+    /// Only addresses of some domains can sign up. Which is told to nobody here: they are the companies that use
+    /// the app.
+    pub is_for_some: bool,
+    /// See [`SignUpRules::waits`].
+    pub waits: bool,
 }
 
 /// Whether people can sign up to an app, as whoever looks after it reads it.
@@ -34,6 +102,10 @@ pub struct SignUpSet {
     pub on_since: Option<OffsetDateTime>,
     /// The organization that was made for them, which stays when it is turned off.
     pub into: Option<Mention<OrganizationId>>,
+    /// These stay as well.
+    pub rules: SignUpRules,
+    /// How many have signed up there and wait for a yes, also when nobody new does.
+    pub waiting: u64,
 }
 
 /// What the organization is called that is made for whoever signs up to an app.
@@ -70,9 +142,13 @@ pub enum MaySignUp {
         address: String,
         takes: TakesPeople,
         invited: Option<InvitedThere>,
+        /// Somebody there says yes before the app opens. Not for whoever is invited.
+        waits: bool,
     },
     /// The app takes nobody any more.
     NotOpen,
+    /// It takes addresses of other domains.
+    WrongDomain,
     /// Somebody belonged there with the address, or has shown since that it is theirs.
     NotWithThis,
     /// Those digits are over, were used, or are another browser's.
@@ -137,14 +213,16 @@ pub trait SignUps: Storage {
         app: &Ref<AppId>,
     ) -> impl Future<Output = Result<SignUpSet, Self::Error>> + Send;
 
-    /// Lets people sign up. The first time that takes an organization to make, whose first owner is invited: None
-    /// for `new` says that there is none, which is refused when it is needed. An agent waits for a person's word,
-    /// whatever its organization lets agents do.
+    /// Lets people sign up, or changes whom it lets while it is on. The first time that takes an organization to make,
+    /// whose first owner is invited: None for `new` says that there is none, which is refused when it is needed. An
+    /// agent waits for a person's word, whatever its organization lets agents do, unless fewer get in by it than
+    /// before.
     fn let_people_sign_up(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         new: Option<&NewCustomer>,
+        rules: &SignUpRulesChange,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<SignUpSet>, Self::Error>> + Send;
 
@@ -159,6 +237,65 @@ pub trait SignUps: Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rules(domains: &[&str], waits: bool) -> SignUpRules {
+        SignUpRules {
+            domains: domains.iter().map(|one| (*one).to_owned()).collect(),
+            waits,
+        }
+    }
+
+    #[test]
+    fn a_domain_is_meant_exactly() {
+        let some = rules(&["northwind.example"], false);
+        for (address, is_taken) in [
+            ("robin@northwind.example", true),
+            ("robin@NorthWind.Example", true),
+            ("\"a@b\"@northwind.example", true),
+            ("robin@mail.northwind.example", false),
+            ("robin@northwind.example.com", false),
+            ("robin@notnorthwind.example", false),
+            ("northwind.example@example.com", false),
+            ("northwind.example", false),
+            ("", false),
+        ] {
+            assert_eq!(some.takes(address), is_taken, "{address}");
+        }
+        assert!(rules(&[], false).takes("robin@example.com"));
+    }
+
+    /// The last domain that is taken off opens it to all, and one that lets in more is enough beside one that does
+    /// not.
+    #[test]
+    fn whatever_lets_in_more_waits_for_a_person() {
+        const A: &str = "a.example";
+        const B: &str = "b.example";
+        for (from, to, is_more) in [
+            (rules(&[], false), rules(&[A], false), false),
+            (rules(&[], false), rules(&[], true), false),
+            (rules(&[A, B], false), rules(&[A], false), false),
+            (rules(&[A, B], false), rules(&[A], true), false),
+            (rules(&[A], false), rules(&[], false), true),
+            (rules(&[A], false), rules(&[A, B], false), true),
+            (rules(&[A], false), rules(&[B], false), true),
+            (rules(&[A], true), rules(&[A], false), true),
+            (rules(&[A], false), rules(&[], true), true),
+            (rules(&[], true), rules(&[A], false), true),
+        ] {
+            let app = Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            };
+            let changes = from.changes(&to);
+            assert!(!changes.is_empty());
+            let event = crate::Event::SignUpChanged { app, changes };
+            let risk = is_more.then_some(crate::Risk::OpensToOthers);
+            assert_eq!(event.risk(), risk, "{from:?} to {to:?}");
+            assert_eq!(event.always_waits(), is_more, "{from:?} to {to:?}");
+        }
+        assert!(rules(&[A], true).changes(&rules(&[A], true)).is_empty());
+    }
 
     #[test]
     fn what_is_made_for_them_is_called_after_the_app_and_never_too_long() {

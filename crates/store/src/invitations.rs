@@ -1391,6 +1391,9 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         self.send_no_more(used.letter, now).await?;
+        if used.role.may(Permission::ManageAccess) {
+            Box::pin(self.tell_new_admin(member.id)).await?;
+        }
         let actor = Actor::Person(member.id);
         let event = Event::InvitationAccepted {
             invitation: used.id,

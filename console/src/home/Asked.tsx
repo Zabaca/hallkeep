@@ -51,6 +51,7 @@ const WhyNot = ({
 /** What a name does not say of whoever has it. */
 const doubtsAbout = (person: AccessRequest["person"]): string[] => [
   ...(person.address_is_verified ? [] : [words.notShown]),
+  ...(person.is_from_outside ? [words.fromOutside] : []),
   ...(person.name_is_shared ? [words.sameName(person.name)] : []),
 ];
 
