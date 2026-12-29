@@ -201,6 +201,9 @@ export const kinds: Record<string, Kind> = {
   saml_answer_too_long: told("An app would be told too much of someone", "could not open too long"),
   saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
   saml_id_shared: told("An app can be taken for another", "same id address account"),
-  look_changed: told("The look of sign-in pages was changed", "colour link help terms privacy picture logo"),
+  look_changed: told(
+    "The look of sign-in pages was changed",
+    "colour link help terms privacy picture logo",
+  ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
 };
