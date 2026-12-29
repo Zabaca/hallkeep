@@ -19,6 +19,8 @@ export const ProblemView = ({
   <div className="problem" role="alert" id={id}>
     <p className="problem-title">{problem.title}</p>
     {problem.detail !== "" && <p>{problem.detail}</p>}
+    {/* The rest speaks of what was sent as a whole. This says what is wrong with it. */}
+    {problem.faults?.length === 1 && <p>{problem.faults[0]?.detail}</p>}
     {problem.faults !== undefined && problem.faults.length > 1 && (
       <ul className="problem-faults">
         {problem.faults.map((fault) => (

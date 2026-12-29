@@ -29,6 +29,8 @@ use crate::{Storage, rules};
 /// So many of each are read. `saml-sign-in` says how many an app can have.
 const MOST: usize = 100;
 const LONGEST_METADATA_BODY: usize = 512 * 1024;
+/// As long as the id of an app can be.
+const LONGEST_ID: usize = 1024;
 pub const AS_THE_APP_SAYS: &str =
     "Take it from the app's own settings page or its metadata, as it stands there.";
 
@@ -538,6 +540,7 @@ pub struct Basics {
     pub title: String,
     pub launch_address: Option<String>,
     pub needs_full_name: bool,
+    pub template: Option<String>,
 }
 
 /// Adds an app, with the organization's first key for SAML if there is none. Beside it, whether it was made
@@ -555,6 +558,7 @@ pub async fn add<S: Storage>(
         needs_full_name: basics.needs_full_name,
         connection,
         another_account: change.another_account,
+        template: basics.template,
     };
     let key = crate::saml_keys::new_key(call).await?;
     let once = call.once.as_ref();
@@ -571,6 +575,18 @@ pub async fn add<S: Storage>(
         about_same_id(&others_called(call, &app, &new.connection.id).await)
     };
     Ok((app, before, note))
+}
+
+/// What an app calls itself, to look for.
+pub fn id_to_find(value: &Value) -> Read<String> {
+    let id = text(value)?;
+    if id.is_empty() || id.contains('\0') || id.chars().count() > LONGEST_ID {
+        return wrong(
+            "No app calls itself this.",
+            "Give it as the app has it: its entity id.",
+        );
+    }
+    Ok(id.to_owned())
 }
 
 /// The titles of the other apps with this id. The app is there already, so it is no failure when they cannot

@@ -349,8 +349,8 @@ async fn an_account_that_is_somebody_elses_by_now_is_not_touched() {
                 let both = [person.clone(), kim.clone()];
                 let whole = preview(&app, &peer, &both).await;
                 if foreign == id(&kim) {
-                    let somebody_elses = Step::Unclear(Unclear::SomebodyElses(kim.id.into()));
-                    assert_eq!(whole.steps[0].1, somebody_elses);
+                    let kims = ("another", vec![kim.id.into()], Some(kims.as_str()));
+                    assert_eq!(whose(&whole.steps[0].1), kims);
                     assert!(!matches!(whole.steps[1].1, Step::Unclear(_)));
                 }
                 // Not with a step from before either.

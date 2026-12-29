@@ -29,7 +29,7 @@ macro_rules! select_apps {
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
                 c.profile_in_id_token,
                 a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
-                a.needs_full_name,
+                a.needs_full_name, a.template::text,
                 (SELECT f.host FROM front_checks f
                     WHERE f.organization_id = a.organization_id AND f.app_id = a.id) AS front_host,
                 (SELECT count(*) FROM access g
@@ -55,6 +55,7 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
         created_at: row.try_get("created_at")?,
         launch_address: row.try_get("launch_address")?,
         needs_full_name: row.try_get("needs_full_name")?,
+        template: row.try_get("template")?,
         connection: if row.try_get::<Option<&str>, _>("client_id")?.is_some() {
             AppConnection::Oidc(read_oidc(row)?)
         } else {
@@ -101,18 +102,22 @@ impl Tx<InOrganization> {
     pub(crate) async fn apps(
         &mut self,
         search: Option<&Words>,
+        saml_id: Option<&str>,
         page: Page<AppId>,
     ) -> Result<Listed<App>> {
         let rows = sqlx::query(select_apps!(
             "AND ($2::uuid IS NULL OR a.id > $2)
             AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
                 WHERE strpos(lower(a.name || ' ' || a.title), lower(word)) = 0)
+            AND ($5::text IS NULL OR EXISTS (SELECT FROM saml_connections c
+                WHERE c.organization_id = $1 AND c.app_id = a.id AND c.entity_id = $5))
             ORDER BY a.id LIMIT $3"
         ))
         .bind(self.organization())
         .bind(page.after.map(AppId::as_uuid))
         .bind(rows_of(&page))
         .bind(search.map(|words| &words.0))
+        .bind(saml_id)
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_app)
@@ -203,23 +208,25 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Apps without a connection, each with the address that it starts at, and open to the organization
-    /// itself.
+    /// Apps without a connection, each with the address that it starts at and the template that it is made
+    /// from, and open to the organization itself.
     pub(crate) async fn create_app_rows(
         &mut self,
-        new: &[(Mention<AppId>, Option<String>)],
+        new: &[(Mention<AppId>, Option<String>, Option<String>)],
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address)
-            SELECT $1, id, (SELECT id FROM issuers ORDER BY id LIMIT 1), name, title, launch_address
-            FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[])
-                AS new (id, name, title, launch_address)",
+            "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address, template)
+            SELECT $1, id, (SELECT id FROM issuers ORDER BY id LIMIT 1), name, title, launch_address,
+                template
+            FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[])
+                AS new (id, name, title, launch_address, template)",
         )
         .bind(self.organization())
-        .bind(each(new, |(app, _)| app.id.as_uuid()))
-        .bind(each(new, |(app, _)| app.name.clone()))
-        .bind(each(new, |(app, _)| app.title.clone()))
-        .bind(each(new, |(_, launch)| launch.clone()))
+        .bind(each(new, |(app, ..)| app.id.as_uuid()))
+        .bind(each(new, |(app, ..)| app.name.clone()))
+        .bind(each(new, |(app, ..)| app.title.clone()))
+        .bind(each(new, |(_, launch, _)| launch.clone()))
+        .bind(each(new, |(.., template)| template.clone()))
         .execute(self.connection())
         .await?;
         sqlx::query(
@@ -227,7 +234,7 @@ impl Tx<InOrganization> {
             SELECT $1, unnest($2::uuid[]), $1",
         )
         .bind(self.organization())
-        .bind(each(new, |(app, _)| app.id.as_uuid()))
+        .bind(each(new, |(app, ..)| app.id.as_uuid()))
         .execute(self.connection())
         .await?;
         Ok(())
@@ -256,7 +263,7 @@ impl Tx<InOrganization> {
                 name: new.name.clone(),
                 title: new.title.clone(),
             };
-            (app, new.launch_address.clone())
+            (app, new.launch_address.clone(), new.template.clone())
         });
         self.create_app_rows(&rows).await?;
         let needing = new.iter().filter(|(_, new)| new.needs_full_name);

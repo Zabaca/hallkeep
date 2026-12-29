@@ -2,8 +2,8 @@
 //! organization's rows from another. It depends on `core`, whose traits it implements, and on no
 //! other crate of ours. No other crate writes SQL.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hallkeep_core::{
@@ -11,6 +11,7 @@ use hallkeep_core::{
 };
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use together::Together;
@@ -18,6 +19,7 @@ use turns::Turns;
 
 mod access;
 mod agent_sign_ins;
+mod answers;
 mod approvals;
 mod apps;
 mod asking;
@@ -94,6 +96,8 @@ pub struct Store {
     patience: Duration,
     /// How many transactions are open, to tell a database that is busy from one that is away.
     open: Arc<AtomicU32>,
+    /// When the database last began a transaction for anybody here.
+    heard: Arc<Mutex<Option<Instant>>>,
     /// How long its transactions wait for what is locked, and for an answer.
     limits: scope::Limits,
     /// For finding out who calls the API, which every request begins with.
@@ -229,6 +233,21 @@ impl Store {
             letters_a_day,
             ..self.clone()
         }
+    }
+
+    /// Why someone gives up who has waited since then. The database is away only where nobody here has heard
+    /// from it meanwhile. Otherwise it is there, and there is too much to do.
+    fn gives_up(&self, since: Instant) -> Error {
+        let heard = *self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        if heard.is_some_and(|heard| heard >= since) {
+            Error::Busy
+        } else {
+            Error::Unavailable
+        }
+    }
+
+    fn has_heard(&self) {
+        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
 
     /// The connections that this uses.
