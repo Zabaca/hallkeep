@@ -567,3 +567,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Provisioning: where several accounts are in question, `is_still_used` says false also when one of them is somebody's | Leave it out there, with 33e-1b | PR 223 |
 | `packages/js`: Next.js and Fastify are not tried | Try them, or say so in the README | ticket 46b, part 4 |
 | Moving in: for an app whose sign-in name authentik makes by a mapping of the company's own, the page of people keeps the usual one (by reading) | With 36e-2 | PR 235 |
+| `HALLKEEP_OUTGOING_NETWORKS`: its help does not say that apps with provisioning are asked there too, at an address that an admin of any organization types; and the refusal for an address that is not public does not say that whoever runs Hallkeep can allow its network, as SAML's does | A sentence each, with 33e-1b | PR 237 |
+| Moving in: whose account at an app was made from here is kept after the connection is gone (0074), and neither `check` nor the page of people looks there (by reading) | With the yes of 33e-1b | PR 235 |
+| Two tests of `moving` were red once each at a load of about 45: `a_name_that_was_put_right_there_is_not_said_to_be_their_own_writing` (`database_busy`), and `the_files_name_nobody_of_whom_the_owner_did_not_read` (another page than expected, cause not known, green eight times after) | Keep the output if it comes again | PR 235 |
+| `a_file_that_is_no_picture...`: the server refuses 800 KB before it has read them, so under load the test meets a broken pipe | The test takes that for a refusal too | PR 234 |
+| The four tests of the library for React do not run in WebKit: there Tab needs Option, and the way back fetches the page anew | `Alt+Tab`, and "Nobody is here" is right | PR 238 |
