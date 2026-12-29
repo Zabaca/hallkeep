@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Notes, with two customers, on the Hallkeep of scripts/demo. It runs until it is stopped with Ctrl-C.
+#
+#   examples/app/try       starts scripts/demo when it does not run, fills it, and starts Notes
+#   scripts/demo end       ends Hallkeep, with all that is in it
+#
+# HALLKEEP_PORT and NOTES_PORT set other ports than 8480 and 4480.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+[ $# = 0 ] || { sed -n '2,7s/^# \{0,1\}//p' "$0"; exit; }
+
+issuer="http://localhost:${HALLKEEP_PORT:-8480}"
+# Not localhost: a browser gives both the cookies of the other when only their ports differ.
+notes="http://127.0.0.1:${NOTES_PORT:-4480}"
+demo="${TMPDIR:-/tmp}"
+demo="${demo%/}/hallkeep-demo"
+
+(cd ../../packages/js && bun install --frozen-lockfile --silent && bun run --silent build)
+bun install --frozen-lockfile --silent
+echo "Hallkeep starts. The first time it is built, which takes minutes."
+../../scripts/demo >/dev/null
+
+# What Notes was given is beside the rest of the demo, so that it ends with it.
+if [ ! -f "$demo/notes.said" ]; then
+  echo "Notes gets its two customers."
+  HALLKEEP_DATABASE_URL="postgres://postgres@127.0.0.1:$(cat "$demo/postgres-port")/hallkeep" \
+    bun fill.ts "$issuer" ../../target/debug/hallkeep "$notes" "$demo/notes.env" >"$demo/notes.part"
+  mv "$demo/notes.part" "$demo/notes.said"
+fi
+
+cat <<SAID
+
+Northwind Dental makes Notes, and two organizations use it. Each link lets one person in, once.
+Open Ana's two in the same browser: it is one Ana, with one passkey.
+
+$(cat "$demo/notes.said")
+
+The links of June and Theo work for an hour. Whoever is in the group Editors writes notes:
+they change that at $issuer/console.
+
+Then open Notes at $notes, in Chrome or Firefox. Safari keeps no sign-in without https.
+Ctrl-C ends Notes, and scripts/demo end ends the rest.
+
+SAID
+exec bun --env-file="$demo/notes.env" app.ts
