@@ -87,6 +87,15 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whoever is to leave on a date cannot move it or take it back themselves, an owner neither, unless they set it | Another owner or admin has to do it | 34 |
 | Leaving on a date is done by a job from the hour on, about 10 people a second, and access itself does not look at the hour | Of 300 who leave at one moment the last can be in for half a minute more; after a long time off, with thousands due, for minutes | 34 |
 | Where only certain domains may sign up, the page says so but names none, and whether an address is one stands only after its digits | Somebody waits for a letter in vain; in return nobody can try out whose companies are customers | 41 |
+| An account in an app is kept for somebody who still uses it by another organization only when the app had their address from us | One that they opened there with a private address can be deleted by a yes that shows it; in return no admin can try out who is known elsewhere | 33 |
+| When the name of somebody who left is taken out of the log, what their apps called them stays, and the page says so | Their old name or address is still there, in that one place; without it somebody new with the same name would come into their account | 34 |
+| Moving in from an authentik is finished without those who are locked or turned off there | They stay behind and are named; a later run brings them for as long as that authentik is there | 36 |
+| Apps with SAML do not move over from an authentik by themselves | They are set up here by hand; the guide says it before anybody begins | 36 |
+| An organization is not told that somebody of theirs is disabled in the whole installation | Their admin sees that no letter goes and is told that whoever runs Hallkeep knows why | 36 |
+| An organization connects one app at a time to one address for provisioning | Two workspaces of one service that share an address cannot both be kept up to date from here | 33 |
+| Whoever was taken out at one customer of an app can sign up as a customer of their own, where the app allows that | The app knows them by the same id; whoever turns it on has to say first that the app keeps its customers apart | 41 |
+| Customers who signed up by themselves share 1,000 letters a day for one app, an eighth for each and 20 always | A large app needs a higher number from whoever runs Hallkeep | 41 |
+| An app's own key makes customers only once a person has said so for that app; every other agent goes by what the organization says of its agents | A company that lets its agents act without asking still has to press one button for the app's server | 42 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

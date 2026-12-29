@@ -910,7 +910,7 @@ fn about_move(does: &SamlMove, is_done: bool, whose: &Whose<'_>) -> Option<Note>
         let own = if does.one_address {
             " Saying that the two are two accounts does not help: at one address a name is one person's. An address of its own does."
         } else {
-            ""
+            " Where the two are two accounts, both can keep it, once the same request says so."
         };
         format!(
             "Say whose it is: {request} gives it to one of them, and the other one needs another id there. An admin can say it, or an owner where one of them is an owner.{own}"

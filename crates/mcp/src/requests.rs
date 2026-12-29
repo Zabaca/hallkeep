@@ -101,7 +101,7 @@ fn commands_in(text: &str) -> String {
     told
 }
 
-const TOOLS_OF_COMMANDS: [(&str, &str); 12] = [
+const TOOLS_OF_COMMANDS: [(&str, &str); 13] = [
     ("hallkeep access grant", "give_access"),
     ("hallkeep access remove", "end_access"),
     ("hallkeep app add", "add_app"),
@@ -109,6 +109,7 @@ const TOOLS_OF_COMMANDS: [(&str, &str); 12] = [
     ("hallkeep front-check add", "plan_changes"),
     ("hallkeep person invite", "invite_person"),
     ("hallkeep person end", "person_leaves"),
+    ("hallkeep person stay", "person_leaves with stays"),
     ("hallkeep person give-role", "give_role"),
     ("hallkeep person take-role", "give_role"),
     ("hallkeep plan", "plan_changes"),
@@ -147,6 +148,8 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["audit-log", "export"]) => "search_log".to_owned(),
         ("GET", ["apps", app, "people"]) => format!("who_can_use with app={app}"),
         // Only a file has them.
+        // Its command comes with 33e-2.
+        (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
@@ -186,6 +189,9 @@ fn known(request: &str) -> Option<String> {
             "give_role".to_owned()
         }
         ("DELETE", ["people", _]) => "person_leaves".to_owned(),
+        ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
+        ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
+        ("GET", ["leaving"]) => shows("people"),
         // Its command comes with the rest of ticket 44.
         (_, ["outside-logins", ..]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.

@@ -728,6 +728,11 @@ impl<'a> Work<'a> {
             Step::ChangeSettings(change) => {
                 tx.change_settings(self.judged, by, None, &change).await?;
             }
+            Step::ChangeLook(app, change) => {
+                // Apart, or what it holds would be on the stack of every step.
+                let app = app.map(Ref::Id);
+                Box::pin(tx.change_look(by, app.as_ref(), None, &change)).await?;
+            }
             // Each of these is changed or removed further on, and the log says it there.
             Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,
             Step::ChangeGroup(id, change) => {

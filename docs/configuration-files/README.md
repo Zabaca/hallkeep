@@ -135,6 +135,8 @@ With `--json`, `empty` says whether the organization is as the file says already
 
 People and their invitations, keys and agents, and what one organization offers to another. They are given once, end by themselves or need someone else's answer, so there is no state to keep in a file. No plan puts anybody out of the organization: `hallkeep person end` does.
 
+The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`.
+
 An organization's own mail server is not in one either. Only a letter shows whether a server, its login and its password work together, so they are set with `hallkeep mail change` and tried with `hallkeep mail test`. No plan changes or removes them.
 
 For apps that use SAML, the organization's key is not in one, and neither are the ids that people have at an app from before. A plan that adds such an app makes the key if there is none. The ids are given with `hallkeep saml give-id`, and an app that has some keeps its id.

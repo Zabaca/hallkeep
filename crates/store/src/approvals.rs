@@ -93,6 +93,11 @@ impl Watched {
         self.allowed.is_some()
     }
 
+    /// Who said yes.
+    pub(crate) fn allowed_by(&self) -> Option<Actor> {
+        self.allowed.as_ref().map(|allowed| allowed.by)
+    }
+
     /// Where they were signed in who said yes.
     pub(crate) fn allowed_through(&self) -> Option<Through> {
         self.allowed.as_ref().map(|allowed| allowed.through)
@@ -754,7 +759,10 @@ impl Tx<InOrganization> {
             } => {
                 // Whoever leaves by themselves may have ended the session that they do it with.
                 let leaves = |event: &Event| matches!(event, Event::MembershipEnded { member: who, .. } if who.id == member);
+                let is_a_date = risks.iter().all(|risk| *risk == Risk::ChangesLeaving)
+                    && !did.events.iter().any(Event::is_date_of_an_admin);
                 if did.events.iter().any(leaves)
+                    || is_a_date
                     || self.signed_in_lately(person, session, now).await?
                 {
                     return Ok(());
@@ -1984,7 +1992,7 @@ impl Tx<InOrganization> {
             KeysOf::Person(id) => {
                 // So that one that is not there is not taken for one without keys. Who has left may
                 // have made some.
-                self.person_here(id).await?;
+                self.is_known(id).await?;
                 Some(id.as_uuid())
             }
         };

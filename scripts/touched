@@ -103,6 +103,8 @@ place_crate() {
     crates/saml/* | crates/saml-sign-in/*) need judge saml ;;
     crates/scim/*) need judge scim ;;
     crates/outside/*) need judge outside ;;
+    # Behind the proxies that people have.
+    crates/front-check/*) need judge containers ;;
   esac
 }
 
@@ -190,6 +192,8 @@ place() {
       need everything
       for one in "${judges[@]}"; do need judge "$one"; done
       ;;
+    # A demo that people start. Only the example is filled with its browser.
+    scripts/demo-browser.ts) need library ;;
     scripts/* | .github/* | .cargo/* | .config/* | Cargo.toml | clippy.toml | rust-toolchain.toml) need everything ;;
 
     # The console by itself, and its pages in the real program.
@@ -230,6 +234,9 @@ place() {
     tests/saml/*) need judge saml ;;
     tests/outside/*) need judge outside ;;
     conformance/*) need judge conformance ;;
+    # Its test runs with the library's.
+    examples/app/*.md) need source ;;
+    examples/app/*) need library ;;
     # A document in it is read by nobody.
     docs/front-check/*.md | examples/*.md) need source ;;
     tests/front-check/* | docs/front-check/* | examples/*) need judge containers ;;

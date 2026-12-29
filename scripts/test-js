@@ -14,4 +14,9 @@ cd "$(dirname "$0")/.."
   bun run --silent build
   bun build test/app/worker.js --outfile test/app/made/worker.js --format esm --target browser >/dev/null
 )
+(
+  cd examples/app
+  bun install --frozen-lockfile --silent
+  bun run --silent typecheck
+)
 exec scripts/test-browser -c library.config.ts "$@"
