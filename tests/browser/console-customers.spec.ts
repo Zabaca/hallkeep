@@ -62,6 +62,12 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await beside(sam).getByRole("button", { name: "Save" }).click();
   await expect(sam.getByRole("banner")).toContainText("Lakeside Breads");
   await held(sam, "customer-organization", "1440");
+  // By another short name the same pages stay, and the address says the new one.
+  await beside(sam).getByLabel("Short name").fill("lakeside-breads");
+  await beside(sam).getByRole("button", { name: "Save" }).click();
+  await expect(sam).toHaveURL(/\/console\/lakeside-breads\/organization\?open=setting\.name$/);
+  await expect(beside(sam).getByLabel("Short name")).toHaveValue("lakeside-breads");
+  await expect(beside(sam).getByText("Saved")).toBeVisible();
 
   await sam.goto(`${hallkeep.address}/console/northwind-dental`);
   await expect(title(sam)).toHaveText("This is not an organization of yours");
