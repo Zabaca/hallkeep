@@ -308,43 +308,7 @@ impl Store {
     /// The owners whose password from there stays past its time, though nobody has used it: just those whom
     /// [`Self::end_unused_passwords`] passes over for this organization.
     pub async fn owners_who_wait(&self, to: OrganizationId) -> Result<Vec<OwnerWaits>> {
-        self.in_organization(to, |mut tx| async move {
-            let owners: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
-                "SELECT m.id, m.person_id, coalesce(m.name::text, ''), coalesce(m.address::text, '')
-                FROM roles r
-                JOIN membership_roles h ON h.organization_id = r.organization_id AND h.role_id = r.id
-                JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
-                WHERE r.organization_id = $1 AND r.app_id IS NULL AND r.key = 'owner'
-                    AND m.ended_at IS NULL AND EXISTS (SELECT FROM known_elsewhere e
-                        WHERE e.organization_id = $1 AND e.membership_id = m.id
-                            AND e.was_made AND e.came_at IS NULL)
-                ORDER BY 3, 4",
-            )
-            .bind(tx.organization())
-            .fetch_all(tx.connection())
-            .await?;
-            let mut wait = Vec::new();
-            for (member, person, name, address) in owners {
-                if !tx.keeps_unused_password(MembershipId::from_uuid(member)).await? {
-                    continue;
-                }
-                let mut them = tx.as_person(PersonId::from_uuid(person)).await?;
-                // Whoever needs a letter has none.
-                let is_unused: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT FROM passwords
-                        WHERE person_id = $1 AND unused_until IS NOT NULL)",
-                )
-                .bind(person)
-                .fetch_one(them.connection())
-                .await?;
-                tx = them.in_organization(to).await?;
-                if is_unused {
-                    wait.push(OwnerWaits { name, address });
-                }
-            }
-            Ok((tx, wait))
-        })
-        .await
+        self.in_organization(to, |tx| tx.owners_who_wait()).await
     }
 
     /// For an owner alone: it names people whom nobody here knows yet. With it, whether they signed in lately
@@ -734,6 +698,49 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
+    /// See [`Store::owners_who_wait`].
+    pub(crate) async fn owners_who_wait(self) -> Result<(Self, Vec<OwnerWaits>)> {
+        let mut tx = self;
+        let to = OrganizationId::from_uuid(tx.organization());
+        let owners: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+            "SELECT m.id, m.person_id, coalesce(m.name::text, ''), coalesce(m.address::text, '')
+            FROM roles r
+            JOIN membership_roles h ON h.organization_id = r.organization_id AND h.role_id = r.id
+            JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
+            WHERE r.organization_id = $1 AND r.app_id IS NULL AND r.key = 'owner'
+                AND m.ended_at IS NULL AND EXISTS (SELECT FROM known_elsewhere e
+                    WHERE e.organization_id = $1 AND e.membership_id = m.id
+                        AND e.was_made AND e.came_at IS NULL)
+            ORDER BY 3, 4",
+        )
+        .bind(tx.organization())
+        .fetch_all(tx.connection())
+        .await?;
+        let mut wait = Vec::new();
+        for (member, person, name, address) in owners {
+            if !tx
+                .keeps_unused_password(MembershipId::from_uuid(member))
+                .await?
+            {
+                continue;
+            }
+            let mut them = tx.as_person(PersonId::from_uuid(person)).await?;
+            // Whoever needs a letter has none.
+            let is_unused: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM passwords
+                    WHERE person_id = $1 AND unused_until IS NOT NULL)",
+            )
+            .bind(person)
+            .fetch_one(them.connection())
+            .await?;
+            tx = them.in_organization(to).await?;
+            if is_unused {
+                wait.push(OwnerWaits { name, address });
+            }
+        }
+        Ok((tx, wait))
+    }
+
     /// An owner's stays while no other owner counts, whatever this one has or has shown elsewhere: that it ended
     /// is in the log, which would tell it (refusal R43).
     async fn keeps_unused_password(&mut self, owner: MembershipId) -> Result<bool> {
@@ -1473,7 +1480,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         Acting, FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey,
         NewMeans, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy, StartedBy,
@@ -1502,7 +1509,7 @@ mod tests {
     }
 
     /// Nothing but this role inside Hallkeep, straight into the tables.
-    pub(super) fn becomes(side: &Side, member: MembershipId, role: &str) -> String {
+    pub(crate) fn becomes(side: &Side, member: MembershipId, role: &str) -> String {
         format!(
             "DELETE FROM membership_roles WHERE membership_id = '{member}';
             INSERT INTO membership_roles (organization_id, membership_id, role_id)
@@ -1512,7 +1519,7 @@ mod tests {
         )
     }
 
-    fn password(hash: &str, beside: Beside) -> Option<ComesPassword> {
+    pub(crate) fn password(hash: &str, beside: Beside) -> Option<ComesPassword> {
         Some(ComesPassword {
             hash: hash.to_owned().into(),
             since: now() - Duration::days(400),
@@ -1533,7 +1540,7 @@ mod tests {
         }
     }
 
-    fn comes(id_there: &str, address: &str) -> Comes {
+    pub(crate) fn comes(id_there: &str, address: &str) -> Comes {
         Comes {
             person: PersonId::new(),
             id_there: id_there.to_owned(),
@@ -1549,8 +1556,8 @@ mod tests {
     }
 
     /// Two organizations of which nobody came from anywhere, and an owner's yes in the first.
-    struct Moving {
-        fixture: Fixture,
+    pub(crate) struct Moving {
+        pub(crate) fixture: Fixture,
         by: (MoveId, [u8; 32]),
     }
 
@@ -1567,7 +1574,7 @@ mod tests {
     }
 
     impl Moving {
-        async fn begin() -> Self {
+        pub(crate) async fn begin() -> Self {
             let fixture = Fixture::create().await;
             let a = &fixture.a;
             let nobody = "DELETE FROM app_person_ids; DELETE FROM known_elsewhere;
@@ -1591,14 +1598,14 @@ mod tests {
             Self { fixture, by }
         }
 
-        async fn bring(&self, who: &Comes) -> Result<Brought, MoveRefused> {
+        pub(crate) async fn bring(&self, who: &Comes) -> Result<Brought, MoveRefused> {
             let to = self.fixture.a.organization;
             let brought = self.fixture.store.bring(to, self.by, who, now());
             brought.await.unwrap()
         }
 
         /// The member is somebody who came.
-        async fn came(&self, member: &Member, id_there: &str) {
+        pub(crate) async fn came(&self, member: &Member, id_there: &str) {
             let address =
                 "SELECT address FROM person_emails WHERE verified_at IS NOT NULL AND person_id";
             let address = format!("{address} = '{}'", member.person.as_uuid());
@@ -1899,6 +1906,7 @@ mod tests {
         let started = StartedBy {
             organization,
             membership: member,
+            unless_come: false,
         };
         let to = store.to_recover(None, Some(started), JobId::new(), now());
         let to = to.await.unwrap().unwrap();
@@ -1938,6 +1946,7 @@ mod tests {
         let started = StartedBy {
             organization,
             membership,
+            unless_come: false,
         };
         let to = store.to_recover(None, Some(started), JobId::new(), now());
         let to = to.await.unwrap().unwrap();
@@ -1949,7 +1958,7 @@ mod tests {
             browser: [8; 32],
             person: who.person,
             means: NewMeans::Password("chosen here".to_owned()),
-            keeps_old: true,
+            keeps_old: Some(true),
             letter: None,
         };
         let recovered = store.recover(&recovery, now() + Duration::days(5)).await;
