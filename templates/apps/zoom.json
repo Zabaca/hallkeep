@@ -48,6 +48,7 @@
         ]
       },
       "metadata_address": "https://{vanity}.zoom.us/saml/metadata/sp",
+      "once_added": "Save it there, and try signing in from another browser while you stay signed in as an admin in this one.",
       "where": {
         "text": "Admin Center, Security and Trust, Single Sign-On."
       },

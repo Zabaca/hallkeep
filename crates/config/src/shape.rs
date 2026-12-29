@@ -317,7 +317,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "saml",
                 Takes::Table,
-                "How an app uses SAML. Nothing of OpenID Connect, no template and no front check goes with it, and an app never goes from the one to the other.",
+                "How an app uses SAML. Nothing of OpenID Connect and no front check goes with it, and an app never goes from the one to the other. A template of an app that uses SAML goes with it: what is said here counts before the template.",
             ),
         ],
     },

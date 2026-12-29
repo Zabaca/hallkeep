@@ -211,6 +211,29 @@ test("with a picture, the sign-in page shows it, and on a phone the answer stays
   });
 });
 
+// Whoever may change an app chooses its links and can send anybody to sign out by way of it, so a page
+// that names Hallkeep alone has none of them.
+test("nobody is led away from a page that names Hallkeep alone", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await withApp(hallkeep, page, async () => {
+    await hallkeep.database`INSERT INTO looks (organization_id, app_id, colour, help_address)
+      SELECT organization_id, id, '#1a7f64', 'https://help.elsewhere.example/' FROM apps`;
+    await hallkeep.database`INSERT INTO pictures (organization_id, hash, png, width, height)
+      SELECT organization_id, sha256(''::bytea), ''::bytea, 1, 1 FROM apps`;
+    await hallkeep.database`UPDATE looks SET picture = sha256(''::bytea)`;
+    const [app] = await hallkeep.database`SELECT id FROM apps`;
+    const other = await (await browser.newContext()).newPage();
+    await other.goto(`${hallkeep.address}/oauth/sign-out?client_id=${app?.id}`);
+    await expect(other.getByRole("heading", { level: 1 })).toHaveText("You are signed out");
+    await expect(other.locator(".links a")).toHaveCount(0);
+    await expect(other.locator("img")).toHaveCount(0);
+  });
+});
+
 test("no title can pass for Hallkeep's own words in the last line", async ({
   hallkeep,
   device: _,

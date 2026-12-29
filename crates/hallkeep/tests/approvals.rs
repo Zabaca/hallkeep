@@ -3259,3 +3259,89 @@ async fn whoever_is_asked_about_a_new_app_reads_all_that_the_yes_makes() {
     assert_eq!(made["saml"]["signed"], "assertion");
     assert_eq!(made["saml"]["answers_anyway"], true);
 }
+
+/// Refusal: a template says nothing of an app that is there. So where somebody adds an app of the name by
+/// hand while a file that was to add it waits, nobody is told that the file is done. It waits for the rules
+/// that stand in it beside the app.
+#[tokio::test]
+async fn an_app_added_by_hand_meanwhile_is_not_what_a_file_was_to_make_of_a_template() {
+    let saml = (
+        "aws-iam-identity-center",
+        json!({ "entity_id": "https://aws.example.com", "acs_addresses": "https://aws.example.com/acs" }),
+        json!({ "name": "one", "saml": { "id": "https://other.example.com",
+            "addresses": [{ "address": "https://other.example.com/acs" }] } }),
+    );
+    let oidc = (
+        "grafana",
+        json!({ "app_url": "https://grafana.example.com" }),
+        json!({ "name": "one", "oidc": { "redirect_addresses": ["https://other.example.com/back"] } }),
+    );
+    for ((template, blanks, by_hand), is_the_same) in
+        [(&saml, false), (&saml, true), (&oidc, false), (&oidc, true)]
+    {
+        let place = Place::new().await;
+        let agent = place.agent(Role::Admin).await;
+        let none = "DELETE FROM saml_keys; DELETE FROM oidc_connections;
+            UPDATE organizations SET agents_need_approval = true";
+        place.server.database.run(none).await;
+        let said: Vec<_> = blanks.as_object().unwrap().iter().collect();
+        let said: Vec<_> = said
+            .iter()
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        let text = format!(
+            "[apps.one]\ntemplate = \"{template}\"\nblanks = {{ {} }}\n[rules]\nlongest_hours = 100\n",
+            said.join(", ")
+        );
+        let file = json!({ "file": "hallkeep.toml", "text": text });
+        let plan = place.post("/plans", file, &agent).await;
+        assert_eq!(plan.status, 200, "{template}: {}", plan.body);
+        let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+        let path = place.post(&apply, json!({}), &agent).await.page();
+
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        place.server.database.run(alone).await;
+        let added = if is_the_same {
+            json!({ "name": "one", "template": template, "blanks": blanks })
+        } else {
+            by_hand.clone()
+        };
+        let added = place.post("/apps", added, &agent).await;
+        assert_eq!(added.status, 201, "{}", added.body);
+        // What else the file says is done by hand too.
+        let rules = json!({ "longest_hours": 100 });
+        let rules = place
+            .ask(Method::PATCH, "/rules", Some(rules), &agent)
+            .await;
+        assert_eq!(rules.status, 200, "{}", rules.body);
+
+        let mut admin = place.signed_in(place.a.admin.person).await;
+        answers(&mut admin, &path, "yes").await;
+        let page = admin.get(&path).await;
+        let id = path.rsplit('/').next().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), &agent).await;
+        assert_eq!(is["state"], "outdated", "{template}, {is_the_same}: {is}");
+        assert_eq!(is["done_already"], is_the_same, "{template}: {is}");
+        assert_eq!(
+            page.body.contains("This is done already"),
+            is_the_same,
+            "{template}: {}",
+            page.body
+        );
+    }
+}
+
+/// The page of the apps of somebody who belongs to two organizations is the look of neither.
+#[tokio::test]
+async fn my_apps_of_somebody_in_two_have_no_look() {
+    let place = Place::new().await;
+    let both = place.server.database.value("SELECT person_id FROM memberships WHERE ended_at IS NULL GROUP BY person_id HAVING count(DISTINCT organization_id) = 2 LIMIT 1").await;
+    let both: uuid::Uuid = both.parse().unwrap();
+    let mut browser = place.signed_in(PersonId::from_uuid(both)).await;
+    let page = browser.get("/apps").await;
+    assert_eq!(page.status, 200);
+    assert!(!page.body.contains("/look/"), "{}", page.body);
+    let mut one = place.signed_in(place.a.admin.person).await;
+    let page = one.get("/apps").await;
+    assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
+}

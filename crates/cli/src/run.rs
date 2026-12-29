@@ -700,6 +700,19 @@ fn in_the_app(app: &Value, begins: &str) -> String {
         false => format!(" ({address})"),
     };
     let mut said = format!("{begins} Put these into {}.", at("title"));
+    let is_there = app.get("saml").is_some_and(|saml| !saml.is_null());
+    if is_there {
+        // By SAML nobody can open it yet, and an app may try a sign-in to test what it was given.
+        let name = text(app, "/name");
+        said.push_str(&format!(
+            "\n\nGive access to whoever tries it first:\n  hallkeep access grant --app {name} --person ADDRESS"
+        ));
+    } else if text(app, "/connects_with") == "saml" {
+        let title = at("title");
+        said.push_str(&format!(
+            "\n\nUntil {title} is added here, every sign-in from it is refused: test, confirm or require nothing there before. If it shows its own values only once it has these, save them and add it at once."
+        ));
+    }
     said.push_str(&before_you_start(app, "/in_the_app/first"));
     said.push_str(&format!(
         "\n\n{}{address}\n\n{}",
@@ -720,6 +733,14 @@ fn in_the_app(app: &Value, begins: &str) -> String {
     }
     for note in items(app, "/in_the_app/notes") {
         said.push_str(&format!("\n\n{}", text(note, "")));
+    }
+    let then = at("once_added");
+    if !then.is_empty() {
+        let when = match is_there {
+            true => format!("Last, in {}", at("title")),
+            false => format!("Once {} is added here", at("title")),
+        };
+        said.push_str(&format!("\n\n{when}:\n  {then}"));
     }
     let checked = match (flag(app, "/in_the_app/tried"), at("version")) {
         (true, version) if !version.is_empty() => {

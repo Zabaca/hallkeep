@@ -444,6 +444,14 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
+    // Until it is here every sign-in from it is refused: that is read before the values, and the last
+    // thing to do there waits for it.
+    let until = "Until GitHub is added here, every sign-in from it is refused";
+    let at = before.find(until);
+    assert!(at.is_some() && at < before.find("Sign on URL"), "{before}");
+    let then = "Once GitHub is added here:\n  Press Test SAML configuration";
+    assert!(before.contains(then), "{before}");
+    assert!(!before.contains("Give access"), "{before}");
     let blank = "organization=northwind-dental";
     let (ok, added, wrong) = command(&["app", "add", "--template", "github", "--blank", blank]);
     assert!(ok, "{wrong}");
@@ -452,9 +460,12 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         "Public Certificate:\n-----BEGIN CERTIFICATE-----\n",
         "-----END CERTIFICATE-----",
         "Read in its documentation, and not tried.",
+        "Give access to whoever tries it first:\n  hallkeep access grant --app github",
+        "Last, in GitHub:\n  Press Test SAML configuration",
     ] {
         assert!(added.contains(part), "{part}: {added}");
     }
+    assert!(!added.contains("is added here"), "{added}");
     assert!(!added.contains("secret"), "{added}");
 
     // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
@@ -477,6 +488,13 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     assert_eq!(one["template"]["connects_with"], "saml", "{one}");
     let settings = one["enter_in_the_app"]["settings"].to_string();
     assert!(settings.contains("BEGIN CERTIFICATE"), "{one}");
+    let next = one["next"].as_str().unwrap();
+    let until = "Until the app is added, every sign-in from it is refused";
+    assert!(next.starts_with(until), "{one}");
+    assert!(
+        one["enter_in_the_app"]["once_it_is_added"].is_string(),
+        "{one}"
+    );
     let why = agent.fails(
         "what_is_here",
         json!({ "what": "templates", "search": "../people" }),
@@ -495,9 +513,28 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         2,
         "{added}"
     );
+    let next = added["next"].as_str().unwrap();
+    assert!(
+        next.contains("give_access") && next.contains("once_it_is_added"),
+        "{added}"
+    );
+    assert!(enter["once_it_is_added"].is_string(), "{added}");
     assert!(
         !added["next"].as_str().unwrap().contains("secret"),
         "{added}"
+    );
+
+    // By a file, the answer does not say that all is done and leave it there.
+    let file = "[apps.pages]\ntemplate = \"notion\"\nblanks = { entity_id = \"https://n.example.com\", acs_address = \"https://n.example.com/acs\" }\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(next.contains("nobody gets in"), "{applied}");
+    let notes = applied["notes"].to_string();
+    // The template's name is told as a word of others, as every name in a request is.
+    assert!(
+        notes.contains("what_is_here with what=templates") && notes.contains("search=notion"),
+        "{applied}"
     );
 }
 

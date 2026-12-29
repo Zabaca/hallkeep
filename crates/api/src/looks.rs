@@ -149,7 +149,7 @@ fn pictures<S: Storage>() -> [Route<S>; 8] {
     ]
 }
 
-const COLOUR: &str = "A colour changes the buttons and the marks of focus, and nothing else; the text on it is chosen so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page.";
+const COLOUR: &str = "The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page.";
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     let mut all = vec![

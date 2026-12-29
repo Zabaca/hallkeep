@@ -416,7 +416,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the look of an app, and leaves the rest as it is.
-         * @description A colour changes the buttons and the marks of focus, and nothing else; the text on it is chosen so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `manage_apps`.
+         * @description The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `manage_apps`.
          */
         patch: operations["change_app_look"];
         trace?: never;
@@ -1032,7 +1032,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the organization's look, and leaves the rest as it is.
-         * @description A colour changes the buttons and the marks of focus, and nothing else; the text on it is chosen so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `change_organization`.
+         * @description The colour fills the side of the page where people answer. What stands on it, buttons too, is drawn so that it can be read. An address that is set or changed waits for a person when an agent asks for it, since people are led there from the sign-in page. Needs the permission `change_organization`.
          */
         patch: operations["change_look"];
         trace?: never;
@@ -3349,6 +3349,12 @@ export interface components {
              * @example []
              */
             notes: string[];
+            /**
+             * @description What to do in the app once it is added, and no earlier: testing it, confirming it, turning it
+             *     on. Null when nothing has to wait for that.
+             * @example null
+             */
+            once_added: string | null;
             /** @description In the order of doing it. */
             settings: components["schemas"]["SettingInApp"][];
             /** @example grafana */
@@ -7373,6 +7379,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -7504,6 +7511,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -7882,6 +7890,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -8235,6 +8244,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -11307,6 +11317,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
@@ -18109,6 +18120,7 @@ export interface operations {
                      *       "in_the_app": {
                      *         "first": [],
                      *         "notes": [],
+                     *         "once_added": null,
                      *         "settings": [
                      *           {
                      *             "field": "client_id",
