@@ -2,15 +2,15 @@
 //! held to by itself, and here is what a plan adds to that.
 
 use hallkeep_core::{
-    Acting, AppId, At, Holder, Management, Mention, Misfit, Plan, PlanFailure, Plans, Ref, Risk,
+    Acting, AppId, At, Holder, Management, Mention, Misfit, NotAllowed, Plan, PlanFailure, Plans, Ref, Risk,
     SamlAccount, SamlAddress, SamlAppBefore, SamlApps, SamlChange, SamlDoes, SamlFailure,
     SamlLogins, SamlMove, Spot, Wanted, WantedApp, WantedSaml,
 };
 
-use super::tests::{ANSWERS, add, admin, connection, key, new, now, shown, waits};
+use super::tests::{ANSWERS, add, admin, connection, is_owner, key, new, now, shown, waits};
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::tests::agent;
+use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, Side, patient};
 use hallkeep_core::{Event, Failure, PlanFault, Role};
 use sqlx::{AssertSqlSafe, Executor};
@@ -167,6 +167,39 @@ async fn an_agent_waits_with_a_plan_as_with_the_change_alone() {
             assert_eq!(everything(&fixture).await, before, "{how}");
             apply(store, &by, &plan).await.unwrap();
         }
+    }
+}
+
+/// Refusal R44. A plan sets aside who was known by the role that this takes by itself, for whoever applies it.
+#[tokio::test]
+async fn who_was_known_is_set_aside_in_a_plan_by_a_role_that_reaches_them() {
+    const OTHER: &str = "https://other.example.com";
+    for (id, to, another_account) in [
+        (ID, "https://notes.example.com/second", true),
+        (OTHER, ANSWERS, false),
+    ] {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = new("first", connection(ID, ANSWERS));
+        let first = add(store, &by, &first).await.unwrap().app.id;
+        let who = a.member.membership;
+        let set = store.set_saml_person_id(&by, &Ref::Id(first), who, Some("boss"), &[]);
+        set.await.unwrap();
+        for one in [&a.member, &a.shared] {
+            is_owner(&fixture, one).await;
+        }
+        let owner = inside(store, a, &a.shared).await;
+        let mut wanted = made(to);
+        let saml = wanted.apps[0].saml.as_mut().unwrap();
+        saml.id = Some(at(id.to_owned()));
+        saml.another_account = another_account;
+        let plan = store.make_plan(&by, &wanted, now()).await.unwrap();
+        let before = everything(&fixture).await;
+        let refused = apply(store, &by, &plan).await;
+        assert_eq!(refused, Err(NotAllowed::AboveOwnRole.into()), "{id}");
+        assert_eq!(everything(&fixture).await, before, "{id}");
+        apply(store, &owner, &plan).await.unwrap();
     }
 }
 

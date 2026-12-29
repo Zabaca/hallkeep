@@ -240,6 +240,7 @@ Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 3
 - **A person who moves an address themselves** is asked nothing more. The word is over, the log says so, and each name that two people have then waits for a word of its own.
 - **An app with another id at the address of another one** waits when an agent does it. A service that looks at whom an answer is for would refuse it, but not every one does.
 - **An attribute that would have waited at the first app** does not get by at a second: that one waits as a whole, and the question has the attributes of both.
+- **Whoever sets aside whom an app knew has a role that reaches each of them:** by saying that an app is another account than one of its id, by giving an app another id, and by putting one with another id at an address where others got their answers. Whoever has left counts with the role that they left with, and somebody who belongs to another organization alone as an owner. Otherwise it is refused (`role_above_own`), also in a plan, and an agent with that role asks for an owner's yes. Nobody is asked for more where nobody was known yet, or for an app with an id and an address of its own.
 - **"Another account" is not taken back.** Whoever said it wrongly removes the app and adds it again.
 - **A sign-in holds the app's connection** from reading its id until the name is written. Whoever changes the app waits that long.
 - **How many people an app knew** is in the question and not in what the yes is for, or each sign-in in between would undo the yes.
