@@ -593,3 +593,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | While a copy of the version before 0076 still runs, it keeps no address as told | Said in the notes of an update | `told-addresses` |
 | The console's view of a look shows the first step of a sign-in alone, and no button of an outside login | Show both, or say so beside it | ticket 43, part f |
 | Keeping which address an app was told, at the proxy's request and userinfo: a lock on the membership held for some 8 s by a move and a new address together cost 503s | A limit of about 1 s for that write alone; the answer goes out without it | `told-addresses` |
+| `hallkeep access what` said "group app-writers, group app-writers" for somebody in the demo's app; not looked into | See whether the access is given twice, or said twice (most likely once for each role) | ticket 46b, part 4 |
