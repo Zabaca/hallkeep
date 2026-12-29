@@ -666,6 +666,7 @@ mod tests {
             only: Some("1".to_owned()),
             then: Some("password".to_owned()),
             signed_out: Some(String::new()),
+            account: None,
         };
         let all = format!("/a?request={request}&through={through}&only=1&then=password");
         assert_eq!(asked.at("/a"), all);
@@ -683,6 +684,7 @@ mod tests {
                 only: made_up(),
                 then: made_up(),
                 signed_out: None,
+                account: None,
             };
             assert_eq!(asked.at("/a"), "/a");
             assert!(asked.fields().is_empty() && asked.own().is_none());
