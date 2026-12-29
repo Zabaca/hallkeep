@@ -442,3 +442,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A new certificate for SAML, when more than ten apps would go over: ten are named and the rest is a number, which the yes leaves out, so a yes to "10 and 2 more" also counts for 10 and 5 more. The question does say "every app that uses SAML" | Keep the number, or a print of all ids, in what the yes is for | PR 199 |
 | A new certificate for SAML: the note "These apps are answered with this key now" comes from the look before the change; an app that somebody else moved in between is missing there. The log has it | Take the list of the change itself | PR 199 |
 | A new certificate for SAML: no test notices when the log names every app that somebody was given with `apps_stay`, nor when `setup.rs` opens the organization's key in place of the app's | A test for each | PR 199 |
+| The page of an app with SAML: no test notices when the tick for `people_who_would_wait` is taken out (`Change.tsx`, `loses`) | A case | PR 213 |
+| The page of an app with SAML: after "Leave it as it is" the focus is on the body | Give it back to the button that opened it | PR 213 |
+| The page of an app with SAML, when somebody else changed the same field: "Look again at what this does" leads to a yes that saves nothing until "Keep mine" or "Use theirs" is pressed further up | Say that first. Nothing is lost | PR 213 |
+| The page of an app with SAML: from `unspecified` to a permanent ID and back gives `email`; only the command brings `unspecified` back | With the row on `unspecified` from PR 208, which is now seen here too | PR 213 |
+| The page of an app with SAML: "under Advanced" is said to whoever is under Advanced already | Words | PR 213 |
