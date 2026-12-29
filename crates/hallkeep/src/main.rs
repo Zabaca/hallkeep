@@ -25,6 +25,8 @@ mod mail;
 mod memory;
 mod moving;
 mod outgoing;
+#[cfg(test)]
+mod outside_try;
 mod owner_key;
 mod pages;
 mod provisioning;

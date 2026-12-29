@@ -4,15 +4,15 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS,
-    StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
+    AppId, CameFrom, Look, OfApp, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId,
+    STEP_LASTS, StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON,
+    Waiting,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::Called;
 use crate::error::Result;
 use crate::manage::mention;
 use crate::scope::{System, Tx};
@@ -62,37 +62,6 @@ impl Store {
         })
         .await
     }
-
-    /// The title of the organization that each of these apps belongs to. An organization is seen from
-    /// inside it alone, so each is gone into in turn.
-    pub(crate) async fn app_owners(self, apps: Vec<AppId>) -> Result<HashMap<AppId, String>> {
-        let ids: &Vec<Uuid> = &apps.iter().map(|app| app.as_uuid()).collect();
-        self.system(System::FindApp, |mut tx| async move {
-            let owned: Vec<(Uuid, Uuid)> =
-                sqlx::query_as("SELECT organization_id, id FROM apps WHERE id = ANY($1)")
-                    .bind(ids)
-                    .fetch_all(tx.connection())
-                    .await?;
-            // An organization is seen from inside it alone, so each is asked in its own scope: all in one
-            // trip, or whoever asks would wait longer the more organizations there are.
-            let owners = owned.iter().map(|(organization, _)| *organization);
-            let title = |id: Uuid| {
-                format!("SELECT id, title::text AS title FROM organizations WHERE id = '{id}'")
-            };
-            let mut titles = HashMap::new();
-            for row in tx.of_each_organization(&owners.collect(), title).await? {
-                let Called(title) = row.try_get("title")?;
-                titles.insert(row.try_get::<Uuid, _>("id")?, title);
-            }
-            let found = owned.into_iter().filter_map(|(organization, app)| {
-                let title = titles.get(&organization)?.clone();
-                Some((AppId::from_uuid(app), title))
-            });
-            let found = found.collect();
-            Ok((tx, found))
-        })
-        .await
-    }
 }
 
 /// How many go at once when there is no room, so that not everyone who comes has to look for whose.
@@ -114,7 +83,7 @@ fn remove(table: &str, which: &str) -> String {
 impl Tx<System> {
     /// Makes room for one more in the table, for whoever has this share. Those at once do not see each
     /// other, so it can be a few more.
-    async fn make_room(
+    pub(crate) async fn make_room(
         &mut self,
         table: &'static str,
         share: &[u8; 32],
@@ -274,10 +243,15 @@ impl Waiting for Store {
         Ok(kept.map(|kept| kept.request))
     }
 
-    async fn owner_of(&self, app: AppId) -> Result<Option<String>> {
-        // A page names it to whoever has begun to sign in, and anyone can begin.
-        self.together(|store| &store.pages.app_owners, app, Self::app_owners)
+    async fn of_app(&self, app: AppId) -> Result<Option<OfApp>> {
+        // A page shows it to whoever has begun to sign in, and anyone can begin.
+        self.together(|store| &store.pages.apps_shown, app, Self::apps_shown)
             .await
+    }
+
+    async fn only_look(&self) -> Result<Look> {
+        let found = self.together(|store| &store.pages.only_look, (), Self::only_looks);
+        Ok(found.await?.unwrap_or_default())
     }
 
     async fn take_request(

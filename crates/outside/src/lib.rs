@@ -41,7 +41,8 @@
 //!   else tells it from another.
 //! - **The browser is sent off with a 303, never a 307,** which would take a password along that was posted just
 //!   before. **The page that it comes back to sends no referrer** and leads on at once, since the code is in its
-//!   address.
+//!   address. A page that shows what came of a try stays: the code is used up by then, or is none without the
+//!   verifier, which is gone.
 //! - **What is proven, is proven to the organization whose login it is** ([`Said::came_back_to`]). `core` holds that.
 //!
 //! # Whose judgement
@@ -64,6 +65,7 @@ mod said;
 mod sending;
 mod signature;
 mod token;
+mod words;
 
 pub use begun::{
     BEGUN_COUNTS_FOR, Back, Begun, Browser, CLOCKS_APART, Found, LONGEST_RETURN, Returned,
@@ -78,3 +80,4 @@ pub use said::{
     Said, TheirAddress,
 };
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Secret, Sends};
+pub use words::{WHOEVER_RUNS_IT, found_at, they_learn, who_could_come};

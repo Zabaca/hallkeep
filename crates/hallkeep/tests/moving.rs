@@ -14,7 +14,7 @@ use hallkeep_core::MoveList;
 use hallkeep_keys::{Totp, text_print};
 use hallkeep_store::testing::until;
 use serde_json::{Value, json};
-use support::authentik::{ItsDatabase, an_authentik};
+use support::authentik::{ItsDatabase, an_app_is_told_of, an_authentik};
 use support::{Browser, Passkey, Server};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -126,6 +126,39 @@ impl Move {
         let (exit, said) = self.types(&format!("--move {id} --json {more}"));
         assert_eq!(exit, 0, "{said}");
         serde_json::from_str(&said).unwrap()
+    }
+
+    /// A key of an owner, for whoever types commands elsewhere than at the machine.
+    async fn key(&self) -> String {
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        self.server.database.run(alone).await;
+        let (_, said) = support::run(&self.server.database, &["key", "create", "--owner"]);
+        let mut lines = said.lines().map(str::trim);
+        let key = lines.find(|line| line.starts_with("hk_key_"));
+        key.unwrap().to_owned()
+    }
+
+    fn types_elsewhere(&self, key: &str, words: &[&str]) -> String {
+        let mut command = support::command(&self.server.database, words);
+        command
+            .env("HALLKEEP_SERVER", &self.server.base)
+            .env("AUTHENTIK_TOKEN", "open-sesame");
+        let done = command.env("HALLKEEP_KEY", key).output().unwrap();
+        let said = [done.stdout, done.stderr].concat();
+        let said = String::from_utf8(said).unwrap();
+        assert!(done.status.success(), "{said}");
+        said
+    }
+
+    /// The files of the groups and of the app are planned and applied as they were written.
+    async fn applies(&self, folder: &Path) {
+        let key = self.key().await;
+        for file in ["groups.toml", "app-wiki.toml"] {
+            let file = folder.join(file).display().to_string();
+            let planned = self.types_elsewhere(&key, &["plan", &file]);
+            let plan = planned.trim().rsplit(' ').next().unwrap();
+            self.types_elsewhere(&key, &["apply", plan]);
+        }
     }
 
     async fn value(&self, sql: &str) -> String {
@@ -306,29 +339,7 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
     let members =
         "members = [\"person1@example.com\", \"person2@example.com\", \"person3@example.com\"]";
     assert!(text.contains(members), "{text}");
-    let alone = "UPDATE organizations SET agents_need_approval = false";
-    there.server.database.run(alone).await;
-    let (_, key) = support::run(&there.server.database, &["key", "create", "--owner"]);
-    let key = key
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("hk_key_"));
-    let key = key.unwrap().to_owned();
-    for file in ["groups.toml", "app-wiki.toml"] {
-        let file = folder.join(file).display().to_string();
-        let types = |words: &[&str]| {
-            let mut command = support::command(&there.server.database, words);
-            command.env("HALLKEEP_SERVER", &there.server.base);
-            let done = command.env("HALLKEEP_KEY", &key).output().unwrap();
-            let said = [done.stdout, done.stderr].concat();
-            let said = String::from_utf8(said).unwrap();
-            assert!(done.status.success(), "{said}");
-            said
-        };
-        let planned = types(&["plan", &file]);
-        let plan = planned.trim().rsplit(' ').next().unwrap().to_owned();
-        types(&["apply", &plan]);
-    }
+    there.applies(&folder).await;
     let in_it = "SELECT count(*) FROM group_members";
     assert_eq!(there.value(in_it).await, "3");
     // Again: they are here, no file is written over, and one that is gone comes back.
@@ -381,6 +392,128 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
     there.server.database.run(no_owner).await;
     let (exit, said) = there.types(&with);
     assert!(exit == 6 && said.contains("move_not_agreed"), "{said}");
+}
+
+/// Once the app is here, the same command keeps the ids by which it knew people, and it knows them again. Refusal
+/// R41: whoever is another there by now, or opened the app from here before, keeps none, and is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
+    let mut kim = person(1, "Kim Aziz");
+    kim["has_digits"] = json!(true);
+    let all = [
+        kim,
+        person(2, "Another Id"),
+        person(3, "Another Login"),
+        person(4, "Opened Before"),
+        person(5, "As Before"),
+    ];
+    let all = all.map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    let id = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    let into = format!("--into {}", folder.display());
+    let done = there.brings(&id, &into);
+    let wiki = &done["apps"][0];
+    assert_eq!(
+        (&wiki["name"], &wiki["is_here"], &wiki["of"], &wiki["kept"]),
+        (&json!("wiki"), &json!(false), &json!(5), &json!(0))
+    );
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(said.contains("Not here yet is wiki."), "{said}");
+    there.applies(&folder).await;
+
+    let key = there.key().await;
+    let checks = || {
+        let typed = ["import", "authentik", "check", &there.authentik, "--json"];
+        let said = there.types_elsewhere(&key, &typed);
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let app = &said["apps"][0];
+        let new_to_it = app["new_to_it"].as_array().unwrap().len();
+        (app["ids_kept"].clone(), new_to_it, said["notes"].clone())
+    };
+    assert_eq!((checks().0, checks().1), (json!(0), 5));
+
+    // All this happens between the owner's look and the ids.
+    {
+        let mut people = there.people.lock().unwrap();
+        let all = people.as_array_mut().unwrap();
+        all[1]["uid"] = json!("hash-of-the-boss");
+        all[2]["username"] = json!("boss");
+        // Whoever only changed their name is who they were.
+        all[4]["name"] = json!("As Before-Lee");
+    }
+    let opened = "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        SELECT m.organization_id, m.id, a.id, now(), 'wiki', 'Wiki' FROM memberships m, apps a
+        WHERE m.address = 'person4@example.com' AND a.name = 'wiki'";
+    there.server.database.run(opened).await;
+    let done = there.brings(&id, "");
+    let wiki = &done["apps"][0];
+    let not_kept = [
+        ("Another Id", "id_changed_there"),
+        ("Another Login", "login_changed_there"),
+        ("Opened Before", "app_opened_already"),
+    ];
+    assert_eq!(names(&wiki["not_kept"]), not_kept, "{done:#}");
+    assert_eq!(
+        (&wiki["kept"], &wiki["kept_before"]),
+        (&json!(2), &json!(0))
+    );
+    let compare = wiki["compare"].as_array().unwrap().iter();
+    let compare: Vec<_> = compare.map(|one| one["id"].as_str().unwrap()).collect();
+    assert_eq!(compare, ["hash-5", "hash-1"]);
+    let kept = "SELECT string_agg(i.called || ' ' || i.tells_name || ' ' || k.name_there, ', ' ORDER BY i.called)
+        FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
+    let expected = "hash-1 true login1, hash-5 true login5";
+    assert_eq!(there.value(kept).await, expected);
+    // Again nothing is kept twice, and what stands in the way still does.
+    let again = there.brings(&id, "");
+    let wiki = &again["apps"][0];
+    assert_eq!(
+        (&wiki["kept"], &wiki["kept_before"]),
+        (&json!(2), &json!(2))
+    );
+    assert_eq!(names(&wiki["not_kept"]), not_kept);
+    assert_eq!(there.value(kept).await, expected);
+    let (_, said) = there.types(&format!("--move {id}"));
+    for part in [
+        "Wiki (wiki): it knows 2 of 5 again.",
+        "3 are not, and would start from nothing in it:",
+        "Another Id (person2@example.com)",
+        "Kim Aziz (person1@example.com): hash-1",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let (known, new_to_it, notes) = checks();
+    assert_eq!((known, new_to_it), (json!(2), 3));
+    assert_eq!(notes[0]["code"], "ids_are_not_kept");
+
+    // The app takes Kim for who they were there, and is told what they signed in as there.
+    let mut browser = there.server.browser();
+    let sent = [("address", "person1@example.com"), ("password", PASSWORD)];
+    let page = browser.fill_in("/sign-in/password", &sent).await;
+    let digits = Totp::kept(ItsDatabase::KEY).unwrap();
+    let digits = digits.digits_at(OffsetDateTime::now_utc());
+    browser.fill_in(&page.onward(), &[("code", &digits)]).await;
+    let told = an_app_is_told_of(&there.server, &mut browser, "wiki").await;
+    assert_eq!(
+        (&told["sub"], &told["preferred_username"]),
+        (&json!("hash-1"), &json!("login1")),
+        "{told:#}"
+    );
+
+    // Refusal: a new yes to another login keeps no id by it, since the app would be told the one from before.
+    let (_, path) = there.asks();
+    let page = there.owner.0.get(&path).await;
+    assert!(
+        page.body
+            .contains("copied before with another sign-in name"),
+        "{}",
+        page.body
+    );
 }
 
 /// Refusal R41: another app that shows digits, put in the place of the one that the owner read of, does not come, nor
@@ -586,8 +719,6 @@ async fn a_later_page_says_the_sign_in_name_that_is_kept_here() {
         page.contains("<details class=\"one\" id=\"look-4\" open>"),
         "{page}"
     );
-    // As long as no id of theirs is kept.
-    assert!(page.contains("No app can be switched yet"), "{page}");
     there.says_yes(&path).await;
     let done = there.brings(&second, "");
     assert_eq!(done["came_before"], 2);
@@ -598,6 +729,67 @@ async fn a_later_page_says_the_sign_in_name_that_is_kept_here() {
     let (_, said) = there.types(&format!("--move {second}"));
     assert!(
         said.contains("They came with the sign-in name login1"),
+        "{said}"
+    );
+}
+
+/// Refusal R41: somebody came as the boss and was put right there, and does not come by today's list. No app gets an
+/// id of theirs, by the yes from before or by a new one, since it would be told that they are the boss. And the page
+/// and the command name them.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_app_is_told_a_name_from_before_of_whoever_stays_behind_by_now() {
+    let all = [
+        person(1, "Writes Address"),
+        person(2, "Is Disabled"),
+        person(3, "Is Gone"),
+        person(4, "As Before"),
+    ];
+    let all = all.map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    let first = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    there.brings(&first, &format!("--into {}", folder.display()));
+    there.applies(&folder).await;
+    {
+        let mut people = there.people.lock().unwrap();
+        let all = people.as_array_mut().unwrap();
+        for one in &mut all[..3] {
+            one["username"] = json!(format!("right{}", one["pk"]));
+        }
+        all[0]["attributes"] = json!({ "goauthentik.io/user/can-change-email": true });
+        all[1]["is_active"] = json!(false);
+        all.remove(2);
+    }
+    let named = [
+        ("Is Disabled", "gone_there"),
+        ("Is Gone", "gone_there"),
+        ("Writes Address", "came_with_another_login"),
+    ];
+    let ids = "SELECT string_agg(k.name_there || ' ' || i.called, ', ')
+        FROM app_person_ids i JOIN known_elsewhere k USING (organization_id, person_id)";
+    let done = there.brings(&first, "");
+    assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(there.value(ids).await, "login4 hash-4");
+    let (second, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    for says in [
+        "is login1 here, and right1 at the old login by now",
+        "is login2 here",
+        "is login3 here",
+    ] {
+        assert!(page.contains(says), "{says}: {page}");
+    }
+    there.says_yes(&path).await;
+    let done = there.brings(&second, "");
+    assert_eq!(names(&done["other_sign_in_name"]), named);
+    assert_eq!(there.value(ids).await, "login4 hash-4");
+    let (_, said) = there.types(&format!("--move {second}"));
+    assert!(
+        said.contains("They came with the sign-in name login3"),
         "{said}"
     );
 }
@@ -945,4 +1137,178 @@ async fn an_owner_reads_who_comes_from_an_authentik_and_says_yes() {
         exit == 7 && said.contains("nobody_to_bring"),
         "{exit} {said}"
     );
+}
+
+impl Move {
+    /// Everybody is brought, the app is here, and its ids are kept.
+    async fn whole(&mut self) -> String {
+        let id = self.agreed().await;
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("from-authentik");
+        self.brings(&id, &format!("--into {}", folder.display()));
+        self.applies(&folder).await;
+        self.brings(&id, "");
+        id
+    }
+}
+
+/// Refusal: an id that is kept and is somebody else's there by now is told of by the page, by the command and by
+/// `check`, before an app is switched (R41).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
+    for (mode, key, desk, new) in [
+        ("user_email", "email", "desk@example.com", "kim@example.com"),
+        ("user_username", "username", "desk", "kim"),
+    ] {
+        let mut all = [person(1, "Kim Aziz"), person(2, "Lee Hart")].to_vec();
+        all[0]["sub_mode"] = json!(mode);
+        all[0][key] = json!(desk);
+        let mut there = Move::of(all).await;
+        there.whole().await;
+        there.people.lock().unwrap()[0][key] = json!(new);
+        there.people.lock().unwrap()[1][key] = json!(desk);
+        let (id, path) = there.asks();
+        let page = there.owner.0.get(&path).await.body;
+        for says in [
+            "What was copied for Wiki is not right any more for 2 people",
+            "has what is Lee Hart&#39;s by now",
+            "Wiki must not be switched until it is put right",
+        ] {
+            assert!(page.contains(says), "{says}: {page}");
+        }
+        assert!(!page.contains("find their own things again"), "{page}");
+        there.says_yes(&path).await;
+        let (exit, said) = there.types(&format!("--move {id}"));
+        assert_eq!(exit, 0, "{said}");
+        for says in [
+            "2 are known to it by another id than authentik tells it today. Do not switch this app",
+            &format!("{desk} here, {new} there. There {desk} is Lee Hart by now"),
+        ] {
+            assert!(said.contains(says), "{says}: {said}");
+        }
+        for untrue in ["start from nothing", "again."] {
+            assert!(!said.contains(untrue), "{untrue}: {said}");
+        }
+        let (_, said) = there.types(&format!("--move {id} --json"));
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let wiki = &said["apps"][0];
+        assert_eq!(wiki["kept_otherwise"][0]["name"], "Kim Aziz", "{wiki:#}");
+        assert_eq!(wiki["kept_otherwise"][0]["now_of"], "Lee Hart");
+        assert_eq!((&wiki["kept"], &wiki["compare"]), (&json!(2), &json!([])));
+        let key = there.key().await;
+        let check = ["import", "authentik", "check", &there.authentik, "wiki"];
+        let checked = there.types_elsewhere(&key, &check);
+        for untrue in ["knows all of them again", "There is no difference"] {
+            assert!(!checked.contains(untrue), "{untrue}: {checked}");
+        }
+        assert!(checked.contains("Whether an id that is kept is still the one"));
+    }
+}
+
+/// Once an app's ids are kept, the same command does not say that there are none, whatever is another by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_that_are_kept_are_not_said_to_be_missing() {
+    for by_username in [true, false] {
+        let mut all = [person(1, "Kim Aziz"), person(2, "Robin Lee")].to_vec();
+        if by_username {
+            all[0]["sub_mode"] = json!("user_username");
+        }
+        let mut there = Move::of(all).await;
+        let id = there.whole().await;
+        // There is a second organization by then.
+        let again = format!("--move {id} --organization northwind-dental");
+        let (_, said) = there.types(&again);
+        assert!(said.contains("it knows 2 of 2 again"), "{said}");
+        if by_username {
+            there.people.lock().unwrap()[1]["username"] = json!("robin-new");
+        } else {
+            let south = Uuid::now_v7();
+            let serves = format!(
+                "INSERT INTO organizations (id, name, title) VALUES ('{south}', 'south', 'Southwind');
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT organization_id, id, '{south}' FROM apps"
+            );
+            there.server.database.run(serves).await;
+        }
+        let (_, said) = there.types(&again);
+        assert_eq!(
+            there.value("SELECT count(*) FROM app_person_ids").await,
+            "2"
+        );
+        for untrue in ["no ids are kept", "takes everybody"] {
+            assert!(!said.contains(untrue), "{untrue}: {said}");
+        }
+        assert!(
+            said.contains("no more ids are kept than the 2 from before, of 2"),
+            "{said}"
+        );
+        assert_eq!(
+            said.contains("Do not switch this app"),
+            by_username,
+            "{said}"
+        );
+        let (_, said) = there.types(&format!("{again} --json"));
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let wiki = &said["apps"][0];
+        assert_eq!(
+            (&wiki["kept"], &wiki["kept_before"]),
+            (&json!(2), &json!(2))
+        );
+        let otherwise = wiki["kept_otherwise"].as_array().unwrap().len();
+        assert_eq!(otherwise, usize::from(by_username), "{wiki:#}");
+    }
+}
+
+/// Whoever gets no id by the page is counted and named by the command too.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_gets_no_id_by_the_page_is_named_when_the_others_do() {
+    let names = ["Kim Aziz", "Lee Hart", "Robin Lee", "Sam Roe"];
+    let mut all: Vec<_> = (1..)
+        .zip(names)
+        .map(|(at, name)| person(at, name))
+        .collect();
+    all[0]["uid"] = json!("Same");
+    all[1]["uid"] = json!("same");
+    let mut there = Move::of(all).await;
+    let id = there.whole().await;
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(said.contains("it knows 2 of 4 again"), "{said}");
+    let (_, named) = said
+        .split_once("2 are not, and would start from nothing in it:")
+        .unwrap();
+    assert!(
+        named.contains("Kim Aziz") && named.contains("Lee Hart"),
+        "{said}"
+    );
+}
+
+/// Once ids are kept, a later page on which nothing can be read of the app does not make the command say that there
+/// are none.
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_that_are_kept_are_not_said_to_be_missing_when_the_app_cannot_be_read() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz"), person(2, "Robin Lee")]).await;
+    there.whole().await;
+    // authentik fails by now when it is asked what the app is told.
+    for one in there.people.lock().unwrap().as_array_mut().unwrap() {
+        one["is_not_told"] = json!(true);
+    }
+    let (id, path) = there.asks();
+    there.says_yes(&path).await;
+    let (exit, said) = there.types(&format!("--move {id}"));
+    assert_eq!(exit, 0, "{said}");
+    let (_, json) = there.types(&format!("--move {id} --json"));
+    let json: Value = serde_json::from_str(&json).unwrap();
+    let wiki = &json["apps"][0];
+    assert_eq!(
+        (&wiki["kept"], &wiki["of"]),
+        (&json!(2), &json!(2)),
+        "{wiki:#}"
+    );
+    assert_eq!(
+        there.value("SELECT count(*) FROM app_person_ids").await,
+        "2"
+    );
+    for untrue in ["no ids are kept", "takes everybody"] {
+        assert!(!said.contains(untrue), "{untrue}: {said}");
+    }
 }

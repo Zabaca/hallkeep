@@ -10,22 +10,24 @@ use std::path::PathBuf;
 use hallkeep_authentik::{DigitsKey, Password, Reading};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest};
 use hallkeep_core::{
-    Beside, Brought, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention, MoveId, MoveList,
-    MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
+    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, Meets, Mention,
+    MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
 };
 use hallkeep_keys::{KeyRing, Place, RingWarning};
 use hallkeep_store::Store;
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::ids::{self, Ids};
 use super::{at_the_machine, many, not_opened, reminder, stored, written};
 use crate::config::DatabaseSetting;
 use crate::keys::Opened;
 
 /// Somebody who was left out, or who came without a password.
-struct Named {
+pub struct Named {
     name: String,
     login: String,
     address: String,
@@ -35,7 +37,7 @@ struct Named {
 }
 
 impl Named {
-    fn of(person: &PersonComes, code: &'static str, why: String, fix: String) -> Self {
+    pub fn of(person: &PersonComes, code: &'static str, why: String, fix: String) -> Self {
         Self {
             name: person.name.clone(),
             login: person.login.clone(),
@@ -46,7 +48,53 @@ impl Named {
         }
     }
 
-    fn json(&self) -> Value {
+    pub fn refused(person: &PersonComes, why: MoveRefused) -> Self {
+        let (says, fix) = Self::why_of(why);
+        Self::of(person, why.code(), says, fix)
+    }
+
+    /// What is so, and what to do.
+    pub fn why_of(why: MoveRefused) -> (String, String) {
+        let said = why.to_string();
+        match said.split_once(". ") {
+            Some((why, fix)) => (format!("{why}."), fix.to_owned()),
+            None => (said, String::new()),
+        }
+    }
+
+    fn who_came_before(one: &CameBefore) -> Self {
+        let kept = &one.login_here;
+        let (code, why, fix) = match &one.login {
+            Some(_) => (
+                "came_with_another_login",
+                format!(
+                    "They came with the sign-in name {kept}, and an app that is told one is told that."
+                ),
+                "If it is their own, give it to them again in authentik. If it is not, it cannot be changed here yet: do not switch such an app.",
+            ),
+            None => (
+                "gone_there",
+                format!(
+                    "They came with the sign-in name {kept}, and are disabled in authentik by now or not there any more."
+                ),
+                "If they left, end them here too. If the name is not their own, do not switch an app that is told one.",
+            ),
+        };
+        Self {
+            name: one.name.clone(),
+            login: one.login.clone().unwrap_or_else(|| kept.clone()),
+            address: one.address.clone(),
+            code,
+            why,
+            fix: fix.to_owned(),
+        }
+    }
+
+    pub fn in_order(one: &Self, other: &Self) -> Ordering {
+        (&one.name, &one.login).cmp(&(&other.name, &other.login))
+    }
+
+    pub fn json(&self) -> Value {
         json!({
             "name": self.name, "login": self.login, "address": self.address,
             "code": self.code, "detail": self.why,
@@ -95,7 +143,7 @@ pub async fn bring(
     let opened = Opened::open(url, ring).await;
     let opened = opened.map_err(|error| not_opened(format!("{error} [{}]", error.code())))?;
     let store = opened.store();
-    let (id, agreed) = agreed(store, to, id).await?;
+    let (id, agreed, until) = agreed(store, to, id).await?;
     let (_, print) = written(&agreed)?;
     if agreed.from != asked.address.trim() {
         return Err(Problem::new(
@@ -119,7 +167,8 @@ pub async fn bring(
     let flows: Vec<_> = agreed.let_past.iter().map(|one| one.flow.clone()).collect();
     let reading = source.read(&flows).await?;
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
-    let now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
+    let mut now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
+    now.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
     let move_in = MoveIn {
         store,
         ring: &opened.ring(),
@@ -151,6 +200,18 @@ pub async fn bring(
         Some(folder) => Some(files(store, &reading, to, &agreed, folder.clone()).await?),
         None => None,
     };
+    let apps = Ids {
+        store,
+        to: to.id,
+        by: (id, print),
+        agreed: &agreed,
+        now: &now,
+    };
+    let mut kept = Vec::new();
+    let apps = apps.keep(&mut kept).await.map_err(|problem| {
+        let came = many(done.brought(), "person is", "people are");
+        problem.and(&format!("{came} here, of {}.", agreed.people.len()))
+    })?;
     let not_read_of = not_read_of(&agreed, &now);
     let reminder = source.has_database().then(|| reminder(&reading));
     let warning = warning.map(|warning| warning.to_string());
@@ -171,6 +232,8 @@ pub async fn bring(
             "folder": files.map(|files| files.folder.display().to_string()),
             "files": files.map(|files| &files.names),
             "files_left_as_they_were": files.map(|files| &files.others),
+            "apps": apps.iter().map(|one| one.json()).collect::<Vec<_>>(),
+            "expires_at": until.format(&Rfc3339).unwrap_or_default(),
             "reminder": reminder,
             "warning": warning,
         });
@@ -182,6 +245,7 @@ pub async fn bring(
         said.push(list(title, &not_read_of));
     }
     said.extend(files.map(|files| files.words()));
+    said.extend(ids::words(&apps, until));
     said.extend(reminder);
     said.extend(warning);
     Ok(said.join("\n\n"))
@@ -192,7 +256,7 @@ async fn agreed(
     store: &Store,
     to: &Mention<OrganizationId>,
     id: &str,
-) -> Result<(MoveId, MoveList), Problem> {
+) -> Result<(MoveId, MoveList, OffsetDateTime), Problem> {
     let not_there = || {
         Problem::new(
             Exit::NotFound,
@@ -230,7 +294,7 @@ async fn agreed(
     if list.page != MoveList::PAGE || written(&list)?.1 != kept.print {
         return Err(changed(()));
     }
-    Ok((id, list))
+    Ok((id, list, kept.expires_at))
 }
 
 struct MoveIn<'a> {
@@ -275,20 +339,12 @@ impl MoveIn<'_> {
                 // It is so for everybody who is left.
                 Err(refused @ (MoveRefused::NotAgreed | MoveRefused::Changed)) => {
                     let came = many(done.brought(), "person was", "people were");
-                    let said = refused.to_string();
-                    let (detail, fix) = said.split_once(". ").unwrap_or((&said, ""));
-                    let detail = format!(
-                        "{detail}. {came} brought by then, of {}, and stay.",
-                        self.agreed.people.len()
-                    );
-                    return Err(Problem::new(Exit::Conflict, refused.code(), detail, fix));
+                    let of = self.agreed.people.len();
+                    let came = format!("{came} brought by then, of {of}, and stay.");
+                    return Err(refused_as(refused, Exit::Conflict).and(&came));
                 }
                 Err(refused) => {
-                    let said = refused.to_string();
-                    let (why, fix) = said.split_once(". ").unwrap_or((&said, ""));
-                    let named =
-                        Named::of(person, refused.code(), format!("{why}."), fix.to_owned());
-                    done.left_out.push(named);
+                    done.left_out.push(Named::refused(person, refused));
                     continue;
                 }
             }
@@ -316,6 +372,10 @@ impl MoveIn<'_> {
                 done.need_a_letter
                     .push(Named::of(person, code, why.to_owned(), String::new()));
             }
+        }
+        if self.now.told_logins().next().is_some() {
+            done.other_login
+                .extend(self.now.came_before.iter().map(Named::who_came_before));
         }
         for all in [
             &mut done.left_out,
@@ -405,7 +465,7 @@ impl Written {
     fn words(&self) -> String {
         let folder = hallkeep_authentik::seen(&self.folder.display().to_string());
         let mut said = format!(
-            "The groups and the apps are in {folder}, with those in them who were read of and are here. Look at each with \"hallkeep plan\", the groups first.\nSwitch no app yet: the ids by which the apps know people do not come yet, and each would take everybody for somebody new."
+            "The groups and the apps are in {folder}, with those in them who were read of and are here."
         );
         if !self.others.is_empty() {
             said += &format!(
@@ -479,10 +539,6 @@ async fn files(
 }
 
 impl Named {
-    fn in_order(one: &Self, other: &Self) -> Ordering {
-        (&one.name, &one.login).cmp(&(&other.name, &other.login))
-    }
-
     fn why_and_fix(&self) -> String {
         format!("{} {}", self.why, self.fix).trim().to_owned()
     }
@@ -522,8 +578,14 @@ fn words(done: &Done, agreed: &MoveList, to: &Mention<OrganizationId>) -> Vec<St
     said
 }
 
+/// It is so for everybody, and not for one person.
+pub fn refused_as(why: MoveRefused, exit: Exit) -> Problem {
+    let (says, fix) = Named::why_of(why);
+    Problem::new(exit, why.code(), says, fix)
+}
+
 /// Each reason once, with everybody of whom it is so.
-fn list(title: &str, all: &[Named]) -> String {
+pub fn list(title: &str, all: &[Named]) -> String {
     let mut by_why: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for one in all {
         let who = format!("    {} ({})", one.name, one.address);

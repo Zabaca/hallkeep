@@ -605,6 +605,35 @@ async fn others_called<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Vec<S
     }
 }
 
+/// Another app here that calls itself the same.
+#[derive(Serialize, ToSchema)]
+pub struct SameSamlId {
+    #[serde(flatten)]
+    app: Short,
+    /// Whether a person said that the two are two accounts at their service, each with people of its own.
+    /// Otherwise they count as one: whoever has a name at one is the same person at the other.
+    #[schema(example = false)]
+    another_account: bool,
+}
+
+/// They are told beside the app, so where they cannot be read it is shown all the same.
+pub async fn same_id<S: Storage>(call: &Call<S>, app: &App) -> Option<Vec<SameSamlId>> {
+    app.saml()?;
+    match call.storage.saml_same_id(&call.by, app.id).await {
+        Ok(same) => {
+            let each = same.into_iter().map(|(app, another_account)| SameSamlId {
+                app: Short::of(app, AppId::as_uuid),
+                another_account,
+            });
+            Some(each.collect())
+        }
+        Err(error) => {
+            tracing::warn!(code = "saml_apps_not_read", %error, "Which apps have the same id could not be read, so an app is shown without them.");
+            None
+        }
+    }
+}
+
 /// What goes for people when apps have one id, which nobody may have meant.
 fn about_same_id(others: &[String]) -> Option<Note> {
     let others: Vec<_> = others.iter().map(|title| quoted(title)).collect();

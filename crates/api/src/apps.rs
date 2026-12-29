@@ -23,7 +23,9 @@ use crate::log::{GoneForGood, known_kinds};
 use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
-use crate::saml::{Basics, STAY_IN, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent};
+use crate::saml::{
+    Basics, STAY_IN, SameSamlId, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent,
+};
 use crate::saml_keys;
 use crate::shown::{List, Note};
 use crate::templates::{InTheApp, OfTemplate, from_template, own};
@@ -402,6 +404,10 @@ pub struct AppToShow {
     /// somebody does nor that nobody does.
     #[schema(example = false)]
     lacking_names_not_looked_up: bool,
+    /// The other apps here with the same `saml.id`. Null for an app that uses OpenID Connect, and when they could
+    /// not be read.
+    #[schema(required = true, example = json!(null))]
+    same_saml_id: Option<Vec<SameSamlId>>,
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
@@ -719,12 +725,14 @@ async fn answer<S: Storage>(
         (None, false)
     };
     let sign_ins = sign_ins(call, &[id]).await.remove(&id);
+    let same_saml_id = saml::same_id(call, &app).await;
     let mut app = AppInFull::of(app, call, None).await;
     app.notes.extend(notes);
     let shown = AppToShow {
         lacking_names,
         lacking_names_not_looked_up,
         sign_ins,
+        same_saml_id,
         app,
         set_by_file,
         for_good,

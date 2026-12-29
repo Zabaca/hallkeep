@@ -179,3 +179,7 @@ ul.before {
 .found p {
   overflow-wrap: anywhere;
 }
+.called-before li {
+  padding-block: 0.25rem;
+  overflow-wrap: anywhere;
+}

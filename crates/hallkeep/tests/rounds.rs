@@ -134,8 +134,8 @@ fn session(sql: &mut String, who: &str, n: usize, showed: &[&str]) -> String {
 }
 
 async fn everyone(server: &Server) -> Vec<Someone> {
-    let login = "INSERT INTO outside_logins (id, organization_id)
-        SELECT gen_random_uuid(), id FROM organizations;";
+    let login = "INSERT INTO outside_logins (id, organization_id, kind, title)
+        SELECT gen_random_uuid(), id, 'google', 'Google' FROM organizations;";
     let (mut sql, browser) = (login.to_owned(), server.browser());
     let mut all = vec![Someone {
         who: "somebody who is not signed in".to_owned(),
