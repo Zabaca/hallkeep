@@ -5,14 +5,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, EndedOrganization, Event,
-    Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAgain,
+    AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, AskedAgain, EndedOrganization,
+    Event, Failure, Given, Group, GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, KnownAgain,
     KnownAt, Listed, MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow, Mention, Method,
     NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
     OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
     Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
-    Served, Settings, SettingsChange, SignedInBy, Thing, Through, ToldThere, Touches,
-    judge_opening, would_let_in,
+    Served, Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening,
+    would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -268,12 +268,13 @@ impl Organizations for Store {
         &self,
         by: &Acting,
         app: &Ref<AppId>,
-        told: &[ToldThere],
+        asked: &[AskedAgain],
     ) -> Result<Vec<KnownAgain>> {
         self.read_one_moment(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
+            tx.key_is_for(by, app).await?;
             of_oidc(&tx.app(&Ref::Id(app)).await?)?;
-            tx.known_again(app, told).await
+            tx.known_again(app, asked).await
         })
         .await
     }

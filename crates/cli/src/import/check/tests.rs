@@ -160,7 +160,7 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         (
             "none_kept",
             "/none_kept",
-            "can be put right",
+            "of whom it can be put right",
             "keeps the id of each",
         ),
         (
@@ -174,6 +174,12 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
             "/somebody_else",
             "as somebody else than has their address there",
             "on their page in the console",
+        ),
+        (
+            "named_otherwise",
+            "/named_otherwise",
+            "A mapping in authentik tells",
+            "A new page does not put this right",
         ),
         (
             "told_already",
@@ -253,7 +259,8 @@ fn a_yes_says_of_how_many_it_is_not() {
         "{said}"
     );
     assert!(
-        said.contains("open to other organizations too (2)"),
+        said.contains("open to other organizations too (2)")
+            && said.contains("Ask those organizations, or look in the app"),
         "{said}"
     );
 
@@ -267,6 +274,58 @@ fn a_yes_says_of_how_many_it_is_not() {
         said.contains("Nobody was looked at who can open it in both."),
         "{said}"
     );
+}
+
+/// Refusal: whoever can open the app here, and may be known to it from there, holds it up when nobody can compare them.
+/// Whoever only joined here does not.
+#[test]
+fn whoever_may_be_known_to_it_and_is_not_found_there_is_no_yes() {
+    let there = there();
+    // 1 is as they were, 3 and 5 have an address there, and 6 and 7 have none that is known there.
+    let ours = here(&[1, 3, 5, 6, 7], &[1, 3, 5, 6, 7]);
+    let answers = [
+        (1, "same"),
+        (3, "only_here"),
+        (5, "only_here"),
+        (6, "from_there"),
+        (7, "only_here"),
+    ];
+    let mut again = known(&answers);
+    let all = again.remove(&wiki()).unwrap().unwrap();
+    let mut all = judged(all, &There::of(&there.0), &ours);
+    let is = |all: &BTreeMap<_, _>| {
+        asked(
+            &there,
+            &ours,
+            &BTreeMap::from([(wiki(), Ok(Clone::clone(all)))]),
+        )
+    };
+    let (answer, said) = is(&all);
+    let app = &answer["apps"][0];
+    assert_eq!(app["switch"], "not_known");
+    assert_eq!(app["not_known_why"]["code"], "not_all_were_found");
+    let expected = [3, 5, 6].map(|number| format!("person{number}@example.com"));
+    assert_eq!(names(app, "/not_found_there"), expected);
+    assert!(names(app, "/not_looked_at").contains(&"person7@example.com".to_owned()));
+    for part in [
+        "Do not switch this app yet.",
+        &expected[2],
+        "End whoever left",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("can be switched"), "{said}");
+    // Beside somebody of whom it is surely wrong both are said.
+    all.insert("id of person1@example.com".to_owned(), "another".to_owned());
+    let (answer, said) = is(&all);
+    assert_eq!(answer["apps"][0]["switch"], "no");
+    for part in ["Another id or sign-in name is kept", &expected[0]] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // The one who joined here holds up nothing.
+    all.retain(|_, is| is != NOT_FOUND);
+    all.insert("id of person1@example.com".to_owned(), "same".to_owned());
+    assert_eq!(is(&all).0["apps"][0]["switch"], "yes");
 }
 
 /// Refusal: where nobody can be asked there is no yes.
@@ -321,9 +380,24 @@ fn what_is_asked_of_somebody_is_what_the_app_is_told_there() {
         if sent {
             one["sign_in_name"] = json!("person1");
         }
-        let asked = told_there(&moving, &told, &There::of(&moving), &ours);
+        let (asked, named_otherwise) = told_there(&moving, &told, &There::of(&moving), &ours);
         assert_eq!(asked, [one], "{login:?}");
+        assert!(named_otherwise.is_empty());
     }
+    // Refusal: a sign-in name that a mapping there makes is held against nobody's own, and is no yes.
+    let mut told = Told {
+        login: Some(true),
+        ids: BTreeMap::from([(TheirPerson(1), "hash-1".to_owned())]),
+        names: BTreeMap::from([(TheirPerson(1), "person1".to_owned())]),
+        ..Told::default()
+    };
+    let is_same = told_there(&moving, &told, &There::of(&moving), &ours);
+    assert_eq!((is_same.0.len(), is_same.1.len()), (1, 0));
+    let mapped = "person1@example.com".to_owned();
+    told.names.insert(TheirPerson(1), mapped.clone());
+    let (asked, named_otherwise) = told_there(&moving, &told, &There::of(&moving), &ours);
+    assert_eq!(asked, Vec::<Value>::new());
+    assert_eq!(named_otherwise, BTreeSet::from([format!("id of {mapped}")]));
 }
 
 /// The one thing that must never be, with why, and never lost among the rest.

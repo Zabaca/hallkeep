@@ -1533,7 +1533,7 @@ fn about_a_person(
         // What it knows of somebody is held against what is sent.
         ("post", "/apps/{app}/people/known-again") => ["guess-7", "guess@example.com"]
             .map(|id| json!({ "person": person, "person_there": "guess-7", "id": id, "sign_in_name": "guess@example.com" }))
-            .map(|one| (None, json!({ "people": [one] })))
+            .map(|one| (None, json!({ "people": [one, { "person": person }] })))
             .into(),
         // An id that is the address of somebody else here is refused, and what they have shown elsewhere is
         // not looked at.

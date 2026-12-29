@@ -3734,7 +3734,9 @@ export interface components {
             /**
              * @description `same`: the app is told the same from here. `another`: another one is kept for them, which can still be put
              *     right. `none_kept`: none is kept yet. `told_already`: the app was told another from here already, and that
-             *     stays. `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else.
+             *     stays. `somebody_else`: they came from there as somebody else than has their
+             *     address there now. With all but the first the app would take them for somebody else. Of whoever was sent
+             *     alone: `from_there`, they came from there, or `only_here`, they did not.
              * @example same
              */
             known: string;
@@ -6099,7 +6101,7 @@ export interface components {
             error: string;
         };
         /**
-         * @description What the other login server tells the app today.
+         * @description What the other login server tells the app of people today.
          * @example {
          *       "people": [
          *         {
@@ -6117,10 +6119,10 @@ export interface components {
         };
         ToldThereOf: {
             /**
-             * @description The id by which the app knows them there (`sub`).
+             * @description The id by which the app knows them there (`sub`). It goes with `person_there`.
              * @example 5a8f0c1e-7d7b-4c52-9a0e-3f1d2c4b5a69
              */
-            id: string;
+            id?: string;
             /**
              * Format: uuid
              * @description Their id, from "people".
@@ -6129,12 +6131,12 @@ export interface components {
             person: string;
             /**
              * @description The id that the other login server itself has for whoever has their address there. Of an authentik it is the
-             *     `uuid`.
+             *     `uuid`. Without this and `id` it is only said whether they came from there.
              * @example c0a8d1f4-2f0b-4f7e-8d55-1b6f0e9a7c32
              */
-            person_there: string;
+            person_there?: string;
             /**
-             * @description What they sign in as there. Only for an app that is told it (`preferred_username`).
+             * @description The sign-in name that the app is told there (`preferred_username`), if it is told one.
              * @example robin
              */
             sign_in_name?: string;

@@ -67,7 +67,7 @@ Examples:
     ///
     /// An app can be switched when Hallkeep would tell it the same id and sign-in name of each person as authentik
     /// does today. Whoever was not looked at is counted and named: a yes is not about them. It ends with 0 when
-    /// every app that it was asked about can be switched, and otherwise with 11.
+    /// every app can be switched, and otherwise with 11. An app that is not here yet counts only when it is named.
     ///
     /// It takes the token in AUTHENTIK_TOKEN, and a key for Hallkeep that may manage apps. Do it right before you
     /// move an app.

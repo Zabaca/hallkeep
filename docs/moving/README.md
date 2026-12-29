@@ -154,7 +154,7 @@ It passes over whoever has come, and asks authentik again what it tells each app
 | **Not here yet** | Its file was not applied. Apply it, and give the command again |
 | **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
 
-Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, that counts there as well, and a day after somebody is signed out of the app nobody can see any more that they were in it.
+Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, that counts there as well. A day after somebody is signed out of the app nobody can see any more that they were in it. **So ask that organization, or look in the app, before you switch it.**
 
 If days go by between this and the switch, make a new page right before it, with the same command without `--move`. The page names whoever has another id by then than the one that is kept.
 
@@ -172,14 +172,20 @@ hallkeep import authentik check https://authentik.example.com wiki
 
 | It says | What to do |
 |---|---|
-| **It can be switched** | Go on. It says how many were looked at, and **how many were not, with their names: the yes is not about those** |
-| **Do not switch this app**: none is kept | The app was told nothing of them from here yet. Run `hallkeep import authentik people` as in step 4, and check again. Let nobody open the app from here before |
-| ... another one is kept than authentik tells it today | The same: the new page says of whom it is put right |
+| **It can be switched** | Go on. It says how many were looked at, and **how many were not, with their names: the yes is not about those.** They joined here meanwhile, or are no members here yet |
+| **Do not switch this app**: none is kept | Run `hallkeep import authentik people` as in step 4: the new page says of whom it can be put right. Then check again. Let nobody open the app from here before |
+| ... another one is kept than authentik tells it today | The same |
 | ... the app was told of them from here already | **That cannot be put right here.** Join the two that they have in the app by hand, or leave the app with authentik |
 | ... they came as somebody else than has their address there today | Two people have changed addresses. Give each the one here that they have there, and check again |
+| ... a mapping tells the app another sign-in name than they sign in with | Hallkeep tells the one that they sign in with, and a new page does not change that. If the app knows people by that name, leave it with authentik |
+| **Do not switch this app yet** | They can open it here, and it may know them from authentik. But there they have another address by now, or none of their own, or are disabled, or cannot open the app. Give them the address that they have there, end whoever left, and check again |
 | **Whether it can be switched is not known** | It is behind a proxy, uses SAML or is a mere link, or authentik fails when it is asked. See in the app itself by what it knows people |
 
-It ends with 0 only when each app that it was asked about can be switched, and otherwise with 11, with the whole answer on standard output. So name one app where a script asks. If the app is open to other organizations too, it says so: nobody there was looked at.
+It ends with 0 only when each app can be switched, and otherwise with 11, with the whole answer on standard output. Without a name it passes over an app that is not here yet, and with its name that is no yes either. So name one app where a script asks.
+
+**If the app is open to other organizations too, it says so, also beside a yes.** Nobody there was looked at. And whoever opened it only through one of them can be known to it by another id already, also when they are a member here. It cannot say who, since an organization is not told who belongs to another one. So ask those organizations, or look in the app, before you switch it.
+
+**The id and the sign-in name are all that it compares.** An app that finds people by their address is told none from here until they have said that it is theirs.
 
 Then it names whoever can open the app here and not there, with the reason. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, each with what to do next. Without the name of an app it goes through all of them, and through the groups.
 

@@ -119,14 +119,21 @@ pub fn can_be_called(called: &str) -> bool {
         && called.trim() == called
 }
 
-/// What another login server tells an app of a member today.
+/// A member of whom it is asked whether an app would know them again.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AskedAgain {
+    pub person: MembershipId,
+    /// None for somebody who was not found there. Then it is only said whether they came from there.
+    pub there: Option<ToldThere>,
+}
+
+/// What another login server tells an app of somebody today.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ToldThere {
-    pub person: MembershipId,
     /// Who has their address there now, as that server numbers its people. It can be somebody else than it was.
     pub person_there: String,
     pub id: String,
-    /// What they sign in as there, when the app is told that too.
+    /// The sign-in name that the app is told of them there, if it is told one.
     pub sign_in_name: Option<String>,
 }
 
@@ -137,12 +144,16 @@ pub enum KnownAgain {
     Same,
     /// They came from there as somebody else than has their address there now. So nothing else can be said of them.
     SomebodyElse,
-    /// Another one is kept. The app was not told it yet, so it can still be put right.
+    /// Another one is kept. By this organization's own sign-ins the app was not told it yet.
     Another,
-    /// None is kept, and the app was told nothing of them from here yet. One can still be kept.
+    /// None is kept, and by this organization's own sign-ins the app was told nothing of them yet.
     NoneKept,
-    /// The app was told of them from here already, and by another one. That stays.
+    /// The app was told of them through this organization already, and by another one. That stays.
     ToldAlready,
+    /// Nothing was sent of them, and they came from there. So the app may know them by something.
+    FromThere,
+    /// Nothing was sent of them, and they never came from there.
+    OnlyHere,
 }
 
 impl KnownAgain {
@@ -153,6 +164,8 @@ impl KnownAgain {
             Self::Another => "another",
             Self::NoneKept => "none_kept",
             Self::ToldAlready => "told_already",
+            Self::FromThere => "from_there",
+            Self::OnlyHere => "only_here",
         }
     }
 }

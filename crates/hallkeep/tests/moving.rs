@@ -457,7 +457,7 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
     assert_eq!(app["none_kept"].as_array().unwrap().len(), 5);
     assert!(said.contains("Do not switch this app"), "{said}");
     assert!(
-        said.contains("The app was told nothing of them from here yet"),
+        said.contains("which says of whom it can be put right"),
         "{said}"
     );
 
@@ -1276,7 +1276,12 @@ async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
         let mut there = Move::of(all).await;
         let before = there.whole().await;
         if is_told {
-            let told = "UPDATE app_person_ids SET told_at = now()";
+            // As when each of them opened it from here.
+            let told = "SET session_replication_role = replica;
+                UPDATE app_person_ids SET told_at = now();
+                INSERT INTO last_opened (organization_id, app_id, membership_id, at, name, title)
+                    SELECT m.organization_id, i.app_id, m.id, now(), 'wiki', 'Wiki' FROM app_person_ids i
+                    JOIN memberships m ON m.organization_id = i.organization_id AND m.person_id = i.person_id";
             there.server.database.run(told).await;
         }
         there.people.lock().unwrap()[0][key] = json!(new);
@@ -1361,6 +1366,171 @@ async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
         assert_eq!(wiki["kept_otherwise"][0]["now_of"], "Lee Hart");
         assert_eq!(wiki["compare"], json!([]));
     }
+}
+
+/// The page of Kim, who signs in with the password and the digits that they had there.
+async fn comes_in(there: &Move, address: &str) -> Browser {
+    let mut browser = there.server.browser();
+    let sent = [("address", address), ("password", PASSWORD)];
+    let page = browser.fill_in("/sign-in/password", &sent).await;
+    let digits = Totp::kept(ItsDatabase::KEY).unwrap();
+    let digits = digits.digits_at(OffsetDateTime::now_utc());
+    let page = browser.fill_in(&page.onward(), &[("code", &digits)]).await;
+    assert_eq!(page.onward(), "/", "{}", page.body);
+    browser
+}
+
+/// Refusal R41: Kim has another name there, and with it another sign-in name and another address. The app goes by the
+/// sign-in name, and would be told the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_has_another_name_and_another_address_there_is_no_yes() {
+    let mut all = [person(1, "Kim Aziz"), person(2, "Lee Hart")].to_vec();
+    all[0]["sub_mode"] = json!("user_username");
+    all[0]["has_digits"] = json!(true);
+    let mut there = Move::of(all).await;
+    there.whole().await;
+    let key = there.key().await;
+    assert_eq!(there.checks(&key, "wiki").0, 0);
+    there.people.lock().unwrap()[0]["username"] = json!("kim.hart");
+    let (exit, _, app) = there.checks(&key, "wiki");
+    assert_eq!(
+        (exit, &app["another"]),
+        (11, &json!(["person1@example.com"]))
+    );
+    there.people.lock().unwrap()[0]["email"] = json!("kim.hart@example.com");
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (11, &json!("not_known")), "{said}");
+    assert_eq!(app["not_found_there"], json!(["person1@example.com"]));
+    let mut kim = comes_in(&there, "person1@example.com").await;
+    let told = an_app_is_told_of(&there.server, &mut kim, "wiki").await;
+    assert_eq!(told["sub"], "login1");
+}
+
+/// Refusal R41: whose address is gone there, is somebody else's as well or is disabled, and who cannot open the app
+/// there just now, is held against nothing. The id that is kept of Kim is not the one of today in any of these.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_not_found_there_any_more_is_no_yes() {
+    for how in ["none", "shared", "not_open_there", "disabled"] {
+        let all = [
+            (1, "Kim Aziz"),
+            (2, "Lee Hart"),
+            (3, "Sam Oak"),
+            (4, "Max Oak"),
+        ];
+        let mut there = Move::of(all.map(|(number, name)| person(number, name)).to_vec()).await;
+        there.whole().await;
+        let key = there.key().await;
+        {
+            let mut people = there.people.lock().unwrap();
+            people[0]["uid"] = json!("hash-of-today");
+            match how {
+                "none" => people[0]["email"] = json!(""),
+                "shared" => people[3]["email"] = json!("person1@example.com"),
+                "disabled" => people[0]["is_active"] = json!(false),
+                _ => people[0]["groups"] = json!([]),
+            }
+        }
+        let (exit, said, app) = there.checks(&key, "wiki");
+        assert_eq!(
+            (exit, &app["switch"]),
+            (11, &json!("not_known")),
+            "{how}: {said}"
+        );
+        let who = app["not_found_there"].as_array().unwrap();
+        assert!(
+            who.contains(&json!("person1@example.com")),
+            "{how}: {app:#}"
+        );
+    }
+}
+
+/// Refusal R41: a mapping of the company's own tells the app the address in place of the sign-in name, and from here it
+/// would be told the sign-in name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_name_that_a_mapping_makes_is_no_yes() {
+    let all = [person(1, "Kim Aziz"), person(2, "Lee Hart")].map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one["has_digits"] = json!(true);
+        one["told_name"] = one["email"].clone();
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    there.whole().await;
+    let key = there.key().await;
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (11, &json!("no")), "{said}");
+    let both = json!(["person1@example.com", "person2@example.com"]);
+    assert_eq!(app["named_otherwise"], both);
+    let mut kim = comes_in(&there, "person1@example.com").await;
+    let told = an_app_is_told_of(&there.server, &mut kim, "wiki").await;
+    assert_eq!(told["preferred_username"], "login1");
+}
+
+/// What is sent of somebody is all that the app is told of them, or nothing: with a part of it the answer would be
+/// about something else than was asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn half_of_what_an_app_is_told_there_is_no_question() {
+    let mut there = Move::of([person(1, "Kim Aziz")].to_vec()).await;
+    there.whole().await;
+    let key = there.key().await;
+    let kim = "SELECT id::text FROM memberships WHERE address = 'person1@example.com'";
+    let kim = there.value(kim).await;
+    let at = "/api/v1/organizations/northwind-dental/apps/wiki/people/known-again";
+    let asks = async |mut one: Value| {
+        one["person"] = json!(kim);
+        let asked = reqwest::Client::new()
+            .post(format!("{}{at}", there.server.base))
+            .bearer_auth(&key)
+            .json(&json!({ "people": [one] }));
+        let said = asked.send().await.unwrap();
+        (said.status().as_u16(), said.json::<Value>().await.unwrap())
+    };
+    for (half, missing) in [
+        (json!({ "id": "x" }), "person_there"),
+        (json!({ "person_there": "x" }), "id"),
+        (json!({ "person_there": "x", "sign_in_name": "x" }), "id"),
+    ] {
+        let (status, said) = asks(half).await;
+        assert_eq!(status, 422, "{said:#}");
+        assert!(
+            said.to_string().contains(&format!("people[0].{missing}")),
+            "{said:#}"
+        );
+    }
+    let (status, said) = asks(json!({})).await;
+    assert_eq!(
+        (status, &said["people"][0]["known"]),
+        (200, &json!("from_there"))
+    );
+    // Refusal: a key that is good for other apps alone learns nothing about this one.
+    let narrow = "SET session_replication_role = replica; UPDATE keys SET only_named_apps = true";
+    there.server.database.run(narrow).await;
+    let (status, said) = asks(json!({})).await;
+    assert_eq!(
+        (status, &said["code"]),
+        (403, &json!("other_apps")),
+        "{said:#}"
+    );
+}
+
+/// Whoever joined here meanwhile is nobody there. The app is ready all the same, and they are named.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_joined_here_meanwhile_does_not_hold_an_app_up() {
+    let mut there = Move::of([person(1, "Kim Aziz"), person(2, "Lee Hart")].to_vec()).await;
+    there.whole().await;
+    let key = there.key().await;
+    let lee = "(SELECT person_id FROM memberships WHERE address = 'person2@example.com')";
+    let joined = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM app_person_ids WHERE person_id = {lee};
+        DELETE FROM known_elsewhere WHERE person_id = {lee}"
+    );
+    there.server.database.run(joined).await;
+    let gone = there.people.lock().unwrap().as_array_mut().unwrap().pop();
+    assert!(gone.is_some());
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (0, &json!("yes")), "{said}");
+    assert_eq!(app["not_looked_at"], json!(["person2@example.com"]));
 }
 
 /// Once an app's ids are kept, the same command does not say that there are none, whatever is another by then.
