@@ -648,16 +648,16 @@ async fn a_connection_from_before_there_was_a_setting_is_stopped_as_well() {
 
 #[tokio::test]
 async fn an_app_that_did_not_answer_for_a_day_is_given_up_for_all_who_wait() {
-    is_given_up_for_all(Settles::Have, "have, have").await;
+    is_given_up_for_all(Settles::Have, "2 1", "have, have").await;
 }
 
-/// That the account of one stays is said of nobody who waits in the same line.
+/// That the account of one stays is said of nobody who waits in the same line, and whose stays waits for nothing.
 #[tokio::test]
 async fn whose_account_stays_is_not_said_of_all_who_wait() {
-    is_given_up_for_all(Settles::Stays, "have_none, stays").await;
+    is_given_up_for_all(Settles::Stays, "1 2", "have_none").await;
 }
 
-async fn is_given_up_for_all(side: Settles, sides: &str) {
+async fn is_given_up_for_all(side: Settles, many: &str, sides: &str) {
     let setup = Setup::new().await;
     let store = setup.store();
     let of_app = (setup.a().organization, setup.a().app);
@@ -698,7 +698,7 @@ async fn is_given_up_for_all(side: Settles, sides: &str) {
     assert!(given_up.await.unwrap());
     let waits = "SELECT count(*) FILTER (WHERE waits #>> '{given_up,why}' = 'No answer.') || ' '
         || count(*) FILTER (WHERE waits IS NULL) FROM app_accounts";
-    assert_eq!(setup.value(waits).await, "2 1");
+    assert_eq!(setup.value(waits).await, many);
     let said =
         "SELECT string_agg(seen ->> 'should', ', ' ORDER BY seen ->> 'should') FROM app_accounts
         WHERE waits IS NOT NULL";
