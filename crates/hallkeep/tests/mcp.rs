@@ -1661,6 +1661,7 @@ fn about_a_person(
             | "/saml/keys/{saml_key}/sign",
         )
         | ("post" | "delete", "/apps/{app}/customer-making")
+        | ("put" | "delete", "/outside-logins/{outside_login}/customers-of/{app}")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {

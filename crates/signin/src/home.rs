@@ -223,7 +223,8 @@ impl<S: Storage> App<S> {
             asking.any(|(of, missing)| self.next(session, &means, *of, missing).is_none())
                 && matches!(
                     row.rules.take(row.organization, &own),
-                    Err(Missing::Method(some)) if some.contains(&Method::OutsideLogin) || some.contains(&Method::OutsideLoginOfApp)
+                    Err(Missing::Method(some)) if some.contains(&Method::OutsideLogin)
+                        || some.contains(&Method::OutsideLoginOfApp)
                 )
         };
         let wants = means.belongs_to.iter().find(wants);

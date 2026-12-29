@@ -10,6 +10,7 @@ use sqlx::AssertSqlSafe;
 
 use super::*;
 use crate::customers::tests::{opens_to, shown, signs};
+use crate::manage::tests::inside;
 use crate::testing::{Fixture, Member};
 
 const BROWSER: [u8; 32] = [7; 32];
@@ -36,7 +37,7 @@ fn at(fixture: &Fixture) -> AtApp {
 
 async fn opens(fixture: &Fixture, login: OutsideLogin, open: bool) -> Result<OutsideLoginSettings> {
     let a = &fixture.a;
-    let by = Acting::operator(a.organization);
+    let by = inside(&fixture.store, a, &a.admin).await;
     let app = Ref::Id(a.app);
     fixture
         .store
@@ -316,7 +317,7 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
     let fixture = Fixture::create().await;
     fixture.database.run("DELETE FROM customer_logins").await;
     let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
-    let by = Acting::operator(a.organization);
+    let by = inside(store, a, &a.admin).await;
     let failed = |why: OutsideLoginFailure| Err::<(), _>(why.into());
     let open = async |login: OutsideLoginId, app: AppId| {
         let app = Ref::Id(app);
@@ -558,8 +559,8 @@ async fn the_button_is_there_for_the_customers_alone() {
 
     let made = async || {
         let id = OrganizationId::new();
-        let new = crate::customers::tests::customer(a.app, u8::from(id.as_uuid().as_bytes()[15]));
-        let by = Acting::operator(a.organization);
+        let new = crate::customers::tests::customer(a.app, id.as_uuid().as_bytes()[15]);
+        let by = inside(store, a, &a.admin).await;
         store
             .make_customer(&by, &hallkeep_core::NewCustomer { id, ..new }, None, now())
             .await
