@@ -1057,6 +1057,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/not-come": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists by name whoever a move from another login server brought and who has not come yet.
+         * @description Whoever has signed in anywhere since they were brought is not among them, and neither is whoever has left. Needs the permission `read`.
+         */
+        get: operations["list_not_come"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/not-come/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Says how many were brought and have not come yet, and by when they have to.
+         * @description Needs the permission `read`.
+         */
+        get: operations["count_not_come"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/not-come/letters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends several of those who have not come yet a letter each, with a link by which they choose how to sign in.
+         * @description Each link works once, for seven days, and goes to the person's own address. Nobody else sees it. Whoever sends it says that these are people whom the organization knows, as when a recovery is started for one. Whoever came, left or was given a role inside Hallkeep in the meantime gets none, and the answer names each who got none, with why. The letters count toward those that the organization can send within a day: when there is no room for all, the first ones in the list get theirs. No agent can do this, whatever its role. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
+         */
+        post: operations["write_to_not_come"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/offers": {
         parameters: {
             query?: never;
@@ -3573,6 +3633,32 @@ export interface components {
          * @enum {string}
          */
         LetterState: "waiting" | "sent" | "not_sent";
+        /** @description How many letters can go out within this day. */
+        LettersToday: {
+            /**
+             * @description How many people can be written to at once.
+             * @example 100
+             */
+            at_once: number;
+            /**
+             * Format: int64
+             * @description How many more, invitations and recoveries together.
+             * @example 180
+             */
+            left: number;
+            /**
+             * Format: int64
+             * @description The most there are in a day. Whoever runs Hallkeep sets it.
+             * @example 200
+             */
+            most: number;
+        };
+        /** @description What came of it. */
+        LettersWritten: {
+            not_sent: components["schemas"]["NotWrittenTo"][];
+            /** @description Whom a letter goes to. */
+            sent: components["schemas"]["WrittenTo"][];
+        };
         /**
          * @description How the new link gets to them.
          * @example {}
@@ -3784,6 +3870,62 @@ export interface components {
              * @example https://login.example.com
              */
             issuer: string;
+        };
+        /** @description How many have not come yet. */
+        NotComeCounts: {
+            /**
+             * Format: date-time
+             * @description When the first password ends that came with one of them. Null when there is none.
+             * @example 2027-04-10T09:30:00Z
+             */
+            first_password_ends_at: string | null;
+            /**
+             * @description Whether it is time to look at it: the first password ends within 30 days, or somebody has needed a letter for 60.
+             * @example true
+             */
+            is_due: boolean;
+            letters: components["schemas"]["LettersToday"] | null;
+            /**
+             * Format: int64
+             * @description Of them, how many get in by a letter alone.
+             * @example 3
+             */
+            need_letter: number;
+            /**
+             * @description Owners whose password does not end though nobody has used it, because no other owner counts as able to get in.
+             *     It ends once another owner has signed in, or has said that their address is theirs. Null for everybody but an owner.
+             * @example null
+             */
+            owners_who_wait: components["schemas"]["OwnerNotCome"][] | null;
+            /**
+             * Format: int64
+             * @example 12
+             */
+            people: number;
+        };
+        /** @description Somebody who gets no letter. */
+        NotWrittenTo: {
+            /**
+             * @description One of `person_not_found`, `has_left`, `has_come`, `not_brought`, `has_role`, `letter_on_its_way`,
+             *     `too_many_to_them` and `too_many_today`. None of them ever changes.
+             * @example has_come
+             */
+            code: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Null when nobody here has this id.
+             * @example Robin Vega
+             */
+            name: string | null;
+            /**
+             * @description The same in words, with what to do.
+             * @example They have signed in since, so they need no letter.
+             */
+            why: string;
         };
         /**
          * @description Something to know about the answer, with what to do about it.
@@ -4055,6 +4197,13 @@ export interface components {
          * @enum {string}
          */
         Outcome: "opened" | "stopped" | "would_open" | "would_stop";
+        /** @description An owner who was brought and has not come yet. */
+        OwnerNotCome: {
+            /** @example robin@example.com */
+            address: string;
+            /** @example Robin Vega */
+            name: string;
+        };
         /** @description How many people get in by some rules. Each who did not join lately is in one of these four. */
         PeopleByRules: {
             /**
@@ -4254,6 +4403,40 @@ export interface components {
         PersonLowered: components["schemas"]["Person"] & {
             /** @description The working keys that they made, or that were made with one of those, and that do less from now on. */
             keys: components["schemas"]["KeyLowered"][];
+        };
+        /** @description Somebody who was brought and has not come yet. */
+        PersonNotCome: components["schemas"]["Person"] & {
+            /**
+             * @description Whether they can be among those who are sent a letter at once. Whoever has a role inside Hallkeep cannot.
+             * @example true
+             */
+            can_be_written_to: boolean;
+            /**
+             * Format: date-time
+             * @description Until when they can come with the password that they had there. Null when they need a letter.
+             * @example 2027-04-10T09:30:00Z
+             */
+            password_until: string | null;
+            recovery: components["schemas"]["RecoveryUnderWay"] | null;
+        };
+        /**
+         * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
+         *     address.
+         */
+        PersonNotComeList: {
+            items: components["schemas"]["PersonNotCome"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose
+             *     name is changed while you go through the pages can be in two of them or in none.
+             * @example null
+             */
+            next: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all that fit what was asked for, on every page.
+             * @example 1
+             */
+            total: number;
         };
         /** @description Whether a person can open an app. */
         PersonOpening: components["schemas"]["OpeningAnswer"] & {
@@ -5466,12 +5649,33 @@ export interface components {
             title: string;
         };
         /**
+         * @description Whom to write to.
+         * @example {
+         *       "people": [
+         *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+         *       ]
+         *     }
+         */
+        WhomToWrite: {
+            /** @description Their ids, from the list of those who have not come yet. Whoever is named twice gets one letter. */
+            people: string[];
+        };
+        /**
          * @description `changed`: nobody of this organization got in since the app was set in another way, which is usual.
          *     `long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last
          *     three sign-ins were begun and nothing came of them, which wants a look.
          * @enum {string}
          */
         WhyAppSignInsNotKnown: "changed" | "long_ago" | "unfinished";
+        WrittenTo: {
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example Robin Vega */
+            name: string;
+        };
     };
     responses: {
         /**
@@ -13822,6 +14026,185 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_not_come: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.
+                 * @example robin
+                 */
+                search?: string;
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "address": "robin@example.com",
+                     *           "can_be_written_to": true,
+                     *           "changed": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
+                     *           "ended_at": null,
+                     *           "external_id": "e-1042",
+                     *           "family_name": "Vega",
+                     *           "given_name": "Robin",
+                     *           "groups": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "staff",
+                     *               "title": "Staff"
+                     *             }
+                     *           ],
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "joined_at": "2027-01-10T09:30:00Z",
+                     *           "name": "Robin Vega",
+                     *           "password_until": "2027-04-10T09:30:00Z",
+                     *           "recovery": {
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "started_at": "2027-01-10T09:30:00Z",
+                     *             "until": "2027-01-10T10:30:00Z"
+                     *           },
+                     *           "roles": [
+                     *             "admin"
+                     *           ],
+                     *           "version": 1
+                     *         }
+                     *       ],
+                     *       "next": null,
+                     *       "total": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PersonNotComeList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    count_not_come: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "first_password_ends_at": "2027-04-10T09:30:00Z",
+                     *       "is_due": true,
+                     *       "letters": {
+                     *         "at_once": 100,
+                     *         "left": 180,
+                     *         "most": 200
+                     *       },
+                     *       "need_letter": 3,
+                     *       "owners_who_wait": null,
+                     *       "people": 12
+                     *     }
+                     */
+                    "application/json": components["schemas"]["NotComeCounts"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    write_to_not_come: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "people": [
+                 *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["WhomToWrite"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "not_sent": [
+                     *         {
+                     *           "code": "has_come",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega",
+                     *           "why": "They have signed in since, so they need no letter."
+                     *         }
+                     *       ],
+                     *       "sent": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LettersWritten"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -161,7 +161,6 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
     [
         me::routes(),
         people::routes(),
-        not_come::routes(),
         groups::routes(),
         apps::routes(),
         templates::routes(),
@@ -177,6 +176,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         plans::routes(),
         approvals::routes(),
         explain::routes(),
+        not_come::routes(),
         recovery::routes(),
         asking::routes(),
         saml_keys::routes(),

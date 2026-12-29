@@ -6,6 +6,7 @@ mod asking;
 mod explain;
 mod front_check;
 mod mail_and_invitations;
+mod not_come;
 mod of_nobody;
 mod organization;
 mod plans;
@@ -59,6 +60,7 @@ pub const PARTS: &[Part] = &[
     plans::PART,
     approvals::PART,
     explain::PART,
+    not_come::PART,
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,

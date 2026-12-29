@@ -222,13 +222,6 @@ async fn counts<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn write<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    let Through::Session { .. } = call.by.through() else {
-        return Err(Problem::new(
-            Code::ForPeople,
-            "Letters to several people at once are sent by a person, and not by an agent, whatever its role. Nobody was written to.",
-            "Ask an admin to do it in the console, under People. For one person an agent can start a recovery, which waits until a person allows it.",
-        ));
-    };
     let mut body = std::mem::take(&mut call.body);
     let people = body.need(
         "people",
@@ -249,6 +242,13 @@ async fn write<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         },
     );
     let people = body.done(people)?;
+    let Through::Session { .. } = call.by.through() else {
+        return Err(Problem::new(
+            Code::ForPeople,
+            "Letters to several people at once are sent by a person, and not by an agent, whatever its role. Nobody was written to.",
+            "Ask an admin to do it in the console, under People. For one person an agent can start a recovery, which waits until a person allows it.",
+        ));
+    };
     needs_mail_server(&call)?;
     let organization = call.by.organization();
     let mut seen = BTreeSet::new();
