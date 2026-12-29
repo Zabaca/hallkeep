@@ -1309,6 +1309,34 @@ mod tests {
     }
 
     #[test]
+    fn two_certificates_with_one_key_are_said_to_be_one() {
+        let one = |of: u8, key: u8| TheirCertificate {
+            der: vec![of],
+            fingerprint: [of; 32],
+            key: [key; 32],
+            ends_at: OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        };
+        let told = |certificates| {
+            let server = TheirSaml {
+                issuer: Some("https://sso.northwind.example".to_owned()),
+                sign_in: Some("https://sso.northwind.example/in".to_owned()),
+                certificates,
+                ..TheirSaml::default()
+            };
+            let notes = serde_json::to_value(to_do(&server, "", "")).unwrap();
+            let codes = notes.as_array().unwrap().iter();
+            codes
+                .map(|note| note["code"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(told(vec![one(1, 1), one(2, 2)]), [""; 0]);
+        assert_eq!(told(vec![one(1, 1), one(2, 2), one(3, 1)]), ["same_key"]);
+        assert_eq!(told(Vec::new()), ["server_missing"]);
+    }
+
+    #[test]
     fn the_words_of_a_fault_are_in_two() {
         let fault = unfit("issuer", Unfit::KnownByName);
         assert!(fault.detail.ends_with("knows already."), "{}", fault.detail);

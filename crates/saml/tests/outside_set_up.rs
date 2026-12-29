@@ -34,6 +34,18 @@ fn set_up(sign_in: &str) -> SetUp<'_> {
     }
 }
 
+/// A server can make its certificate anew with the key that it had. Whoever has that key signs for both.
+#[test]
+fn a_certificate_that_was_made_anew_has_the_key_of_the_one_before() {
+    let pair = rcgen::KeyPair::try_from(KEY.private_key.expose()).unwrap();
+    let asked = rcgen::CertificateParams::new(Vec::new()).unwrap();
+    let anew = asked.self_signed(&pair).unwrap();
+    let anew = Certificate::from_der(anew.der()).unwrap();
+    assert_ne!(anew.fingerprint(), KEY.certificate.fingerprint());
+    assert_eq!(anew.key(), KEY.certificate.key());
+    assert_ne!(anew.key(), OTHER.certificate.key());
+}
+
 // What the browser is sent off with.
 
 fn sent_off(sign_in: &str, again: bool) -> (Begun, String) {
