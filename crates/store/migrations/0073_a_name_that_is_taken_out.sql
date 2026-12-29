@@ -84,6 +84,7 @@ DECLARE
     accepted text[];
     since uuid[];
     invited text[];
+    agreed uuid[];
     before text := coalesce(current_setting('hallkeep.system', true), '');
 BEGIN
     IF organization IS DISTINCT FROM scope_organization() THEN
@@ -115,8 +116,12 @@ BEGIN
         JOIN audit_log e ON e.organization_id = a.organization_id AND e.id = a.entry_id
         WHERE a.organization_id = organization AND a.about = membership AND e.kind = 'invitation_accepted'
             AND e.details -> 'member' ->> 'id' = membership::text;
+    -- An agent asked to invite them, and a person said yes: that is found by the invitation that came of it.
+    SELECT coalesce(array_agg(e.approval_id), '{}') INTO agreed FROM audit_log e
+        WHERE e.organization_id = organization AND e.kind = 'invitation_made' AND e.approval_id IS NOT NULL
+            AND e.details ->> 'invitation' = ANY (accepted);
     -- What was written after they left about inviting that address, or asking to: they were asked back, and
-    -- did not come. Not where somebody else has had the address since.
+    -- did not come. Not where somebody else has the address now.
     SELECT coalesce(array_agg(e.id), '{}'), accepted || coalesce(array_agg(e.details ->> 'invitation')
             FILTER (WHERE e.details ? 'invitation'), '{}')
         INTO since, invited FROM audit_log e
@@ -139,12 +144,14 @@ BEGIN
             WHERE e.organization_id = organization AND e.kind IN ('invitation_made', 'invitation_ended')
                 AND e.details ->> 'invitation' = ANY (accepted)
         UNION SELECT unnest(since)
+        UNION SELECT entry_id FROM audit_log_about WHERE organization_id = organization AND about = ANY (agreed)
     ), theirs AS (
         -- What names them, what they did, and the invitations that are theirs.
         SELECT e.id, e.actor_name, e.details, e.id IN (SELECT id FROM about) AS names_them,
             e.person_id IS NOT DISTINCT FROM gone.person_id
                 OR e.details -> 'member' ->> 'id' IS NOT DISTINCT FROM membership::text
                 OR coalesce(e.details ->> 'invitation' = ANY (accepted), false)
+                OR coalesce(e.details ->> 'approval' = ANY (agreed::text[]), false)
                 OR e.id = ANY (since) AS has_their_address,
             e.person_id IS NOT DISTINCT FROM gone.person_id
                 -- An app's wrong request on their way into it names them as who did it, and nobody else.
