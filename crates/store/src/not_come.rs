@@ -115,8 +115,7 @@ impl Arrivals for Store {
             let Through::Session { person, .. } = by.through() else {
                 return Err(ApprovalFailure::ForPeople.into());
             };
-            // Two who press at once come one after the other, and the second sees the letters of the first.
-            tx.hold_still().await?;
+            // A change holds the organization, so of two who press at once the second sees the letters of the first.
             let ids: Vec<_> = to.iter().map(|(id, _)| *id).collect();
             let known = tx.known_to_write(&ids).await?;
             let under_way = tx.recoveries_under_way(&ids, now).await?;
@@ -479,7 +478,10 @@ mod tests {
         let joins = format!(
             "SET session_replication_role = replica;
             INSERT INTO memberships (id, organization_id, person_id, name, address)
-                VALUES ('{elsewhere}', '{}', '{}', 'Robin of B', 'new-0@example.com')",
+                VALUES ('{elsewhere}', '{}', '{}', 'Robin of B', 'new-0@example.com');
+            INSERT INTO known_elsewhere (organization_id, membership_id, person_id, place, id_there, name_there, was_made)
+                SELECT organization_id, id, person_id, 'authentik', 'b', 'b', false FROM memberships
+                WHERE id = '{elsewhere}'",
             b.organization,
             person.as_uuid()
         );
@@ -494,6 +496,21 @@ mod tests {
         let written = store.write_to_not_come(&of_b, &to, now()).await.unwrap();
         assert_eq!(why(&written), [NoLetter::NotBrought, NoLetter::Unknown]);
         assert_eq!(written.not_sent[1].1, None);
+        // Nor is it only the function that says so: the wall gives no row either.
+        let behind_the_wall = async |side: OrganizationId| {
+            let seen = store.in_organization(side, |mut tx| async move {
+                sqlx::query("SELECT set_config('hallkeep.system', 'not_come', true)")
+                    .execute(tx.connection())
+                    .await?;
+                let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM passwords")
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok((tx, seen))
+            });
+            seen.await.unwrap()
+        };
+        assert_eq!(behind_the_wall(a.organization).await, 1);
+        assert_eq!(behind_the_wall(b.organization).await, 0);
         // No organization reads a password, not the one that brought it either.
         for side in [a, b] {
             let seen = store.in_organization(side.organization, |mut tx| async move {
@@ -515,6 +532,9 @@ mod tests {
         // They sign in, and open nothing of the first organization.
         signs_in(&here, person).await;
         assert_eq!(here.listed(&here.by).await, []);
+        let stays = "SELECT count(*) FROM passwords WHERE person_id IN (SELECT person_id FROM known_elsewhere)";
+        assert_eq!(database.value(stays).await, "1");
+        assert_eq!(behind_the_wall(a.organization).await, 0);
         let written = here.write(store, &here.by, &[member]).await.unwrap();
         assert_eq!(
             written.not_sent,
@@ -630,8 +650,8 @@ mod tests {
         assert_eq!(here.waiting_letters().await, "0");
     }
 
-    /// Refusal: no more letters go out than there can be within a day, also when two people press at once, and nobody
-    /// gets two.
+    /// Refusal: no more letters go out than there can be within a day, also when two people press at once at two
+    /// copies of the program, and nobody gets two.
     #[tokio::test]
     async fn no_more_letters_go_out_than_there_can_be_in_a_day() {
         let (here, all) = Arriving::begin(0, 6).await;
@@ -645,21 +665,39 @@ mod tests {
         assert_eq!(before.most, 4);
         // What the fixture sent counts as well.
         let left = usize::try_from(before.left).unwrap();
+        let a = &here.moving.fixture.a;
+        let admin = becomes(a, a.member.membership, "admin");
+        here.moving.fixture.database.run(admin).await;
+        let admin = inside(&store, a, &a.member).await;
+        // They press at two copies of the program, and the first is still at it when the second begins.
+        let copy = crate::testing::open(&here.moving.fixture.database.url()).await;
+        let copy = copy.with_letters_a_day(4);
+        let slow = "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
+            CREATE TRIGGER slow BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION slow()";
+        here.moving.fixture.database.run(slow).await;
         assert!(left > 1, "{left}");
+        // Each writes to others than the other does, so nothing but the number keeps one of them from it.
+        let (one, two) = marked.split_at(3);
         let (one, two) = tokio::join!(
-            here.write(&store, &here.by, &marked),
-            here.write(&store, &here.by, &marked)
+            here.write(&store, &here.by, one),
+            here.write(&copy, &admin, two)
         );
         let (one, two) = (one.unwrap(), two.unwrap());
-        let (first, second) = if one.sent.is_empty() {
-            (two, one)
-        } else {
-            (one, two)
-        };
-        assert_eq!(first.sent.len(), left);
-        assert_eq!(why(&first), vec![NoLetter::TooManyToday; 6 - left]);
-        assert_eq!(second.sent, []);
-        assert_eq!(why(&second)[..left], vec![NoLetter::OnItsWay; left]);
+        assert_eq!(one.sent.len() + two.sent.len(), left);
+        let none = [why(&one), why(&two)].concat();
+        assert_eq!(none, vec![NoLetter::TooManyToday; 6 - left]);
+        // The same people once more, by two at once.
+        let (one, two) = tokio::join!(
+            here.write(&store, &here.by, &marked),
+            here.write(&copy, &admin, &marked)
+        );
+        for again in [one.unwrap(), two.unwrap()] {
+            assert_eq!(again.sent, []);
+            let on_its_way = why(&again).into_iter();
+            let on_its_way = on_its_way.filter(|why| *why == NoLetter::OnItsWay);
+            assert_eq!(on_its_way.count(), left);
+        }
         assert_eq!(here.waiting_letters().await, left.to_string());
         assert_eq!(today().await.left, 0);
         let logged = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_started' AND actor_id IS NOT NULL
