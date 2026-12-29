@@ -88,7 +88,7 @@ It reads authentik once more and holds each person against what the owner read. 
 | Since the owner looked | What happens |
 |---|---|
 | Nothing is another | They come, with the password and the digits that they have there |
-| Their password, or what is asked for beside it, such as the app that shows their digits | They come without either, and are named. An admin has a link sent to them, from their page in the console |
+| Their password, or what is asked for beside it, such as the app that shows their digits | They come without either, and are named. An admin has a link sent to them: [who has not come yet](#who-has-not-come-yet) |
 | Their name, their address, what they sign in as, or an id of theirs | They do not come, and are named. If the change is right, ask an owner anew |
 | They were disabled or locked, or can write their own address now | They do not come, and are named. Mend it there and give the same command again |
 | They were added | They do not come, are in no file, and are named. The next page has them |
@@ -116,6 +116,23 @@ The page asks the owner to look at each of them, and the command names them. If 
 **To take it back:** until you give this command, do not give it, and the yes runs out. After it, an admin ends each person here. **Whoever was ended does not come again:** they can only be invited, and an app may take them for somebody new. In authentik nothing was changed.
 
 **The login can read every password hash until it is removed.** Run [login-remove.sql](login-remove.sql) on the same day.
+
+## Who has not come yet
+
+Whoever was brought and has not signed in here since is listed in the console: **People** says how many there are, and "See who" opens them. An agent reads the same with `GET /api/v1/organizations/ORGANIZATION/not-come`. Whoever signs in goes off the list by itself, wherever in this Hallkeep it was.
+
+- **Who can still come with their password** is there with the day until which it is good. After it they need a letter.
+- **Who needs a letter** is marked already. Whoever may start a recovery sends it, to 100 people at once. Each link works once, for seven days. To send it is to say that you know these people.
+- **Nobody is written to unasked,** and no agent writes to several. For one person an agent can start a recovery, which a person has to allow.
+- **These letters count toward the 200 that an organization can send in a day,** with its invitations and recoveries. The page says how many can still go today, and what goes to these people is not there for invitations that day. When more are marked, the first in the list get theirs, and the others are named. `HALLKEEP_MAIL_LETTERS_A_DAY` makes it more.
+- **Whoever has a role inside Hallkeep gets none of these.** Make sure that it is them, and start a recovery on their page: its link lasts an hour.
+- Whoever came, left or got a role while you were marking gets no letter, and is named with why.
+- **Whether a letter came is not seen here.** If somebody has none, stop it on their page and send another. If none comes again, ask whoever runs Hallkeep: they see whether the mail server takes it, and whether the person is disabled in the whole installation. Whoever is gets no letter, and the console does not say so.
+- **An owner whose password stays past its days** is named to the other owners, with what ends that.
+
+From 30 days before the first password ends, the console's home says it as well. Where people come by a letter alone, it does so once they have been here for 60 days.
+
+**Somebody was brought by mistake?** End their membership, as anybody else's.
 
 ## 4. Bring the groups and the apps
 
@@ -147,7 +164,7 @@ It passes over whoever has come, and asks authentik again what it tells each app
 |---|---|
 | **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
 | **It is also told a sign-in name, and 2 people are here with one that is not what they sign in with there** | The ids are right, and the app can still take somebody for another person by that name. Each of them is named above it, with why and what to do, and whoever is disabled in authentik or gone from it under a heading of their own. **Do not switch this app** where the name here is not their own |
-| **It is also told a sign-in name, and 1 person wrote theirs themselves** | By authentik's log, and it is the one that they have today: a name that an admin gave them since does not count. An owner read it with their name and said yes to it. **Look whether it is their own before you switch this app:** with somebody else's they could find that person's things |
+| **It is also told a sign-in name, and 1 person wrote theirs themselves** | By authentik's log, which shows that they wrote the one that they have today. A name that an admin gave them does not count. An owner read it with their name and said yes to it. **Look whether it is their own before you switch this app:** with somebody else's they could find that person's things |
 | **Of 3 people nobody can say whether they wrote the sign-in name themselves** | They are older than authentik's log, or it does not tell. It says where they are named: on the page that the owner read, or on a new one. **Look at them before you switch an app that is told sign-in names** |
 | **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise make a new page, with the same command without `--move`: its yes puts right whatever the app was not told yet. What it was told stays, and then the app stays with authentik, or you join the two in the app |
 | **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |

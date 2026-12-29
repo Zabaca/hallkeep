@@ -4593,6 +4593,60 @@
         "example": "sent",
         "type": "string"
       },
+      "LettersToday": {
+        "description": "How many letters can go out within this day.",
+        "properties": {
+          "at_once": {
+            "description": "How many people can be written to at once.",
+            "example": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "left": {
+            "description": "How many more, invitations and recoveries together.",
+            "example": 180,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "most": {
+            "description": "The most there are in a day. Whoever runs Hallkeep sets it.",
+            "example": 200,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "left",
+          "most",
+          "at_once"
+        ],
+        "type": "object"
+      },
+      "LettersWritten": {
+        "description": "What came of it.",
+        "properties": {
+          "not_sent": {
+            "items": {
+              "$ref": "#/components/schemas/NotWrittenTo"
+            },
+            "type": "array"
+          },
+          "sent": {
+            "description": "Whom a letter goes to.",
+            "items": {
+              "$ref": "#/components/schemas/WrittenTo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sent",
+          "not_sent"
+        ],
+        "type": "object"
+      },
       "LinkToMake": {
         "description": "How the new link gets to them.",
         "example": {},
@@ -5157,6 +5211,104 @@
           "app",
           "client_id",
           "issuer"
+        ],
+        "type": "object"
+      },
+      "NotComeCounts": {
+        "description": "How many have not come yet.",
+        "properties": {
+          "first_password_ends_at": {
+            "description": "When the first password ends that came with one of them. Null when there is none.",
+            "example": "2027-04-10T09:30:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_due": {
+            "description": "Whether it is time to look at it: the first password ends within 30 days, or somebody has needed a letter for 60.",
+            "example": true,
+            "type": "boolean"
+          },
+          "letters": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LettersToday",
+                "description": "Null for a caller who may not send one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "need_letter": {
+            "description": "Of them, how many get in by a letter alone.",
+            "example": 3,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "owners_who_wait": {
+            "description": "Owners whose password does not end though nobody has used it, because no other owner counts as able to get in.\nIt ends once another owner has signed in, or has said that their address is theirs. Null for everybody but an owner.",
+            "example": null,
+            "items": {
+              "$ref": "#/components/schemas/OwnerNotCome"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "people": {
+            "example": 12,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "people",
+          "need_letter",
+          "first_password_ends_at",
+          "is_due",
+          "letters",
+          "owners_who_wait"
+        ],
+        "type": "object"
+      },
+      "NotWrittenTo": {
+        "description": "Somebody who gets no letter.",
+        "properties": {
+          "code": {
+            "description": "One of `person_not_found`, `has_left`, `has_come`, `not_brought`, `has_role`, `letter_on_its_way`,\n`too_many_to_them` and `too_many_today`. None of them ever changes.",
+            "example": "has_come",
+            "type": "string"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "Null when nobody here has this id.",
+            "example": "Robin Vega",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "description": "The same in words, with what to do.",
+            "example": "They have signed in since, so they need no letter.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "why"
         ],
         "type": "object"
       },
@@ -5957,6 +6109,24 @@
         ],
         "type": "object"
       },
+      "OwnerNotCome": {
+        "description": "An owner who was brought and has not come yet.",
+        "properties": {
+          "address": {
+            "example": "robin@example.com",
+            "type": "string"
+          },
+          "name": {
+            "example": "Robin Vega",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ],
+        "type": "object"
+      },
       "PeopleByRules": {
         "description": "How many people get in by some rules. Each who did not join lately is in one of these four.",
         "properties": {
@@ -6340,6 +6510,81 @@
           }
         ],
         "description": "A person who lost a role, as they are now."
+      },
+      "PersonNotCome": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Person"
+          },
+          {
+            "properties": {
+              "can_be_written_to": {
+                "description": "Whether they can be among those who are sent a letter at once. Whoever has a role inside Hallkeep cannot.",
+                "example": true,
+                "type": "boolean"
+              },
+              "password_until": {
+                "description": "Until when they can come with the password that they had there. Null when they need a letter.",
+                "example": "2027-04-10T09:30:00Z",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recovery": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RecoveryUnderWay",
+                    "description": "The letter that somebody here sent them last, for as long as its link works. Null when there is none, when it\nwas stopped, and for a caller who may not send one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "password_until",
+              "recovery",
+              "can_be_written_to"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Somebody who was brought and has not come yet."
+      },
+      "PersonNotComeList": {
+        "description": "Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by\naddress.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonNotCome"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose\nname is changed while you go through the pages can be in two of them or in none.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "How many there are in all that fit what was asked for, on every page.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "total"
+        ],
+        "type": "object"
       },
       "PersonOpening": {
         "allOf": [
@@ -8887,6 +9132,30 @@
           }
         ]
       },
+      "WhomToWrite": {
+        "description": "Whom to write to.",
+        "example": {
+          "people": [
+            "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+          ]
+        },
+        "properties": {
+          "people": {
+            "description": "Their ids, from the list of those who have not come yet. Whoever is named twice gets one letter.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
       "WhyAppSignInsNotKnown": {
         "description": "`changed`: nobody of this organization got in since the app was set in another way, which is usual.\n`long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last\nthree sign-ins were begun and nothing came of them, which wants a look.",
         "enum": [
@@ -8895,6 +9164,24 @@
           "unfinished"
         ],
         "type": "string"
+      },
+      "WrittenTo": {
+        "properties": {
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "example": "Robin Vega",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -21761,6 +22048,249 @@
           }
         },
         "summary": "Sends a letter through the organization's own mail server now, and says what came of it."
+      }
+    },
+    "/api/v1/organizations/{organization}/not-come": {
+      "get": {
+        "description": "Whoever has signed in anywhere since they were brought is not among them, and neither is whoever has left. Needs the permission `read`.",
+        "operationId": "list_not_come",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
+            "example": "robin",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Send true for only those who get in by a letter alone, and false for only those whose password still counts.",
+            "example": true,
+            "in": "query",
+            "name": "needs_letter",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "address": "robin@example.com",
+                      "can_be_written_to": true,
+                      "changed": {
+                        "at": "2027-01-10T09:30:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        }
+                      },
+                      "ended_at": null,
+                      "external_id": "e-1042",
+                      "family_name": "Vega",
+                      "given_name": "Robin",
+                      "groups": [
+                        {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "staff",
+                          "title": "Staff"
+                        }
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "joined_at": "2027-01-10T09:30:00Z",
+                      "leaving": {
+                        "at": "2027-01-31T17:00:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        },
+                        "held": false,
+                        "own": false
+                      },
+                      "name": "Robin Vega",
+                      "password_until": "2027-04-10T09:30:00Z",
+                      "recovery": {
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        },
+                        "started_at": "2027-01-10T09:30:00Z",
+                        "until": "2027-01-10T10:30:00Z"
+                      },
+                      "roles": [
+                        "admin"
+                      ],
+                      "version": 1
+                    }
+                  ],
+                  "next": null,
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonNotComeList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists by name whoever a move from another login server brought and who has not come yet."
+      }
+    },
+    "/api/v1/organizations/{organization}/not-come/counts": {
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "count_not_come",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "first_password_ends_at": "2027-04-10T09:30:00Z",
+                  "is_due": true,
+                  "letters": {
+                    "at_once": 100,
+                    "left": 180,
+                    "most": 200
+                  },
+                  "need_letter": 3,
+                  "owners_who_wait": null,
+                  "people": 12
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/NotComeCounts"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says how many were brought and have not come yet, and by when they have to."
+      }
+    },
+    "/api/v1/organizations/{organization}/not-come/letters": {
+      "post": {
+        "description": "Each link works once, for seven days, and goes to the person's own address. Nobody else sees it. Whoever sends it says that these are people whom the organization knows, as when a recovery is started for one. Whoever came, left or was given a role inside Hallkeep in the meantime gets none, and the answer names each who got none, with why. The letters count toward those that the organization can send within a day: when there is no room for all, the first ones in the list get theirs. No agent can do this, whatever its role. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.",
+        "operationId": "write_to_not_come",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "people": [
+                  "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WhomToWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "not_sent": [
+                    {
+                      "code": "has_come",
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega",
+                      "why": "They have signed in since, so they need no letter."
+                    }
+                  ],
+                  "sent": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/LettersWritten"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Sends several of those who have not come yet a letter each, with a link by which they choose how to sign in."
       }
     },
     "/api/v1/organizations/{organization}/offers": {
