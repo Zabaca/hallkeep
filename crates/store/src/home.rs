@@ -188,8 +188,8 @@ mod tests {
             .map(|place| (place.id, place.organization.as_str(), place.role))
             .collect();
         let expected = [
-            (a.id, "Organization a", Role::Member),
-            (b.id, "Organization b", Role::Member),
+            (a.organization, "Organization a", Role::Member),
+            (b.organization, "Organization b", Role::Member),
         ];
         assert_eq!(places, expected);
         let home = store.home(&own(a.ended.person)).await.unwrap();

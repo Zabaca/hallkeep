@@ -680,7 +680,7 @@ pub(crate) mod tests {
     use crate::approvals::{to_ask, waits};
     use crate::manage::tests::inside;
     use crate::scope::Settings;
-    use crate::testing::{Fixture, Side, until, until_changes_wait};
+    use crate::testing::{Fixture, Member, Side, until, until_changes_wait};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -1094,6 +1094,21 @@ pub(crate) mod tests {
         assert_eq!(value(elsewhere.to_owned()).await, "2");
     }
 
+    /// Has the app as a customer, from before they were taken on where it is from. Afterwards nobody signs up to it.
+    async fn was_a_customer(fixture: &Fixture, app: AppId, of: OrganizationId, whom: &Member) {
+        let made = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), '{of}', person_id, name, address FROM memberships
+                WHERE id = '{membership}';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), organization_id, '{app}', id FROM memberships
+                WHERE organization_id = '{of}' AND person_id = '{person}'",
+            membership = whom.membership,
+            person = whom.person.as_uuid(),
+        );
+        fixture.database.run(made).await;
+    }
+
     /// Whoever leaves the organization whose app it is, and is a customer of the app too, keeps it as that. Of any
     /// other organization of theirs nothing is said.
     #[tokio::test]
@@ -1103,10 +1118,7 @@ pub(crate) mod tests {
         let by = inside(store, a, &a.admin).await;
         let id = made(store, &by, a.app, 1).await;
         takes(&fixture, id).await;
-        let to = SignsUpTo::Customer(id);
-        let signed_in = full(store, a.shared.person, a.shared.session).await;
-        let done = known(store, a.app, &to, &signed_in, "shared@example.com").await;
-        assert_eq!(done, Ok(SignedUp::Joined(id)));
+        was_a_customer(&fixture, a.app, id, &a.shared).await;
         // Another app of the organization, which they reach also as a member of the other one that it was
         // offered to and that was not made for it.
         let offered = AppId::new();
@@ -1157,10 +1169,7 @@ pub(crate) mod tests {
         let by_b = inside(store, b, &b.admin).await;
         let theirs = made(store, &by_b, b.app, 1).await;
         takes(&fixture, theirs).await;
-        let to = SignsUpTo::Customer(theirs);
-        let signed_in = full(store, a.shared.person, a.shared.session).await;
-        let done = known(store, b.app, &to, &signed_in, "shared@example.com").await;
-        assert_eq!(done, Ok(SignedUp::Joined(theirs)));
+        was_a_customer(&fixture, b.app, theirs, &a.shared).await;
         fixture
             .open_app(b.app, b.organization, a.organization)
             .await;
