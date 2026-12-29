@@ -977,7 +977,8 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
                 SELECT md5('outside')::uuid, person_id, decode('{hash}', 'hex'), now() + interval '1 day'
                 FROM person_emails WHERE address = '{ROBIN}';
-            INSERT INTO outside_logins (id, organization_id) SELECT id, id FROM organizations;
+            INSERT INTO outside_logins (id, organization_id, kind, title)
+                SELECT id, id, 'google', 'Google' FROM organizations;
             INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at,
                     outside_login_id, outside_edition)
                 SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.organization_id, now(),

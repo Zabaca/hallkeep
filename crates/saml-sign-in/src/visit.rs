@@ -12,7 +12,7 @@ use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept,
+    AppId, AskedAt, CameAs, CameFrom, Decision, Event, Granted, Mention, Missing, NotKept, OfApp,
     OrganizationId, PendingRequest, PersonId, Reason, Refused, SamlApp, SamlKeys, SamlOpened,
     SamlOpening, Session, decide_access, saml_signs_in_at,
 };
@@ -414,8 +414,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 let (issuer, id) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={id}");
-                let owner = self.owner(turn).await?;
-                let choosing = Choosing::of(issuer.to_string(), title, owner, choices, &go_on);
+                let of = self.of_app(turn).await?;
+                let choosing = Choosing::of(issuer.to_string(), title, of, choices, &go_on);
                 Ok(self.pages.choose(choosing))
             }
         }
@@ -499,7 +499,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         has_own_sign_in: bool,
     ) -> Result<Response, PageProblem> {
         let request = &turn.request;
-        let owner = self.owner(turn).await?;
+        let of = self.of_app(turn).await?;
         let signer = self.signer(turn)?;
         let connection = &turn.app.connection;
         let decided = Arc::new(Decided::of(&granted, connection));
@@ -590,7 +590,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             decided.answer(&sign_in.app, &request, who, ids, &signer, now)
         };
         let posted = place.sign(sign).await?.map_err(Failed::new)?;
-        let mut response = self.post(turn, owner, &posted);
+        let mut response = self.post(turn, of, &posted);
         if let Some(returned) = turn.returned {
             let request = returned.request.as_uuid();
             let ours = Cookies::of(&turn.issuer);
@@ -628,7 +628,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         why: WhyNot,
         person: Option<PersonId>,
     ) -> Result<Response, PageProblem> {
-        let owner = self.owner(turn).await?;
+        let of = self.of_app(turn).await?;
         let set_up = app(&turn.app.connection).map_err(Failed::new)?;
         if turn.request.to(&set_up).is_err() {
             return Err(PageProblem::RequestOver);
@@ -650,21 +650,21 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             None => self.signing.for_a_stranger(sign).await,
         };
         let posted = posted?.map_err(Failed::new)?;
-        Ok(self.post(turn, owner, &posted))
+        Ok(self.post(turn, of, &posted))
     }
 
-    /// The title of the organization that the app belongs to, for a page of ours. It is asked before the sign-in is
+    /// Whose the app is and how it looks, for a page of ours. It is asked before the sign-in is
     /// saved, since the same request cannot be sent again after that.
-    async fn owner(&self, turn: &Turn) -> Result<Option<String>, Failed> {
-        let owner = self.storage.owner_of(turn.app.app.id).await;
-        owner.map_err(Failed::stored::<S>)
+    async fn of_app(&self, turn: &Turn) -> Result<Option<OfApp>, Failed> {
+        let of = self.storage.of_app(turn.app.app.id).await;
+        of.map_err(Failed::stored::<S>)
     }
 
-    fn post(&self, turn: &Turn, owner: Option<String>, posted: &Posted) -> Response {
+    fn post(&self, turn: &Turn, of: Option<OfApp>, posted: &Posted) -> Response {
         self.pages.post(Posting {
             issuer: turn.issuer.to_string(),
             app: turn.app.app.title.clone(),
-            owner,
+            of,
             address: posted.address().to_owned(),
             answer: posted.field(),
             relay_state: turn.request.relay_state.clone(),

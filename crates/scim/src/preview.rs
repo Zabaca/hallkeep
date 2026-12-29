@@ -221,11 +221,16 @@ impl Waits {
 
     /// Whether a person was to look at somebody's account, or has looked. What is deleted then is what they said yes
     /// to. That the step waits for nobody by now is no such word, since nothing brings an account back.
+    ///
+    /// A deletion that they said yes to, and that the app refused or did not do for a day, is one that they are asked about
+    /// again. Why it was not done stays beside it.
     pub fn is_for_a_person(&self) -> bool {
-        matches!(
-            self,
-            Self::Step(_) | Self::MayBeThere(_) | Self::Agreed { .. }
-        )
+        match self {
+            Self::Step(_) | Self::MayBeThere(_) | Self::Agreed { .. } => true,
+            Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref().is_some_and(
+                |step| matches!(step, Step::Close { how, .. } if *how == Closing::Delete),
+            ),
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! What a person sees of themselves (ticket 14 has the page lead to the apps).
 
-use hallkeep_core::{AppId, Home, HomeApp, HomePlace, OrganizationId, Role, Session, ToShow};
+use hallkeep_core::{AppId, Home, HomeApp, HomePlace, Look, OrganizationId, Role, Session, ToShow};
 use uuid::Uuid;
 
 use crate::access::role;
@@ -29,7 +29,8 @@ impl Tx<AsPerson> {
         .await?;
         let (mut places, mut shown) = (Vec::new(), Vec::new());
         for (id, Called(organization), held) in rows {
-            if !session.tells_of(OrganizationId::from_uuid(id)) {
+            let own = OrganizationId::from_uuid(id);
+            if !session.tells_of(own) {
                 continue;
             }
             shown.push(id);
@@ -38,6 +39,7 @@ impl Tx<AsPerson> {
                 .map(|name| role(name))
                 .collect::<Result<_, _>>()?;
             places.push(HomePlace {
+                id: own,
                 organization,
                 role: held.into_iter().max().unwrap_or(Role::Member),
             });
@@ -92,6 +94,22 @@ impl Tx<AsPerson> {
             shown_by,
             is_said,
         });
+        // The colour alone, which is all that this page takes of a look, and all that a person's own
+        // view of one has behind it: the pictures are their organization's to read.
+        let colour = match shown.as_slice() {
+            &[only] => sqlx::query_scalar::<_, Option<String>>(
+                "SELECT colour FROM looks WHERE organization_id = $1 AND app_id IS NULL",
+            )
+            .bind(only)
+            .fetch_optional(self.connection())
+            .await?
+            .flatten(),
+            _ => None,
+        };
+        let look = Look {
+            colour,
+            ..Look::default()
+        };
         let app = |(id, Called(title), launch_address)| HomeApp {
             id: AppId::from_uuid(id),
             title,
@@ -104,6 +122,7 @@ impl Tx<AsPerson> {
             apps,
             recovered_at,
             to_show: to_show.collect(),
+            look,
         })
     }
 }
@@ -181,11 +200,15 @@ mod tests {
         assert_eq!(same().await, [0, 0, 0, 0, 0, 0]);
 
         let home = store.home(&own(fixture.shared)).await.unwrap();
-        let places = ["Organization a", "Organization b"].map(|organization| HomePlace {
-            organization: organization.to_owned(),
-            role: Role::Member,
-        });
-        assert_eq!(home.places, places);
+        let places = home.places.iter();
+        let places: Vec<_> = places
+            .map(|place| (place.id, place.organization.as_str(), place.role))
+            .collect();
+        let expected = [
+            (a.organization, "Organization a", Role::Member),
+            (b.organization, "Organization b", Role::Member),
+        ];
+        assert_eq!(places, expected);
         let home = store.home(&own(a.ended.person)).await.unwrap();
         assert_eq!(home.places, []);
         // With more than one organization there is no single title to show.

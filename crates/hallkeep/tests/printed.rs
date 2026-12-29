@@ -87,6 +87,8 @@ crates/cli/src/problem.rs: hallkeep app change {app}
 crates/cli/src/problem.rs: hallkeep app close {app}
 crates/cli/src/problem.rs: hallkeep app new-secret {app}
 crates/cli/src/problem.rs: hallkeep app opened-to {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
+crates/cli/src/problem.rs: hallkeep app sign-up {app}
 crates/cli/src/problem.rs: hallkeep app show {app}
 crates/cli/src/problem.rs: hallkeep app-role list {app}
 crates/cli/src/problem.rs: hallkeep approval show {approval}
@@ -96,6 +98,8 @@ crates/cli/src/problem.rs: hallkeep explain --person {} --app {}
 crates/cli/src/problem.rs: hallkeep explain {}
 crates/cli/src/problem.rs: hallkeep front-check add {app}
 crates/cli/src/problem.rs: hallkeep front-check new-key {app}
+crates/cli/src/problem.rs: hallkeep look set --app {app}
+crates/cli/src/problem.rs: hallkeep look show --app {app}
 crates/cli/src/problem.rs: hallkeep group show {group}
 crates/cli/src/problem.rs: hallkeep invitation send-again {id}
 crates/cli/src/problem.rs: hallkeep invitation show {id}

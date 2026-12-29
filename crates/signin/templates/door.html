@@ -4,18 +4,20 @@
 <head>
 {% let assets = &frame.assets %}
 {% include "head.html" %}
+{% let look = &frame.look %}{% include "sheet.html" %}
 <title>{% block title %}{% endblock %}</title>
 {% block script %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endblock %}
 </head>
 <body>
 <main class="door">
 <div class="ask">
-<p class="place">{{ frame.place }}</p>
+{% let look = &frame.look %}{% let place = frame.place.as_str() %}{% include "place.html" %}
 <div>
 <h1{% block size %}{% endblock %}>{% block question %}{% endblock %}</h1>
 {% block more %}{% endblock %}
 </div>
 <div class="last">
+{% let look = &frame.look %}{% include "links.html" %}
 <p class="soft small">{% block note %}{% endblock %}</p>
 {% let line = &frame.line %}{% include "line.html" %}
 </div>

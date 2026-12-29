@@ -12,6 +12,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::{Value, json};
 use support::authentik::an_authentik;
@@ -1821,6 +1823,54 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     );
 }
 
+/// Ticket 41.
+#[tokio::test]
+async fn people_are_let_sign_up_and_stopped_with_the_command() {
+    // Its letters go nowhere.
+    let server = Server::start_with(Some(1)).await;
+    let (mut browser, _) = server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    owner
+        .types("app add notes --title Notes --redirect https://notes.example.com/callback")
+        .good();
+    let has = |said: &str, part: &str| assert!(said.contains(part), "{part}: {said}");
+    let said = owner.types("app sign-up notes").good();
+    has(&said, "Nobody can sign up to Notes.");
+    owner.types("app sign-up nothing").bad(5, "app_not_found");
+    let both = "app sign-up notes --off --owner ops@example.com";
+    assert_eq!(owner.types(both).exit, 2);
+    // A key waits for a person here, whatever else it may do without one.
+    let mut says_yes = async |line: &str| {
+        let waits = owner.types(line);
+        assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+        let page = support::link_in(&waits.out).unwrap();
+        let form = browser.get(&page).await;
+        let sent = format!(
+            "form={}&seen={}&answer=yes",
+            form.form_token(),
+            support::field(&form.body, "seen")
+        );
+        assert_eq!(browser.submit(&page, sent).await.status, 303);
+        owner.types("app sign-up notes").good()
+    };
+    let said = says_yes("app sign-up notes --owner ops@example.com").await;
+    has(
+        &said,
+        "Anybody can sign up to Notes by themselves, since 20",
+    );
+    has(&said, "They belong to Customers of Notes then.");
+    let said = owner.types("app sign-up notes --off").good();
+    has(
+        &said,
+        "Nobody new can sign up to Notes. Whoever has signed up stays in Customers of Notes.",
+    );
+    // Whoever owns it stays who they are.
+    let said = says_yes("app sign-up notes --owner else@example.com").await;
+    has(&said, "Anybody can sign up to Notes");
+    let invited = "SELECT string_agg(address, ' ') FROM invitations";
+    assert_eq!(server.database.value(invited).await, "ops@example.com");
+}
+
 #[tokio::test]
 async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
     let server = Server::start().await;
@@ -2486,4 +2536,33 @@ async fn a_printed_command_has_only_plain_words_in_it() {
     let said = export("whole.toml");
     assert!(said.contains("The file staff & co.toml sets"), "{said}");
     assert!(said.contains("with --takes-over NAME."), "{said}");
+}
+
+#[tokio::test]
+async fn a_picture_is_set_from_a_file_and_taken_away_again() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    // One white dot.
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEUaf2RUs9sEAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
+    let file = owner.home.path().join("dot.png");
+    let file = file.to_str().unwrap().to_owned();
+    std::fs::write(&file, STANDARD.decode(dot).unwrap()).unwrap();
+    let said = owner.types_words(&["look", "picture", &file]).good();
+    assert!(said.contains("1 by 1"), "{said}");
+    let said = owner
+        .types_words(&["look", "picture", &file, "--dark"])
+        .good();
+    assert!(said.contains("Picture for dark"), "{said}");
+    let said = owner.types("look remove-picture").good();
+    assert!(said.contains("none"), "{said}");
+    let long = owner.home.path().join("long.png");
+    let long = long.to_str().unwrap().to_owned();
+    std::fs::write(&long, vec![0; 600 * 1024]).unwrap();
+    owner
+        .types_words(&["look", "picture", &long])
+        .bad(2, "file_not_read");
+    owner
+        .types("look picture nowhere.png")
+        .bad(2, "file_not_read");
 }

@@ -54,6 +54,7 @@ const app = (title: string, count: number) => ({
   tells_login: false,
   without: {} as Record<string, string>,
   lose_nothing: [] as string[],
+  kept_otherwise: [] as unknown[],
   nobody_knows: [] as string[],
 });
 
@@ -62,12 +63,13 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 2,
+    page: 3,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
     stay: [] as unknown[],
     owners_wait: [] as unknown[],
+    came_before: [] as unknown[],
     changed: {
       since: day(365),
       people: [] as unknown[],
@@ -93,6 +95,10 @@ function odd() {
   all.changed.logins = [id(8), id(9), id(10)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
+  all.came_before = [
+    { name: "Vera Holt", address: "vera.holt@example.com", login_here: "vholt", login: "vera" },
+    { name: "Nils Berg", address: "nils.berg@example.com", login_here: "nberg", login: null },
+  ];
   of(2).here = "member";
   of(9).here = "waits";
   of(9).address_here = "ngozi@example.com";
@@ -126,6 +132,18 @@ function odd() {
   nextcloud.tells_login = true;
   nextcloud.without = { [id(11)]: "came_with_another_login" };
   nextcloud.nobody_knows = [id(9), id(10)];
+  const kept = (name: string, number: number, there: string | null, now_of: string | null) => ({
+    person: id(number),
+    name,
+    address: `${name.toLowerCase().replace(" ", ".")}@example.com`,
+    id_here: "desk@example.com",
+    id_there: there,
+    now_of,
+  });
+  nextcloud.kept_otherwise = [
+    kept("Omar Diallo", 9, "omar@example.com", "Bartholomew Featherstonehaugh-Wellington"),
+    kept("Rosa Marin", 50, null, null),
+  ];
   return all;
 }
 
@@ -151,7 +169,6 @@ test("an owner reads who comes and says yes with the keyboard alone", async ({
   await expect(page.getByText("Nothing changes for anybody tomorrow.")).toBeVisible();
   // A small firm with nothing odd has little to read.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-    "No app can be switched yet",
     "What only you can say",
     "What cannot be undone",
     "What can be undone, and until when",
@@ -208,10 +225,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
       await expect(page.getByText('First read the 8 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
+      const wrong = "What was copied for Nextcloud is not right any more for 1 person";
+      await expect(page.getByText(wrong).first()).toBeVisible();
       // Each thing to look at is one step from the yes, and the yes is in reach from there.
-      const leads = page.getByRole("link", { name: "1 person was copied with another sign-in name" });
+      const leads = page.getByRole("link", { name: "2 people were copied with another sign-in name" });
       await leads.click();
-      await expect(page.locator("summary", { hasText: "1 person was copied with another sign-in name" })).toBeInViewport();
+      await expect(page.locator("summary", { hasText: "2 people were copied with another sign-in name" })).toBeInViewport();
       if (width > 360) {
         const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
         const before = await page.evaluate(() => scrollY);

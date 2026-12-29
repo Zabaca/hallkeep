@@ -185,6 +185,8 @@ fn known(request: &str) -> Option<String> {
             "give_role".to_owned()
         }
         ("DELETE", ["people", _]) => "person_leaves".to_owned(),
+        // Its command comes with the rest of ticket 44.
+        (_, ["outside-logins", ..]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),

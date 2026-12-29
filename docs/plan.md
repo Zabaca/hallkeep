@@ -52,7 +52,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4, what is left of it | 27, 30 | merged 0738443 |
 | 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
-| 32 | SAML sign-in, checked by outside judges (32a to 32e, 32h and the first half of 32f are in, then trying and 32g) | 32a | doing |
+| 32 | SAML sign-in, checked by outside judges (32a to 32f, 32h and the first two parts of 32g are in, then its certificates) | 32a | doing |
 | 33a | SCIM alone, ahead of 31: look up, preview, make, change, close | 11 | merged fe6ca66 |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31, 33a | doing |
 | 34 | Offboarding with its report | 33 | doing |
@@ -76,6 +76,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | doing |
 | 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
+| 45b | Reading a customer's signed answer, the crate alone, ahead of 45 | 45a | merged d7b7d40 |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |

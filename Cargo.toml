@@ -20,6 +20,7 @@ hallkeep-console = { path = "crates/console" }
 hallkeep-core = { path = "crates/core" }
 hallkeep-front-check = { path = "crates/front-check" }
 hallkeep-keys = { path = "crates/keys" }
+hallkeep-look = { path = "crates/look" }
 hallkeep-mcp = { path = "crates/mcp" }
 hallkeep-oidc = { path = "crates/oidc" }
 hallkeep-outside = { path = "crates/outside" }
@@ -74,9 +75,10 @@ rmcp = { version = "3.17.0", default-features = false, features = [
 ] }
 rustix = { version = "1.1.7", features = ["event", "net", "process"] }
 rustls-platform-verifier = "0.7.1"
-# Exactly this one, with SHA-1 and what an app needs left out (ADR 0009). Somebody reads its changelog and
-# its closed issues before another.
-samael = { version = "=0.1.0", default-features = false, features = ["idp"] }
+# Exactly this one, with SHA-1 left out (ADR 0009, 0010). Somebody reads its changelog and its closed issues
+# before another. Then also look at whether `samael::traits::deserialize_xml_bounded` still names each element as
+# `library.rs` counts on, a child of another namespace `{}`: it is public, but no part of what the crate promises.
+samael = { version = "=0.1.0", default-features = false, features = ["idp", "sp"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

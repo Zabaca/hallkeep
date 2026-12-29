@@ -1012,7 +1012,7 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
 - When there are two and the new one's key may be taken, the old one is ended first, and then the same is offered for the new one.
 
-**Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Twenty-three deciding lines were broken one at a time, and each is red. One was held by nothing at first, that every app is read and not the first 200; its test made apps that no list shows.
+**Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Twenty-six deciding lines were broken one at a time, and each is red. One was held by nothing at first, that every app is read and not the first 200; its test made apps that no list shows.
 
 **Not checked:** Firefox and WebKit. Of the browser suite, all walks of the console ran, and nothing else. A real app that others make: `scripts/test-saml-apps` does that for the command.
 

@@ -669,7 +669,7 @@ async fn side(
     let login = OutsideLoginId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO outside_logins (id, organization_id) VALUES ($1, $2)")
+        sqlx::query("INSERT INTO outside_logins (id, organization_id, kind, title) VALUES ($1, $2, 'google', 'Google')")
             .bind(login.as_uuid())
             .bind(id),
     )
@@ -736,6 +736,9 @@ async fn side(
     // hash.
     for sql in [
         "INSERT INTO invitation_groups (organization_id, invitation_id, group_id) VALUES ($1, $6, $5)",
+        "INSERT INTO pictures (organization_id, hash, png, width, height) VALUES ($1, sha256($1::text::bytea), $8, 1, 1)",
+        "INSERT INTO looks (organization_id, colour, picture) VALUES ($1, '#1a7f64', sha256($1::text::bytea))",
+        "INSERT INTO looks (organization_id, app_id, help_address) VALUES ($1, $2, 'https://wiki.example.com/help')",
         "INSERT INTO mail_settings (organization_id, host, port, sender) VALUES ($1, 'mail.example.com', 587, 'login@example.com')",
         // To itself, as in `app_organizations`: what one organization offers another, a test of its
         // own shows.
@@ -751,6 +754,8 @@ async fn side(
         "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO saml_keys (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key) VALUES ($1, gen_random_uuid(), true, true, now(), 'certificate', now() + interval '5 years', 'sealed')",
+        "INSERT INTO outside_secrets (organization_id, login_id, sealed) SELECT $1, id, 'sealed' FROM outside_logins WHERE organization_id = $1",
+        "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1",
         "INSERT INTO saml_connections (organization_id, app_id, entity_id, checks_requests, name_format, name_from, signed) VALUES ($1, $2, 'https://wiki.example.com', false, 'email', 'address', 'both')",
         // With the key that signs, which is as if it did not stay.
         "INSERT INTO saml_apps_staying (organization_id, app_id, key_id) SELECT $1, $2, id FROM saml_keys WHERE organization_id = $1",

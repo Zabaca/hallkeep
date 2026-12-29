@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
 {% include "head.html" %}
+{% include "sheet.html" %}
 <title>Choose where to open {{ app }}</title>
 </head>
 <body>
 <main class="door">
 <div class="ask">
-<p class="place">Hallkeep</p>
+{% let place = "Hallkeep" %}{% include "place.html" %}
 <div><h1>Where do you want to open {{ app }}?</h1></div>
 <div class="last">
+{% include "links.html" %}
 <p class="soft small">You are asked because {{ app }} is open to you in more than one organization.</p>
 {% include "line.html" %}
 </div>

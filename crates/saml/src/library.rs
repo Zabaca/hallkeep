@@ -1,6 +1,7 @@
-//! The one module that touches `samael` (ADR 0009). It hands out our own types and our own words: the
+//! The one module that touches `samael` (ADR 0009, 0010). It hands out our own types and our own words: the
 //! library's errors repeat parts of what was sent.
 
+use std::fmt;
 use std::sync::LazyLock;
 
 use samael::attribute::{Attribute, AttributeValue};
@@ -10,21 +11,27 @@ use samael::key_info::{KeyInfo, X509Data};
 use samael::metadata::{
     Endpoint, EntityDescriptorType, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor,
 };
-use samael::ns::{NAMEID_FORMAT_ENTITY, SAML_PROTOCOL_NS};
+use samael::ns::{
+    NAMEID_FORMAT_ENTITY, NAMEID_FORMAT_TRANSIENT, SAML_PROTOCOL_NS, SAML_STATUS_SUCCESS,
+};
 use samael::schema::{
     AttributeStatement, AuthnContextComparison, AuthnContextRefs, AuthnRequest, Issuer, Response,
     Status, StatusCode,
 };
 use samael::signature::Signature;
+use samael::traits::{deserialize_xml_bounded, deserialize_xml_bounded_with_root};
 use samael::url::{percent_decode_form_strict, validate_http_endpoint_url};
 use samael::{
-    Binding, C14nAlgorithm, DigestAlgorithm, EntityDescriptor, IdentityProvider, NameIdFormat,
-    ParseError, PrivateKey, SignatureAlgorithm, SignaturePolicy, SigningCredentials, Timestamp,
-    ToXmlDocument, sign_xml,
+    Binding, C14nAlgorithm, DigestAlgorithm, EntityDescriptor, ExpectedRequest, IdentityProvider,
+    NameIdFormat, ParseError, PrivateKey, ServiceProvider, SignatureAlgorithm, SignaturePolicy,
+    SignedDuration, SigningCredentials, SpError, Timestamp, TimingPolicy, ToXmlDocument, sign_xml,
+    verify_and_extract_signed,
 };
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use time::{Duration, OffsetDateTime};
 
-use crate::answer::{Called, NameFormat, Signed, WhyNot};
+use crate::answer::{CLOCKS_APART, COUNTS_FOR, Called, NameFormat, Signed, WhyNot};
+use crate::outside::{Fault, LONGEST_POSTED};
 use crate::request::{Comparison, WantedFormat, WantedName, WantedWay, Wants};
 use crate::{Address, AnswerAt, AppMetadata, Refusal, Registered};
 
@@ -589,6 +596,354 @@ pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal>
         signs: role.authn_requests_signed == Some(true),
         names: names.map(|one| named(one.trim())).collect(),
     })
+}
+
+// What a customer's own server answers (ADR 0010).
+
+/// The kind of name that is another one at every sign-in.
+pub const TRANSIENT: &str = NAMEID_FORMAT_TRANSIENT;
+
+/// The kind of name that is an email address.
+pub fn is_address_format(format: &str) -> bool {
+    format == NameIdFormat::EmailAddress.uri()
+}
+
+/// What an answer says when somebody signed in.
+pub const SUCCESS: &str = SAML_STATUS_SUCCESS;
+
+/// How a customer's server may sign. Not RSA-PSS, which the library does not know, and nothing with SHA-1.
+static THEIRS: LazyLock<SignaturePolicy> = LazyLock::new(|| {
+    let mut policy = SignaturePolicy::default();
+    policy.signature_algorithms = vec![
+        SignatureAlgorithm::RsaSha256,
+        SignatureAlgorithm::RsaSha384,
+        SignatureAlgorithm::RsaSha512,
+        SignatureAlgorithm::EcdsaSha256,
+        SignatureAlgorithm::EcdsaSha384,
+        SignatureAlgorithm::EcdsaSha512,
+    ];
+    policy.digest_algorithms = vec![
+        DigestAlgorithm::Sha256,
+        DigestAlgorithm::Sha384,
+        DigestAlgorithm::Sha512,
+    ];
+    policy.canonicalization_algorithms = vec![
+        C14nAlgorithm::Exclusive,
+        C14nAlgorithm::ExclusiveWithComments,
+    ];
+    policy.max_xml_bytes = LONGEST_POSTED;
+    // A quote takes one letter as it is sent, and six in the form that is signed. This is for both places.
+    policy.max_canonical_bytes = 4 * LONGEST_POSTED;
+    // The answer's own, and that of the assertion. More would only take time.
+    policy.max_signatures = 2;
+    policy.min_rsa_bits = SHORTEST_KEY;
+    policy
+});
+
+/// Reads what one server signs with the keys of these certificates and no others.
+#[derive(Clone)]
+pub struct Reader {
+    library: ServiceProvider,
+    certificates: Vec<Certificate>,
+}
+
+impl fmt::Debug for Reader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Reader({} certificates)", self.certificates.len())
+    }
+}
+
+/// What a signed assertion says, as far as it is used. The library read it from the text that it hashed.
+pub struct Read {
+    pub id: String,
+    pub issued: OffsetDateTime,
+    pub until: OffsetDateTime,
+    pub name: Option<Name>,
+    pub attributes: Vec<(String, Vec<String>)>,
+    pub signed_in_at: OffsetDateTime,
+    pub session_ends: Option<OffsetDateTime>,
+    pub way: Option<String>,
+    pub certificate: Certificate,
+}
+
+/// What somebody is called, and where that name counts.
+pub struct Name {
+    pub value: String,
+    pub format: Option<String>,
+    pub within: Option<String>,
+    pub meant_for: Option<String>,
+}
+
+impl Reader {
+    pub fn new(
+        them: &str,
+        us: &str,
+        back_to: &str,
+        certificates: Vec<Certificate>,
+    ) -> Result<Self, Fault> {
+        // Each in a place of its own: of several in one, the library drops those that may sign others as soon as
+        // there is one that may not. SimpleSAMLphp's may.
+        let key = |certificate: &Certificate| KeyDescriptor {
+            key_use: Some("signing".to_owned()),
+            key_info: KeyInfo {
+                id: None,
+                x509_data: vec![X509Data {
+                    certificates: vec![certificate.to_base64()],
+                }],
+            },
+            encryption_methods: Vec::new(),
+        };
+        let server = EntityDescriptor {
+            entity_id: them.to_owned(),
+            idp_sso_descriptors: vec![IdpSsoDescriptor {
+                protocol_support_enumeration: Some(SAML_PROTOCOL_NS.to_owned()),
+                key_descriptors: certificates.iter().map(key).collect(),
+                ..IdpSsoDescriptor::default()
+            }],
+            ..EntityDescriptor::default()
+        };
+        let seconds = |time: Duration| SignedDuration::from_secs(time.whole_seconds());
+        let times = TimingPolicy::new(seconds(COUNTS_FOR), seconds(CLOCKS_APART));
+        let library = ServiceProvider::builder(us, back_to)
+            .timing_policy(times.map_err(|_| Fault::Library)?)
+            .signature_policy(THEIRS.clone())
+            // Keycloak signs only the answer around it, unless it is told otherwise.
+            .require_assertions_signed(false)
+            .enforce_certificate_validity(false)
+            .build_with_idp(server)
+            .map_err(|_| Fault::Library)?;
+        Ok(Self {
+            library,
+            certificates,
+        })
+    }
+
+    /// The text that one of the certificates signed, in the form in which it was hashed.
+    pub fn signed(&self, document: &str) -> Option<String> {
+        let signed = verify_and_extract_signed(document, &self.certificates, &THEIRS);
+        signed.ok().map(|signed| signed.xml().to_owned())
+    }
+
+    /// The request that the signed part says it answers.
+    pub fn asked(&self, document: &str) -> Option<String> {
+        let signed = self.signed(document)?;
+        let root: Element = deserialize_xml_bounded(&signed, THEIRS.max_canonical_bytes).ok()?;
+        let assertion = root.children("Assertion").next().unwrap_or(&root);
+        let mut answers = assertion
+            .children("Subject")
+            .flat_map(|subject| subject.children("SubjectConfirmation"))
+            .flat_map(|confirmation| confirmation.children("SubjectConfirmationData"))
+            .filter_map(|data| data.attribute("InResponseTo"));
+        answers.next().map(str::to_owned)
+    }
+
+    /// What was signed, held against this server, this login and this request. The library takes nothing from the
+    /// rest of the document.
+    pub fn read(&self, document: &str, asked: &str, now: OffsetDateTime) -> Result<Read, Fault> {
+        let at = theirs(now).map_err(|_| Fault::Library)?;
+        let one = ExpectedRequest::One(asked);
+        let read = self.library.parse_xml_response_at(document, one, at);
+        let read = read.map_err(|why| fault(&why, now))?;
+        let time = |time| ours(time).ok_or(Fault::NoTime);
+        let name = read.subject.as_ref().and_then(|one| one.name_id.as_ref());
+        Ok(Read {
+            id: read.assertion_id().to_owned(),
+            issued: time(read.issue_instant)?,
+            until: time(read.replay_until())?,
+            name: name.map(|name| Name {
+                value: name.value.clone(),
+                format: name.format.clone(),
+                within: name.name_qualifier.clone(),
+                meant_for: name.sp_name_qualifier.clone(),
+            }),
+            attributes: read
+                .attributes()
+                .map(|one| {
+                    let values = one.values.iter().filter_map(|value| value.value.clone());
+                    (one.name.clone(), values.collect())
+                })
+                .collect(),
+            signed_in_at: time(read.authn_instant())?,
+            session_ends: read.session_not_on_or_after().map(time).transpose()?,
+            way: read.authn_context_class_ref().map(str::to_owned),
+            certificate: read.signing_cert().clone(),
+        })
+    }
+}
+
+/// Our word for why an answer does not count.
+fn fault(why: &SpError, now: OffsetDateTime) -> Fault {
+    // The library names the last moment with the allowance for clocks in it, or the first.
+    let ended = |last: &Timestamp| match ours(*last) {
+        Some(last) => Fault::TooOld {
+            by: now - last + CLOCKS_APART,
+        },
+        None => Fault::NoTime,
+    };
+    let begins = |first: &Timestamp, allowed: Duration| match ours(*first) {
+        Some(first) => Fault::NotYet {
+            by: first - now + allowed,
+        },
+        None => Fault::NoTime,
+    };
+    match why {
+        SpError::SignatureValidation(why) => unsigned(why),
+        SpError::AssertionNotSigned => Fault::NotSigned,
+
+        SpError::AssertionExpired { time }
+        | SpError::ResponseExpired { time }
+        | SpError::AssertionConditionExpired { time }
+        | SpError::AssertionSubjectConfirmationExpired { time }
+        | SpError::AssertionSessionExpired { time } => ended(time),
+        SpError::AssertionConditionNotYetValid { time } => begins(time, CLOCKS_APART),
+        SpError::AssertionIssuedInFuture { time }
+        | SpError::ResponseIssuedInFuture { time }
+        | SpError::AssertionAuthnInstantInFuture { time } => begins(time, Duration::ZERO),
+        SpError::AssertionInvalidValidityWindow
+        | SpError::AssertionSubjectConfirmationNotOnOrAfterMissing
+        | SpError::AssertionSubjectConfirmationNotBeforeForbidden
+        | SpError::AssertionMissingAuthnInstant => Fault::NoTime,
+
+        SpError::AssertionMissingConditions
+        | SpError::AssertionMissingAudienceRestriction
+        | SpError::AssertionUnsupportedCondition
+        | SpError::AssertionConditionAudienceRestrictionFailed { .. } => Fault::ForAnother,
+        SpError::DestinationValidationError { .. } | SpError::AssertionRecipientMismatch { .. } => {
+            Fault::AnotherAddress
+        }
+        SpError::AssertionIssuerMismatch { .. }
+        | SpError::ResponseIssuerMismatch { .. }
+        | SpError::MissingResponseIssuer
+        | SpError::InvalidIssuerFormat { .. }
+        | SpError::InvalidIssuerQualifier => Fault::AnotherIssuer,
+        SpError::AssertionInResponseToInvalid { .. }
+        | SpError::ResponseInResponseToInvalid { .. } => Fault::AnotherRequest,
+
+        SpError::ResponseBadStatusCode { .. } => Fault::TheyRefused,
+        SpError::ResponseMissingAssertion => Fault::NotOneAssertion,
+        // One of the two is encrypted.
+        SpError::ResponseContainsMultipleAssertions
+        | SpError::MissingDecryptionKey
+        | SpError::DecryptionFailed
+        | SpError::EncryptedAssertionKeyMethodUnsupported { .. }
+        | SpError::EncryptedAssertionValueMethodUnsupported { .. } => Fault::Encrypted,
+
+        SpError::ParseSamlResponse(why) | SpError::ParseSamlAssertion(why) => unread(why),
+        SpError::MissingIdpSigningCertificates
+        | SpError::MetadataExpired { .. }
+        | SpError::Crypto(_) => Fault::Library,
+        _ => Fault::Unreadable,
+    }
+}
+
+/// Of a signature. A certificate that is not the one and an answer that was altered look the same: to tell them
+/// apart, the certificate in the message would have to be asked.
+fn unsigned(why: &CryptoError) -> Fault {
+    match why {
+        CryptoError::DtdNotAllowed => Fault::Doctype,
+        CryptoError::InputTooLarge { .. }
+        | CryptoError::XmlDepthExceeded { .. }
+        | CryptoError::TooManyXmlNodes { .. }
+        | CryptoError::CanonicalOutputTooLarge { .. } => Fault::TooLong,
+        CryptoError::InvalidXml(_) | CryptoError::XmlMissingRootElement => Fault::Unreadable,
+        CryptoError::SignatureAlgorithmNotAllowed { .. }
+        | CryptoError::DigestAlgorithmNotAllowed { .. }
+        | CryptoError::TransformNotAllowed { .. } => Fault::UnfitSignature,
+        _ => Fault::NotSigned,
+    }
+}
+
+fn unread(why: &ParseError) -> Fault {
+    match why {
+        ParseError::DtdNotAllowed => Fault::Doctype,
+        ParseError::InputTooLarge { .. }
+        | ParseError::MaxDepthExceeded { .. }
+        | ParseError::MaxNodesExceeded { .. } => Fault::TooLong,
+        _ => Fault::Unreadable,
+    }
+}
+
+/// An element with all that is in it, read by the library's own reader: two that take one document differently
+/// are how such logins are broken. An element that does not have the namespace that its name has in SAML is
+/// named `{}`, and what is in it is there all the same.
+#[derive(Default)]
+pub struct Element {
+    attributes: Vec<(String, String)>,
+    children: Vec<(String, Element)>,
+    text: String,
+}
+
+impl Element {
+    /// A whole answer, whoever wrote it.
+    pub fn answer(document: &str) -> Result<Self, Fault> {
+        let root = ["Response"];
+        deserialize_xml_bounded_with_root(document, LONGEST_POSTED, &root, SAML_PROTOCOL_NS)
+            .map_err(|why| unread(&why))
+    }
+
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        let mut of_it = self.attributes.iter().filter(|(one, _)| one == name);
+        of_it.next().map(|(_, value)| value.as_str())
+    }
+
+    /// Those directly in it.
+    pub fn children(&self, name: &str) -> impl Iterator<Item = &Self> {
+        let of_it = self.children.iter().filter(move |(one, _)| one == name);
+        of_it.map(|(_, child)| child)
+    }
+
+    /// The letters directly in it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// How many of these names are in it, however deep.
+    pub fn count(&self, names: &[&str]) -> usize {
+        let one = |(name, child): &(String, Self)| {
+            usize::from(names.contains(&name.as_str())) + child.count(names)
+        };
+        self.children.iter().map(one).sum()
+    }
+
+    /// Whether one of this name, however deep, has elements in it.
+    pub fn has_more_in(&self, name: &str) -> bool {
+        let one = |(of, child): &(String, Self)| {
+            (of == name && !child.children.is_empty()) || child.has_more_in(name)
+        };
+        self.children.iter().any(one)
+    }
+}
+
+impl<'de> Deserialize<'de> for Element {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct All;
+
+        impl<'de> Visitor<'de> for All {
+            type Value = Element;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an element")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut inside: A) -> Result<Element, A::Error> {
+                let mut element = Element::default();
+                while let Some(key) = inside.next_key::<String>()? {
+                    if let Some(name) = key.strip_prefix('@') {
+                        element
+                            .attributes
+                            .push((name.to_owned(), inside.next_value()?));
+                    } else if key == "$text" {
+                        element.text.push_str(&inside.next_value::<String>()?);
+                    } else {
+                        element.children.push((key, inside.next_value()?));
+                    }
+                }
+                Ok(element)
+            }
+        }
+
+        from.deserialize_map(All)
+    }
 }
 
 // Times. Whole seconds, which every app reads.

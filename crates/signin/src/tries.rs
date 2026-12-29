@@ -49,6 +49,7 @@ mod tests {
 
     use super::*;
     use crate::hashing::Hashing;
+    use crate::passkeys::NewPasskeys;
 
     const WAIT: Duration = Duration::seconds(90);
 
@@ -89,6 +90,7 @@ mod tests {
             ring: Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()),
             sends_mail: false,
             hashing: Hashing::new(),
+            new_passkeys: NewPasskeys::default(),
         };
         let attempt = Attempt {
             what: Try::Link,

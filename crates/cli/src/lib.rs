@@ -11,6 +11,7 @@ mod departures;
 mod explain;
 mod front_check;
 mod import;
+mod look;
 mod mcp;
 mod organization;
 mod people;
@@ -21,6 +22,7 @@ mod run;
 mod saml;
 mod server;
 mod shown;
+mod sign_up;
 mod templates;
 
 pub use commands::{Command, KeyToCreate};

@@ -2,10 +2,7 @@
 
 Hallkeep stands beside your authentik under a host name of its own, and the apps move over one by one. Until the last one has moved, nothing in authentik is changed, so each step can be taken back.
 
-**Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, and says where the two differ. Two things do not come yet:
-
-- **The ids by which an app knows people.** An app that you move now takes everybody for somebody new, for good: whoever opened it from here cannot get their old id later. Nor is an app told yet what people sign in as. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
-- **The connections of apps with SAML,** nor what such an app calls each person. Add them by hand, with `hallkeep saml add`.
+**Not all of it is there yet.** It looks, brings people with their passwords, writes groups and apps as files, keeps the ids by which the apps know people, and says where the two differ. **The connections of apps with SAML do not come,** nor what such an app calls each person. Add them by hand, with `hallkeep saml add`.
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
 
@@ -104,7 +101,7 @@ It reads authentik once more and holds each person against what the owner read. 
 
 **If it is broken off,** by the machine, the network or a database, give the same command again. Whoever has come is here whole, the rest follows, and nobody comes twice. After the day it takes a new page and a new yes, and whoever has come stays.
 
-**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names will be told that one. The page asks the owner to look at it, and the command names them. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
+**If they have another sign-in name there by the next page,** the one with which they came stays, and an app that is told sign-in names is told that one. The page asks the owner to look at it, and the command names them. Both name also whoever came before and stays behind this time, is disabled, or is gone from authentik: an app is told of them too, until they are ended here. If the one that stays is their own, give it to them again in authentik and have the list read again. If it is not, it cannot be changed here yet: do not switch such an app until it can.
 
 **The files** in the folder are those of step 3, with those in them of whom the owner read, and who are here. It never writes over a file that is there with something else in it, and says which those are.
 
@@ -128,6 +125,30 @@ Read in each plan who gains the app. [Configuration files](../configuration-file
 
 Nobody notices anything yet. The app still asks authentik.
 
+## Keep the ids by which the apps know people
+
+An app has each person's things under an id that authentik gave it. **Until that id is kept here, the app takes them for somebody new,** and they find nothing of theirs. So once the apps are here, and before anybody opens one from here, give the command that brought the people once more, with the same `--move`:
+
+```sh
+hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90
+```
+
+It passes over whoever has come, and asks authentik again what it tells each app of each person. What is still as the owner read it is kept, **for good:** an id at an app cannot be changed or given to anybody else afterwards. If it is broken off, or if you bring more apps later the same day, give it again. After the day it takes a new page and a new yes, and what was kept stays.
+
+| It says | What it means |
+|---|---|
+| **It knows 48 of 50 again** | The app finds 48 as who they were. The two others are named, with the reason and what to do. They would start from nothing in it |
+| **Known to it by another id than authentik tells it today** | It was changed there after it was kept. **Do not switch this app:** they could find somebody else's things in it. Change it back there if it was a mistake. Otherwise it cannot be put right here yet, and the app stays with authentik |
+| **No ids are kept** | The app takes everybody for somebody new. Do not move it before that is settled, unless it keeps nothing for each person |
+| **Not here yet** | Its file was not applied. Apply it, and give the command again |
+| **Look in the app itself whether it has these ids** | Three people, each with the id that was kept. **Do this for every app:** these ids are what authentik says that it tells. Only the app knows what it has, and nobody has asked it |
+
+Whoever opened the app from here before their id was kept is somebody new to it already, and that cannot be put right here. So let nobody try one before. If the app is open to another organization of yours too, that counts there as well, and a day after somebody is signed out of the app nobody can see any more that they were in it.
+
+If days go by between this and the switch, make a new page right before it, with the same command without `--move`. The page names whoever has another id by then than the one that is kept.
+
+An app that was told what people sign in as (`preferred_username`) goes on being told it, for those who came with it. It is the name with which they came: if they get another one in authentik later, the app is not told that one, and gets no id for them from a later run.
+
 ## 5. Before you move an app
 
 Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the two against each other:
@@ -136,9 +157,9 @@ Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the
 hallkeep import authentik check https://authentik.example.com wiki
 ```
 
-It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, and who is no member here yet, each with the command to run next. Without the name of an app it goes through all of them, and through the groups.
+It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, who is no member here yet, and **whom the app would take for somebody new,** each with what to do next. It sees that an id is kept, and not which one: whether it still is the one of today the page of `people` says, so make a new one before the first app. Without the name of an app it goes through all of them, and through the groups.
 
-People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at those by hand, or mend their addresses and check again.
+People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Nor does it where ids are kept, since it did not compare those. Look at the people by hand, or mend their addresses and check again.
 
 Then try the app without touching it, with `hallkeep try wiki`.
 

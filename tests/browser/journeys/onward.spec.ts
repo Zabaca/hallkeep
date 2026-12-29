@@ -3,8 +3,8 @@
 // names of these tests stand in crates/hallkeep/tests/forms.rs, beside each address that takes a form.
 
 import type { Page } from "@playwright/test";
-import { App, anotherOrganization } from "../app.ts";
-import { held } from "../console.ts";
+import { App, anotherOrganization, everybodyFromElsewhere } from "../app.ts";
+import { ask, held } from "../console.ts";
 import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
 import { digitsOf } from "../post.ts";
 import { SamlApp } from "../saml-app.ts";
@@ -174,6 +174,25 @@ test("signing up leads on to the app, and the digits alone do for whoever is kno
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
 });
 
+test("somebody signed in signs up as who they are, and it leads on to the app", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  const signUp = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/sign-up`;
+  const on = await page.request.post(signUp, {
+    headers: { origin: hallkeep.address },
+    data: { owner: ROBIN },
+  });
+  expect(on.ok(), await on.text()).toBe(true);
+  await everybodyFromElsewhere(hallkeep);
+  await page.goto(app.address);
+  await follow(page, "Sign up to Wiki");
+  await expect(page.getByText("You are invited to Customers of Wiki, as its owner.")).toBeVisible();
+  await press(page, "Sign up as Robin Vega");
+  await expect(hello(page)).toBeVisible();
+});
+
 test("showing an address leads on to an app that asks for no more", async ({ hallkeep, page }) => {
   const app = await begin(hallkeep, page, ["password"]);
   await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;
@@ -278,6 +297,58 @@ test("a password leads on to the app without a script", async ({ hallkeep, page,
   await signInAgain(plain, app);
   await expect(hello(plain)).toBeVisible();
   await context.close();
+});
+
+// GitHub's addresses are known beforehand, so nothing leaves this machine: the browser is stopped before it. What
+// comes after a yes there is walked in crates/hallkeep/src/outside_try.rs, with a server that can say it.
+test("trying an outside login leads on to the other server, and back", async ({ hallkeep, page }) => {
+  await page.context().credentials.install();
+  await setUp(hallkeep, page);
+  const login = await ask<{ id: string; try_address: string; return_address: string }>(
+    page,
+    hallkeep,
+    "POST",
+    "/outside-logins",
+    { kind: "github" },
+  );
+  await page.goto(login.try_address);
+  await expect(page.getByText("The client ID or the secret is not here yet.")).toBeVisible();
+  const both = { client_id: "hallkeep", client_secret: "a-secret-of-theirs" };
+  await ask(page, hallkeep, "PATCH", `/outside-logins/${login.id}`, both);
+
+  const left: URL[] = [];
+  await page.route("https://github.com/**", async (route) => {
+    const there = new URL(route.request().url());
+    left.push(there);
+    const back = new URL(there.searchParams.get("redirect_uri") ?? "");
+    back.searchParams.set("error", "access_denied");
+    back.searchParams.set("state", there.searchParams.get("state") ?? "");
+    const body = `<a href="${back.href.replaceAll("&", "&amp;")}">Cancel</a>`;
+    await route.fulfill({ contentType: "text/html", body });
+  });
+  await page.goto(login.try_address);
+  await expect(page.getByText(login.return_address)).toBeVisible();
+  const look = async (name: string) => {
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await held(page, name, `${width}-${colorScheme}`, true);
+      }
+    }
+  };
+  await look("outside-try");
+  await press(page, "Go on to GitHub");
+  await follow(page, "Cancel");
+  // Known again after another site: the browser, the person and what they had begun.
+  await expect(page.getByRole("alert")).toContainText("you did not agree");
+  await look("outside-tried");
+  expect(left.map((one) => one.pathname)).toEqual(["/login/oauth/authorize"]);
+  expect(left[0]?.searchParams.get("redirect_uri")).toBe(login.return_address);
+
+  // It is over, whoever opens that address once more.
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("This sign-in is over");
 });
 
 // The one page whose policy lets a form lead anywhere (ADR 0008). With the app's own address in it, Chromium

@@ -32,6 +32,7 @@ use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
 mod compared;
+mod pictured;
 pub mod words;
 
 /// What the names in its paths stand for.
@@ -164,6 +165,8 @@ pub enum RiskShown {
     /// Someone gets another address, or a recovery is started for them.
     ChangesWayIn,
     ChangesMail,
+    /// What the pages of the way in show is set anew: they link to another address.
+    ChangesSignInPage,
     ChangesApproval,
     /// The organization ends. No key does that, whoever says yes to it.
     EndsOrganization,
@@ -190,6 +193,7 @@ impl From<Risk> for RiskShown {
             Risk::ChangesAppAccounts => Self::ChangesAppAccounts,
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
+            Risk::ChangesSignInPage => Self::ChangesSignInPage,
             Risk::ChangesApproval => Self::ChangesApproval,
             Risk::EndsOrganization => Self::EndsOrganization,
         }
@@ -927,6 +931,10 @@ impl From<Problem> for NotDone {
 impl<S: Storage> Approves for Approver<S> {
     async fn compared(&self, by: &Acting, approval: &Approval) -> Option<RulesCompared> {
         compared::compared(&self.app, by, approval).await
+    }
+
+    async fn picture_asked(&self, by: &Acting, approval: &Approval) -> Option<Vec<u8>> {
+        pictured::asked(&self.app, by, approval).await
     }
 
     async fn told(&self, by: &Acting, approval: &Approval) -> Result<Told, NotDone> {

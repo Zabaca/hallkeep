@@ -144,7 +144,7 @@ A way to prove who you are: a passkey, a password with a second step, an emailed
 _Avoid_: Factor, authenticator, credential
 
 **Outside login**:
-Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login.
+Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login. An owner or an admin tries one by going there and back with an account of their own, and nothing comes of that but that it was tried.
 _Avoid_: Identity provider or IdP, upstream, source, social login
 
 **Proof**:
@@ -189,8 +189,12 @@ _Avoid_: Token
 An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives. When they may not, it is **suspended**: its link does nothing and its letter is not sent, until somebody sends it again.
 _Avoid_: Invite (as a noun), sign-up link
 
+**Look**:
+What an organization, and each of its apps, shows of itself on the pages of the way in: one colour, links to help, terms and privacy, and a **picture**. An app's stands over its organization's, part by part. On the side of a page where somebody types or presses, only the colour is seen, and a page that decides about Hallkeep itself or says that something is wrong has none of it. A look says nothing of who is asking: the last line of the page does, and only Hallkeep writes that.
+_Avoid_: Theme, branding, white label
+
 **Picture** (of a look):
-What an organization or an app shows of itself on its sign-in page. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken.
+What an organization or an app shows of itself on its sign-in page, and one more for a dark screen. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken. An app's two stand over its organization's together: an app with a picture of its own never shows the organization's on a dark screen. Whoever knows the organization and the picture's name can fetch it, as the page does before anybody is signed in, for as long as a look names it. A configuration file holds none, and applying one leaves them.
 _Avoid_: Logo (a picture need not be one), Image, Upload
 
 **Address** (of a person):
