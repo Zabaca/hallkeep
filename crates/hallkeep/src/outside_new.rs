@@ -530,7 +530,7 @@ async fn ended(all: &All, takes_codes: bool) -> Option<String> {
 }
 
 /// Whoever had nothing but the login, was ended and is invited again opens the invitation with it and is who they
-/// were: from its page, and by the way there that a sign-in begins. By a link that was passed on by hand they show the
+/// were. By a link that was passed on by hand they show the
 /// address first.
 #[tokio::test]
 async fn whoever_is_invited_back_opens_the_invitation_with_their_account() {
@@ -576,6 +576,30 @@ async fn whoever_is_invited_back_opens_the_invitation_with_their_account() {
         let again = comes(&all, &stranger(), "kims", ADDRESS).await;
         assert_eq!(who(&all, &again).await, kim, "{}", again.body);
     }
+}
+
+/// The same by the way there that the invitation's own "Sign in to join" begins, which names the request and no link.
+#[tokio::test]
+async fn whoever_is_invited_back_comes_in_by_the_request_of_a_sign_in_too() {
+    let all = start().await;
+    let kim = ended(&all, false).await;
+    let link = invited(&all, NEW, true).await;
+    let browser = stranger();
+    let page = all.asks(&browser, &link, None).await;
+    let sent = format!("{link}/sign-in");
+    let sent = all.asks(&browser, &sent, Some(form_of(&page))).await;
+    let (_, request) = location(&sent).split_once("request=").unwrap();
+    all.theirs.is("kims", ADDRESS);
+    let out = format!("{}?request={request}", way(all.login.id));
+    let query = leaves_by(&all, &browser, &out).await;
+    let came = all.returns(&browser, &query).await;
+    assert_eq!(came.status, 303, "{}", came.body);
+    let page = all.asks(&browser, location(&came), None).await;
+    let to = location(&page).to_owned();
+    let page = all.asks(&browser, &to, None).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let done = all.asks(&browser, &to, Some(form_of(&page))).await;
+    assert_eq!(who(&all, &done).await, kim, "{}", done.body);
 }
 
 /// Refusal R60: an invitation that is not for them, or that is over, brings back nobody by their account. The page says
