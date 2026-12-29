@@ -1265,6 +1265,7 @@ fn as_it_was(a: &Side, shown: bool, said_here: bool) -> String {
             (SELECT id FROM organizations WHERE title LIKE 'Customers of %');
         DELETE FROM organizations WHERE title LIKE 'Customers of %';
         DELETE FROM departures; DELETE FROM departure_apps; DELETE FROM recovery_links;
+        DELETE FROM leaving_dates;
         DELETE FROM membership_roles WHERE membership_id = '{id}';
         DELETE FROM access WHERE membership_id = '{id}';
         DELETE FROM group_members WHERE membership_id = '{id}';
@@ -1353,7 +1354,12 @@ async fn all_that_is_told(
                 admin = place.admin().await;
                 if let Some((path, body)) = &first {
                     let path = place.filled_in(path).await;
-                    let made = admin.post(&path, body).await;
+                    // A date is put there, and all else is posted.
+                    let made = if path.ends_with("/leaving") {
+                        admin.put(&path, body).await
+                    } else {
+                        admin.post(&path, body).await
+                    };
                     assert!(made.status < 300, "{path}: {}", made.body);
                 }
                 let at = place.filled_in(path).await;
@@ -1362,6 +1368,7 @@ async fn all_that_is_told(
                 } else {
                     let said = match *method {
                         "patch" => admin.patch(&at, &body).await,
+                        "put" => admin.put(&at, &body).await,
                         "delete" => admin.delete(&at).await,
                         _ => admin.post(&at, &body).await,
                     };
@@ -1433,6 +1440,12 @@ fn filters(path: &str, about: &Value, app: &str, person: &str) -> Vec<String> {
     all
 }
 
+fn in_a_month() -> Value {
+    let at = time::OffsetDateTime::now_utc() + time::Duration::days(30);
+    let format = &time::format_description::well_known::Rfc3339;
+    json!({ "at": at.format(format).unwrap() })
+}
+
 /// What is sent to a route that writes, when it is about a person, and what an admin does before that.
 fn about_a_person(
     method: &str,
@@ -1479,6 +1492,11 @@ fn about_a_person(
             .chain([(None, json!({ "name": "Another" }))])
             .collect(),
         ("delete", "/people/{person}") => vec![(None, nothing)],
+        ("put", "/people/{person}/leaving") => vec![(None, in_a_month())],
+        ("delete", "/people/{person}/leaving") => after(
+            "/api/v1/organizations/{organization}/people/{person}/leaving",
+            &in_a_month(),
+        ),
         ("post", "/people/{person}/recovery") => vec![(None, nothing)],
         ("delete", "/people/{person}/recovery") => after(
             "/api/v1/organizations/{organization}/people/{person}/recovery",

@@ -145,7 +145,7 @@ impl Invitations for Store {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
             may_invite(own.role(), was.role)?;
-            tx.end_one(by, &was, now).await?;
+            tx.end_one(by.actor(), &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
                 address: &was.address,
@@ -180,7 +180,7 @@ impl Invitations for Store {
             if !own.reaches(was.role) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            tx.end_one(by, &was, now).await?;
+            tx.end_one(by.actor(), &was, now).await?;
             let is = tx.invitation(id, now).await?;
             Ok((tx, is, Ended::no_access()))
         })
@@ -1126,7 +1126,7 @@ impl Tx<InOrganization> {
     /// already stays as it is.
     pub(crate) async fn end_one(
         &mut self,
-        by: &Acting,
+        by: Actor,
         was: &Invitation,
         now: OffsetDateTime,
     ) -> Result<()> {
@@ -1149,7 +1149,7 @@ impl Tx<InOrganization> {
             invitation: was.id,
             address: was.address.clone(),
         };
-        self.record(by.actor(), &event).await
+        self.record(by, &event).await
     }
 
     /// A letter that waits is not sent any more. One that is being sent goes, with a link that does not
@@ -3759,6 +3759,30 @@ mod tests {
             fixture.database.value(log).await,
             "address_given_up outside_login_disconnected passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
+    }
+
+    /// Refusal R60: what they did not say is theirs is gone, also for whoever is on their way back with it.
+    #[tokio::test]
+    async fn nobody_comes_in_by_an_account_that_they_did_not_say_is_theirs() {
+        use crate::outside_people::tests::{comes_as_it_goes, connects};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.database.run("DELETE FROM outside_people").await;
+        let done = connects(store, &a.member, a.outside, "0042").await;
+        assert_eq!(done, hallkeep_core::Connected::Done);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = decide_fully_signed_in(store, a.member.person, a.member.session, now()).await;
+        let member = member.unwrap().unwrap();
+        let joins = asked(store, hash(1), &member).await;
+        let keeps = ticks(&joins, |one| !matches!(one, Opens::Account(_)));
+        comes_as_it_goes(&fixture, a.outside, "0042", async {
+            let parts = NameParts::default();
+            let joined = store.join(hash(1), &member, &keeps, None, &parts, now());
+            assert_eq!(joined.await, Ok(Accepted::Joined));
+        })
+        .await;
     }
 
     /// And what is theirs stays, each by itself.

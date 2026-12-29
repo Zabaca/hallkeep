@@ -26,6 +26,7 @@ table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 access_requests   | siud | s    |      |      |
+accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
@@ -64,6 +65,7 @@ last_chosen       |      | siud | siud |      |
 last_opened       | s    |      |      |      |
 last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
+leaving_dates     | siud |      |      |      | jobs s
 log_to_read       | s    |      |      |      | upkeep s
 looks             | siud | s    |      |      |
 mail_settings     | siud |      |      |      | jobs s
@@ -142,6 +144,13 @@ fn person(id: PersonId) -> Settings {
     Settings {
         person: Some(id.as_uuid()),
         ..Settings::default()
+    }
+}
+
+fn still_has(id: PersonId) -> Settings {
+    Settings {
+        system: Some(System::StillHas),
+        ..person(id)
     }
 }
 
@@ -259,6 +268,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                     column,
                     theirs,
                     own,
+                    "a person in B, asked whether they still have an app,",
+                    still_has(someone),
+                ),
+                (
+                    column,
+                    theirs,
+                    own,
                     "a person joining B",
                     joining(b.organization, someone),
                 ),
@@ -272,6 +288,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 own,
                 "another member",
                 person(a.member.person),
+            ));
+            attacks.push((
+                column,
+                theirs,
+                own,
+                "another member, asked whether they still have an app,",
+                still_has(a.member.person),
             ));
             if table.organization.is_none() {
                 attacks.push((
@@ -434,11 +457,13 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
 }
 
 /// Everybody typed their password too in each session, which is all that they may take out of one. Each password
-/// was brought here and its day is over, or upkeep would find none.
+/// was brought here and its day is over, or upkeep would find none. Each date of leaving has come, or the program
+/// would find none.
 async fn show_passwords(fixture: &Fixture) {
     let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
         SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions;
-        UPDATE passwords SET unused_until = now() - interval '1 day'";
+        UPDATE passwords SET unused_until = now() - interval '1 day';
+        UPDATE leaving_dates SET leaves_at = now()";
     fixture.database.run(typed).await;
 }
 

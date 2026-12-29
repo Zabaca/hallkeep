@@ -1063,7 +1063,9 @@ async fn a_new_table_that_is_not_in_the_list_is_found() {
 fn few_go_into_an_organization_that_may_have_ended() {
     let but = ["scope.rs", "tests.rs", "changes.rs"];
     let there = in_all_files(&but, |file, text| {
-        let found = functions_with(text, |code| code.contains("in_one_that_may_have_ended("));
+        let found = functions_with(text, |code| {
+            code.contains("in_one_that_may_have_ended(") || code.contains("for_who_still_has(")
+        });
         found.iter().map(|name| format!("{file}::{name}")).collect()
     });
     assert_eq!(
@@ -1081,6 +1083,10 @@ fn few_go_into_an_organization_that_may_have_ended() {
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
+            // Whether somebody still has an app, so that their account there stays: a yes or no, and never through whom.
+            "settling::read_to_settle",
+            "settling::still_used_by_others",
+            "settling::who_has_without",
             "signin::turned_away",
             "tries::note_one",
         ]

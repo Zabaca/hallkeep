@@ -503,6 +503,8 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::job_failed", Not("the program itself")),
     ("jobs::note_given_up", Not("the program itself")),
     ("jobs::hold_job", Not("the program itself")),
+    ("leave_dates::due_to_leave", Not("the program itself")),
+    ("leave_dates::end_who_is_due", Not("the program itself")),
     (
         "oidc::app_request_refused",
         Not(
@@ -706,6 +708,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "asking::with_verified",
         Not("someone who may read who asks for access, or the program itself"),
+    ),
+    (
+        "settling::still_used_by_others",
+        Not("someone who manages the app, or the program itself"),
     ),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),

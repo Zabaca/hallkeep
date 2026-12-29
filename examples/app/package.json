@@ -1,0 +1,19 @@
+{
+  "name": "notes",
+  "private": true,
+  "description": "An app with two customers that signs people in with Hallkeep",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "start": "bun app.ts",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "packageManager": "bun@1.4.5",
+  "dependencies": {
+    "@hallkeep/js": "file:../../packages/js"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}
