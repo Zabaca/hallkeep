@@ -418,3 +418,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Outside logins: after a lost ring the page says only "Something went wrong here"; giving the secret again mends it. When GitHub refuses the addresses, it reads "answer does not read" | Say what to do; name the permission | PR 205 |
 | Outside logins: no test notices when the last look goes, whether the login was changed while its server was asked | His test is `changed_while_it_is_asked` in `../hallkeep-wt/lists/r205/` | PR 205 |
 | `cargo test -p hallkeep-signin` alone does not build: tokio's `test-util` is missing there | Name it in that crate | PR 205 |
+| Signing up: whoever has a place at the app's organization and an open invitation to its customers does not read of the invitation at `/sign-up`; its link works | A line | PR 210 |
+| Signing up: no test notices when the count of tries on the page for somebody known goes (`Try::NoAccessPage`) | A test | PR 210 |
