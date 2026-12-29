@@ -63,6 +63,15 @@ impl World {
         world
     }
 
+    /// Whether the workspace at the app is the organization's alone, as somebody has said, or nobody.
+    async fn said_whose(&self, is_said: bool) {
+        self.run(&format!(
+            "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+            self.fixture.a.organization
+        ))
+        .await;
+    }
+
     /// The right one, sealed anew.
     fn token(&self) -> ConnectionChange {
         let place = app_token_place(self.fixture.a.organization, self.fixture.a.app);
@@ -73,12 +82,14 @@ impl World {
         }
     }
 
+    /// It is said whose the workspace there is, too.
     async fn connect(&self, change: ConnectionChange) {
         let app = Ref::Id(self.fixture.a.app);
         let changed = self
             .store()
             .change_provisioning(&self.by, &app, None, &change);
         changed.await.unwrap();
+        self.said_whose(true).await;
     }
 
     fn store(&self) -> &Store {

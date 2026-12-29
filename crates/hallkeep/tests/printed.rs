@@ -84,6 +84,8 @@ crates/cli/src/config_files.rs: hallkeep apply {id}
 crates/cli/src/departures.rs: hallkeep person departure {}
 crates/cli/src/departures.rs: hallkeep person tick {id}
 crates/cli/src/import/check.rs: hallkeep person invite {}
+crates/cli/src/import/look.rs: hallkeep app change {name}
+crates/cli/src/import/look.rs: hallkeep app new-secret {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}
@@ -121,8 +123,6 @@ crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/problem.rs: hallkeep saml give-id {app}
 crates/cli/src/problem.rs: hallkeep saml sign-with {key}
-crates/cli/src/import/look.rs: hallkeep app change {name}
-crates/cli/src/import/look.rs: hallkeep app new-secret {name}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
