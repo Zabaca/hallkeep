@@ -504,6 +504,66 @@ async fn a_test_sign_in_goes_through_the_organization_that_they_have_access_in()
     has(&page, &["Wiki opens for you</h1>", as_south, class]);
 }
 
+/// Refusals R49 and R53. A trial knows no more of an organization that has ended than a sign-in does: neither of the one
+/// that they came through, nor of the one that the app belongs to.
+#[tokio::test]
+async fn an_app_is_not_tried_in_or_through_an_organization_that_has_ended() {
+    let mut world = World::with(by_address).await;
+    world.has_a_south().await;
+    world
+        .run(&format!(
+            "DELETE FROM access WHERE organization_id <> '{SOUTH}'"
+        ))
+        .await;
+    let sent = world.wiki.asking("", "");
+    let (link, tried) = (world.try_link(""), world.try_sent(&sent));
+    let end = |world: &World, more: &[&str]| {
+        let (good, said) = run(
+            &world.server.database,
+            &[&["end-organization"], more].concat(),
+        );
+        assert!(good, "{said}");
+    };
+    has(
+        &world.tries(&tried).await,
+        &["Wiki opens for you</h1>", "somebody of Southwind."],
+    );
+
+    // The one that they come through: they have no access any more, and nothing is said of it.
+    end(&world, &["south", "--yes"]);
+    for link in [&link, &tried] {
+        let page = world.tries(link).await;
+        has(
+            &page,
+            &[
+                "does not open for you yet",
+                "you were not given access",
+                "somebody of Northwind Dental.",
+            ],
+        );
+        assert!(!page.body.contains("outh"), "{}", page.body);
+    }
+    let real = world.browser.get(&sent).await;
+    assert!(!real.body.contains("SAMLResponse"), "{}", real.body);
+    end(&world, &["south", "--take-back"]);
+    has(&world.tries(&tried).await, &["Wiki opens for you</h1>"]);
+
+    // The one that the app belongs to: as an app that never was, though they still have it through the other.
+    let own = world.wiki.path();
+    let never = format!("{own}/try/{}", Uuid::now_v7());
+    let never = world.browser.get(&never).await;
+    assert_eq!(never.status, 404);
+    end(&world, &["northwind-dental", "--yes"]);
+    let before = everything(&world.server).await;
+    for link in [&link, &tried] {
+        let page = world.browser.get(link).await;
+        assert_eq!((page.status, &page.body), (404, &never.body), "{link}");
+    }
+    assert_eq!(everything(&world.server).await, before);
+    let real = world.browser.get(&sent).await;
+    assert!(!real.body.contains("SAMLResponse"), "{}", real.body);
+}
+
 /// Whoever has access through several is asked each time, and an app that wants nobody to be asked gets no name.
 #[tokio::test]
 async fn a_test_sign_in_says_when_they_have_to_choose_an_organization() {

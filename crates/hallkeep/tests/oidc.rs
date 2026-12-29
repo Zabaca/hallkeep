@@ -2501,6 +2501,53 @@ async fn trying_a_connection_goes_through_the_organization_that_they_have_access
     assert!(!to.starts_with("https://wiki"), "{to}");
 }
 
+/// Refusal R53. A trial knows no more of an organization that has ended than a sign-in does: neither of the one that
+/// they came through, nor of the one that the app belongs to.
+#[tokio::test]
+async fn a_connection_is_not_tried_in_or_through_an_organization_that_has_ended() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    let here = format!("DELETE FROM access WHERE organization_id <> '{south}'");
+    server.database.run(here).await;
+    let trial = |changes: &[(&str, &str)]| {
+        app.asking(changes)
+            .replace("/oauth/authorize", "/oauth/try")
+    };
+    let end = |more: &[&str]| {
+        let (good, said) = support::run(&server.database, &[&["end-organization"], more].concat());
+        assert!(good, "{said}");
+    };
+    let page = browser.get(&trial(&[])).await.body;
+    assert!(page.contains("<h1>Wiki opens for you</h1>"), "{page}");
+
+    end(&["southwind", "--yes"]);
+    let page = browser.get(&trial(&[])).await.body;
+    for part in [
+        "does not open for you yet",
+        "you were not given access",
+        "somebody of Northwind Dental.",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("outhwind"), "{page}");
+    let named = browser.get(&trial(&[("organization", &south)])).await.body;
+    assert!(
+        !named.contains("outhwind") && !named.contains("you get in"),
+        "{named}"
+    );
+    end(&["southwind", "--take-back"]);
+
+    // As an app that never was.
+    let id = hallkeep_core::AppId::new().to_string();
+    let never = browser.get(&trial(&[("client_id", &id)])).await;
+    assert_eq!(never.status, 404);
+    end(&["northwind-dental", "--yes"]);
+    let page = browser.get(&trial(&[])).await;
+    assert_eq!((page.status, page.body), (404, never.body));
+}
+
 /// Asking for access where the app named an organization asks for it in that one: that the app opens through
 /// another is no yes to it, and the asking reaches somebody.
 #[tokio::test]
