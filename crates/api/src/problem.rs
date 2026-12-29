@@ -477,7 +477,11 @@ impl Problem {
             // 24
             Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
             // 42
-            Thing::Customer => (Code::CustomerNotFound, "customer of the app", "apps/{app}/customers"),
+            Thing::Customer => (
+                Code::CustomerNotFound,
+                "customer of the app",
+                "apps/{app}/customers",
+            ),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",

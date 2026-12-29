@@ -8,8 +8,7 @@ GET    /api/v1/organizations/{organization}/apps/{app}/customers           read
 POST   /api/v1/organizations/{organization}/apps/{app}/customers           manage_apps
 PATCH  /api/v1/organizations/{organization}/apps/{app}/customers/{customer} manage_apps
 ",
-    lacks: &[
-        "SET session_replication_role = replica;
+    lacks: &["SET session_replication_role = replica;
         INSERT INTO organizations (id, name, title)
         VALUES (md5('customer {organization}')::uuid, 'customer-' || right('{organization}', 12),
             'Lakeside Bakery')
@@ -19,8 +18,7 @@ PATCH  /api/v1/organizations/{organization}/apps/{app}/customers/{customer} mana
         SELECT organization_id, id, md5('customer {organization}')::uuid, 'Maker',
             'customer-' || right('{organization}', 12), 'Lakeside Bakery', true
         FROM apps WHERE organization_id = '{organization}' AND name = 'wiki'
-        ON CONFLICT DO NOTHING",
-    ],
+        ON CONFLICT DO NOTHING"],
     ids: &[(
         "customer",
         "SELECT served_organization_id FROM app_organizations

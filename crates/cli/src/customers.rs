@@ -58,9 +58,8 @@ pub(crate) async fn run(server: &Server, command: &CustomerCommand) -> Done {
     match command {
         CustomerCommand::List { app, their_id } => {
             let app = named(app)?;
-            let customers = || {
-                Ask::get(&["apps", app, "customers"]).with("their_id", their_id.as_deref())
-            };
+            let customers =
+                || Ask::get(&["apps", app, "customers"]).with("their_id", their_id.as_deref());
             let found = server.list(customers, ALL).await?;
             Ok(Said::new(found, |found| {
                 let rows: Vec<_> = items(found, "/items")

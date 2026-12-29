@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Customers, Departures, Explains, FrontChecks,
-    Installation, Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox,
-    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    Installation, Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans,
+    Postbox, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;

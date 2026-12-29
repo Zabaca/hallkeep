@@ -88,7 +88,9 @@ pub enum Taken {
     SamlAddress,
     #[error("Somebody else is already called this at the app.")]
     SamlPersonId,
-    #[error("Another customer of the app has this their_id. Each one stands for a single customer.")]
+    #[error(
+        "Another customer of the app has this their_id. Each one stands for a single customer."
+    )]
     TheirId,
 }
 

@@ -17,7 +17,8 @@ use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
-    approvals, asking, config_files, customers, explain, front_check, import, mcp, organization, people, saml,
+    approvals, asking, config_files, customers, explain, front_check, import, mcp, organization,
+    people, saml,
 };
 
 pub(crate) const ALL: usize = usize::MAX;

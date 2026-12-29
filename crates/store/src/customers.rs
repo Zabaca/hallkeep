@@ -84,9 +84,7 @@ impl Customers for Store {
             if let Some(id) = tx.once(by, once, new.id.as_uuid(), now).await? {
                 return Ok((tx, Made::Before(OrganizationId::from_uuid(id))));
             }
-            let (tx, _) = tx
-                .makes_customer(by, new, self.letters_a_day, now)
-                .await?;
+            let (tx, _) = tx.makes_customer(by, new, self.letters_a_day, now).await?;
             Ok((tx, Made::Now(new.id)))
         })
         .await
@@ -223,9 +221,9 @@ impl Customers for Store {
                     let Some(app) = app else {
                         return Ok((tx.anywhere(), SignedUp::NotOpen));
                     };
-                    let (tx, customer, owner) =
-                        tx.new_customer(OrganizationId::new(), &app, title, None)
-                            .await?;
+                    let (tx, customer, owner) = tx
+                        .new_customer(OrganizationId::new(), &app, title, None)
+                        .await?;
                     let (tx, came) = tx.takes_in(new, &app, Some(owner), now).await?;
                     if !matches!(came, SignedUp::Joined(_)) {
                         return Ok((tx.give_up(), came));
@@ -1031,7 +1029,9 @@ pub(crate) mod tests {
             has_role(&fixture, a, role).await;
             let by = inside(store, a, &a.member).await;
             let before = all(&fixture).await;
-            let done = store.make_customer(&by, &customer(a.app, 1), None, now()).await;
+            let done = store
+                .make_customer(&by, &customer(a.app, 1), None, now())
+                .await;
             assert_eq!(done, not_permitted, "{role:?}");
             assert_eq!(all(&fixture).await, before, "{role:?}");
         }
@@ -1044,7 +1044,9 @@ pub(crate) mod tests {
         let nowhere = customer(AppId::new(), 1);
         let nowhere = store.make_customer(&by, &nowhere, None, now()).await;
         assert!(matches!(nowhere, Err(Error::Management(_))), "{nowhere:?}");
-        let theirs = store.make_customer(&by, &customer(b.app, 1), None, now()).await;
+        let theirs = store
+            .make_customer(&by, &customer(b.app, 1), None, now())
+            .await;
         assert_eq!(theirs, nowhere);
         assert_eq!(all(&fixture).await, opened);
         // Nor is one that is there made again.
@@ -1052,7 +1054,10 @@ pub(crate) mod tests {
             id: b.organization,
             ..customer(a.app, 1)
         };
-        store.make_customer(&by, &there, None, now()).await.unwrap_err();
+        store
+            .make_customer(&by, &there, None, now())
+            .await
+            .unwrap_err();
         assert_eq!(all(&fixture).await, opened);
         assert_ne!(before, opened);
     }
@@ -1802,7 +1807,10 @@ pub(crate) mod tests {
             "{done:?}"
         );
         assert_eq!(all(&fixture).await, before);
-        yes().make_customer(&agent, &new, None, now()).await.unwrap();
+        yes()
+            .make_customer(&agent, &new, None, now())
+            .await
+            .unwrap();
         let there = format!("SELECT count(*) FROM organizations WHERE id = '{}'", new.id);
         assert_eq!(fixture.database.value(there).await, "1");
     }
@@ -1876,7 +1884,9 @@ pub(crate) mod tests {
     /// Has the invitation of a customer bring this role in the app, as one of the app's key will.
     async fn brings_role(fixture: &Fixture, there: OrganizationId, role: RoleId) {
         let role = role.as_uuid();
-        let sql = format!("UPDATE invitations SET gives_role = '{role}' WHERE organization_id = '{there}'");
+        let sql = format!(
+            "UPDATE invitations SET gives_role = '{role}' WHERE organization_id = '{there}'"
+        );
         fixture.database.run(sql).await;
     }
 
@@ -1895,7 +1905,10 @@ pub(crate) mod tests {
             let brought = says.app.map(|app| (app.title, app.owner_title));
             let title = |sql: String| fixture.database.value(sql);
             let app = title(format!("SELECT title FROM apps WHERE id = '{}'", a.app)).await;
-            let owner = format!("SELECT title FROM organizations WHERE id = '{}'", a.organization);
+            let owner = format!(
+                "SELECT title FROM organizations WHERE id = '{}'",
+                a.organization
+            );
             assert_eq!(brought, Some((app, title(owner).await)));
             assert_eq!(has_app(&fixture, new.id).await, "");
 
@@ -1956,7 +1969,10 @@ pub(crate) mod tests {
         let new = customer(a.app, 1);
         store.make_customer(&by, &new, None, now()).await.unwrap();
         brings_role(&fixture, new.id, a.app_role).await;
-        let first = format!("SELECT id FROM invitations WHERE organization_id = '{}'", new.id);
+        let first = format!(
+            "SELECT id FROM invitations WHERE organization_id = '{}'",
+            new.id
+        );
         let first = fixture.database.value(first).await.parse().unwrap();
         let again = NewLink {
             hash: [2; 32],
@@ -1964,7 +1980,10 @@ pub(crate) mod tests {
             handed: false,
         };
         let operator = Acting::operator(new.id);
-        store.invite_again(&operator, first, &again, now()).await.unwrap();
+        store
+            .invite_again(&operator, first, &again, now())
+            .await
+            .unwrap();
         let joined = store.join_as_new([2; 32], &person(), now()).await;
         assert_eq!(joined.unwrap(), Accepted::Joined);
         assert_eq!(has_app(&fixture, new.id).await, "editor");
@@ -1989,7 +2008,10 @@ pub(crate) mod tests {
         assert_eq!(all(&fixture).await, before);
         // Another app's id for its own customer says nothing about this one.
         let other = called(b.app, 3, "shop-7");
-        store.make_customer(&theirs, &other, None, now()).await.unwrap();
+        store
+            .make_customer(&theirs, &other, None, now())
+            .await
+            .unwrap();
 
         let app = Ref::Id(a.app);
         let page = Page {
@@ -2005,7 +2027,9 @@ pub(crate) mod tests {
         assert_eq!(found(Some("acct-8")).await, []);
         assert_eq!(found(None).await, [first.id]);
 
-        let one = store.set_their_id(&by, &app, first.id, Some("acct-8")).await;
+        let one = store
+            .set_their_id(&by, &app, first.id, Some("acct-8"))
+            .await;
         assert_eq!(one.unwrap().their_id.as_deref(), Some("acct-8"));
         assert_eq!(found(Some("acct-8")).await, [first.id]);
         let one = store.set_their_id(&by, &app, first.id, None).await;
@@ -2022,9 +2046,14 @@ pub(crate) mod tests {
         let theirs = inside(store, b, &b.admin).await;
         let (of_a, of_b) = (customer(a.app, 1), customer(b.app, 2));
         store.make_customer(&by, &of_a, None, now()).await.unwrap();
-        store.make_customer(&theirs, &of_b, None, now()).await.unwrap();
+        store
+            .make_customer(&theirs, &of_b, None, now())
+            .await
+            .unwrap();
         // One that the app is open to without having been made for it.
-        fixture.open_app(a.app, a.organization, b.organization).await;
+        fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
 
         let app = Ref::Id(a.app);
         let page = Page {
@@ -2038,7 +2067,12 @@ pub(crate) mod tests {
             assert_eq!(found.is_ok(), may, "{found:?}");
         }
         let missing = |thing| Error::Management(Failure::NotFound(thing));
-        for not_one in [b.organization, a.organization, of_b.id, OrganizationId::new()] {
+        for not_one in [
+            b.organization,
+            a.organization,
+            of_b.id,
+            OrganizationId::new(),
+        ] {
             let done = store.set_their_id(&by, &app, not_one, Some("x")).await;
             assert_eq!(done, Err(missing(Thing::Customer)), "{not_one}");
         }

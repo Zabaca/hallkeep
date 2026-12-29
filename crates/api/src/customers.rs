@@ -255,7 +255,10 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             None,
             Note::new(
                 "owner_is_invited",
-                format!("A letter with an invitation goes to {}, who owns the organization once they accept it.", new.owner),
+                format!(
+                    "A letter with an invitation goes to {}, who owns the organization once they accept it.",
+                    new.owner
+                ),
                 "Ask them to look at their email.",
             ),
         ),
@@ -278,5 +281,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let done = call
         .storage
         .set_their_id(&call.by, &app, id, their_id.as_deref());
-    Ok(Answer::of(&CustomerShown::from(done.await.map_err(failed)?)))
+    Ok(Answer::of(&CustomerShown::from(
+        done.await.map_err(failed)?,
+    )))
 }
