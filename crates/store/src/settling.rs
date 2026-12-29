@@ -28,7 +28,7 @@ use crate::called::name_in;
 use crate::error::Result;
 use crate::jobs::attempts;
 use crate::manage::each;
-use crate::scope::{AsPerson, InOrganization, Tx};
+use crate::scope::{AsOneWhoStillHas, InOrganization, Tx};
 
 /// How many of the accounts that are known are asked for after a new token. When the app has none of those that
 /// were seen last, it is another one.
@@ -110,10 +110,11 @@ impl<S> Tx<S> {
     }
 }
 
-impl Tx<AsPerson> {
+impl Tx<AsOneWhoStillHas> {
     /// Whether this person has an app of the organization without it: through another one, which can have been made for the
     /// app. It is read as the person, who sees all that they belong to, and no more than the yes or no may be told
-    /// (ADR 0002). That the app is turned off for now changes nothing.
+    /// (ADR 0002). That the app is turned off for now changes nothing, and neither does that the other organization has
+    /// ended, until it is removed.
     async fn has_without(&mut self, owner: OrganizationId, app: AppId) -> Result<bool> {
         let has = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM memberships m
@@ -154,7 +155,7 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         for (member, person) in people {
-            let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+            let mut theirs = self.for_who_still_has(PersonId::from_uuid(person)).await?;
             if theirs.has_without(owner, app).await? {
                 have.insert(MembershipId::from_uuid(member));
             }
@@ -253,15 +254,22 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let mut theirs = self.as_person(PersonId::from_uuid(person)).await?;
+        let person = PersonId::from_uuid(person);
         let should = if has {
-            ShouldBe::Have(theirs.profile(owner, Some(app), Some(owner)).await?)
-        } else if theirs.has_without(owner, app).await? {
-            ShouldBe::Stays
+            let mut theirs = self.as_person(person).await?;
+            let profile = theirs.profile(owner, Some(app), Some(owner)).await?;
+            self = theirs.in_organization(owner).await?;
+            ShouldBe::Have(profile)
         } else {
-            ShouldBe::HaveNone
+            let mut theirs = self.for_who_still_has(person).await?;
+            let still_has = theirs.has_without(owner, app).await?;
+            self = theirs.in_organization(owner).await?;
+            if still_has {
+                ShouldBe::Stays
+            } else {
+                ShouldBe::HaveNone
+            }
         };
-        self = theirs.in_organization(owner).await?;
         let found = ToSettle {
             with,
             should,

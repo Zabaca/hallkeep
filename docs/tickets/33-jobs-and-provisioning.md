@@ -451,7 +451,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Decided here** (1 to 4 with the lead)
 
-- **Somebody still uses an account** when they have the app without the organization that has it: through another one, a customer of the app included, by themselves or by a group. An app that is only open to an organization where they belong is none that they have. It is asked in the person's own scope, and nothing is written of it but the yes or no (ADR 0002).
+- **Somebody still uses an account** when they have the app without the organization that has it: through another one, a customer of the app included, by themselves or by a group. An app that is only open to an organization where they belong is none that they have. An organization that has ended counts until it is removed for good, since it can be brought back and a deleted account cannot; nothing that is said tells that it has ended. It is asked in the person's own scope, and nothing is written of it but the yes or no (ADR 0002).
 - **It is asked right before each request,** with whatever else has to be as it was: closing, deleting, giving the account away. While it is so, nothing is sent about them, and what they had as a member is no longer told to the app. No yes deletes the account or gives it away (`account_stays`, 409), and none that was said before is carried out. What can be done all the same is done in the app itself.
 - **One sentence for all:** "leaves the account of X in the app Y as it is, because they still have this app". It is in the log once, and names no organization and no way. A preview shows such an account as `stays`. Nobody is asked about it: what they waited with is kept and not shown, and a yes in it is a question again.
 - **Asked again once a day,** by the hourly look at who can open the app, and only for the accounts that stay. The daily look at the app is not used for that, since it hangs on the app's list. Once they have lost the app everywhere, the account goes on as it would have, with the limit on deletions and its yes. The log then says that it was closed, and no reason.
@@ -459,7 +459,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **An id of ours in an account counts in every app,** also in one that is said to keep none.
 - **Only a list says that an account is somebody's** and the account itself does not: its number is kept, so that it is looked at by itself, and a person is asked.
 
-**Known:** an app at another place can give the same id to another account, and then somebody is asked once too often. Whoever removes the app here and adds it anew begins with nothing known. An organization that has ended does not count as one through which somebody has the app, though it can be brought back for 30 days.
+**Known:** an app at another place can give the same id to another account, and then somebody is asked once too often. Whoever removes the app here and adds it anew begins with nothing known.
 
 **For 33f:** the report on whoever leaves says the one sentence of an account that stays, the same for a customer and for another organization.
 

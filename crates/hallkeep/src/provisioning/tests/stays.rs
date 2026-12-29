@@ -489,3 +489,55 @@ async fn only_an_account_that_is_there_or_can_come_stays() {
         }
     }
 }
+
+/// Refusal R40. The organization through which somebody has the app has ended. It can be brought back, and what was deleted
+/// could not, so the account stays, and what is said is the same to the letter. When it is removed for good, the account
+/// goes on as it would have.
+#[tokio::test]
+async fn an_account_stays_until_the_other_organization_is_removed_for_good() {
+    let mut said = Vec::new();
+    for (through, has_ended) in [
+        (Through::AnotherOrganization, false),
+        (Through::AnotherOrganization, true),
+        (Through::AGroup, true),
+    ] {
+        let what = format!("{through:?} {has_ended}");
+        let (peer, world, id) = all_have_one(STRICT, Closes::Delete).await;
+        world.is_open_elsewhere(through).await;
+        world.has_it_elsewhere(through).await;
+        let there = world.fixture.b.organization;
+        if has_ended {
+            let ends = format!(
+                "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{there}', now())"
+            );
+            world.run(&ends).await;
+        }
+        let writes = peer.writes();
+        world.kim_leaves(false).await;
+        world.hours(&peer).await;
+        world.is_a_day_later().await;
+        world.hours(&peer).await;
+        assert!(is_open(&peer, &id).await, "{what}");
+        assert_eq!(peer.writes(), writes, "{what}");
+        let says =
+            "SELECT string_agg(kind || (details - 'app' - 'member')::text, ' ') FROM audit_log
+            WHERE kind = 'account_stays'";
+        said.push(world.value(says).await);
+        if !has_ended {
+            continue;
+        }
+        world
+            .run(
+                "SET session_replication_role = replica;
+                UPDATE organization_ends SET ended_at = now() - interval '31 days' WHERE taken_back_at IS NULL;
+                DELETE FROM offers_taken_back",
+            )
+            .await;
+        assert_eq!(world.store().remove_ended().await.unwrap(), [there]);
+        world.is_a_day_later().await;
+        world.hours(&peer).await;
+        let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
+        assert!(!is_there, "{what}");
+    }
+    assert!(said.iter().all(|one| *one == said[0]), "{said:?}");
+}

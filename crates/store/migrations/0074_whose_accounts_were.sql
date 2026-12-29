@@ -24,3 +24,10 @@ CREATE POLICY removal_reads ON accounts_once_known FOR SELECT
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
 CREATE POLICY removal_removes ON accounts_once_known FOR DELETE
     USING (scope_purpose() = 'removal' AND is_to_be_removed(organization_id));
+
+-- An account in an app stays while its person has the app in any way (src/settling.rs). An organization that has ended
+-- can be brought back and an account that was deleted cannot, so it counts until it is removed. This purpose is set
+-- together with one person, who finds their own memberships by it, and through these how they have an app, as they find
+-- all else (0001). What it is asked for says yes or no, and never which.
+CREATE POLICY still_has ON memberships FOR SELECT
+    USING (scope_purpose() = 'still_has' AND person_id = scope_person());

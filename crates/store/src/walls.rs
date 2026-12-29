@@ -144,6 +144,13 @@ fn person(id: PersonId) -> Settings {
     }
 }
 
+fn still_has(id: PersonId) -> Settings {
+    Settings {
+        system: Some(System::StillHas),
+        ..person(id)
+    }
+}
+
 fn joining(organization: OrganizationId, person: PersonId) -> Settings {
     Settings {
         organization: Some(organization.as_uuid()),
@@ -258,6 +265,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                     column,
                     theirs,
                     own,
+                    "a person in B, asked whether they still have an app,",
+                    still_has(someone),
+                ),
+                (
+                    column,
+                    theirs,
+                    own,
                     "a person joining B",
                     joining(b.organization, someone),
                 ),
@@ -271,6 +285,13 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 own,
                 "another member",
                 person(a.member.person),
+            ));
+            attacks.push((
+                column,
+                theirs,
+                own,
+                "another member, asked whether they still have an app,",
+                still_has(a.member.person),
             ));
             if table.organization.is_none() {
                 attacks.push((
