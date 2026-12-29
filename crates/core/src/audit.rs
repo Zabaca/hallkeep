@@ -9,9 +9,9 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
-    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLoginId, OutsideLoginNoted,
-    PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder,
-    SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
+    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
+    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, Role, SamlAppBefore, SamlFault,
+    SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -814,6 +814,15 @@ pub enum Event {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
     },
+    /// Nobody comes in by it from then on, and what it proved counts for nothing.
+    OutsideLoginTurnedOff {
+        login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
+        /// Counted for whoever says yes to an agent, and in no entry of the log. Whoever turns one off themselves
+        /// does not wait for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        let_in: Option<OutsideLetIn>,
+    },
     /// Whoever did this signs in by it from now on, with the account there that they came with.
     OutsideLoginConnected {
         login: Named<OutsideLoginId>,
@@ -969,6 +978,8 @@ pub struct Gravest {
     /// The key for SAML that every app would have to know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saml_key: Option<SamlKeyId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_login: Option<Named<OutsideLoginId>>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -1038,6 +1049,7 @@ impl Event {
             | Self::OrganizationEnded { .. }
             // 44
             | Self::OutsideLoginRemoved { .. }
+            | Self::OutsideLoginTurnedOff { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -1250,6 +1262,7 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_login_turned_off",
         "outside_login_connected",
         "outside_login_disconnected",
         "outside_login_failed",
@@ -1297,6 +1310,7 @@ mod tests {
             client_id: None,
             only: None,
             lets_in: "here_or_invited".to_owned(),
+            on: false,
         };
         let whole = OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -1304,10 +1318,11 @@ mod tests {
             client_id: Some("hallkeep".to_owned()),
             only: Some("department: sales".to_owned()),
             lets_in: "everybody".to_owned(),
+            on: true,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
-            "only": "department: sales", "lets_in": "everybody",
+            "only": "department: sales", "lets_in": "everybody", "on": true,
         });
         let robin = json!({ "id": id, "name": "Robin" });
         let called = vec![Change {
@@ -2316,9 +2331,25 @@ mod tests {
             (
                 Event::OutsideLoginRemoved {
                     login: google.clone(),
-                    set_up: whole,
+                    set_up: whole.clone(),
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideLoginTurnedOff {
+                    login: google.clone(),
+                    set_up: whole,
+                    let_in: Some(OutsideLetIn {
+                        people: 3,
+                        no_way: 1,
+                        ..OutsideLetIn::default()
+                    }),
+                },
+                json!({
+                    "kind": "outside_login_turned_off", "login": named_google, "set_up": told_whole,
+                    "let_in": { "people": 3, "joined_lately": 0, "address_not_said": 0, "sets_up": 0,
+                        "no_way": 1, "agents": 0 },
+                }),
             ),
             (
                 Event::OutsideLoginConnected {
@@ -2545,6 +2576,10 @@ mod tests {
             ("saml_key_ended", json!({ "key": id })),
             (
                 "outside_login_removed",
+                json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
+            ),
+            (
+                "outside_login_turned_off",
                 json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),
             ),
         ] {

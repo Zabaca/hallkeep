@@ -1,0 +1,92 @@
+.look-shown {
+  display: inline-block;
+  justify-self: start;
+  max-width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  /*
+   * The ground of a sign-in page, light and dark as tokens.css has it, so that the picture is seen as it
+   * will be, whichever this screen is. A token cannot be asked for the other of the two: the build settles it
+   * at the root.
+   */
+  background: oklch(0.925 0.018 165);
+}
+.look-shown.dark {
+  background: oklch(0.185 0.022 168);
+}
+.look-shown img {
+  display: block;
+  max-width: 15rem;
+  max-height: 4.5rem;
+  width: auto;
+  height: auto;
+}
+.look-colour {
+  display: grid;
+  gap: var(--space-3);
+}
+.look-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+}
+.look-pick input {
+  width: 3.5rem;
+  height: 2.875rem;
+  padding: var(--space-1);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: var(--sheet);
+}
+
+/* The form, and the sign-in page beside it where there is room, or under it. */
+.look-box {
+  container-type: inline-size;
+}
+.look {
+  display: grid;
+  gap: var(--space-6);
+}
+.look-form {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.look-preview {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  text-align: center;
+}
+/* A phone of 360 by 740, at seven tenths. */
+.look-window {
+  width: 15.75rem;
+  height: 32.375rem;
+  overflow: hidden;
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-l);
+  background: var(--ground);
+}
+.look-window iframe {
+  width: 22.5rem;
+  height: 46.25rem;
+  border: 0;
+  scale: 0.7;
+  transform-origin: 0 0;
+}
+.look-preview figcaption {
+  max-width: 15.75rem;
+}
+@container (min-width: 40rem) {
+  .look {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .look-preview {
+    position: sticky;
+    top: var(--space-5);
+  }
+}
