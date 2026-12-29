@@ -793,16 +793,30 @@ impl Tx<InOrganization> {
         rows.into_iter().map(of).collect()
     }
 
-    /// Someone whose membership has not ended.
+    /// Someone whose membership has not ended. It reads their name and no more: a large change asks for each
+    /// of hundreds, and all that is shown of somebody takes several times as long to ask for.
     pub(crate) async fn person_now(&mut self, id: MembershipId) -> Result<Named<MembershipId>> {
-        let person = self.person_here(id).await?;
-        if person.ended_at.is_some() {
-            return Err(missing(Thing::Person));
-        }
+        let row = sqlx::query(
+            "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
         Ok(Named {
             id,
-            name: person.name,
+            name: name_in(&row.ok_or(missing(Thing::Person))?, "name")?,
         })
+    }
+
+    /// That there is such a person here, also one whose membership has ended.
+    pub(crate) async fn is_known(&mut self, id: MembershipId) -> Result<()> {
+        let row = sqlx::query("SELECT FROM memberships WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+        row.map(drop).ok_or(missing(Thing::Person))
     }
 
     pub(crate) async fn whoami(&mut self, actor: Actor) -> Result<Whoami> {

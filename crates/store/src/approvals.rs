@@ -1980,7 +1980,7 @@ impl Tx<InOrganization> {
             KeysOf::Person(id) => {
                 // So that one that is not there is not taken for one without keys. Who has left may
                 // have made some.
-                self.person_here(id).await?;
+                self.is_known(id).await?;
                 Some(id.as_uuid())
             }
         };
