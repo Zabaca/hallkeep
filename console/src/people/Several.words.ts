@@ -23,7 +23,7 @@ export const words = {
     `Several people have the same address. Tick the ones you mean: ${list}.`,
   tooMany: (n: number, most: number) =>
     `That is ${people(n)}, and at most ${most} leave at once. Take some out, and end the rest after.`,
-  self: "You leave by yourself, not in a list of others.",
+  self: "You leave by yourself, not in a list of others. Do that on your own page.",
   refused: {
     title: (n: number) => (n === 1 ? "1 cannot be ended" : `${n} cannot be ended`),
     detail: "Nothing was done with anyone.",

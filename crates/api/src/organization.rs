@@ -1497,7 +1497,7 @@ impl From<OrganizationFailure> for Problem {
             OrganizationFailure::OwnAmongOthers => Self::new(
                 Code::OwnAmongOthers,
                 "You are one of them, and you leave by yourself, not in a list of others. Nothing was changed.",
-                "Leave yourself out of the list. To leave, do that on its own.",
+                "Leave yourself out of the list. To leave, do that by itself, on your own page.",
             ),
             OrganizationFailure::LeaveDateDecided => Self::new(
                 Code::LeaveDateDecided,

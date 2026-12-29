@@ -665,7 +665,7 @@ test("several leave at once, or none does", async ({ hallkeep, device: _, page }
   await paste.fill("jonas.weber@example.com\nrobin@example.com");
   await leaf.getByRole("button", { name: "See what ends" }).click();
   await expect(leaf.getByRole("heading", { level: 1 })).toHaveText("1 cannot be ended");
-  await expect(leaf).toContainText("You leave by yourself, not in a list of others.");
+  await expect(leaf).toContainText("You leave by yourself, not in a list of others. Do that on your own page.");
   await shown(page, "several-refused");
   await leaf.getByRole("button", { name: "Leave them out" }).click();
 
