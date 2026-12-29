@@ -314,7 +314,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Moving from authentik: `not_read_of` names those who would come by now and those who were added and stay behind; no test is red without the second kind (`stay` in `moving/bring.rs`) | One test | PR 180 |
 | Many who sign up at once from one network: the page says "in a minute", `Retry-After` says 1 second | One and the same time | PR 195 |
 | The test that the system keeps little of a connection compares with the constants themselves: larger ones stay green (`sockets.rs`) | Hold it against `KEPT_BY_THE_SYSTEM` | PR 185 |
-| README, open connections: "A request may take 20" seconds, and the API gives up after 15 | The number of the API, where long files go | PR 185 |
 | Whoever reads very slowly (12 kbit/s) loses the console's largest file after 80 s, and with room taken up completely sooner; loading again mends it. To a proxy on the same machine a long file takes 40 to 85 ms in place of 1 to 10 | Look again with 52, beside a larger buffer for what is sent | PR 185 |
 | A file with a template for SAML: one address twice in `acs_addresses` passes `check`, and `plan` refuses it at the template's line without naming the blank | Name the blank, in `check` already | PR 197 |
 | `template = "slak"` does not suggest "slack" | As for other names | PR 197 |
