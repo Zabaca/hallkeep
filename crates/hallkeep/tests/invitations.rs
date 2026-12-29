@@ -2963,9 +2963,16 @@ async fn the_password_page_and_something_is_new_look_as_the_app_too() {
             WHERE id = '{id}'"
         ))
         .await;
-    let page = server.browser().get(&format!("{link}/password")).await;
+    let mut kim = server.browser();
+    let by_password = format!("{link}/password");
+    let page = kim.get(&by_password).await;
     assert_eq!(page.status, 200, "{}", page.body);
     as_the_app(&page);
+    // The same page again, with what is wrong on it.
+    let short = [("name", "Kim Aziz"), ("password", "short")];
+    let wrong = kim.send_in(&by_password, &page.form_token(), &short).await;
+    assert!(wrong.body.contains("class=\"wrong\""), "{}", wrong.body);
+    as_the_app(&wrong);
 
     let harbour = json!({ "title": "Harbour Books", "owner": SAM });
     assert_eq!(owner.post(&customers, &harbour).await.status, 201);
@@ -2991,6 +2998,10 @@ async fn the_password_page_and_something_is_new_look_as_the_app_too() {
         again.body
     );
     as_the_app(&again);
+    // What stops working when they keep nothing of it.
+    let stops = press(&mut sam, &link, &again, &sent_along(&again)).await;
+    assert!(stops.body.contains("This stops working"), "{}", stops.body);
+    as_the_app(&stops);
 }
 
 /// Ticket 43: the letter of an invitation has the title and the colour that its page has, its organization's or
