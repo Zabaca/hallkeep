@@ -368,7 +368,7 @@ mod tests {
             .map(|(_, taken)| Error::Taken(*taken))
             .map(|e| e.code())
             .collect();
-        assert_eq!(taken.len(), 10);
+        assert_eq!(taken.len(), 11);
         let codes = [
             Error::Unavailable,
             Error::Busy,
@@ -383,7 +383,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 17);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 18);
     }
 
     #[test]

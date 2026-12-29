@@ -1962,6 +1962,26 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn whoever_was_invited_joins_although_the_app_was_removed() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let new = customer(a.app, 1);
+        store.make_customer(&by, &new, None, now()).await.unwrap();
+        brings_role(&fixture, new.id, a.app_role).await;
+        // What waits to be removed for good is none of this test's.
+        fixture
+            .database
+            .run("DELETE FROM app_accounts; DELETE FROM app_person_ids; DELETE FROM saml_person_ids; DELETE FROM saml_connections")
+            .await;
+        store.remove_app(&by, &Ref::Id(a.app), None).await.unwrap();
+
+        let joined = store.join_as_new([1; 32], &person(), now()).await;
+        assert_eq!(joined.unwrap(), Accepted::Joined);
+        assert_eq!(has_app(&fixture, new.id).await, "");
+    }
+
+    #[tokio::test]
     async fn an_invitation_that_is_sent_again_still_brings_the_app() {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);

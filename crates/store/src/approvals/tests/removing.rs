@@ -454,7 +454,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 40] = [
+const SIDES: [(&str, Side); 41] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -472,6 +472,8 @@ const SIDES: [(&str, Side); 40] = [
     ("email_codes", Side::Again),
     ("front_checks", Side::Again),
     ("front_sessions", Side::Stay),
+    // It brings no app that is gone, and whoever was invited is still invited.
+    ("invitations", Side::Stay),
     ("jobs", Side::Stay),
     ("key_apps", Side::Again),
     ("keys", Side::Stay),
