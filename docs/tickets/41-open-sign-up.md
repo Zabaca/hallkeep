@@ -333,7 +333,7 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 ## Result of part 4a
 
-What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages, the API and the command are part 4b.
+What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages are part 4b-1, the API and the command part 4b-2.
 
 - **The setting is asked in the change that makes the organization,** and so are the domains. Before, the store made one whenever a page would have asked for it. Whoever changes the setting waits only for those who are signing up at that moment. All who come later wait behind the change, and find what it has set.
 - **Turning it on takes the maker's word that the app keeps its customers apart by `organization`.** Whoever was ended at one customer can make their own, and the app knows them by the same id in both. The word is asked for each time that it is turned on, and the page of a yes shows it. A person always has to say yes to an agent that turns it on. Waiting for a yes cannot be turned on with it: nobody would be there to say it. What was set about that before does not hold meanwhile, and does again when it is turned back. The log and the page of a yes say so each time.
@@ -352,9 +352,27 @@ What the store does where whoever signs up makes an organization of their own, a
 
 The limit of the app's own organization on letters for more customers does not hold for these. The letters count in `tries`, which is why it is 500 at once and one more each 173 seconds: in the worst day 1,000, and with those that each has always up to 1,500. An admin whose letter is held back reads that it is, when the next can go, and that the link can be passed on by hand.
 
-**Not there yet:** an open invitation to the same address, which is to be offered first. It needs 42c's `gives_app`. And whoever had the app at a customer that has closed it since is not told of as having had it.
+**Not there yet:** whoever had the app at a customer that has closed it since is not told of as having had it.
 
 **Checked with:** the tests at R52 and R57, and 46 deciding lines broken by hand, each of which turns a test red.
+
+## Result of part 4b-1
+
+The pages for an app where each makes an organization of their own, and what the store does behind them. **No route turns it on yet:** that is part 4b-2, with the API, the command and the maker's word.
+
+- **The last page asks what their organization is called,** beside their own name, and says that the app's organization sees that title and who there uses the app. Somebody who is signed in reads the same, with the address that it will show as theirs. Whoever has the app already can make one more, by a link of its own on the page that says so.
+- **An invitation comes first.** Whoever has shown an address that a customer of the app has invited, with the app, reads "You are invited to Hillside Garage" with what as, and joins that one by the button. A link beside it leads to making their own all the same. It is the newest invitation when there are several, and the others still work by their letters. Nothing of it is said before the address is shown to be theirs. It lets in by nothing else: not by one without the app, one that is over, used or taken back, or one whose maker can invite no more, and not whoever was ended there and is signed in.
+- **The button says which organization the page named.** Where that is another one by then, since the setting has changed or the invitation is over, nothing is done and the page is shown again with a line that says so. A passkey that is made on the way holds to the same.
+- **An app that names an organization** gets nobody there by signing up, as before, and nobody makes their own in its place, since the app would turn them away. The page says that somebody there can invite them, and that whoever wants to start with one of their own opens the app from its first page.
+- **An app that is removed while somebody presses the last button** reads as one that is not open.
+
+0061 is the index by which an invitation is found, by address and app: among 100,000 that are open it takes under 0.1 ms.
+
+**Chosen here:** how many somebody has made already is said to whoever is new only at the last button, and to whoever is signed in on the page before it. Only the invitation to the first owner carries an app until 42d is there, so a colleague who is invited by hand is not offered that one first yet.
+
+**Checked with:** the tests at R57, and 19 deciding lines broken by hand, each of which turns a test red.
+
+**Not checked:** the pages in a browser, on a phone and with a screen reader.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 

@@ -270,17 +270,40 @@ async fn whoever_was_ended_at_a_customer_does_not_come_back_by_signing_up() {
         stranger(store, app, &there.to(), ROBIN).await,
         SignedUp::Joined(there.id)
     );
-    // One to each that is as old as they were there.
-    there
-        .run("SET session_replication_role = replica; UPDATE invitations SET used_at = NULL")
-        .await;
     for address in [B, ROBIN] {
         own.ends(&there.kim, address).await;
     }
+    // One to each that is as old as they were there, whatever became of it when they were ended.
+    there
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE invitations SET used_at = NULL, revoked_at = NULL",
+        )
+        .await;
     let who = there.who_is_in().await;
     assert_eq!(there.offered(&by, B).await, None);
     let came = known(store, app, &there.to(), &by, B).await;
     assert_eq!(came, Ok(SignedUp::HasLeft));
+    // Also with another address than they had there, and with that of somebody else who was ended.
+    let theirs = format!(
+        "SELECT id FROM memberships WHERE organization_id = '{}' AND address = '{B}'",
+        there.id
+    );
+    let theirs = own.value(&theirs).await;
+    let other = own.fixture.a.member.person.as_uuid();
+    for is in [
+        "address = 'old@example.com'".to_owned(),
+        format!("address = '{B}', person_id = '{other}'"),
+    ] {
+        let sets = "SET session_replication_role = replica; UPDATE memberships SET";
+        there
+            .run(&format!("{sets} {is} WHERE id = '{theirs}'"))
+            .await;
+        assert_eq!(there.offered(&by, B).await, None, "{is}");
+        let keeps = own.keeps(&by, B).await;
+        assert_eq!(there.presses(&by, &keeps).await, SignedUp::HasLeft, "{is}");
+    }
+    let who = there.who_is_in().await;
     // Belonging nowhere any more, whoever comes with this one is somebody new.
     assert!(makes_own(&there.may(ROBIN, false).await));
     let came = stranger(store, app, &there.to(), ROBIN).await;
