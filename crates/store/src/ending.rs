@@ -78,6 +78,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("saml_other_accounts", ITS_OWN),
     ("saml_person_ids", ITS_OWN),
     ("saml_requests", ITS_OWN),
+    ("saml_apps_staying", ITS_OWN),
     ("saml_connections", ITS_OWN),
     ("saml_app_ids", ITS_OWN),
     ("saml_keys", ITS_OWN),

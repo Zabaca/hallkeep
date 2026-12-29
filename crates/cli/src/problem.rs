@@ -501,11 +501,19 @@ pub(crate) fn with_commands(text: &str) -> String {
     });
     let text = text.replace(", with \"saml\"", ", with \"hallkeep saml add\"");
     let text = text.replace("in `was`", "with --was");
+    let text = text.replace(
+        "the same request with \"apps_stay\": true",
+        "the same command with --apps-stay",
+    );
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
         .collect();
-    let text = parts.join("\"");
+    // Which app it is stands beside the request, and is a word of the command.
+    let text = parts
+        .join("\"")
+        .replace("--app\" with \"app\": \"", "--app ")
+        .replace("--app\" with \"app\"", "--app APP\"");
     // What an app with SAML alone has is changed by a command of its own.
     if text.contains("\"--address\"") || text.contains("\"--attribute\"") {
         return text.replace("\"hallkeep app change ", "\"hallkeep saml change ");
@@ -576,6 +584,7 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("GET", ["saml"]) => "hallkeep saml show".to_owned(),
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
+        ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
@@ -717,6 +726,18 @@ mod tests {
             (
                 "Look: \"GET /api/v1/organizations/northwind/saml\". Or \"POST /api/v1/organizations/northwind/saml/keys\".",
                 "Look: \"hallkeep saml show\". Or \"hallkeep saml new-key\".",
+            ),
+            (
+                "Say so: \"POST /api/v1/organizations/northwind/saml/keys/0193/sign\" with \"app\": \"notes\".",
+                "Say so: \"hallkeep saml sign-with 0193 --app notes\".",
+            ),
+            (
+                "Say so of it: \"POST /api/v1/organizations/northwind/saml/keys/KEY/sign\" with \"app\", where KEY is its id.",
+                "Say so of it: \"hallkeep saml sign-with KEY --app APP\", where KEY is its id.",
+            ),
+            (
+                "First: the same request with \"apps_stay\": true.",
+                "First: the same command with --apps-stay.",
             ),
             (
                 "Say so before anybody opens it: \"another_account\": true.",
