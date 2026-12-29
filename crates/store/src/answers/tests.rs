@@ -546,3 +546,64 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         );
     }
 }
+
+/// Refusal R40. An account that can be somebody else's, who had the address before, is turned off by a yes and not
+/// deleted, also with our id for the person in it, which a yes writes there. One that was made for them is deleted.
+#[tokio::test]
+async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
+    let fixture = Fixture::create().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let (app, robin, kim) = (a.app, &a.member, &b.shared);
+    let was_kims = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{0}', '{app}', '{1}');
+        INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{0}', '{1}', '{2}', '{app}', told_address('{app}', 'robin@example.com'));
+        DELETE FROM person_emails WHERE person_id = '{3}';
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{3}', 'robin@example.com', now())",
+        b.organization,
+        kim.membership,
+        kim.person.as_uuid(),
+        robin.person.as_uuid()
+    );
+    fixture.database.run(was_kims).await;
+    let by = Acting::operator(a.organization);
+    let is_ours = robin.membership.to_string();
+    for (how, external_id, was_made, may) in [
+        ("delete", None, false, false),
+        ("delete", Some("another"), false, false),
+        ("delete", Some(is_ours.as_str()), false, false),
+        ("deactivate", None, false, true),
+        ("delete", Some(is_ours.as_str()), true, true),
+    ] {
+        let account = json!({
+            "id": "7", "name": null, "external_id": external_id, "user_name": "robin", "addresses": ["robin@example.com"],
+        });
+        let close = json!({ "account": account, "by": "known", "strange": [], "how": how });
+        let waits = json!({ "step": { "close": close } });
+        waits_with(&fixture, a, &waits).await;
+        if was_made {
+            let made = "UPDATE app_accounts SET made_id = '7', made_at = clock_timestamp()";
+            fixture.database.run(made).await;
+        }
+        let of_app = Ref::Id(app);
+        let all = fixture.store.accounts_that_wait(&by, &of_app, None, 10);
+        let all = all.await.unwrap();
+        let asked = &all[0];
+        assert_eq!(asked.is_still_used, !may, "{waits}");
+        assert_eq!(asked.can_be_anothers, !was_made, "{waits}");
+        let whom = [(robin.membership, asked.read)];
+        let said = fixture
+            .store
+            .agree_to_accounts(&by, &Ref::Id(app), &whom, now())
+            .await;
+        let refused = ProvisioningFailure::StillUsed(vec![robin.membership]);
+        let wanted = if may { Ok(()) } else { Err(refused.into()) };
+        assert_eq!(said, wanted, "{waits}");
+    }
+}

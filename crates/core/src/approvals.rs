@@ -365,6 +365,8 @@ impl Event {
             | Self::JoinedByOutsideLogin { .. }
             // Only Hallkeep itself writes it.
             | Self::AccountDeletionSent { .. }
+            // No agent asks for it: only an owner who is there takes out a name.
+            | Self::NameRemoved { .. }
             | Self::AccountStays { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerChanged {
@@ -629,6 +631,7 @@ impl Event {
             | Self::LeaveDateSet { member, .. }
             | Self::LeaveDateTakenBack { member, .. }
             | Self::LeaveDateHeld { member, .. }
+            | Self::NameRemoved { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }

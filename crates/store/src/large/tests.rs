@@ -284,7 +284,10 @@ fn new_code(hash: [u8; 32], now: OffsetDateTime) -> NewCode {
         code_challenge: None,
         nonce: None,
         scopes: vec!["openid".to_owned(), "email".to_owned()],
-        claims: ClaimsAsked::default(),
+        claims: ClaimsAsked {
+            id_token: vec!["email".to_owned()],
+            userinfo: Vec::new(),
+        },
         answers: None,
     }
 }

@@ -99,6 +99,7 @@ fn answer_letter(answer: &AnswerToTell, issuer: &str) -> Mail {
         code: None,
         link: Some((press.to_owned(), format!("{issuer}/apps"))),
         good_until: None,
+        look: None,
     }
 }
 
@@ -158,6 +159,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
             format!("{issuer}/console/{}", organization.name),
         )),
         good_until: None,
+        look: None,
     }
 }
 
@@ -186,6 +188,7 @@ mod tests {
                 created_at: now,
                 ended_at: None,
                 leaving: None,
+                name_removed_at: None,
                 changed: None,
             },
             organization: Mention {

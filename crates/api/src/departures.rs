@@ -16,6 +16,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::wrong;
 use crate::organization::AccessThrough;
+use crate::people::Person;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes};
 use crate::shown::{ActorShown, RoleShown, Short, Who};
@@ -48,7 +49,67 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             example: "true",
             takes: Takes::Flag,
         }]),
+        Route::inside(
+            Method::GET,
+            "/people/{person}/name",
+            "get_name_kept",
+            "Lists what stays of a person's name or address in each app once these are taken out.",
+            Permission::ReadAuditLog,
+            Shape::of::<NameKeptShown>(),
+            name_kept,
+        )
+        .more("Read it before \"DELETE\", which keeps what apps call them, so that nobody new with the same name comes into their account there."),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}/name",
+            "remove_name",
+            "Takes the name and address of somebody who left out of all that the organization keeps, for good.",
+            Permission::ManagePeople,
+            Shape::of::<Person>(),
+            remove_name,
+        )
+        .more("Only an owner who is there may, with a sign-in from the last 15 minutes, or whoever runs Hallkeep: no key can. They have to have been gone 30 days, with no account in an app that waits or is still to be closed, and no invitation to their address open. Their membership, the invitations that they accepted or were asked back with, the log and the reports then say \"somebody who left\", with \"removed@invalid\" where their address was. What apps call them stays, an address among it, so that nobody new with the same name comes into their account there: \"GET\" lists it, app by app. Their ids stay. Where they changed something for others themselves, as an admin or a helper, the log keeps their name until it lets it go; where an agent of theirs did it, only their id stays. A plan, an approval or a move that names them is itself kept up to about 30 days more; what the audit log says of it stays as long as the log does. Invitations from before they left that they never accepted are not looked for, nor is what somebody typed, such as a reason. Accounts that apps keep by themselves are not reached. It cannot be taken back."),
     ]
+}
+
+/// Who goes on knowing somebody by what they were called.
+#[derive(Serialize, ToSchema)]
+#[schema(as = NameKept)]
+pub struct NameKeptShown {
+    apps: Vec<KeptByAppShown>,
+    /// What they were called at the server that they were moved from, which is kept as well. Null where they
+    /// were not moved.
+    #[schema(required = true, example = "robin")]
+    elsewhere: Option<String>,
+}
+
+/// What stays of what one app calls somebody.
+#[derive(Serialize, ToSchema)]
+#[schema(as = KeptByApp)]
+pub struct KeptByAppShown {
+    app: Short,
+    /// What can be read. Empty where Hallkeep keeps only a print of a name, which cannot be read back.
+    #[schema(example = json!(["robin@example.com"]))]
+    names: Vec<String>,
+    /// Somebody gave them an id there, which whoever may change the app can take away once the account is gone.
+    #[schema(example = false)]
+    given_id: bool,
+}
+
+async fn name_kept<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let kept = call.storage.name_kept(&call.by, id).await.map_err(failed)?;
+    let apps = kept.apps.into_iter();
+    Ok(Answer::of(&NameKeptShown {
+        apps: apps
+            .map(|one| KeptByAppShown {
+                app: Short::of(one.app, AppId::as_uuid),
+                names: one.names,
+                given_id: one.has_given_id,
+            })
+            .collect(),
+        elsewhere: kept.elsewhere,
+    }))
 }
 
 /// The report on somebody who left, or on what would end if they did.
@@ -419,6 +480,14 @@ async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         &call.by,
         ended.map_err(failed)?,
     )))
+}
+
+async fn remove_name<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let removed = call.storage.remove_name(&call.by, id).await;
+    removed.map_err(failed)?;
+    let person = call.storage.person(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&Person::from(person)))
 }
 
 async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

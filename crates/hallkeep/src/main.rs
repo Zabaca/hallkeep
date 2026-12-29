@@ -16,6 +16,7 @@ mod bodies;
 mod config;
 mod connections;
 mod ending;
+mod forgetting;
 mod hosts;
 mod jobs;
 mod key_ring;
@@ -129,6 +130,22 @@ enum Command {
         #[command(flatten)]
         database: DatabaseSetting,
     },
+    /// Take the name and the address of somebody who left an organization out of all that it keeps, for good,
+    /// 30 days after they left. An owner can do it too, in the console. Without --yes it changes nothing.
+    RemoveName {
+        /// The short name of the organization
+        organization: String,
+        /// Their email address or id
+        person: String,
+        /// You know that this cannot be taken back
+        #[arg(long)]
+        yes: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
     /// Send a letter through the mail server that Hallkeep's settings name, and say what is wrong when it
     /// does not go. Give it the same settings as "hallkeep serve".
     TestMail {
@@ -220,6 +237,7 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         &command,
         Command::Vouch { json: true, .. }
             | Command::EndOrganization { json: true, .. }
+            | Command::RemoveName { json: true, .. }
             | Command::TestMail { json: true, .. }
     );
     let done = match command {
@@ -259,6 +277,13 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             Some(name) if take_back => ending::take_back(&database, name, json).await,
             Some(name) => ending::end(&database, name, yes, json).await,
         },
+        Command::RemoveName {
+            organization,
+            person,
+            yes,
+            database,
+            ..
+        } => forgetting::remove_name(&database, &organization, &person, yes, json).await,
         Command::TestMail {
             to, mail, address, ..
         } => mail::test(&mail, &address, &to, json).await,

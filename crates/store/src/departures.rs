@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use hallkeep_core::{
     Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationId,
-    InvitationLeft, Left, Maker, MembershipId, Mention, Named, Part, Permission, PersonId,
-    Reported, RoleChange, SignInsLeft, Through,
+    InvitationLeft, Left, Maker, MembershipId, Mention, NameKept, Named, Part, Permission,
+    PersonId, Reported, RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -55,6 +55,14 @@ impl Departures for Store {
             tx.end_membership(&taking, by, id, now).await
         })
         .await
+    }
+
+    async fn remove_name(&self, by: &Acting, id: MembershipId) -> Result<()> {
+        self.forget(by, id).await
+    }
+
+    async fn name_kept(&self, by: &Acting, id: MembershipId) -> Result<NameKept> {
+        self.keeps_names_of(by, id).await
     }
 
     async fn before_leaving(

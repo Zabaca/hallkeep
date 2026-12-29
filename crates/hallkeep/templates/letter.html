@@ -3,10 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
 <title>{{ subject }}</title>
+<style>@media (prefers-color-scheme: dark) {
+  body { background:#161614 !important; color:#ececea !important }
+  .soft { color:#b4b4ae !important }
+  .plain { background:#ececea !important; color:#161614 !important }
+}</style>
 </head>
 <body style="margin:0;padding:24px;background:#ffffff;color:#1c1c1a;font:16px/1.5 system-ui,sans-serif">
 <div style="max-width:32em;margin:0 auto">
+{%- if let Some(title) = title %}
+<p style="margin:0 0 24px;padding:12px 16px;border:1px solid #767671;border-radius:6px;font-weight:600;overflow-wrap:anywhere{% if let Some(shades) = shades %};background:{{ shades.accent }};color:{{ shades.on_accent }}{% endif %}"><bdi>{{ title }}</bdi></p>
+{%- endif %}
 {%- for paragraph in paragraphs %}
 <p style="margin:0 0 16px;white-space:pre-line">{{ paragraph }}</p>
 {%- endfor %}
@@ -14,8 +23,8 @@
 <p style="margin:0 0 16px;font:600 28px/1.4 ui-monospace,monospace;letter-spacing:4px">{{ code }}</p>
 {%- endif %}
 {%- if let Some((says, address)) = link %}
-<p style="margin:24px 0"><a href="{{ address }}" style="display:inline-block;padding:10px 20px;border-radius:6px;background:#1c1c1a;color:#ffffff;text-decoration:none">{{ says }}</a></p>
-<p style="margin:0 0 16px;color:#5c5c57;font-size:14px;word-break:break-all">Or open this address:<br>{{ address }}</p>
+<p style="margin:24px 0"><a href="{{ address }}"{% if let Some(shades) = shades %} style="display:inline-block;padding:10px 20px;border:1px solid #767671;border-radius:6px;text-decoration:none;background:{{ shades.accent }};color:{{ shades.on_accent }}"{% else %} class="plain" style="display:inline-block;padding:10px 20px;border-radius:6px;text-decoration:none;background:#1c1c1a;color:#ffffff"{% endif %}>{{ says }}</a></p>
+<p class="soft" style="margin:0 0 16px;color:#5c5c57;font-size:14px;word-break:break-all">Or open this address:<br>{{ address }}</p>
 {%- endif %}
 </div>
 </body>
