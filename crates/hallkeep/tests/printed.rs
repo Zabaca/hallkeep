@@ -118,6 +118,8 @@ crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/problem.rs: hallkeep saml give-id {app}
 crates/cli/src/problem.rs: hallkeep saml sign-with {key}
+crates/cli/src/import/look.rs: hallkeep app change {name}
+crates/cli/src/import/look.rs: hallkeep app new-secret {name}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
