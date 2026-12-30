@@ -3,7 +3,7 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    GroupId, Member, MemberFilter, MembershipId, Permission, RecoveryUnderWay, Sorted, Thing,
+    GroupId, Member, MemberFilter, MembershipId, Permission, RecoveryUnderWay, Role, Sorted, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -55,6 +55,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 what: "Only who is in this group. Its id or its short name.",
                 example: "staff",
                 takes: Takes::Text,
+            },
+            Parameter {
+                name: "role",
+                what: "Only who has this role inside Hallkeep.",
+                example: "owner",
+                takes: Takes::OneOf(&["member", "auditor", "helper", "admin", "owner"]),
             },
             Parameter {
                 name: "ended",
@@ -215,6 +221,17 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
+    let role = query.may("role", |value| {
+        Role::from_name(text(value)?).map_or_else(
+            || {
+                wrong(
+                    "There is no such role inside Hallkeep.",
+                    "Give member, auditor, helper, admin or owner.",
+                )
+            },
+            Ok,
+        )
+    });
     let ended = query.may("ended", |value| match value.as_str() {
         Some("true") => Ok(true),
         Some("false") => Ok(false),
@@ -233,6 +250,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         called,
         address,
         group,
+        role,
         ended: ended.unwrap_or(false),
     };
     let people = call.storage.people(&call.by, &filter, &page).await;

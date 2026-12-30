@@ -147,6 +147,8 @@ pub struct MemberFilter {
     pub address: Option<String>,
     /// Only the members of this group.
     pub group: Option<GroupId>,
+    /// Only who has this role.
+    pub role: Option<Role>,
     /// Also those whose membership has ended.
     pub ended: bool,
 }

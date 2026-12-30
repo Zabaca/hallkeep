@@ -582,6 +582,12 @@ impl Tx<InOrganization> {
     ) -> Result<Sorted<Member>> {
         let looked = Looked::for_words(filter.search.as_ref());
         let group = filter.group.map(GroupId::as_uuid);
+        // Few have a role: they are looked up first, so that the whole list is not walked for them.
+        let with_role = match filter.role {
+            Some(role) => Some(self.holders(role, among).await?),
+            None => None,
+        };
+        let among = with_role.as_deref().or(among);
         // Planned anew for each question: what is asked for differs, and a connection keeps one plan for all,
         // which reads everybody to find one address.
         let total = sqlx::query_scalar(concat!(
@@ -626,6 +632,21 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         sorted(rows, page.limit, total, read)
+    }
+
+    /// The memberships that have this role, of those in `among` where it is said.
+    async fn holders(&mut self, role: Role, among: Option<&[Uuid]>) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "SELECT h.membership_id FROM membership_roles h
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE h.organization_id = $1 AND r.key = $2
+                AND ($3::uuid[] IS NULL OR h.membership_id = ANY ($3))",
+        )
+        .bind(self.organization())
+        .bind(role.as_str())
+        .bind(among)
+        .fetch_all(self.connection())
+        .await?)
     }
 
     /// Of somebody who has left there is nothing to do any more.
