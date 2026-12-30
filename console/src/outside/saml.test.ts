@@ -1,20 +1,44 @@
 import { describe, expect, test } from "bun:test";
 import { commandOf, type Login, stageOf, whereItLeads } from "./outside.ts";
-import { theirs, withOneMore, without } from "./saml.ts";
+import {
+  type Certificate,
+  NOTHING_SAID,
+  type Server,
+  theirs,
+  toRead,
+  turnsOn,
+  unsaid,
+  whoSet,
+  withOneMore,
+  without,
+} from "./saml.ts";
 
-const certificate = (fingerprint: string) => ({
+const certificate = (
+  fingerprint: string,
+  in_last_try: Certificate["in_last_try"] = null,
+): Certificate => ({
   fingerprint,
-  pem: "",
   ends_at: "2031-02-09T00:00:00Z",
   added_at: "2027-01-10T12:00:00Z",
+  added_by: null,
+  added_on_word_of: null,
+  is_new: true,
+  in_last_try,
+  is_authority: false,
   last_signed_at: null,
 });
 
-const server = {
+const server: Server = {
   our_id: "https://login.example.com/outside/saml/1",
   sign_in_address: "https://sso.northwind.example/sign-in",
   sign_in_host: "sso.northwind.example",
   sign_in_set_at: "2027-01-10T12:00:00Z",
+  sign_in_set_by: null,
+  sign_in_set_on_word_of: null,
+  sign_in_is_new: true,
+  last_try: null,
+  turned_on_at: null,
+  people: [],
   address_attribute: null,
   name_attribute: "cn",
   certificates: [certificate("AA"), certificate("BB")],
@@ -77,5 +101,66 @@ describe("a login by SAML", () => {
         "--title Northwind --sign-in-address https://sso.northwind.example/sign-in " +
         "--name-attribute cn --certificate FILE1 --certificate FILE2",
     );
+  });
+});
+
+// Refusal R69: whoever turns one on is shown what the last try says nothing for, and says that it stays.
+describe("turning a login by SAML on", () => {
+  const tried = (is_address: boolean): Server => ({
+    ...server,
+    certificates: [
+      certificate("AA", "signed"),
+      certificate("BB", "same_key"),
+      certificate("CC", "nothing"),
+    ],
+    last_try: { by: { id: "1", name: "Robin" }, certificate: "AA", name_is_address: is_address },
+  });
+
+  test("asks for a word on each that did not sign, and on names that are addresses", () => {
+    expect(toRead(tried(false)).map((one) => one.fingerprint)).toEqual(["CC", "BB", "AA"]);
+    const kept = { ...NOTHING_SAID, kept: ["CC"] };
+    expect(unsaid(tried(false), NOTHING_SAID)).toContain("each certificate");
+    expect(unsaid(tried(false), kept)).toBeUndefined();
+    expect(unsaid(tried(true), kept)).toContain("email addresses");
+    expect(unsaid(tried(true), { ...kept, addresses: true })).toBeUndefined();
+  });
+
+  test("sends a word on what is asked and on nothing else", () => {
+    const all = { kept: ["AA", "CC", "gone"], addresses: true };
+    expect(turnsOn(tried(false), all)).toEqual({ kept_certificates: ["CC"] });
+    expect(turnsOn(tried(true), all)).toEqual({
+      kept_certificates: ["CC"],
+      names_are_addresses: true,
+    });
+    expect(turnsOn(tried(true), NOTHING_SAID)).toEqual({
+      kept_certificates: [],
+      names_are_addresses: false,
+    });
+  });
+
+  test("says who set something by more than the name that they gave themselves", () => {
+    const person = (id: string, is_you: boolean) => ({
+      id,
+      is_you,
+      name: "Robin Vega",
+      address: "vera@example.com",
+      names_before: ["Vera"],
+      addresses_before: [],
+    });
+    const known = { ...server, people: [person("1", false), person("2", true)] };
+    const by = (kind: "person" | "agent" | "operator", id: string, name: string) => ({
+      kind,
+      id,
+      name,
+    });
+    const robin = "Robin Vega (vera@example.com), before that Vera";
+    expect(whoSet(known, by("person", "1", "Robin Vega"), null)).toBe(robin);
+    expect(whoSet(known, by("person", "2", "Robin Vega"), null)).toBe("you");
+    expect(whoSet(known, by("person", "3", "Ana"), null)).toBe("Ana");
+    const word = { id: "1", name: "Robin Vega" };
+    expect(whoSet(known, by("agent", "9", "watcher"), word)).toBe(
+      `the agent watcher, on the word of ${robin}`,
+    );
+    expect(whoSet(known, null, null)).toContain("audit log");
   });
 });

@@ -1,6 +1,6 @@
 // Ticket 45, part i: a company's own server by SAML is set up in the console. Our values are copied, theirs are read
-// from their metadata before anything is saved, and certificates come and go. Trying it is in journeys/, and nobody
-// turns one on yet.
+// from their metadata before anything is saved, and certificates come and go. An owner turns it on for the list that
+// they read (part h). Trying it is in journeys/.
 
 import type { Page } from "@playwright/test";
 import { beside, held, northwind } from "./console.ts";
@@ -70,7 +70,7 @@ test("a company's own server by SAML is set up, its certificates come and go, an
   await expect(panel).toContainText("Off. Nobody has tried it since it was last changed.");
   expect(await saved()).toEqual({ issuer: THEM, sign_in: SIGN_IN });
   await expect(page.getByRole("link", { name: "Try it with an account of yours" })).toBeVisible();
-  // There is no way to turn it on.
+  // Nobody turns on what nobody tried.
   await expect(page.getByRole("button", { name: /Turn on/ })).toHaveCount(0);
 
   const certificates = panel.getByRole("list", {
@@ -224,4 +224,102 @@ test("who is signed out or shut out by a change is said before it is made", asyn
   await page.getByRole("radio", { name: "Our server uses another one now" }).check();
   await take().click();
   await expect(list.getByRole("listitem")).toHaveCount(0);
+});
+
+// Refusal R69: whoever turns it on tried it themselves, reads who set what, and says what stays. Nothing is ticked for
+// them.
+test("an owner turns it on for the list that they read", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(180_000);
+  const { home } = await northwind(hallkeep, page);
+  const panel = beside(page);
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const made = await page.request.post(at, {
+    headers: { origin: hallkeep.address },
+    data: {
+      kind: "saml",
+      title: "Northwind",
+      issuer: THEM,
+      saml: { sign_in_address: SIGN_IN, certificates: [pair("a").cert, pair("b").cert] },
+    },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { id, saml } = await made.json();
+  const [theirs, other] = saml.certificates.map((one: { fingerprint: string }) => one.fingerprint);
+  const { database } = hallkeep;
+  const rules = JSON.stringify({ methods: ["passkey"], second_step: false });
+  await database`UPDATE organizations SET rules = ${rules}::text::jsonb`;
+  const tries = async (name: string) => {
+    await database`UPDATE outside_logins SET tried_at = now(), tried_name_is_address = true,
+      tried_with = decode(${theirs.replaceAll(":", "")}, 'hex'),
+      tried_by = (SELECT id FROM memberships WHERE name = ${name})`;
+  };
+  // Ana put the other one there.
+  await database.begin(async (all) => {
+    // Who added one is written once, so the walls that hold that stand aside.
+    await all`SET LOCAL session_replication_role = replica`;
+    await all`UPDATE outside_certificates
+      SET added_by_membership = (SELECT id FROM memberships WHERE name = 'Ana Duarte')
+      WHERE fingerprint::bytea = decode(${other.replaceAll(":", "")}, 'hex')`;
+  });
+  const open = () => page.goto(`${home}/settings?open=outside.${id}`);
+  const turnOn = page.getByRole("button", { name: "Turn on Northwind" });
+
+  await tries("Ana Duarte");
+  await open();
+  await expect(panel).toContainText("New, not audited.");
+  await expect(panel).toContainText("Ana Duarte made the last try");
+  await expect(turnOn).toHaveCount(0);
+  await shown(page, "saml-tried-by-another");
+
+  await tries("Robin Vega");
+  await open();
+  const list = panel.getByRole("list", { name: "What it takes answers by" });
+  const [doubted, signed, address] = [0, 1, 2].map((n) => list.getByRole("listitem").nth(n));
+  await expect(doubted).toContainText(other);
+  await expect(doubted).toContainText("nothing shows that it is your server's");
+  await expect(doubted).toContainText(/by Ana Duarte \(.+@.+\)/);
+  await expect(signed).toContainText(theirs);
+  await expect(signed).toContainText("It signed your try.");
+  await expect(signed).toContainText("by you.");
+  await expect(address).toContainText(SIGN_IN);
+  await expect(address).toContainText("by you.");
+  const [stays, addresses] = [
+    page.getByRole("checkbox", { name: "I know this certificate, and it stays" }),
+    page.getByRole("checkbox", { name: /tells people apart by their email address/ }),
+  ];
+  await expect(stays).not.toBeChecked();
+  await expect(addresses).not.toBeChecked();
+  await shown(page, "saml-ready");
+  await turnOn.click();
+  await expect(panel).toContainText("Say of each certificate that did not sign that it stays");
+  await stays.check();
+  await turnOn.click();
+  await expect(panel).toContainText("Say what you do about email addresses");
+  await addresses.check();
+
+  // Somebody changes the list meanwhile. It is read again, and what was ticked for the one before is ticked no more.
+  const add = await page.request.patch(`${at}/${id}`, {
+    headers: { origin: hallkeep.address },
+    data: { saml: { certificates: [theirs, other, pair("c").cert] } },
+  });
+  expect(add.ok(), await add.text()).toBe(true);
+  await tries("Robin Vega");
+  await turnOn.click();
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  const isOn = async () => {
+    const [login] = await database`SELECT disabled_at IS NULL AS is_on FROM outside_logins`;
+    return login?.is_on;
+  };
+  expect(await isOn()).toBe(false);
+  await expect(stays).toHaveCount(2);
+  for (const one of await stays.all()) {
+    await expect(one).not.toBeChecked();
+    await one.check();
+  }
+  await expect(addresses).not.toBeChecked();
+  await addresses.check();
+  await turnOn.click();
+  await expect.poll(isOn).toBe(true);
+  await expect(panel).toContainText("On. People sign in with it.");
+  await expect(turnOn).toHaveCount(0);
 });

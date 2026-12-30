@@ -13,6 +13,7 @@ import { Certificates } from "./SamlCertificates.tsx";
 import { Ours } from "./SamlOurs.tsx";
 import { SamlSettings } from "./SamlSettings.tsx";
 import { Theirs } from "./SamlTheirs.tsx";
+import { TurnOn } from "./TurnOn.tsx";
 
 /** One login by SAML: what each side has to know of the other, the try, and the certificates. */
 export default function Saml({ login, read }: { login: Login; read: Read<Login> }) {
@@ -51,11 +52,7 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
           <p className="soft">{saml.trying.no}</p>
         </Section>
       )}
-      {may && stage === "ready" && (
-        <Section title={saml.notYet.title}>
-          <p>{saml.notYet.says}</p>
-        </Section>
-      )}
+      {may && stage === "ready" && <TurnOn login={login} read={read} />}
       {may && <LetIn login={login} />}
       {login.saml !== null && login.saml.certificates.length > 0 && (
         <Certificates login={login} read={read} may={may} isInUse={isInUse} />

@@ -66,9 +66,34 @@ export const words = {
     no: "If your server shows a page of its own that says no, it does not know Hallkeep yet. Compare our ID there, letter for letter.",
     on: "People sign in by it, and nobody has tried it as it is now.",
   },
-  notYet: {
-    title: "Turn it on",
-    says: "Hallkeep cannot turn on a login by SAML yet. What is set here stays.",
+  on: {
+    notAudited: "New, not audited.",
+    notAuditedMore:
+      "Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If your server can do OpenID Connect, use that.",
+    read: "Read who put each of these here before you turn it on.",
+    list: "What it takes answers by",
+    signed: "It signed your try.",
+    sameKey: "It has the same key as the one that signed your try.",
+    unsigned:
+      "It did not sign your try, so nothing shows that it is your server's. Whoever has its key can come in as anybody who is connected. Take it away below if you do not know it.",
+    authority:
+      "It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.",
+    stays: "I know this certificate, and it stays",
+    address: "People sign in there.",
+    added: (who: string, when: string) => `Added ${when} by ${who}.`,
+    set: (who: string, when: string) => `Set ${when} by ${who}.`,
+    later: "That was after the login was last turned on.",
+    addresses:
+      "Your server tells people apart by their email address. I make sure that an address never goes to somebody else, or I take them out here first.",
+    you: "you",
+    person: (name: string, address: string) => (address === "" ? name : `${name} (${address})`),
+    before: (names: string) => `, before that ${names}`,
+    word: (who: string, person: string) => `${who}, on the word of ${person}`,
+    anothers: (name: string) =>
+      `${name} made the last try, and could have made it with a certificate of their own. So try it yourself, and turn it on then.`,
+    somebody: "Somebody else",
+    sayEach: "Say of each certificate that did not sign that it stays, or take it away below.",
+    sayAddresses: "Say what you do about email addresses that go to somebody else.",
   },
   certificates: {
     title: "Certificates that Hallkeep takes answers by",
