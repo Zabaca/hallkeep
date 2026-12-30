@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Holder, Key, KeyId, KnownServer, Listed, Maker, Management, MembershipId, Mention, Named,
+    OrganizationId, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words,
+    origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -320,6 +321,10 @@ impl Event {
             Self::AppRemoved { for_good, .. } => {
                 (!for_good.is_nothing()).then_some(Risk::LosesForGood)
             }
+            // It can have been open to customers once. Whether their people connected anything is not known here.
+            Self::OutsideLoginRemoved { set_up, .. } => {
+                KnownServer::from_kind(&set_up.kind).map(|_| Risk::LosesForGood)
+            }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
@@ -450,7 +455,6 @@ impl Event {
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
-            | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
             | Self::OutsideLoginRefused { .. }
@@ -2131,6 +2135,18 @@ mod tests {
                 Event::OutsideLoginRemoved {
                     login: google(),
                     set_up: at_google(),
+                },
+                Some(Risk::LosesForGood),
+                admin,
+            ),
+            // Its address was typed, so it was open to nobody else.
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: crate::OutsideLoginNoted {
+                        kind: "open_id".to_owned(),
+                        ..at_google()
+                    },
                 },
                 None,
                 admin,

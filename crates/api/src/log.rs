@@ -935,6 +935,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("loses_for_good", _, _, Some(app)) => {
             Some(format!("remove {app}, with what nobody can make again"))
         }
+        ("loses_for_good", _, _, None) => {
+            Some("remove an outside login, with what people connected".to_owned())
+        }
         ("takes_from_many", ..) => about.count.map(|people| {
             let who = count(people, "person", "people");
             format!("take access from {who}")

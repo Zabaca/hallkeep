@@ -107,7 +107,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody of yours is connected to it or an agent that it let in goes on: by it they are found. It is closed to the customers of every app first, too. What their people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody of yours is connected to it or an agent that it let in goes on: by it they are found. It is closed to the customers of every app first, too. What their people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. For one at Google or GitHub an agent waits for a person, who reads that.")
         .versioned(),
         Route::inside(
             Method::POST,

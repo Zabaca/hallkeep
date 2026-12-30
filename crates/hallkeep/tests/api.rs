@@ -1643,6 +1643,7 @@ async fn the_description_is_true() {
             | "set_leave_date"
             | "take_back_leave_date"
             | "turn_off_outside_login"
+            | "remove_outside_login"
             | "open_outside_login_to_customers"
             | "close_outside_login_to_customers" => &api.console(a.admin.person).await,
             _ => &admin,

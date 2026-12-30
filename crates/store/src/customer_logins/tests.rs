@@ -3,15 +3,16 @@
 
 use hallkeep_core::{
     AppId, AppSessionId, Customers, Decision, KnownServer, Means, MeansChange, Missing,
-    OutsideButton, OutsideLogins, OutsidePeople, Proven, Reason, SessionId, Sessions,
+    OutsideButton, OutsideLogins, OutsidePeople, Proven, Reason, Risk, SessionId, Sessions,
     SignInRefusal, SignedInBy, SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins,
     decide_access, decide_again, decide_fully_signed_in,
 };
 use sqlx::AssertSqlSafe;
 
 use super::*;
+use crate::approvals::waits;
 use crate::customers::tests::{opens_to, shown, signs};
-use crate::manage::tests::inside;
+use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, Member};
 
 const BROWSER: [u8; 32] = [7; 32];
@@ -481,7 +482,13 @@ async fn one_that_is_open_to_customers_is_not_removed() {
     let there = "SELECT count(*) FROM taken_accounts";
     assert_eq!(fixture.database.value(there).await, "1");
     opens(&fixture, a.outside, false).await.unwrap();
+    // Closed, it says nothing any more of what is still there. So an agent waits, and whoever says yes reads that.
+    let agent = agent(store, a, "robot", [91; 32]).await.0;
+    let removed = store.remove_outside_login(&agent, a.outside.id, None).await;
+    assert_eq!(waits(removed).risks, [Risk::LosesForGood].into());
+    assert_eq!(fixture.database.value(there).await, "1");
     assert_eq!(remove().await, Ok(()));
+    assert_eq!(fixture.database.value(there).await, "0");
 }
 
 /// Refusal R60: an account is one person's at all customers of the app together, also after they took it off. What

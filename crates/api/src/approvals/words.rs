@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount, SamlAppBefore,
-    SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time, host_in,
-    saml_place,
+    InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
+    OrganizationId, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
+    host_in, saml_place,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -135,6 +135,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::SignInRulesChanged { .. } => "Change how everyone signs in".to_owned(),
         Event::OutsideLoginTurnedOff { login, .. } => {
             format!("Turn off the outside login {}", short(&login.name))
+        }
+        Event::OutsideLoginRemoved { login, .. } => {
+            format!("Remove the outside login {} for good", short(&login.name))
         }
         Event::OutsideLoginOpened { app, .. } => {
             format!("Let customers of {} sign in elsewhere", short(&app.title))
@@ -1450,10 +1453,19 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app)
         ),
         Event::OutsideLoginClosed { login, app } => format!(
-            "Close the outside login {} to the customers of the app {}. Nobody there comes in by it from then on, and whoever is signed in by it alone is asked to sign in again, by something of their own. How many that are is not known here.",
+            "Close the outside login {} to the customers of the app {}. Nobody there comes in by it from then on, and whoever is signed in by it alone is asked to sign in again, by something of their own. How many that are is not known here. What they connected stays, and counts again if it is opened again, until the login is removed.",
             quoted(&login.name),
             of(app)
         ),
+        Event::OutsideLoginRemoved { login, set_up }
+            if KnownServer::from_kind(&set_up.kind).is_some() =>
+        {
+            format!(
+                "Remove the outside login {}, which leads to {}, with its secret. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            )
+        }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
         }
@@ -2808,6 +2820,26 @@ mod tests {
         assert_eq!(
             will(&empty, &[]),
             "Add the outside login \"Northwind\" by SAML, turned off. It sends nobody anywhere yet. It takes no answers yet."
+        );
+    }
+
+    /// Whoever says yes to the removal reads what goes with it, also when it was closed to all customers just before.
+    #[test]
+    fn removing_an_outside_login_says_what_customers_lose() {
+        let login = Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let set_up = serde_json::json!({ "kind": "google", "lets_in": "everybody" });
+        let set_up = serde_json::from_value(set_up).unwrap();
+        let removed = Event::OutsideLoginRemoved { login, set_up };
+        assert_eq!(
+            in_short(&removed, Risk::LosesForGood, &[]),
+            "Remove the outside login \"Google\" for good"
+        );
+        assert_eq!(
+            will(&removed, &[]),
+            "Remove the outside login \"Google\", which leads to \"Google\", with its secret. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here."
         );
     }
 
