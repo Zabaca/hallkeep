@@ -6554,11 +6554,17 @@
                 "type": "null"
               }
             ]
+          },
+          "login_removed": {
+            "description": "There is no login because that was removed, and not because the person took the account off.",
+            "example": false,
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "login",
+          "login_removed",
           "issuer",
           "address",
           "connected_at"
@@ -28855,7 +28861,8 @@
                       "login": {
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Google"
-                      }
+                      },
+                      "login_removed": false
                     }
                   ]
                 },
@@ -28876,7 +28883,7 @@
     },
     "/api/v1/organizations/{organization}/people/{person}/outside-accounts/{outside_account}": {
       "delete": {
-        "description": "The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.",
+        "description": "The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out of Hallkeep, and every sign-in of this person to an app ends, also one that would outlast signing out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.",
         "operationId": "remove_outside_account",
         "parameters": [
           {
@@ -28919,7 +28926,8 @@
                   "login": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "title": "Google"
-                  }
+                  },
+                  "login_removed": false
                 },
                 "schema": {
                   "$ref": "#/components/schemas/OutsideAccount"
