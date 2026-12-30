@@ -305,7 +305,8 @@ async fn whoever_is_known_shows_the_address_again_where_only_some_can_sign_up() 
     assert_eq!(open.told(&by, theirs).await, Ok(false));
 }
 
-/// Refusal: the domains that an app names keep nobody back who was ended, with something behind a `+` or without.
+/// Refusal: whoever was ended stays out where an app takes certain domains, with something behind a `+` as without.
+/// Whoever is still there is not refused for it.
 #[tokio::test]
 async fn whoever_was_ended_there_stays_out_where_an_app_takes_certain_domains() {
     const TAGGED: &str = "robin+2@example.net";
@@ -339,10 +340,9 @@ async fn whoever_was_ended_there_stays_out_where_an_app_takes_certain_domains() 
     assert_eq!(open.comes(TAGGED).await, SignedUp::HasLeft);
     assert_eq!(open.told(&by, OWN).await, Err(SignedUp::HasLeft));
     assert_eq!(open.as_known(&by, OWN, &keeps).await, SignedUp::HasLeft);
-    assert_eq!(
-        open.comes("noa@example.net").await,
-        SignedUp::Joined(open.into)
-    );
+    for still_there in ["noa@example.net", "noa+2@example.net"] {
+        assert_eq!(open.comes(still_there).await, SignedUp::Joined(open.into));
+    }
 }
 
 /// Refusal: what holds is what is set when they press the button, not what the page said.
