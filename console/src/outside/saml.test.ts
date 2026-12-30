@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { commandOf, type Login, stageOf, whereItLeads } from "./outside.ts";
 import {
+  afterTaking,
   type Certificate,
   NOTHING_SAID,
   type Server,
@@ -24,6 +25,7 @@ const certificate = (
   added_on_word_of: null,
   is_new: true,
   in_last_try,
+  same_key_as: [],
   is_authority: false,
   last_signed_at: null,
 });
@@ -162,5 +164,44 @@ describe("turning a login by SAML on", () => {
       `the agent watcher, on the word of ${robin}`,
     );
     expect(whoSet(known, null, null)).toContain("audit log");
+  });
+});
+
+describe("what is left when a certificate goes", () => {
+  const signed = { ...certificate("AA"), last_signed_at: "2027-01-10T12:00:00Z" };
+  const of = (certificates: Certificate[], twins: string[] = []) => {
+    const others = (one: string) => twins.filter((other) => other !== one);
+    const all = certificates.map((one) => ({
+      ...one,
+      same_key_as: twins.includes(one.fingerprint) ? others(one.fingerprint) : [],
+    }));
+    const saml = { ...server, certificates: all };
+    return { login: login({ saml }), of: (n: number) => all[n] as Certificate };
+  };
+  const unsigned = { isEmpty: false, isUnsigned: true };
+  const fine = { isEmpty: false, isUnsigned: false };
+
+  test("where only one that never signed stays, nobody may come in by it", () => {
+    const two = of([signed, certificate("BB")]);
+    expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(unsigned);
+    expect(afterTaking(two.login, two.of(1), "replaced")).toEqual(fine);
+  });
+
+  test("one with the key that signed takes the server's answers", () => {
+    const two = of([signed, certificate("BB")], ["AA", "BB"]);
+    expect(afterTaking(two.login, two.of(0), "")).toEqual(fine);
+    expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(fine);
+    expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual({
+      isEmpty: true,
+      isUnsigned: false,
+    });
+  });
+
+  test("with a key that may be known every certificate that has it goes", () => {
+    const all = [signed, certificate("BB"), certificate("CC"), certificate("DD")];
+    const four = of(all, ["AA", "BB", "CC"]);
+    expect(afterTaking(four.login, four.of(2), "key_may_be_known")).toEqual(unsigned);
+    expect(afterTaking(four.login, four.of(2), "replaced")).toEqual(fine);
+    expect(afterTaking(four.login, four.of(3), "key_may_be_known")).toEqual(fine);
   });
 });

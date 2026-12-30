@@ -135,6 +135,34 @@ async fn what_a_login_by_saml_cannot_have_is_refused_at_its_field() {
     assert_eq!(refused("POST", &at, address).await, ["address"]);
 }
 
+/// A certificate that stays is named by its fingerprint, in either case of its letters. Of one that the login does not
+/// have it is said that the list was changed, and not that a certificate does not read.
+#[tokio::test]
+async fn a_certificate_that_stays_is_named_by_its_fingerprint() {
+    let (api, admin) = start().await;
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account",
+        "saml": { "certificates": [read["certificates"][0]["pem"]] },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let at = format!("{LOGINS}/{}", login["id"].as_str().unwrap());
+    let there = login["saml"]["certificates"][0].clone();
+    let small = there["fingerprint"].as_str().unwrap().to_lowercase();
+    let kept = json!({ "saml": { "certificates": [format!(" {small} ")] } });
+    let kept = api.patch(&at, kept, &admin).await.good();
+    assert_eq!(kept["saml"]["certificates"], json!([there]));
+
+    let of_none = ["AB"; 32].join(":");
+    let gone = json!({ "saml": { "certificates": [of_none] } });
+    let said = api.patch(&at, gone, &admin).await;
+    assert_eq!(faults(&said)[0].0, "saml.certificates[0]", "{}", said.text);
+    let is_said = "It was changed since you read it: this login has no certificate with that fingerprint now.";
+    assert!(said.text.contains(is_said), "{}", said.text);
+}
+
 /// Refusal R69: which of the two reasons it is decides who is signed out, so nobody is given one.
 #[tokio::test]
 async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
@@ -197,6 +225,18 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         );
     }
     turn("now()").await;
+    // One with the same key goes with it, so each says which that is.
+    let twin = format!(
+        "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT organization_id, login_id, 'twin', key_hash, ends_at FROM outside_certificates
+        WHERE login_id = '{id}'"
+    );
+    api.fixture.database.run(twin).await;
+    let two = api.get(&at, &admin).await.good();
+    let two = two["saml"]["certificates"].as_array().unwrap();
+    let twins: Vec<_> = two.iter().map(|one| &one["fingerprint"]).collect();
+    assert_eq!(two[0]["same_key_as"], json!([twins[1]]));
+    assert_eq!(two[1]["same_key_as"], json!([twins[0]]));
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
     assert_eq!(gone["saml"]["certificates"], json!([]));
@@ -250,6 +290,7 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     // The one of the made-up server is an authority's, and `another` is nothing that could be read.
     assert_eq!(signed["is_authority"], true);
     assert_eq!(other["is_authority"], false);
+    assert_eq!(other["same_key_as"], json!([]));
     let member = a.member.membership.to_string();
     assert_eq!(other["added_by"]["id"], member);
     assert_eq!(saml["last_try"]["certificate"], theirs);
@@ -302,7 +343,8 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     let unknown = turns_on(json!({ "kept_certificates": ["AB:CD"] }), version).await;
     assert_eq!(faults(&unknown)[0].0, "kept_certificates[0]");
     assert_eq!(saml["last_try"]["name_is_address"], true);
-    let kept = json!({ "kept_certificates": [other["fingerprint"]] });
+    let small = other["fingerprint"].as_str().unwrap().to_lowercase();
+    let kept = json!({ "kept_certificates": [small] });
     let said = turns_on(kept, version).await;
     assert_eq!(said.problem(), "outside_login_names_are_addresses");
     let told = said

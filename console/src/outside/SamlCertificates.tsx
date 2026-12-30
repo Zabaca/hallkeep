@@ -12,7 +12,7 @@ import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import type { Login } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
-import { type Certificate, type Change, withOneMore, without } from "./saml.ts";
+import { afterTaking, type Certificate, type Change, withOneMore, without } from "./saml.ts";
 import "../apps/PutInto.css";
 
 const words = saml.certificates;
@@ -68,12 +68,11 @@ export const Certificates = ({
   };
   const isOnly = server.certificates.length === 1;
   const ownerAdds = isInUse && organization.role !== "owner";
-  /** What is to be known before this one goes. */
-  const before = (one: Certificate): string | undefined => {
-    if (isOnly) return ownerAdds ? words.onlyOwnerAdds : undefined;
-    const stay = server.certificates.filter((other) => other.fingerprint !== one.fingerprint);
-    const leavesUnsigned = stay.every((other) => other.last_signed_at === null);
-    return one.last_signed_at !== null && leavesUnsigned ? words.staysUnsigned : undefined;
+  /** What is to be known before this one goes, by why it goes. */
+  const before = (one: Certificate, why: Why): string | undefined => {
+    const after = afterTaking(login, one, why);
+    if (after.isEmpty) return ownerAdds ? words.onlyOwnerAdds : undefined;
+    return after.isUnsigned ? words.staysUnsigned : undefined;
   };
   return (
     <div ref={box}>
@@ -88,7 +87,7 @@ export const Certificates = ({
                 ) : taking === one.fingerprint ? (
                   <Take
                     one={one}
-                    warning={before(one)}
+                    warning={(why) => before(one, why)}
                     take={async (why) => {
                       // The row goes, so the focus goes to the top of the list.
                       const thing = box.current?.closest<HTMLElement>(".leaf-thing");
@@ -172,11 +171,12 @@ const Take = ({
   keep,
 }: {
   one: Certificate;
-  warning: string | undefined;
+  warning: (why: Why) => string | undefined;
   take: (why: Exclude<Why, "">) => Promise<void>;
   keep: () => void;
 }) => {
   const [why, setWhy] = useState<Why>("");
+  const said = warning(why);
   const note = { "": undefined, replaced: words.replacedNote, key_may_be_known: words.knownNote };
   return (
     <div className="stack-tight">
@@ -192,9 +192,9 @@ const Take = ({
           { id: "key_may_be_known", label: words.known },
         ]}
       />
-      {warning !== undefined && (
+      {said !== undefined && (
         <p>
-          <b>{warning}</b>
+          <b>{said}</b>
         </p>
       )}
       <ActionButton

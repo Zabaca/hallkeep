@@ -5993,6 +5993,11 @@ export interface components {
              * @example null
              */
             last_signed_at: string | null;
+            /**
+             * @description The fingerprints of the others that have its key. With `key_may_be_known` they go when it does.
+             * @example []
+             */
+            same_key_as: string[];
         };
         /**
          * @description Why a certificate is taken away.
@@ -22219,7 +22224,8 @@ export interface operations {
                      *                 "in_last_try": "signed",
                      *                 "is_authority": false,
                      *                 "is_new": false,
-                     *                 "last_signed_at": null
+                     *                 "last_signed_at": null,
+                     *                 "same_key_as": []
                      *               }
                      *             ],
                      *             "last_try": {
@@ -22374,7 +22380,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -22491,7 +22498,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -22810,7 +22818,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -22945,7 +22954,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23164,7 +23174,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23364,7 +23375,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23564,7 +23576,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23865,7 +23878,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24079,7 +24093,8 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
-                     *             "last_signed_at": null
+                     *             "last_signed_at": null,
+                     *             "same_key_as": []
                      *           }
                      *         ],
                      *         "last_try": {

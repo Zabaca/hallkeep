@@ -416,6 +416,9 @@ struct TheirCertificateShown {
     /// What the last try shows of it. Null when nobody tried the login since it was changed.
     #[schema(required = true)]
     in_last_try: Option<InTryShown>,
+    /// The fingerprints of the others that have its key. With `key_may_be_known` they go when it does.
+    #[schema(example = json!([]))]
+    same_key_as: Vec<String>,
     /// It says that it may sign other certificates (`CA:TRUE`). Many servers say so of their own. When it is an
     /// authority's, take it out: whoever has the authority's key comes in by it too.
     #[schema(example = false)]
@@ -774,6 +777,12 @@ impl BySamlShown {
                     InTry::SameKey => InTryShown::SameKey,
                     InTry::Nothing => InTryShown::Nothing,
                 }),
+                same_key_as: server
+                    .certificates
+                    .iter()
+                    .filter(|other| other.key == one.key && other.fingerprint != one.fingerprint)
+                    .map(|other| shown_fingerprint(&other.fingerprint))
+                    .collect(),
                 is_authority: setup.is_authority(&one.der),
                 last_signed_at: one.last_signed_at,
             }
@@ -1000,7 +1009,10 @@ fn by_saml(
 ) -> TheirSamlChange {
     let certificate = |value: &Value| {
         let text = text(value)?;
-        let is_it = |one: &&TheirCertificate| shown_fingerprint(&one.fingerprint) == text.trim();
+        // In either case of its letters, as programs print one in each.
+        let is_it = |one: &&TheirCertificate| {
+            shown_fingerprint(&one.fingerprint).eq_ignore_ascii_case(text.trim())
+        };
         if let Some(one) = had.iter().find(is_it) {
             return Ok(one.clone());
         }
@@ -1463,7 +1475,8 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         each(value, MOST_THEIR_CERTIFICATES, fewer, |one| {
             let named = text(one)?.trim();
             let mut all = has.iter();
-            let one = all.find(|one| shown_fingerprint(&one.fingerprint) == named);
+            let one =
+                all.find(|one| shown_fingerprint(&one.fingerprint).eq_ignore_ascii_case(named));
             one.map_or_else(
                 || {
                     wrong(

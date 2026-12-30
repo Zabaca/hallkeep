@@ -2,6 +2,10 @@
 // from their metadata before anything is saved, and certificates come and go. An owner turns it on for the list that
 // they read (part h). Trying it is in journeys/.
 
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { beside, held, northwind } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
@@ -129,6 +133,49 @@ test("a company's own server by SAML is set up, its certificates come and go, an
   await expect
     .poll(async () => (await hallkeep.database`SELECT id FROM outside_logins`).length)
     .toBe(0);
+});
+
+/** Two certificates of one key, as a server makes one anew. */
+function twins() {
+  const dir = mkdtempSync(join(tmpdir(), "hallkeep-journey-"));
+  const [key, cert] = [join(dir, "key"), join(dir, "cert")];
+  const make = (of: string[]) => {
+    execFileSync(
+      "openssl",
+      ["req", "-x509", ...of, "-days", "400", "-subj", "/CN=sso", "-out", cert],
+      {
+        stdio: "ignore",
+      },
+    );
+    return readFileSync(cert, "utf8");
+  };
+  const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  const both = [make([...curve, "-keyout", key]), make(["-new", "-key", key])];
+  rmSync(dir, { recursive: true });
+  return both;
+}
+
+test("of two certificates with one key, the other one takes what the server signs", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const made = await page.request.post(at, {
+    headers: { origin: hallkeep.address },
+    data: { kind: "saml", title: "Northwind", saml: { certificates: twins() } },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { id } = await made.json();
+  await hallkeep.database`UPDATE outside_certificates SET last_signed_at = now()
+    WHERE fingerprint = (SELECT min(fingerprint::bytea) FROM outside_certificates)`;
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  const signed = beside(page).getByRole("listitem").filter({ hasText: "Last signed" });
+  await signed.getByRole("button", { name: /^Take away / }).click();
+  await page.getByRole("radio", { name: "Our server uses another one now" }).check();
+  await expect(signed).toContainText("Nobody is signed out.");
+  await expect(signed).not.toContainText("has never signed anything. Nobody may come in");
 });
 
 // What is said before a press that costs somebody their sign-in, and after somebody else changed the list.

@@ -114,3 +114,26 @@ export const whoSet = (
   }
   return by.id === null ? name : named(server, { id: by.id, name });
 };
+
+/** A name for the key of a certificate, the same for two that have one key. */
+const keyOf = (one: Certificate) => [one.fingerprint, ...one.same_key_as].sort()[0];
+
+/**
+ * What is left once this certificate is taken away. A key that may be known goes with every certificate that has it.
+ * `isUnsigned` says that no key that the server has signed with stays, though one is there now.
+ */
+export const afterTaking = (
+  login: Login,
+  one: Certificate,
+  because: "replaced" | "key_may_be_known" | "",
+): { isEmpty: boolean; isUnsigned: boolean } => {
+  const all = login.saml?.certificates ?? [];
+  const goes = (other: Certificate) =>
+    other.fingerprint === one.fingerprint ||
+    (because === "key_may_be_known" && keyOf(other) === keyOf(one));
+  const stays = all.filter((other) => !goes(other));
+  const signed = new Set(all.filter((other) => other.last_signed_at !== null).map(keyOf));
+  const has = (other: Certificate) => signed.has(keyOf(other));
+  const isEmpty = stays.length === 0;
+  return { isEmpty, isUnsigned: !isEmpty && signed.size > 0 && !stays.some(has) };
+};
