@@ -167,6 +167,8 @@ Where this differs from what is above, this is newer.
 
 - **A line "Your domains"** stands under "Sign-in" for a customer and under Settings for any other organization, and the box that finds things has "Add your domain". The switch is there only for a customer, with who it lets in said beside it. For each domain: what is known of its record in words, the record to copy, "Check now", letting people at it join or no longer, and "Remove", which asks first.
 - Whoever only reads the settings sees the list and the records, and no button.
+- **Stopping a join goes past a full line,** as other changes that take a way in away do.
+- **The limit of what is shown:** no signed answers are asked for, so whoever answers in place of the machine's name servers can make a domain look proven. The guide says it.
 
 ### 6. The cut
 
