@@ -21,10 +21,10 @@ use axum::{Extension, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
-    Acting, Attempt, BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId,
-    OutsideAccount, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideWay,
-    Permission, PersonId, SamlAnswer, SamlCounts, TheirSaml, Try, host_in, outside_saml_answers_at,
-    outside_saml_id, outside_tried_at, shown_fingerprint,
+    Acting, Actor, Attempt, BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom,
+    MembershipId, OrganizationId, OutsideAccount, OutsideLoginId, OutsideLoginSettings,
+    OutsideLoginToTry, OutsideWay, Permission, PersonId, SamlAnswer, SamlCounts, TheirSaml, Try,
+    host_in, outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place, text_print};
 use hallkeep_outside::{
@@ -46,18 +46,19 @@ use crate::approvals::stored_or_missing;
 use crate::coming::Going;
 use crate::hashing::network;
 use crate::outside::{
-    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, leading_nowhere, not_gone, what_is_next,
-    who_here,
+    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, Unsigned, leading_nowhere, not_gone,
+    what_is_next, who_here,
 };
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::Problem;
 use crate::site::{Here, Part};
+use crate::when::day;
 use crate::{App, Storage, coming};
 
 /// Bytes of a form with an answer in it: what a form makes of `+`, `/` and the ends of lines comes on top.
 const LONGEST_FORM: usize = LONGEST_POSTED + 64 * 1024;
 
-/// How many answers are read at once, and how many of them for one network. An honest one takes less than a
+/// How many answers are read at once, and how many of them for one site. An honest one takes less than a
 /// thousandth of a second, and the worst some megabytes.
 const AT_ONCE: usize = 2;
 const AT_ONCE_FOR_ONE: usize = 1;
@@ -120,7 +121,7 @@ impl Reads {
         posted: Arc<Zeroizing<String>>,
         now: OffsetDateTime,
     ) -> Result<Result<Returned, Fault>, Problem> {
-        let turn = self.turns.wait(network(from)).await;
+        let turn = self.turns.wait(site(from)).await;
         let turn = turn.ok_or_else(|| Problem::from(&BUSY))?;
         let (reads, origin) = (self.clone(), origin.to_owned());
         let read = tokio::task::spawn_blocking(move || {
@@ -132,10 +133,19 @@ impl Reads {
     }
 }
 
-/// Whose turn it is to have an answer read, where one network alone cannot have them all.
+/// Whose turn goes by the same line. One place has a /48 of IPv6 (RFC 6177) and with it 65,536 of the networks that
+/// tries are counted by, so a turn for each of those would leave none to others.
+fn site(from: Option<CameFrom>) -> Option<IpAddr> {
+    network(from).map(|network| match network {
+        IpAddr::V6(network) => IpAddr::V6((network.to_bits() >> 80 << 80).into()),
+        network => network,
+    })
+}
+
+/// Whose turn it is to have an answer read, where one site alone cannot have them all.
 struct Turns {
     all: Arc<Semaphore>,
-    /// Those of each network that somebody has or waits for now.
+    /// Those of each site that somebody has or waits for now.
     of_one: Mutex<HashMap<Option<IpAddr>, Arc<Semaphore>>>,
 }
 
@@ -216,6 +226,8 @@ struct TryPage {
     frame: Frame,
     /// The address of the page itself.
     here: String,
+    /// The login as it stands on the page.
+    version: i64,
     title: String,
     our_id: String,
     answers_at: String,
@@ -242,6 +254,7 @@ pub fn page<S: Storage>(
     show(&TryPage {
         frame: Frame::of(here),
         here: outside_tried_at(origin, organization, login.id),
+        version: login.version,
         our_id: outside_saml_id(origin, login.id),
         answers_at: outside_saml_answers_at(origin, login.id),
         found_at: found_at(&login.kind),
@@ -285,7 +298,12 @@ pub async fn go<S: Storage>(
     by: &Acting,
     person: PersonId,
     login: OutsideLoginSettings,
+    seen: Option<i64>,
 ) -> Result<Response, Problem> {
+    // Somebody set another address since the page was shown, and nobody read where that leads.
+    if seen != Some(login.version) {
+        return page(app, here, by.organization(), login);
+    }
     let origin = &here.site.issuer;
     let now = OffsetDateTime::now_utc();
     let ready = app.saml.login(origin, &login);
@@ -379,7 +397,7 @@ async fn answer<S: Storage>(
         StatusCode::PAYLOAD_TOO_LARGE => Problem::TooLong,
         _ => Problem::Unreadable,
     })?;
-    let posted = Arc::new(posted(&form).ok_or(Problem::Unreadable)?);
+    let posted = Arc::new(posted(form).ok_or(Problem::Unreadable)?);
     let read = app
         .saml
         .read(from, &origin, waits.login, posted.clone(), now);
@@ -418,12 +436,15 @@ async fn answer<S: Storage>(
     })
 }
 
-/// The one answer in a form. Of two, each program could take another.
-fn posted(form: &[u8]) -> Option<Zeroizing<String>> {
-    let fields = form_urlencoded::parse(form);
+/// The one answer in a form. Of two, each program could take another. **The form ends here:** while an answer waits for
+/// its turn it is kept once, and never longer than what the room for bodies counts for it (refusal R55).
+#[expect(clippy::needless_pass_by_value, reason = "nobody keeps the form")]
+fn posted(form: Bytes) -> Option<Zeroizing<String>> {
+    let fields = form_urlencoded::parse(&form);
     let mut answers = fields.filter(|(name, _)| name == "SAMLResponse");
     let (_, answer) = answers.next()?;
-    let answer = Zeroizing::new(answer.into_owned());
+    // What was put together a letter at a time can have twice the room that it needs.
+    let answer = Zeroizing::new((*answer).to_owned());
     answers.next().is_none().then_some(answer)
 }
 
@@ -521,12 +542,14 @@ impl Answer {
         &self,
         app: &App<S>,
         said: &Said,
+        tried_by: Option<MembershipId>,
         now: OffsetDateTime,
     ) -> Result<bool, Problem> {
         let counts = SamlCounts {
             assertion: text_print(said.assertion()),
             until: said.remember_until(),
             certificate: said.certificate().fingerprint(),
+            tried_by,
         };
         let taken = app.storage.take_saml_answer(self.value, &counts, now).await;
         taken.map_err(Problem::stored::<S>)
@@ -615,13 +638,14 @@ async fn signs_in<S: Storage>(
         Err(fault) => return coming::not_in(app, here, &way, Some(&going), fault.into()).await,
     };
     // Before anybody is signed in. If the program ends in between, they sign in once more.
-    if !posted.counts(app, &said, now).await? {
+    if !posted.counts(app, &said, None, now).await? {
         return coming::over(here, Theirs::Over);
     }
     let account = OutsideAccount {
         issuer: said.who().issuer().to_owned(),
         subject: said.who().name().to_owned(),
         by_saml: true,
+        signed_by: Some(said.certificate().fingerprint()),
     };
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
     let came_in = coming::came_in(app, (here, &there), &way, &going, &account, came);
@@ -658,12 +682,17 @@ async fn tries<S: Storage>(
         Ok(said) => said,
         Err(fault) => return failed(trouble(fault)),
     };
-    if !posted.counts(app, &said, now).await? {
+    let member = match by.actor() {
+        Actor::Person(member) => Some(member),
+        _ => None,
+    };
+    if !posted.counts(app, &said, member, now).await? {
         return failed(is_over());
     }
+    let signed = said.certificate().fingerprint();
     let tried = app
         .storage
-        .outside_login_tried(&by, login, settings.version, now)
+        .outside_login_tried(&by, login, settings.version, Some(signed), now)
         .await;
     if !tried.map_err(stored_or_missing::<S>)? {
         return failed(is_over());
@@ -680,9 +709,17 @@ async fn tries<S: Storage>(
 fn came(said: &Said, login: &OutsideLoginSettings) -> Came {
     let claims = said.claims();
     let signed = said.certificate().fingerprint();
-    let never = login.kind.saml().into_iter();
-    let never = never.flat_map(|server| &server.certificates);
-    let never = never.filter(|one| one.fingerprint != signed && one.last_signed_at.is_none());
+    let certificates = login.kind.saml().map(|server| &server.certificates[..]);
+    let certificates = certificates.unwrap_or_default();
+    let key = certificates.iter().find(|one| one.fingerprint == signed);
+    let key = key.map(|one| one.key);
+    let others = certificates.iter().filter(|one| one.fingerprint != signed);
+    let others = others.map(|one| Unsigned {
+        fingerprint: shown_fingerprint(&one.fingerprint),
+        has_the_key: Some(one.key) == key,
+        last: one.last_signed_at.as_ref().map(day),
+        tried_by: one.last_tried_by.as_ref().map(|who| who.name.clone()),
+    });
     Came {
         name: claims.name.as_ref().map(|name| name.as_they_say().clone()),
         addresses: claims
@@ -695,9 +732,7 @@ fn came(said: &Said, login: &OutsideLoginSettings) -> Came {
             kind: said.format().map(|kind| kind.as_they_say().clone()),
             is_address: said.is_known_by_address(),
             signed: shown_fingerprint(&signed),
-            never: never
-                .map(|one| shown_fingerprint(&one.fingerprint))
-                .collect(),
+            others: others.collect(),
         }),
         here: who_here(login.lets_in),
         next: what_is_next(login),
@@ -839,24 +874,37 @@ mod tests {
         Ok(read.await?.unwrap_err())
     }
 
-    /// Refusal R68: two are read at once, and one network never has both turns. Whoever waits too long is told so.
+    /// Refusal R55: while it waits for its turn, an answer has the room that is counted for it and no more.
+    #[test]
+    fn an_answer_that_waits_is_no_longer_than_its_form() {
+        for (sent, answer) in [
+            ("QUJD".repeat(5_000), "QUJD".repeat(5_000)),
+            ("%2B%2F+a".repeat(5_000), "+/ a".repeat(5_000)),
+        ] {
+            let form = Bytes::from(format!("SAMLResponse={sent}"));
+            let length = form.len();
+            let kept = posted(form).unwrap();
+            assert_eq!(*kept, answer);
+            assert!(kept.capacity() <= length, "{} of {length}", kept.capacity());
+        }
+        assert!(posted("SAMLResponse=a&SAMLResponse=b".into()).is_none());
+    }
+
+    /// Refusal R68: two are read at once, and one site never has both turns. Whoever waits too long is told so.
     #[tokio::test(start_paused = true)]
-    async fn one_network_leaves_a_turn_to_others() {
+    async fn one_site_leaves_a_turn_to_others() {
         let all = Arc::new(Reads::default());
-        let own = all.turns.wait(network(from("2001:db8::1"))).await.unwrap();
-        for same in ["2001:db8::1", "2001:db8::ffff:0:0:1"] {
+        let own = all.turns.wait(site(from("2001:db8::1"))).await.unwrap();
+        for same in ["2001:db8::1", "2001:db8::ffff:0:0:1", "2001:db8:0:ffff::1"] {
             let told = reads(&all, from(same)).await;
             assert_eq!(told.unwrap_err(), Problem::from(&BUSY), "{same}");
         }
-        for other in [from("2001:db8:0:1::1"), from("192.0.2.1"), None] {
+        for other in [from("2001:db8:1::1"), from("192.0.2.1"), None] {
             assert_eq!(reads(&all, other).await.unwrap(), Fault::UnfitIssuer);
         }
-        let another = all.turns.wait(network(from("192.0.2.1"))).await.unwrap();
+        let another = all.turns.wait(site(from("192.0.2.1"))).await.unwrap();
         // The same address, as a socket of IPv6 has it.
-        assert_eq!(
-            network(from("::ffff:192.0.2.1")),
-            network(from("192.0.2.1"))
-        );
+        assert_eq!(site(from("::ffff:192.0.2.1")), site(from("192.0.2.1")));
         let third = reads(&all, from("192.0.2.2")).await;
         assert_eq!(third.unwrap_err(), Problem::from(&BUSY));
         drop((own, another));

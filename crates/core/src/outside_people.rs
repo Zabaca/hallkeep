@@ -104,6 +104,9 @@ pub struct OutsideAccount {
     pub subject: String,
     /// A server that speaks both ways can call two people the same, one in each.
     pub by_saml: bool,
+    /// The fingerprint of the certificate by which that server said so this time, where it speaks SAML. It is for the
+    /// log, and nobody is found by it.
+    pub signed_by: Option<[u8; 32]>,
 }
 
 impl fmt::Debug for OutsideAccount {
@@ -247,6 +250,14 @@ pub trait OutsidePeople: Storage {
         &self,
         person: PersonId,
     ) -> impl Future<Output = Result<Vec<ConnectedAccount>, Self::Error>> + Send;
+
+    /// Writes down for the login's organization that somebody signed in by it, and by which certificate.
+    fn outside_login_used(
+        &self,
+        login: OutsideLogin,
+        person: PersonId,
+        certificate: [u8; 32],
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down for the login's organization that somebody who belongs there no more came by it. `reference` is
     /// what they were shown.

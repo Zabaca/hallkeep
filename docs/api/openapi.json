@@ -2264,6 +2264,10 @@
             "description": "Whether no letter brings the link, and whether the agent that invited was handed it.",
             "type": "boolean"
           },
+          "certificate": {
+            "description": "Of somebody who came by a server that speaks SAML: the fingerprint of the certificate that signed for them.",
+            "type": "string"
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/Changed"
@@ -2733,6 +2737,7 @@
               "outside_login_turned_on",
               "outside_login_turned_off",
               "outside_login_connected",
+              "outside_login_used",
               "outside_login_disconnected",
               "outside_login_refused",
               "outside_login_failed",
@@ -20050,6 +20055,7 @@
                 "outside_login_turned_on",
                 "outside_login_turned_off",
                 "outside_login_connected",
+                "outside_login_used",
                 "outside_login_disconnected",
                 "outside_login_refused",
                 "outside_login_failed",
@@ -20330,6 +20336,7 @@
                 "outside_login_turned_on",
                 "outside_login_turned_off",
                 "outside_login_connected",
+                "outside_login_used",
                 "outside_login_disconnected",
                 "outside_login_refused",
                 "outside_login_failed",

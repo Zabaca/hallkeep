@@ -479,6 +479,9 @@ pub struct Details {
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
     set_up: Option<OutsideLoginSetUp>,
+    /// Of somebody who came by a server that speaks SAML: the fingerprint of the certificate that signed for them.
+    #[schema(nullable = false)]
+    certificate: Option<String>,
 }
 
 /// How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.
@@ -1376,10 +1379,22 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
         }
-        Event::OutsideLoginConnected { login, address } => format!(
-            "connected an account of theirs at {}{}",
-            login.name,
-            account(address.as_deref())
+        Event::OutsideLoginConnected {
+            login,
+            address,
+            certificate,
+        } => {
+            let signed = certificate.as_ref().map(|one| format!(", signed by the certificate {one}"));
+            format!(
+                "connected an account of theirs at {}{}{}",
+                login.name,
+                account(address.as_deref()),
+                signed.unwrap_or_default()
+            )
+        }
+        Event::OutsideLoginUsed { login, certificate } => format!(
+            "signed in by the outside login {}, signed by the certificate {certificate}",
+            login.name
         ),
         Event::OutsideLoginDisconnected { login, address } => format!(
             "took off the account that they had at {}{}",

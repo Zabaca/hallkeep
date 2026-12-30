@@ -165,6 +165,8 @@ pub struct TheirCertificate {
     pub added_at: Option<OffsetDateTime>,
     /// When an answer was last taken by it.
     pub last_signed_at: Option<OffsetDateTime>,
+    /// In whose try that was. None for somebody who came to sign in.
+    pub last_tried_by: Option<Named<MembershipId>>,
 }
 
 /// What to change of such a server. What is None stays as it is.
@@ -671,13 +673,14 @@ pub trait OutsideLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Writes down that a try went well. False when the login was changed on the way: then it was another one
-    /// that was tried.
+    /// Writes down that a try went well, and the fingerprint of the certificate that signed it, where one did. False
+    /// when the login was changed on the way: then it was another one that was tried.
     fn outside_login_tried(
         &self,
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
+        signed: Option<[u8; 32]>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
@@ -940,6 +943,7 @@ mod tests {
             ends_at: OffsetDateTime::UNIX_EPOCH,
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         }
     }
 

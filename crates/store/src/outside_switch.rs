@@ -1056,7 +1056,7 @@ mod tests {
         let is = is.iter().find(|one| one.id == login).unwrap().version;
         assert!(
             store
-                .outside_login_tried(&admin, login, is, now())
+                .outside_login_tried(&admin, login, is, None, now())
                 .await
                 .unwrap()
         );
@@ -1142,7 +1142,7 @@ mod tests {
         };
         let changed = store.change_outside_login(&admin, login, None, &secret);
         let is = changed.await.unwrap().version;
-        let tried = store.outside_login_tried(&admin, login, is, now());
+        let tried = store.outside_login_tried(&admin, login, is, None, now());
         assert!(tried.await.unwrap());
         assert_eq!(
             says_yes(&owner, &asked.seen, was_read).await,

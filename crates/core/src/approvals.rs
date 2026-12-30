@@ -457,6 +457,7 @@ impl Event {
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginUsed { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. }

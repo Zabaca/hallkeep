@@ -3,10 +3,10 @@
 
 use hallkeep_core::{
     Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, SealedOutsideSecret, TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy,
-    could_bring_in_another,
+    Made, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind,
+    OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
+    OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
+    WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::Called;
+use crate::called::{Called, name_in};
 use crate::error::{Error, Result};
 use crate::organization::expected;
 use crate::scope::{InOrganization, System, Tx};
@@ -236,17 +236,21 @@ impl OutsideLogins for Store {
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
+        signed: Option<[u8; 32]>,
         now: OffsetDateTime,
     ) -> Result<bool> {
         self.change(by, NEEDS, |mut tx, _| async move {
+            let (member, _) = who(by.actor());
             let title: Option<Called> = sqlx::query_scalar(
-                "UPDATE outside_logins SET tried_at = $4
+                "UPDATE outside_logins SET tried_at = $4, tried_by = $5, tried_with = $6
                 WHERE organization_id = $1 AND id = $2 AND version = $3 RETURNING title::text",
             )
             .bind(tx.organization())
             .bind(login.as_uuid())
             .bind(version)
             .bind(now)
+            .bind(member)
+            .bind(signed.map(|signed| signed.to_vec()))
             .fetch_optional(tx.connection())
             .await?;
             let Some(Called(name)) = title else {
@@ -326,6 +330,17 @@ fn who(by: Actor) -> (Option<Uuid>, Option<Uuid>) {
         Actor::Agent(agent) => (None, Some(agent.as_uuid())),
         Actor::Operator | Actor::System => (None, None),
     }
+}
+
+/// A member by the two columns that name one, or None where there is none.
+fn member(row: &PgRow, id: &str, name: &str) -> Result<Option<Named<MembershipId>>> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>(id)? else {
+        return Ok(None);
+    };
+    Ok(Some(Named {
+        id: MembershipId::from_uuid(id),
+        name: name_in(row, name)?,
+    }))
 }
 
 /// Another login that leads to the same server is nothing that a program can know beforehand.
@@ -410,9 +425,12 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         let rows = sqlx::query(
-            "SELECT login_id, certificate, fingerprint::bytea, key_hash::bytea, ends_at, added_at, last_signed_at
-            FROM outside_certificates WHERE organization_id = $1 AND login_id = ANY ($2)
-            ORDER BY added_at, fingerprint",
+            "SELECT c.login_id, c.certificate, c.fingerprint::bytea, c.key_hash::bytea, c.ends_at, c.added_at,
+                c.last_signed_at, c.last_tried_by, t.name::text AS tried_name
+            FROM outside_certificates c
+            LEFT JOIN memberships t ON t.organization_id = c.organization_id AND t.id = c.last_tried_by
+            WHERE c.organization_id = $1 AND c.login_id = ANY ($2)
+            ORDER BY c.added_at, c.fingerprint",
         )
         .bind(self.organization())
         .bind(by_saml)
@@ -431,6 +449,7 @@ impl Tx<InOrganization> {
                 ends_at: row.try_get("ends_at")?,
                 added_at: row.try_get("added_at")?,
                 last_signed_at: row.try_get("last_signed_at")?,
+                last_tried_by: member(&row, "last_tried_by", "tried_name")?,
             });
         }
         Ok(())
@@ -560,7 +579,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("change_outside_login", done).await;
     let is = store.outside_logins(by).await;
     let version = is.map_or(0, |is| is.last().map_or(0, |login| login.version));
-    let done = store.outside_login_tried(by, new.id, version, now).await;
+    let done = store
+        .outside_login_tried(by, new.id, version, None, now)
+        .await;
     walk.did("outside_login_tried", done).await;
     // One that is there also when none could be made.
     let there = walk.side.outside.id;
@@ -669,7 +690,7 @@ mod tests {
         assert_eq!(changed.lets_in, LetsIn::Everybody);
         assert!(
             store
-                .outside_login_tried(&by, new.id, changed.version, now)
+                .outside_login_tried(&by, new.id, changed.version, None, now)
                 .await
                 .unwrap()
         );
@@ -688,6 +709,7 @@ mod tests {
             ends_at: datetime!(2031-02-09 12:00 UTC),
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         }
     }
 
@@ -1028,7 +1050,7 @@ mod tests {
                 .version;
             assert!(
                 store
-                    .outside_login_tried(&by, id, version, now)
+                    .outside_login_tried(&by, id, version, None, now)
                     .await
                     .unwrap()
             );
@@ -1038,7 +1060,7 @@ mod tests {
                 .unwrap();
             assert_eq!(is.tried_at.is_some(), still, "{change:?}");
             // Whoever set off before the change and comes back after it tried another login.
-            let late = store.outside_login_tried(&by, id, version, now).await;
+            let late = store.outside_login_tried(&by, id, version, None, now).await;
             assert_eq!(late, Ok(false), "{change:?}");
         }
         // The switch by which part 2 turns it on leaves the word standing.
@@ -1050,7 +1072,7 @@ mod tests {
             .unwrap()
             .version;
         store
-            .outside_login_tried(&by, id, version, now)
+            .outside_login_tried(&by, id, version, None, now)
             .await
             .unwrap();
         let switch = format!("UPDATE outside_logins SET disabled_at = NULL WHERE id = '{id}'");
@@ -1135,7 +1157,9 @@ mod tests {
         let refused = NotAllowed::Permission;
         let found = store.outside_login_to_try(&member, new.id).await;
         assert_eq!(found, Err(refused.into()));
-        let tried = store.outside_login_tried(&member, new.id, 0, now).await;
+        let tried = store
+            .outside_login_tried(&member, new.id, 0, None, now)
+            .await;
         assert_eq!(tried, Err(refused.into()));
         let added = store.add_outside_login(&member, &google(), None, now).await;
         assert_eq!(added, Err(refused.into()));

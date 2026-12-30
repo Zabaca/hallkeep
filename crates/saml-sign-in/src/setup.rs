@@ -195,6 +195,7 @@ fn theirs(certificate: &Certificate) -> Result<TheirCertificate, Refusal> {
         ends_at: certificate.ends()?,
         added_at: None,
         last_signed_at: None,
+        last_tried_by: None,
     })
 }
 

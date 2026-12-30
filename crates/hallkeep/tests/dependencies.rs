@@ -158,6 +158,55 @@ fn a_forbidden_or_unlisted_crate_is_reported() {
     );
 }
 
+/// What a lock file has: each package by its name, with its version and what it hashes to.
+fn locked(text: &str) -> Vec<(&str, [&str; 2])> {
+    let packages = text.split("[[package]]\n").skip(1);
+    packages
+        .map(|package| {
+            let value = |name: &str| {
+                let mut lines = package.lines();
+                let value = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(" = "));
+                value.unwrap_or_default().trim_matches('"')
+            };
+            (value("name"), [value("version"), value("checksum")])
+        })
+        .collect()
+}
+
+/// Those that both have, and the fuzzers in another version than the program.
+fn tried_otherwise(program: &str, fuzzers: &str) -> Vec<String> {
+    let program = locked(program);
+    let is_known = |name: &str| program.iter().any(|(known, _)| *known == name);
+    let others = locked(fuzzers).into_iter();
+    others
+        .filter(|one| is_known(one.0) && !program.contains(one))
+        .map(|(name, [version, _])| format!("{name} {version}"))
+        .collect()
+}
+
+/// `fuzz/` is a workspace of its own with a lock file of its own. What a night found nothing in says something of the
+/// program only when both are built of the same. Set one right with `cargo update --manifest-path fuzz/Cargo.toml
+/// <name> --precise <version>`.
+#[test]
+fn the_nights_try_the_versions_that_the_program_has() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let (program, fuzzers) = (read("Cargo.lock"), read("fuzz/Cargo.lock"));
+    assert!(locked(&fuzzers).iter().any(|(name, _)| *name == "samael"));
+    assert_eq!(tried_otherwise(&program, &fuzzers), Vec::<String>::new());
+
+    let package = |name: &str, version: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nchecksum = \"{version}\"\n\n"
+        )
+    };
+    let program =
+        package("samael", "0.1.0") + &package("rand", "0.8.6") + &package("rand", "0.9.4");
+    let fuzzers =
+        package("samael", "0.1.1") + &package("rand", "0.9.4") + &package("arbitrary", "1.0.0");
+    assert_eq!(tried_otherwise(&program, &fuzzers), ["samael 0.1.1"]);
+}
+
 /// What the decisions in `core` read through. Whoever implements one of these could make up the rows
 /// and with them a `Granted`, or an `Everybody` with somebody missing, so only the store does.
 const JUDGED: [&str; 3] = ["AccessStorage", "EverybodyStorage", "KeyStorage"];

@@ -106,6 +106,17 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
     assert_eq!(who(all, &came).await, Some(is));
     assert_eq!(location(&came), format!("{ISSUER}/"));
 
+    // Refusal R69: the log of the organization says by which certificate they came, each time and as they connected it.
+    let signed = &saml.key.certificate.fingerprint;
+    let signed = hallkeep_core::shown_fingerprint(signed);
+    let by = format!(
+        "SELECT string_agg(kind, ' ' ORDER BY id) FROM audit_log WHERE organization_id = '{}'
+            AND actor_id = '{}' AND details->>'certificate' = '{signed}'",
+        a.organization, a.member.membership
+    );
+    let by = all.fixture.database.value(by).await;
+    assert_eq!(by, "outside_login_connected outside_login_used");
+
     // They do not belong there any more.
     let ends = end_membership(&all.fixture.store, &all.by, a.member.membership);
     ends.await.unwrap();
@@ -147,6 +158,10 @@ async fn somebody_invited_joins_by_saml_and_comes_back_as_themselves() {
     let row = format!("{row} '{kim}'");
     assert_eq!(all.fixture.database.value(row).await, "Robin-0042 t");
     assert_eq!(who(all, &comes(&saml, &stranger()).await).await, Some(kim));
+    let by =
+        "SELECT string_agg(kind, ' ' ORDER BY id) FROM audit_log WHERE details ? 'certificate'";
+    let by = all.fixture.database.value(by).await;
+    assert_eq!(by, "outside_login_connected outside_login_used");
 }
 
 /// Refusal R68: an answer that holds is worth nothing in another browser, and nothing is ended by whoever tries it

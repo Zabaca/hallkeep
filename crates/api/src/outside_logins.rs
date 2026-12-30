@@ -643,7 +643,7 @@ fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<No
         notes.push(Note::new(
             "server_missing",
             format!("Not here yet of the other server: {}.", words.join(", ")),
-            format!("{found_at} Then give {}, with {at}. \"POST .../outside-logins/metadata\" reads all three from the other server's own metadata.", fields.join(", ")),
+            format!("{found_at} Then give {}, with {at}. \"POST /api/v1/organizations/{{organization}}/outside-logins/metadata\" reads all three from the other server's own metadata.", fields.join(", ")),
         ));
     }
     for (first, one) in server.certificates.iter().enumerate() {
@@ -1414,6 +1414,7 @@ mod tests {
             ends_at: OffsetDateTime::UNIX_EPOCH,
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         };
         let told = |certificates| {
             let server = TheirSaml {
@@ -1452,6 +1453,7 @@ mod tests {
             ends_at: OffsetDateTime::UNIX_EPOCH,
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         }];
         let (code, detail, _) = told(&server);
         assert_eq!(code, "server_missing");

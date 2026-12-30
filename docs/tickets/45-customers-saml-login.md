@@ -186,12 +186,12 @@ Built 2026-12-29. Whoever goes on with a login by SAML comes back signed in for 
 | | |
 |---|---|
 | An honest answer beside 0, 1, 4, 20 and 60 networks that post three at a time without end, on a Mac | at most 38, 172, 51, 164 and 503 ms; none of 25 was told to come again |
-| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted |
+| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted. **Beside sign-ins by password up to 246 MiB,** as a reader measured afterwards |
 | One such answer | 18 ms of a processor, the worst kind |
 
-Each network has one place in the line, so the wait grows with the networks: 3 seconds, after which somebody is told that many are signing in, would take some 350 of them at that speed.
+Each network has one place in the line, so the wait grows with the networks. Somebody waits 3 seconds, and is told then that many are signing in. **A reader saw that from 110 networks on;** the 350 that stood here were reckoned from the speed alone. Since 45g the line goes by the site, which for IPv6 is a /48.
 
-**Not done, or not checked:** no real server and no real browser; that is 45f's. Memory while passwords are checked too was not measured. Whether networks of IPv6, of which one machine can have many, need a tighter limit was not looked at.
+**Not done, or not checked:** no real server and no real browser; that is 45f's.
 
 ## Result of 45f-1, real servers and the guide
 

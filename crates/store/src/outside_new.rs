@@ -6,6 +6,7 @@
 use hallkeep_core::{
     Actor, Connected, Event, InvitedThere, JoinsBy, LetsIn, MayJoin, Method, Named, NewByAccount,
     OrganizationId, OutsideAccount, OutsideNew, PersonId, ShownCode, StaysOut, UnknownAccount,
+    shown_fingerprint,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -291,8 +292,12 @@ impl Tx<InOrganization> {
             }
         }
         let address = new.their_address.map(str::to_owned);
-        tx.record(actor, &Event::OutsideLoginConnected { login, address })
-            .await?;
+        let event = Event::OutsideLoginConnected {
+            login,
+            address,
+            certificate: new.account.signed_by.map(|one| shown_fingerprint(&one)),
+        };
+        tx.record(actor, &event).await?;
         Ok((tx, Ok(())))
     }
 
