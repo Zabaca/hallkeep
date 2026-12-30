@@ -39,6 +39,24 @@ export const words = {
   saying: "Saying yes…",
   said: (name: string) => `The yes about ${whose(name)} account is kept. It is being done.`,
   saidAll: (n: number) => `The yes to these ${count.format(n)} accounts is kept. It is being done.`,
+  notTheirsToo: {
+    trigger: "It is not theirs",
+    ask: (name: string) => `Is this not ${whose(name)} account?`,
+    stays: (name: string, app: string) =>
+      `The account stays in ${app} as it is, also when ${name} leaves.`,
+    staysOf: (name: string, app: string) =>
+      `The account stays in ${app} as it is, though ${name} has lost ${app}.`,
+    again: (name: string) =>
+      `You are asked again only when something else in it points to ${name}.`,
+    noOther: (name: string) =>
+      `No other account is made for ${name} as long as this one has their address.`,
+    nothing: (app: string) => `Nothing is done in ${app}.`,
+    yes: (name: string) => `Yes, it is not ${whose(name)}`,
+    no: "Go on asking",
+    busy: "Saying so…",
+    said: (name: string) => `It is kept that this is not ${whose(name)} account.`,
+    gone: "So your question about it was closed, and nothing was said of the account.",
+  },
   forGood: "Whatever is in it goes with it, and nothing brings it back.",
   lost: (name: string, app: string, at: string, group: string | null) =>
     `${name} lost ${app} ${at}${group === null ? "" : `, with the group ${group}`}.`,
@@ -65,6 +83,8 @@ export const words = {
   },
   closed: "It is turned off.",
   notTheirs: (name: string) => `not known as ${whose(name)}`,
+  /** Where the API does not say what is known as theirs: it can be one of theirs from before. */
+  notHere: (name: string) => `not ${whose(name)} address here`,
   ofOthers: (names: string[]) => `it is ${list.format(names.map(whose))}`,
   invited: "somebody is invited by it",
   after: "What a yes changes in it",
@@ -105,6 +125,7 @@ export const words = {
     whose: (name: string, address: string | null) =>
       address === null ? name : `${name}, ${address}`,
     nobody: "An account without a name",
+    saidNotTheirs: (whose: string) => `${whose}. Somebody had said that this account is not theirs`,
     more: (n: number) =>
       n === 1
         ? "1 more, who stands in the list behind this"
@@ -117,8 +138,9 @@ export const words = {
     gone: "What would be deleted has changed, so the question about it was closed. Nothing was deleted by it.",
     yes: "Yes, delete for good",
     no: "Delete nothing",
-    said: "Somebody said yes to deleting these. It is being done.",
-    old: "They had their yes already, or it is not what would be done any more. Read the accounts again to see.",
+    said: (n: number, at: string) =>
+      `Somebody said yes ${at} to deleting ${n === 1 ? "1 account" : `${count.format(n)} accounts`} for good.`,
+    old: "It is not what would be deleted any more. Read the accounts again to see.",
   },
 
   workspace: {
@@ -133,11 +155,25 @@ export const words = {
     },
     from: (app: string, own: string, deletes: boolean) =>
       `From then on, the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking, also if somebody outside ${own} uses it.`,
+    /** To whoever is no owner. */
+    ownersWait: (n: number) =>
+      n === 1
+        ? "1 account of an owner waits, and waits on after this."
+        : `${count.format(n)} accounts of owners wait, and wait on after this.`,
+    ownersStay: "The accounts of owners are still asked about. For those, an owner has to say it.",
     yes: (own: string) => `Yes, only ${own} uses it`,
     no: "Go on asking",
     busy: "Saying so…",
     said: (own: string, app: string, deletes: boolean) =>
       `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking.`,
+    /** Until an owner says it too. */
+    notForOwners: (n: number) => {
+      const wait = n === 0 ? "" : n === 1 ? " 1 waits now." : ` ${count.format(n)} wait now.`;
+      return `It was not an owner who said so, so the accounts of owners are still asked about.${wait}`;
+    },
+    ownersToo: "Say it as an owner",
+    fromOwners: (app: string, own: string, deletes: boolean) =>
+      `From then on, the account of an owner who loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking too, also if somebody outside ${own} uses it.`,
     back: "Ask about each again",
     takingBack: "Taking it back…",
   },

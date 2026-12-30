@@ -4,6 +4,8 @@ import {
   alikeTo,
   askedOf,
   byName,
+  hasTheirAddress,
+  isAboveTheirRole,
   placeOf,
   questionOf,
   rowOf,
@@ -20,6 +22,7 @@ const one = (name: string, more: Partial<Waiting> = {}): Waiting => ({
   answer: "theirs",
   alone: false,
   may_answer: true,
+  may_say_not_theirs: true,
   needs_role: "admin",
   had_by: null,
   others: [],
@@ -101,12 +104,53 @@ test("a refusal names people, and not their ids", () => {
   expect(byName(problem, [one("Kim"), one("Ana")]).detail).toBe("It stays for: Kim, Ana.");
 });
 
-test("in an account that changes hands each address is marked that is not theirs here", () => {
+test("their address is looked for in all that the account is known by", () => {
+  const mia = one("Mia");
+  const account = {
+    id: "1",
+    external_id: null,
+    name: "M",
+    user_name: "m",
+    addresses: [],
+    open: true,
+  };
+  const has = (address: string | null, more: object) =>
+    hasTheirAddress({
+      ...mia,
+      address,
+      step: { ...mia.step, account: { ...account, ...more } } as Waiting["step"],
+    });
+  expect(has("mia@example.com", {})).toBe(false);
+  expect(has("mia@example.com", { addresses: ["Mia@Example.com"] })).toBe(true);
+  expect(has("mia@example.com", { user_name: "mia@example.com" })).toBe(true);
+  expect(has(null, { user_name: "" })).toBe(false);
+});
+
+test("a higher role is named only where it could answer", () => {
+  const mia = one("Mia");
+  const none = { answer: null, may_answer: false, may_say_not_theirs: false } as const;
+  const account = {
+    id: "1",
+    external_id: null,
+    name: "M",
+    user_name: "m",
+    addresses: [],
+    open: true,
+  };
+  const names = { ...mia.step, account } as Waiting["step"];
+  const of = { ...mia.step, account: null } as Waiting["step"];
+  expect(isAboveTheirRole({ ...mia, ...none, step: names })).toBe(true);
+  expect(isAboveTheirRole({ ...mia, ...none, step: of })).toBe(false);
+  expect(isAboveTheirRole({ ...mia, ...none, step: names, may_say_not_theirs: true })).toBe(false);
+  expect(isAboveTheirRole({ ...mia, ...none, answer: "theirs", step: names })).toBe(true);
+});
+
+test("in an account that changes hands an address is not said to be unknown, only that it is another one", () => {
   const kim = one("Kim", { answer: "hand_over", had_by: who("Robin") });
   const robin = { name: "Robin", address: "robin@example.com" };
   expect(strangeIn(kim, "Kim@example.com", robin)).toBeUndefined();
-  expect(strangeIn(kim, "robin@example.com", robin)).toBe("not known as Kim's, it is Robin's");
-  expect(strangeIn(kim, "desk@example.org", robin)).toBe("not known as Kim's");
+  expect(strangeIn(kim, "robin@example.com", robin)).toBe("not Kim's address here, it is Robin's");
+  expect(strangeIn(kim, "desk@example.org", robin)).toBe("not Kim's address here");
   // Of any other the API says itself what is not theirs, and an address of before is theirs.
   expect(strangeIn(one("Kim"), "kim.before@example.com")).toBeUndefined();
 });

@@ -9,7 +9,7 @@ import { moment } from "../../people/moment.ts";
 import { useKept, useWasKept } from "../../save/use-kept.ts";
 import { words } from "./Accounts.words.ts";
 import { ConnectionForm, draftOf } from "./ConnectionForm.tsx";
-import { type Deleted, Deletions } from "./Deletions.tsx";
+import { Deletions } from "./Deletions.tsx";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
 import { Questions } from "./Questions.tsx";
@@ -161,8 +161,6 @@ const Connected = ({
   useNowAndThen(isReading ? SOON : isDoing ? LATER : undefined, () =>
     Promise.all([read.fresh(), look.fresh()]),
   );
-  /** By the preview: what came of the yes to its deletions, which the preview itself does not say. */
-  const [deleted, setDeleted] = useState<Deleted>();
   const gone = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (isGone) moveFocus(gone.current);
@@ -188,17 +186,7 @@ const Connected = ({
             look={look}
             deletions={
               now_.last !== null && (
-                <Deletions
-                  is={is}
-                  last={now_.last}
-                  look={look}
-                  deleted={deleted}
-                  onDeleted={(what) => {
-                    setGone(false);
-                    setDeleted(what);
-                  }}
-                  onGone={() => setGone(true)}
-                />
+                <Deletions is={is} last={now_.last} look={look} setGone={setGone} />
               )
             }
           />

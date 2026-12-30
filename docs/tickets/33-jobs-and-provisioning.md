@@ -764,11 +764,8 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
-- After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
 - While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
 - A double click on what opens a dialog can land on a button of that dialog. That is so of all dialogs of the console, and is not mended here.
-- "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.
 
@@ -795,6 +792,28 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - A `lines` or `waiting` list says no reason why somebody is asked about: the API keeps that with the account, and gives a key neither. A person who allows a key's yes is shown the account.
+
+## Result of 33g-2b
+
+**There is:** "It is not theirs" beside the yes, in every question about one account, whether or not it takes a yes. A dialog says before what comes of it. The preview has the line "1 person's address is taken by an account that is not theirs", with what to do. A yes to deletions stands there with its time, also for whoever comes later, and no second one is offered.
+
+**Decided here**
+
+- **The dialog names the address** only where the account has the address that this person has here, and they are to have one: else nothing hinders another account.
+- **Of whoever has lost the app** it says that the account stays though they have lost it. "Also when they leave" would be late.
+- **A dialog where nothing is lost says "What comes of it"** (`isLoss` of `Confirm`). The one on whose the workspace is has it too.
+- **Whose role it takes** is said also of a question without a yes, since "It is not theirs" takes the same role.
+- **The log calls an answer an answer:** "A question about someone's account in an app was answered", since it is no yes any more in each case.
+- **The dialog is about the account that it was opened on.** When that is not what is asked any more, it closes, and the page says that nothing was said of the account. The next question does not come into it.
+- **A second click counts for it as for a yes:** where the next question takes the place of the last, its button opens nothing for half a second.
+- **In an account that goes from another system or person to somebody,** an address is called "not Kim's address here", and no more "not known as Kim's". The API says of such a question nothing about any address, also not which was theirs before.
+- **An admin's word on the workspace leaves out the accounts of owners.** The dialog says so to whoever is no owner, with how many wait now. Afterwards the page says that it was not an owner who said so, with how many wait, and an owner can say it on top there, after reading how many that closes.
+- **What somebody had said of an account stands on its line of a preview:** "Somebody had said that this is not Ana Duarte's account", and that a yes takes it back where one is asked for. The dialog that deletes says it by the name too. A yes to a long preview does not say how many there are: they stand in the numbers that open.
+
+**Known**
+
+- What the app has refused is none of the questions, so "It is not theirs" is not offered there, though the API takes it.
+- The page has no way back from "It is not theirs". A later yes takes it back only when the question comes again.
 
 ## Result of 33e-3
 

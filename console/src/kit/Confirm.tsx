@@ -30,6 +30,7 @@ export const Confirm = ({
   waits = false,
   unless,
   unread,
+  isLoss = true,
   onGone,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
@@ -54,6 +55,8 @@ export const Confirm = ({
   unless?: { code: string; label: string; note: string };
   /** Why what goes could not be read, so that a yes that waits for it says why, with another try. */
   unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
+  /** Not where nothing goes, and it only cannot be taken back or reaches further than it seems. */
+  isLoss?: boolean;
   /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
   onGone?: () => void;
 }) => {
@@ -95,7 +98,7 @@ export const Confirm = ({
         <Modal className="modal">
           <Dialog role="alertdialog" className="dialog">
             <Heading slot="title">{title}</Heading>
-            <p>{words.lost}</p>
+            <p>{isLoss ? words.lost : words.comes}</p>
             <ul className="lost">
               {lost.map((item) => (
                 <li key={item}>{item}</li>
