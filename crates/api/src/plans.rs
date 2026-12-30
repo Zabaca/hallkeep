@@ -207,7 +207,7 @@ pub struct PlannedChange {
     #[schema(value_type = String, example = "change")]
     does: hallkeep_core::Does,
     /// What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,
-    /// `app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.
+    /// `app_secret`, `app_role`, `access`, `front_check`, `proxy_key` or `outside_login`.
     #[schema(value_type = String, example = "group")]
     kind: hallkeep_core::Kind,
     /// The setting in the file.

@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use tokio::task::JoinSet;
 
 use super::Part;
-use crate::{APPS, Api, As, HERE, Said, asked, leaves};
+use crate::{APPS, Api, As, Asked, HERE, Said, asked, etag, leaves};
 
 pub const PART: Part = Part {
     needs: "
@@ -187,6 +187,9 @@ async fn whoever_changes_what_a_file_sets_is_told() {
     let mut routes = table::<Store>();
     routes.retain(|route| of_files.contains(route.id));
     let order = [
+        // Turned off by then, so that it can be.
+        "change_outside_login",
+        "remove_outside_login",
         "remove_access",
         "take_role",
         "remove_app_role",
@@ -203,7 +206,9 @@ async fn whoever_changes_what_a_file_sets_is_told() {
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
-            "let_people_sign_up" => &api.console(a.admin.person).await,
+            "let_people_sign_up" | "turn_off_outside_login" | "remove_outside_login" => {
+                &api.console(a.admin.person).await
+            }
             _ => &owner,
         };
         let said = api.ask(&route.method, &asked, by).await;
@@ -219,7 +224,7 @@ async fn whoever_changes_what_a_file_sets_is_told() {
             said.text
         );
         let told = said.header("hallkeep-warning");
-        if ["add_group", "add_app"].contains(&route.id) {
+        if ["add_group", "add_app", "add_outside_login"].contains(&route.id) {
             assert_eq!(told, "", "{}: no file sets what is new", route.id);
         } else {
             assert!(
@@ -742,7 +747,8 @@ async fn an_exported_file_says_what_is_not_in_it() {
         "people and their invitations",
         "agents and keys",
         "offers",
-        "outside logins",
+        "the secrets of outside logins",
+        "\"hallkeep outside-login set\"",
         "\"hallkeep mail show\"",
     ] {
         assert!(text.contains(part), "{part}\n{text}");
@@ -1686,4 +1692,260 @@ async fn a_template_changes_nothing_of_an_app_that_is_there() {
     assert_eq!(after["title"], "Said");
     assert_eq!(after["oidc"], before["oidc"]);
     assert_eq!(after["launch_address"], before["launch_address"]);
+}
+
+const LOGINS: &str = "/api/v1/organizations/org-a/outside-logins";
+
+/// The outside login of this title.
+async fn login(api: &Api, title: &str, by: &As) -> Value {
+    let all = api.get(LOGINS, by).await.good();
+    let mut all = all["logins"].as_array().unwrap().iter();
+    let found = all.find(|one| one["title"] == title);
+    found.unwrap_or_else(|| panic!("no {title}")).clone()
+}
+
+/// The part of an exported file from this heading to the end of what belongs to it.
+fn part_of<'a>(text: &'a str, heading: &str) -> &'a str {
+    let at = text.find(&format!("[{heading}]")).unwrap();
+    let rest = &text[at..];
+    let inside = format!("\n[{heading}.");
+    let mut ends = rest.match_indices("\n[").map(|(end, _)| end);
+    let end = ends.find(|end| !rest[*end..].starts_with(&inside));
+    &rest[..end.unwrap_or(rest.len())]
+}
+
+/// Each kind as a file has it, and in the export with all that it is but the secret. The same file asks nobody for
+/// anything the second time.
+#[tokio::test]
+async fn a_file_sets_up_outside_logins_and_its_export_says_them() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let before = api.exported(&owner).await;
+    // The one that is there has a certificate that reads.
+    let sso = part_of(&before, "outside_logins.\"Northwind\"");
+    let certificates = sso.split("certificates = ").nth(1).unwrap();
+    let certificates = certificates.split(']').next().unwrap();
+    let text = format!(
+        "[outside_logins.\"Company at Google\"]
+kind = \"google\"
+client_id = \"hallkeep\"
+only_domain = \"Northwind.example\"
+lets_in = \"everybody\"
+[outside_logins.GitHub]
+kind = \"github\"
+enabled = false
+[outside_logins.\"Example login\"]
+kind = \"open_id\"
+issuer = \"https://login.northwind.example\"
+only_with = {{ claim = \"department\", is = \"sales\" }}
+[outside_logins.\"Example by SAML\"]
+kind = \"saml\"
+issuer = \"https://sso.northwind.example/metadata\"
+[outside_logins.\"Example by SAML\".saml]
+sign_in_address = \"https://sso.northwind.example/sign-in\"
+certificates = {certificates}]
+name_attribute = \"displayName\"
+"
+    );
+    let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
+    assert_eq!(plan["changes"].as_array().unwrap().len(), 4, "{plan}");
+    assert_eq!(plan["takes_away"], false, "{plan}");
+    let says = plan["changes"][0]["says"].as_str().unwrap();
+    assert_eq!(
+        says,
+        "Add the outside login \"Company at Google\", turned off: kind is \"google\"; client_id is \"hallkeep\"; only_domain is \"northwind.example\"; lets_in is \"everybody\"."
+    );
+    for code in ["outside_login_to_be_tried", "everybody_joins"] {
+        assert!(codes(&plan).contains(&code), "{code} {plan}");
+    }
+    api.apply(&plan, &owner).await.good();
+    let google = login(&api, "Company at Google", &owner).await;
+    assert_eq!(google["only_domain"], "northwind.example", "{google}");
+    assert_eq!(
+        (&google["enabled"], &google["has_secret"]),
+        (&json!(false), &json!(false))
+    );
+    let sso = login(&api, "Example by SAML", &owner).await;
+    assert_eq!(sso["saml"]["name_attribute"], "displayName", "{sso}");
+    assert_eq!(sso["saml"]["certificates"].as_array().unwrap().len(), 1);
+
+    let google = google["id"].as_str().unwrap();
+    let secret = json!({ "client_secret": "correct-horse-battery" });
+    api.patch(&format!("{LOGINS}/{google}"), secret, &owner)
+        .await
+        .good();
+    let text = api.exported(&owner).await;
+    assert!(!text.contains("correct-horse"), "{text}");
+    for part in [
+        "only_domain = \"northwind.example\"\nlets_in = \"everybody\"\nenabled = false\n",
+        "only_with = { claim = \"department\", is = \"sales\" }",
+        "sign_in_address = \"https://sso.northwind.example/sign-in\"",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    // An agent, for whom a change that is risky would wait.
+    let marks = "TRUNCATE managed; TRUNCATE known_files CASCADE";
+    api.fixture.database.run(marks).await;
+    for more in [json!({}), json!({ "allow_remove": true })] {
+        let plan = api.plan("a.toml", &text, more, &agent).await.good();
+        assert_eq!(plan["empty"], true, "{plan}");
+        assert_eq!(plan["takes_away"], false, "{plan}");
+        assert!(!codes(&plan).contains(&"waits_for_approval"), "{plan}");
+        api.apply(&plan, &agent).await.good();
+    }
+    assert_eq!(api.exported(&owner).await, text);
+}
+
+/// Refusal: a file turns none on, says no secret, and has no login that nobody could use. Each is told where it
+/// stands, and nothing of a secret.
+#[tokio::test]
+async fn what_no_file_says_of_an_outside_login_is_told_where_it_stands() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let off = "UPDATE outside_logins SET disabled_at = now()";
+    api.fixture.database.run(off).await;
+    let id = login(&api, "Google", &owner).await["id"].clone();
+    let id = id.as_str().unwrap();
+    let on = |title: &str| format!("[outside_logins.{title}]\nkind = \"google\"\nenabled = true\n");
+    let with =
+        |kind: &str, line: &str| format!("[outside_logins.New]\nkind = \"{kind}\"\n{line}\n");
+    let issuer = "issuer = \"https://login.northwind.example\"";
+    for (text, at, line, code) in [
+        (on("Google"), "Google.enabled", 3, "outside_login_by_owner"),
+        (on("New"), "New.enabled", 3, "outside_login_by_owner"),
+        (
+            with("google", "client_secret = \"correct horse\""),
+            "New.client_secret",
+            3,
+            "secret_in_file",
+        ),
+        (
+            with("google", "client_secret = { variable = \"HORSE\" }"),
+            "New.client_secret",
+            3,
+            "secret_in_file",
+        ),
+        // What people write themselves says nothing of them.
+        (
+            with(
+                "open_id",
+                &format!("{issuer}\nonly_with = {{ claim = \"email\", is = \"a@example.com\" }}"),
+            ),
+            "New.only_with",
+            4,
+            "value_wrong",
+        ),
+        (
+            with("open_id", "issuer = \"http://login.northwind.example\""),
+            "New.issuer",
+            3,
+            "value_wrong",
+        ),
+        (
+            with("github", "lets_in = \"everybody\""),
+            "New.lets_in",
+            3,
+            "value_wrong",
+        ),
+        (
+            "[outside_logins.Google]\nkind = \"open_id\"\nissuer = \"https://login.northwind.example\"\n"
+                .to_owned(),
+            "Google",
+            0,
+            "value_wrong",
+        ),
+        (
+            with("saml", "saml.certificates = [\"-----BEGIN CERTIFICATE-----\\nAQID\\n-----END CERTIFICATE-----\"]"),
+            "New.saml.certificates[0]",
+            3,
+            "value_wrong",
+        ),
+    ] {
+        let said = api.plan("a.toml", &text, json!({}), &owner).await;
+        assert_eq!(said.status, 422, "{text}\n{}", said.text);
+        assert!(!said.text.to_lowercase().contains("horse"), "{}", said.text);
+        let fault = &said.json()["faults"][0];
+        if line == 0 {
+            // The kind of one that is there never changes.
+            assert_eq!(fault["code"], "never_changes", "{fault}");
+            continue;
+        }
+        assert_eq!(fault["field"], format!("outside_logins.{at}"), "{fault}");
+        assert_eq!((&fault["line"], &fault["code"]), (&json!(line), &json!(code)));
+        if at == "Google.enabled" {
+            let page = format!("/console/org-a/settings?open=outside.{id}");
+            assert!(fault["fix"].as_str().unwrap().contains(&page), "{fault}");
+        }
+    }
+    let is = login(&api, "Google", &owner).await;
+    assert_eq!(is["enabled"], false, "{is}");
+}
+
+/// It is off at once, with the rules after it, and the plan says so by name before it is.
+#[tokio::test]
+async fn a_file_turns_an_outside_login_off_and_removes_it() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let google = login(&api, "Google", &owner).await;
+    let version = api.can_be_turned_on(google["id"].as_str().unwrap()).await;
+    let person = api.console(api.fixture.a.admin.person).await;
+    let on = Asked {
+        path: format!("{LOGINS}/{}/turn-on", google["id"].as_str().unwrap()),
+        body: None,
+        version: Some(etag(version)),
+    };
+    api.ask(&Method::POST, &on, &person).await.good();
+    let rules = format!("{HERE}/rules");
+    let takes = async || {
+        let rules = api.get(&rules, &owner).await.good();
+        rules["methods"].to_string().contains("outside_login")
+    };
+    assert!(takes().await);
+
+    let text = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    let plan = api.plan("a.toml", text, json!({}), &owner).await.good();
+    assert_eq!(plan["takes_away"], true, "{plan}");
+    let says: Vec<_> = plan["changes"].as_array().unwrap().iter().collect();
+    assert_eq!(says.len(), 2, "{plan}");
+    assert_eq!(
+        says[0]["says"],
+        "Turn off the outside login \"Google\". Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again."
+    );
+    assert_eq!(says[1]["kind"], "sign_in_rules", "{plan}");
+    let told = note(&plan, "outside_login_goes_off").unwrap();
+    assert!(told.contains("\"Google\""), "{told}");
+    api.apply(&plan, &person).await.good();
+    assert_eq!(login(&api, "Google", &owner).await["enabled"], false);
+    assert!(!takes().await);
+
+    // Left out, it stays, until that is allowed.
+    let left = api.plan("a.toml", "", json!({}), &owner).await.good();
+    assert_eq!(left["changes"], json!([]));
+    assert_eq!(left["left"][0]["kind"], "outside_login", "{left}");
+    let more = json!({ "allow_remove": true });
+    let gone = api.plan("a.toml", "", more, &owner).await.good();
+    assert!(note(&gone, "outside_login_goes").is_some(), "{gone}");
+    api.apply(&gone, &person).await.good();
+    let all = api.get(LOGINS, &owner).await.good();
+    assert!(!all.to_string().contains("\"title\":\"Google\""), "{all}");
+}
+
+/// Refusal: another certificate would let somebody else come in as whoever is connected, by a file as by hand.
+#[tokio::test]
+async fn a_file_gives_a_login_that_was_used_no_other_certificate() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let connected = "UPDATE outside_people SET by_saml = true, login_id =
+        (SELECT l.id FROM outside_logins l WHERE l.by_saml AND l.organization_id = outside_people.organization_id)";
+    api.fixture.database.run(connected).await;
+    let before = api.exported(&owner).await;
+    let is = part_of(&before, "outside_logins.\"Northwind\"");
+    let (first, rest) = is.split_once("certificates = ").unwrap();
+    let after = rest.split_once(']').unwrap().1;
+    let text = format!("{first}certificates = []{after}");
+    let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
+    let said = api.apply(&plan, &owner).await;
+    assert_eq!(said.problem(), "outside_login_was_used", "{}", said.text);
+    assert_eq!(api.exported(&owner).await, before);
 }

@@ -801,7 +801,14 @@ pub const COVERED: &[(&str, &str)] = &[
         "add_outside_login.only_domain",
         "outside_logins.*.only_domain",
     ),
-    ("add_outside_login.only_with", "outside_logins.*.only_with"),
+    (
+        "add_outside_login.only_with.claim",
+        "outside_logins.*.only_with",
+    ),
+    (
+        "add_outside_login.only_with.is",
+        "outside_logins.*.only_with",
+    ),
     ("add_outside_login.lets_in", "outside_logins.*.lets_in"),
     (
         "add_outside_login.saml.sign_in_address",
@@ -833,7 +840,11 @@ pub const COVERED: &[(&str, &str)] = &[
         "outside_logins.*.only_domain",
     ),
     (
-        "change_outside_login.only_with",
+        "change_outside_login.only_with.claim",
+        "outside_logins.*.only_with",
+    ),
+    (
+        "change_outside_login.only_with.is",
         "outside_logins.*.only_with",
     ),
     ("change_outside_login.lets_in", "outside_logins.*.lets_in"),
@@ -854,6 +865,7 @@ pub const COVERED: &[(&str, &str)] = &[
         "outside_logins.*.saml.name_attribute",
     ),
     ("remove_outside_login", "outside_logins.*"),
+    ("turn_off_outside_login", "outside_logins.*.enabled"),
 ];
 
 /// What the API can change and no file says, with the reason. One with a dot is a setting, and one

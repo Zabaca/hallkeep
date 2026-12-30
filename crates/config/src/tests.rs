@@ -885,8 +885,6 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         "apps.*.look",
         "apps.*.sign_up",
         "outside_logins.*.saml",
-        // The route that turns one off takes nothing that says so.
-        "outside_logins.*.enabled",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {
