@@ -104,3 +104,17 @@ test("a secret is not gone by the second press of what made it", async ({ page }
   await saved.click();
   await expect(page.getByText("example-key-for-ops")).toBeHidden();
 });
+
+test("a secret that came up out of sight can be said to be saved without a look at it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 300 });
+  await visit(page, "parts");
+  const secret = page.locator("#secret");
+  await expect(secret).not.toBeInViewport();
+  const saved = secret.getByRole("button", { name: "I have saved it" });
+  await expect(saved).toBeEnabled();
+  // As a screen reader presses it.
+  await saved.evaluate((one: HTMLElement) => one.click());
+  await expect(secret).toContainText("will not be shown again");
+});

@@ -642,7 +642,9 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
   ).toContainText("takes the place of the one in the letter");
   await page.getByRole("button", { name: "Make a link to hand on instead" }).press("Enter");
   await expect(page.locator("div[tabindex]").filter({ has: page.locator(".secret") })).toBeFocused();
-  await page.getByRole("button", { name: "I have saved it" }).press("Enter");
+  const saved = page.getByRole("button", { name: "I have saved it" });
+  await expect(saved).toBeEnabled();
+  await saved.press("Enter");
   await expect(page.getByText("You saved the link.")).toBeFocused();
 });
 

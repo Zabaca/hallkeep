@@ -37,7 +37,6 @@ export const SecretOnce = ({
   const [keptValue, setKeptValue] = useState<string>();
   const kept = keptValue === value;
   const after = useRef<HTMLParagraphElement>(null);
-  const shown = useRef<HTMLElement>(null);
   const asked = useRef<HTMLElement>(null);
   /** Where they were going when they were asked. */
   const [going, setGoing] = useState<{ go: () => void }>();
@@ -66,7 +65,7 @@ export const SecretOnce = ({
     );
   }
   return (
-    <section ref={shown} className="waiting secret" aria-labelledby={id}>
+    <section className="waiting secret" aria-labelledby={id}>
       <h2 id={id}>{words.title(label)}</h2>
       <p>{words.once}</p>
       {inside ? null : first === undefined ? (
@@ -86,7 +85,6 @@ export const SecretOnce = ({
       {children}
       <div className="buttons">
         <MeantButton
-          seen={shown}
           tone="main"
           onClick={() => {
             release.current();
