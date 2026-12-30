@@ -1112,8 +1112,15 @@ pub struct Known {
     pub was_at: Vec<Before>,
     /// How many people here have an app. It is told, and is no part of what they say yes to.
     pub people: Option<usize>,
-    /// Of a person, how they came to be here.
+    /// Of a person, how they came to be here. None of whoever left.
     pub came: Option<Came>,
+    /// Of a person who had left before this change. Where their name was taken out since, there is no address.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub left_at: Option<OffsetDateTime>,
 }
 
 impl Known {
@@ -2831,6 +2838,7 @@ mod tests {
                 was_at: vec![one; was_at],
                 people: None,
                 came: None,
+                left_at: None,
             }
         };
         assert!(!known(KnownKind::App, 0, 0).is_told());
@@ -3032,6 +3040,7 @@ mod tests {
                 by_login: None,
                 like_them: Vec::new(),
             }),
+            left_at: None,
         };
         let asked = Asked {
             risks: did.risks(),

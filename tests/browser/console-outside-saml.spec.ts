@@ -319,6 +319,13 @@ test("an owner turns it on for the list that they read", async ({ hallkeep, devi
   await shown(page, "saml-tried-by-another");
 
   await tries("Robin Vega");
+  // Ana is here no more, so what they had a key for is to be looked at.
+  await database`UPDATE memberships SET ended_at = now() WHERE name = 'Ana Duarte'`;
+  await open();
+  await expect(panel).toContainText(/by Ana Duarte \(.+@.+\), who left on /);
+  await expect(panel.getByText("Whoever left may still have its key")).toHaveCount(1);
+  await shown(page, "saml-ready-left");
+  await database`UPDATE memberships SET ended_at = NULL WHERE name = 'Ana Duarte'`;
   await open();
   const list = panel.getByRole("list", { name: "What it takes answers by" });
   const [doubted, signed, address] = [0, 1, 2].map((n) => list.getByRole("listitem").nth(n));

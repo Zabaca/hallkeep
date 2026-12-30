@@ -1583,6 +1583,7 @@ async fn how_many_people_came_is_read_once_for_all_of_them() {
                 was_at: Vec::new(),
                 people: None,
                 came: None,
+                left_at: None,
             };
             let mut known: Vec<Known> = ids.iter().map(one).collect();
             tx.how_they_came(&mut known).await?;

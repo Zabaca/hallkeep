@@ -8,7 +8,7 @@ mod support;
 
 use hallkeep_core::{
     Acting, KeyId, Management, MembershipId, NewKey, OrganizationId, PersonId, Role, Sessions,
-    SignedInBy,
+    SignedInBy, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -3731,4 +3731,170 @@ async fn my_apps_of_somebody_in_two_have_no_look() {
     let mut one = place.signed_in(place.a.admin.person).await;
     let page = one.get("/apps").await;
     assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
+}
+
+/// Refusal R69: whoever set something of a login by SAML and was removed since is said to have left wherever its
+/// people are told of, without their name once that was taken out. Whoever is about to be removed is still here.
+#[tokio::test]
+async fn whoever_set_something_of_a_login_and_left_is_not_said_to_belong_here() {
+    let place = Place::new().await;
+    let a = &place.a;
+    let db = &place.server.database;
+    let org = a.organization;
+    let (gone, owner) = (a.admin.membership, a.member.membership);
+    let id =
+        format!("SELECT id::text FROM outside_logins WHERE by_saml AND organization_id = '{org}'");
+    let id = db.value(id).await;
+    let certificate = |of: &str, by: MembershipId| {
+        format!(
+            "INSERT INTO outside_certificates
+                (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+            VALUES ('{org}', '{id}', '{of}', pg_catalog.sha256('k{of}'::bytea),
+                now() + interval '900 days', '{by}');"
+        )
+    };
+    db.run(format!(
+        "DELETE FROM outside_people;
+        DELETE FROM outside_certificates WHERE login_id = '{id}';
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}'
+            WHERE id = '{org}';
+        UPDATE outside_logins SET disabled_at = coalesce(disabled_at, now()),
+            sign_in = 'https://sso.example.com/in', sign_in_set_by_membership = '{gone}',
+            sign_in_set_by_agent = NULL WHERE id = '{id}';
+        {}{}
+        INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{org}', '{owner}', '{}') ON CONFLICT DO NOTHING;
+        SET session_replication_role = replica;
+        UPDATE memberships SET name = 'Mal Lory', created_at = '2025-03-01T12:00:00Z',
+            came_back_at = NULL WHERE id = '{gone}'",
+        certificate("c1", owner),
+        certificate("c2", gone),
+        a.roles.owner
+    ))
+    .await;
+    let agent = place.agent(Role::Owner).await;
+    let mut reader = place
+        .signed_in(a.member.person)
+        .await
+        .with("sec-fetch-site", "same-origin");
+    let at = format!("/api/v1/organizations/org-a/outside-logins/{id}");
+    let tried = format!(
+        "DELETE FROM approvals;
+        UPDATE outside_logins SET tried_at = now(), tried_by = '{owner}',
+            tried_with = pg_catalog.sha256('c1'::bytea), tried_name_is_address = false WHERE id = '{id}'"
+    );
+    let remove = format!("/people/{gone}");
+    let is_off = format!("SELECT disabled_at IS NOT NULL FROM outside_logins WHERE id = '{id}'");
+    let mut read_before = None;
+    for step in ["here", "left", "without a name"] {
+        if step == "left" {
+            // It is asked as if it were done, and until the yes they belong here since they came.
+            let asked = place.ask(Method::DELETE, &remove, None, &agent).await;
+            let page = reader.get(&asked.page()).await;
+            assert!(
+                without_marks(&page.body).contains("belongs here since 1 March 2025"),
+                "{}",
+                page.body
+            );
+            let yes = reader.submit(&asked.page(), sends(&page, "yes")).await;
+            assert_eq!(yes.status, 303);
+            // Nor is a yes to the login good that was read while they were here.
+            let (at, body): (String, _) = read_before.take().unwrap();
+            let late = reader.submit(&at, body).await;
+            assert_ne!(late.status, 303);
+            assert!(late.body.contains("Whoever left may still have its key"));
+            assert_eq!(db.value(is_off.clone()).await, "true");
+        }
+        if step == "without a name" {
+            db.run(format!(
+                "SET session_replication_role = replica;
+                UPDATE memberships SET ended_at = '2025-11-25T12:00:00Z', last_ended_at = '2025-11-25T12:00:00Z'
+                    WHERE id = '{gone}'"
+            ))
+            .await;
+            let mut fresh = place.signed_in(a.member.person).await;
+            let name = format!("/api/v1/organizations/org-a/people/{gone}/name");
+            assert_eq!(fresh.delete(&name).await.status, 200);
+        }
+        db.run(tried.clone()).await;
+        let read = reader.get(&at).await.json();
+        let people = read["saml"]["people"].as_array().unwrap();
+        let of_them = people.iter().find(|one| one["id"] == json!(gone)).unwrap();
+        let certificates = read["saml"]["certificates"].as_array().unwrap();
+        let theirs = certificates
+            .iter()
+            .find(|one| one["added_by"]["id"] == json!(gone));
+        let kept = json!([theirs.unwrap()["fingerprint"]]);
+        let version = format!("\"{}\"", read["version"]);
+        let turn_on = async |body: Value| {
+            let url = format!("{}{at}/turn-on", place.server.base);
+            let asked = place.http.post(url).bearer_auth(&agent);
+            let said = asked.header("if-match", &version).json(&body).send().await;
+            let said = said.unwrap();
+            Said {
+                status: said.status().as_u16(),
+                body: said.json().await.unwrap(),
+            }
+        };
+        // Without a word on the one that did not sign it is refused, with who set what.
+        let refused = turn_on(json!({})).await;
+        assert_eq!(refused.status, 409, "{}", refused.body);
+        let refused = without_marks(refused.body["detail"].as_str().unwrap());
+        let asked = turn_on(json!({ "kept_certificates": kept })).await;
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        let says = asked.body["approval"]["says"].as_array().unwrap().iter();
+        let says: Vec<_> = says
+            .map(|one| without_marks(one.as_str().unwrap()))
+            .collect();
+        let page = reader.get(&asked.page()).await;
+        read_before = Some((asked.page(), sends(&page, "yes")));
+        let page = without_marks(&page.body);
+        let all = says.join("\n");
+        let address = "\"admin@example.com\"";
+        match step {
+            "here" => {
+                assert_eq!(of_them["left_at"], Value::Null);
+                assert!(all.contains(&format!(
+                    "\"Mal Lory\" has the address {address} and belongs here since 1 March 2025."
+                )));
+                assert!(refused.contains(&format!("\"Mal Lory\" has the address {address}.")));
+                assert!(!all.contains("left"), "{all}");
+            }
+            "left" => {
+                assert!(of_them["left_at"].is_string(), "{of_them}");
+                assert_eq!(of_them["address"], "admin@example.com");
+                assert!(refused.contains(&format!("\"Mal Lory\" had the address {address}.")));
+                assert!(
+                    all.contains(&format!("had the address {address} here.")),
+                    "{all}"
+                );
+            }
+            _ => {
+                assert_eq!(of_them["address"], Value::Null);
+                for said in [&all, &refused, &page, &read.to_string()] {
+                    assert!(!said.contains("Mal Lory"), "{said}");
+                    assert!(!said.contains("removed@invalid"), "{said}");
+                }
+                let day = "somebody who left on 25 November 2025 and whose name was taken out";
+                assert!(all.contains(day) && refused.contains(day), "{all}");
+            }
+        }
+        if step != "here" {
+            for said in [&all, &refused] {
+                assert!(
+                    said.contains("Whoever left may still have its key"),
+                    "{said}"
+                );
+                assert!(said.contains("Whoever left chose it"), "{said}");
+                assert_eq!(
+                    said.matches("belongs here since").count(),
+                    usize::from(said == &all)
+                );
+            }
+            assert!(
+                page.contains("Whoever left may still have its key"),
+                "{page}"
+            );
+        }
+    }
 }

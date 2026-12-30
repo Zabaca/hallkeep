@@ -766,14 +766,40 @@ fn shown(login: &Value) -> String {
     format!("{title}\n{all}{}", notes(login))
 }
 
+/// Whoever set something, or on whose word an agent did, where they left since.
+fn who_left<'a>(saml: &'a Value, at: &Value, by: &str, word: &str) -> Option<&'a Value> {
+    let who = if text(at, &format!("{by}/kind")) == "person" {
+        by
+    } else {
+        word
+    };
+    let id = text(at, &format!("{who}/id"));
+    let mut people = items(saml, "/people").iter();
+    people.find(|one| text(one, "/id") == id && !text(one, "/left_at").is_empty())
+}
+
 /// Who set something, on whose word and when.
-fn put(at: &Value, by: &str, word: &str, when: &str, is_new: bool) -> String {
-    let Some(by) = by_whom(at, by) else {
+fn put(saml: &Value, at: &Value, by: &str, word: &str, when: &str, is_new: bool) -> String {
+    let left = who_left(saml, at, by, word).map(|one| {
+        let day: String = text(one, "/left_at").chars().take(10).collect();
+        let name = text(one, "/name");
+        if text(one, "/address").is_empty() {
+            format!("somebody who left on {day} and whose name was taken out since")
+        } else {
+            format!("{name}, who left on {day}")
+        }
+    });
+    let is_agents = text(at, &format!("{by}/kind")) == "agent";
+    let Some(by) = left
+        .clone()
+        .filter(|_| !is_agents)
+        .or_else(|| by_whom(at, by))
+    else {
         return "not known".to_owned();
     };
-    let word = text(at, &format!("{word}/name"));
-    let word = if word.is_empty() {
-        word
+    let word = left.unwrap_or_else(|| text(at, &format!("{word}/name")));
+    let word = if word.is_empty() || !is_agents {
+        String::new()
     } else {
         format!(", on the word of {word}")
     };
@@ -807,6 +833,7 @@ fn believed(login: &Value) -> String {
             (
                 "Added",
                 put(
+                    saml,
                     one,
                     "/added_by",
                     "/added_on_word_of",
@@ -824,6 +851,13 @@ fn believed(login: &Value) -> String {
                 },
             ),
         ];
+        if who_left(saml, one, "/added_by", "/added_on_word_of").is_some() {
+            about.push((
+                "Key",
+                "whoever left may still have it, and whoever has it can come in as anybody who is connected"
+                    .to_owned(),
+            ));
+        }
         if flag(one, "/is_authority") {
             about.push((
                 "Authority",
@@ -836,15 +870,16 @@ fn believed(login: &Value) -> String {
         );
     }
     if !text(saml, "/sign_in_address").is_empty() {
-        let set = put(
-            saml,
-            "/sign_in_set_by",
-            "/sign_in_set_on_word_of",
-            "/sign_in_set_at",
-            was_on && flag(saml, "/sign_in_is_new"),
-        );
+        let (by, word) = ("/sign_in_set_by", "/sign_in_set_on_word_of");
+        let is_new = was_on && flag(saml, "/sign_in_is_new");
+        let set = put(saml, saml, by, word, "/sign_in_set_at", is_new);
+        let mut about = vec![("Set", set)];
+        if who_left(saml, saml, by, word).is_some() {
+            let look = "whoever left chose it, so see that it is still that server's";
+            about.push(("Look at it", look.to_owned()));
+        }
         let at = format!("Sign-in address {}", text(saml, "/sign_in_address"));
-        add(&at, &[("Set", set)]);
+        add(&at, &about);
     }
     if flag(saml, "/last_try/name_is_address") {
         told.push_str("\n\nThat server tells people apart by their email address. When an address goes to somebody else there, they come in as the person before them.");
@@ -861,9 +896,11 @@ fn believed(login: &Value) -> String {
                 text(one, "/name"),
                 text(one, "/address"),
                 before.collect::<Vec<_>>().join(", "),
+                time(one, "/left_at"),
             ]
         });
-        let who = table(["WHO SET IT", "ADDRESS", "CALLED BEFORE"], rows.collect());
+        let titles = ["WHO SET IT", "ADDRESS", "CALLED BEFORE", "LEFT"];
+        let who = table(titles, rows.collect());
         told.push_str(&format!("\n\n{who}"));
     }
     told
@@ -954,5 +991,47 @@ mod tests {
         }
         login["saml"]["turned_on_at"] = Value::Null;
         assert!(!believed(&login).contains("last turned on"));
+    }
+
+    #[test]
+    fn whoever_set_something_and_left_is_said_to_have_left() {
+        let certificate = |of: &str, by: Value, word: Value| {
+            json!({
+                "fingerprint": of,
+                "added_at": "2026-12-29T12:05:00Z",
+                "added_by": by,
+                "added_on_word_of": word,
+            })
+        };
+        let mal = json!({ "kind": "person", "id": "1", "name": "Mal" });
+        let watcher = json!({ "kind": "agent", "id": "9", "name": "watcher" });
+        let robin = json!({ "kind": "person", "id": "3", "name": "Robin" });
+        let login = json!({ "saml": {
+            "sign_in_address": "https://sso.example.com/in",
+            "sign_in_set_at": "2026-12-29T10:05:00Z",
+            "sign_in_set_by": mal,
+            "certificates": [
+                certificate("AA", watcher.clone(), json!({ "id": "2", "name": "somebody who left" })),
+                certificate("BB", watcher, json!({ "id": "3", "name": "Robin" })),
+                certificate("CC", robin, Value::Null),
+            ],
+            "people": [
+                { "id": "1", "name": "Mal", "address": "mal@example.com", "left_at": "2026-12-30T09:00:00Z" },
+                { "id": "2", "name": "somebody who left", "address": null, "left_at": "2025-11-25T09:00:00Z" },
+                { "id": "3", "name": "Robin", "address": "robin@example.com", "left_at": null },
+            ],
+        }});
+        let told = believed(&login);
+        for one in [
+            "by the agent watcher, on the word of somebody who left on 2025-11-25 and whose name was taken out since, 2026-12-29 12:05 UTC\n",
+            "by the agent watcher, on the word of Robin, 2026-12-29 12:05 UTC\n",
+            "by Robin, 2026-12-29 12:05 UTC\n",
+            "by Mal, who left on 2026-12-30, 2026-12-29 10:05 UTC\n",
+            "whoever left chose it, so see that it is still that server's",
+        ] {
+            assert!(told.contains(one), "{one}: {told}");
+        }
+        assert_eq!(told.matches("can come in as anybody").count(), 1, "{told}");
+        assert!(told.contains("mal@example.com") && told.contains("2026-12-30 09:00 UTC"));
     }
 }

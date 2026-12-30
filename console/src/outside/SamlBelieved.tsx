@@ -1,7 +1,7 @@
 import { inASentence, theDate } from "../apps/when.ts";
 import { Breakable } from "../kit/Breakable.tsx";
 import { words as saml } from "./Saml.words.ts";
-import { type Certificate, type Said, type Server, toRead, whoSet } from "./saml.ts";
+import { type Certificate, isOfWhoLeft, type Said, type Server, toRead, whoSet } from "./saml.ts";
 import "../apps/PutInto.css";
 
 const words = saml.on;
@@ -38,6 +38,7 @@ export const Believed = ({
           <p className="soft">
             {added(server, one)} {saml.certificates.until(theDate(one.ends_at))}
           </p>
+          {isOfWhoLeft(server, one.added_by, one.added_on_word_of) && <p>{words.keyOfLeft}</p>}
           {one.is_authority && <p>{words.authority}</p>}
           {one.in_last_try === "nothing" && (
             <label className="check">
@@ -71,6 +72,9 @@ export const Believed = ({
           )}
           {isLater(server, server.sign_in_is_new)}
         </p>
+        {isOfWhoLeft(server, server.sign_in_set_by, server.sign_in_set_on_word_of) && (
+          <p>{words.addressOfLeft}</p>
+        )}
       </li>
     </ul>
     {server.last_try?.name_is_address === true && (

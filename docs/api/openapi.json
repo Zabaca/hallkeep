@@ -7697,8 +7697,12 @@
         "description": "Who has set something of a login by SAML.",
         "properties": {
           "address": {
+            "description": "None where their name was taken out after they left.",
             "example": "robin@example.com",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "addresses_before": {
             "description": "The addresses that they had in the last 30 days.",
@@ -7718,6 +7722,15 @@
             "example": false,
             "type": "boolean"
           },
+          "left_at": {
+            "description": "When they left the organization. None while they belong here. Whoever left may still have the key of a\ncertificate that they added, and whoever has it can come in as anybody who is connected.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "example": "Robin Vega",
             "type": "string"
@@ -7735,6 +7748,7 @@
           "id",
           "name",
           "address",
+          "left_at",
           "names_before",
           "addresses_before",
           "is_you"
@@ -28090,6 +28104,7 @@
                             "addresses_before": [],
                             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                             "is_you": false,
+                            "left_at": null,
                             "name": "Robin Vega",
                             "names_before": []
                           }
@@ -28250,6 +28265,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -28383,6 +28399,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -28742,6 +28759,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -28953,6 +28971,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -29129,6 +29148,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -29360,6 +29380,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -29580,6 +29601,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -29917,6 +29939,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }
@@ -30151,6 +30174,7 @@
                         "addresses_before": [],
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "is_you": false,
+                        "left_at": null,
                         "name": "Robin Vega",
                         "names_before": []
                       }

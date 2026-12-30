@@ -379,8 +379,14 @@ struct SetterShown {
     id: Uuid,
     #[schema(example = "Robin Vega")]
     name: String,
-    #[schema(example = "robin@example.com")]
-    address: String,
+    /// None where their name was taken out after they left.
+    #[schema(required = true, example = "robin@example.com")]
+    address: Option<String>,
+    /// When they left the organization. None while they belong here. Whoever left may still have the key of a
+    /// certificate that they added, and whoever has it can come in as anybody who is connected.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true, value_type = Option<String>, format = DateTime, example = json!(null))]
+    left_at: Option<OffsetDateTime>,
     /// What they were called in the last 30 days, the last first.
     #[schema(example = json!([]))]
     names_before: Vec<String>,
@@ -800,7 +806,8 @@ impl BySamlShown {
         let people = people.into_iter().map(|one| SetterShown {
             id: one.id,
             name: one.name,
-            address: one.at.into_iter().next().unwrap_or_default(),
+            address: one.at.into_iter().next(),
+            left_at: one.left_at,
             names_before: were(one.before),
             addresses_before: were(one.was_at),
             is_you: reader.is_some_and(|you| you.as_uuid() == one.id),
@@ -1447,13 +1454,14 @@ async fn with_what_it_believes<S: Storage>(call: &Call<S>, mut why: Problem) -> 
         && let Some(believed) = server.believes(&authorities(server, call.saml.as_ref()))
     {
         let reader = reader(&call.by);
-        let mut says = words::who_is_believed(&believed, reader);
+        let mut says = words::who_is_believed(&believed, reader, &server.history.people);
         // A name alone is whatever somebody calls themselves.
         for one in &server.history.people {
             let is_reader = reader.is_some_and(|you| you.as_uuid() == one.id);
             if let Some(at) = one.at.first().filter(|_| !is_reader) {
+                let has = if one.left_at.is_some() { "had" } else { "has" };
                 says.push(format!(
-                    "{} has the address {}.",
+                    "{} {has} the address {}.",
                     quoted(&one.name),
                     quoted(at)
                 ));

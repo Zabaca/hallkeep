@@ -1,4 +1,5 @@
 import type { Body } from "../api/client.ts";
+import { theDate } from "../apps/when.ts";
 import { words } from "./Outside.words.ts";
 import type { Login } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
@@ -91,9 +92,11 @@ const named = (server: Server, who: Who): string => {
   const one = server.people.find((one) => one.id === who.id);
   if (one === undefined) return saml.on.noAddress(who.name);
   if (one.is_you) return saml.on.you;
+  if (one.left_at !== null && one.address === null) return saml.on.nameless(theDate(one.left_at));
   const before = [...one.names_before, ...one.addresses_before];
-  const is = saml.on.person(one.name, one.address);
-  return before.length === 0 ? is : `${is}${saml.on.before(before.join(", "))}`;
+  const is = saml.on.person(one.name, one.address ?? "");
+  const all = before.length === 0 ? is : `${is}${saml.on.before(before.join(", "))}`;
+  return one.left_at === null ? all : saml.on.left(all, theDate(one.left_at));
 };
 
 /**
@@ -113,6 +116,16 @@ export const whoSet = (
     return word === null ? agent : saml.on.word(agent, named(server, word));
   }
   return by.id === null ? saml.on.noAddress(name) : named(server, { id: by.id, name });
+};
+
+/** Whoever set it, or on whose word an agent did, belongs here no more. What they had a key for they may still have. */
+export const isOfWhoLeft = (
+  server: Server,
+  by: Certificate["added_by"],
+  word: Certificate["added_on_word_of"],
+): boolean => {
+  const id = by?.kind === "person" ? by.id : word?.id;
+  return server.people.some((one) => one.id === id && one.left_at !== null);
 };
 
 /** A name for the key of a certificate, the same for two that have one key. */

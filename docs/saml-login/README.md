@@ -85,7 +85,7 @@ What is changed has to be tried again.
 | Read | And ask |
 |---|---|
 | `certificates` | Is each of them your server's? `in_last_try` says `signed` of the one that signed the owner's try, and `same_key` of one with its key. Of `nothing` the try shows nothing: whoever has its key can come in as anybody who is connected. Take it out and try again, or say that it stays |
-| `added_by`, `sign_in_set_by`, `people` | Do you know who set each, and when? Their address stands beside the name, since a name is whatever somebody calls themselves |
+| `added_by`, `sign_in_set_by`, `people` | Do you know who set each, and when? Their address stands beside the name, since a name is whatever somebody calls themselves. `left_at` says that they left: they may still have the key of a certificate that they added, and whoever has it can come in as anybody who is connected |
 | `sign_in_address` | Is this where your people type their password? |
 | `last_try.name_is_address` | If it is `true`, the server calls people by their email address (step 3). It is better to change that now. Otherwise you say that an address never goes to somebody else, or that you take them out here first |
 

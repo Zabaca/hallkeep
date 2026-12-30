@@ -3,6 +3,7 @@ import { commandOf, type Login, stageOf, whereItLeads } from "./outside.ts";
 import {
   afterTaking,
   type Certificate,
+  isOfWhoLeft,
   NOTHING_SAID,
   type Server,
   theirs,
@@ -146,6 +147,7 @@ describe("turning a login by SAML on", () => {
       is_you,
       name: "Robin Vega",
       address: "vera@example.com",
+      left_at: null,
       names_before: ["Vera"],
       addresses_before: [],
     });
@@ -164,6 +166,42 @@ describe("turning a login by SAML on", () => {
       `the agent watcher, on the word of ${robin}`,
     );
     expect(whoSet(known, null, null)).toContain("audit log");
+  });
+
+  test("says of whoever left that they did, and that they may have a key", () => {
+    const person = (id: string, name: string, address: string | null, left_at: string | null) => ({
+      id,
+      name,
+      address,
+      left_at,
+      is_you: false,
+      names_before: [],
+      addresses_before: [],
+    });
+    const at = "2025-01-10T12:00:00Z";
+    const people = [
+      person("1", "Mal Lory", "mal@example.com", at),
+      person("2", "somebody who left", null, at),
+      person("3", "Robin Vega", "robin@example.com", null),
+    ];
+    const known = { ...server, people };
+    const by = (kind: "person" | "agent", id: string, name: string) => ({ kind, id, name });
+    const mal = by("person", "1", "Mal Lory");
+    const watcher = by("agent", "9", "watcher");
+    const left = "Mal Lory (mal@example.com), who left on 10 January 2025";
+    expect(whoSet(known, mal, null)).toBe(left);
+    expect(whoSet(known, watcher, { id: "1", name: "Mal Lory" })).toBe(
+      `the agent watcher, on the word of ${left}`,
+    );
+    const nameless = whoSet(known, by("person", "2", "somebody who left"), null);
+    expect(nameless).toBe(
+      "somebody who left on 10 January 2025 and whose name was taken out since",
+    );
+    expect(isOfWhoLeft(known, mal, null)).toBe(true);
+    expect(isOfWhoLeft(known, watcher, { id: "2", name: "somebody who left" })).toBe(true);
+    expect(isOfWhoLeft(known, watcher, { id: "3", name: "Robin Vega" })).toBe(false);
+    expect(isOfWhoLeft(known, by("person", "3", "Robin Vega"), null)).toBe(false);
+    expect(isOfWhoLeft(known, null, null)).toBe(false);
   });
 });
 

@@ -89,6 +89,11 @@ export const words = {
     person: (name: string, address: string) => (address === "" ? name : `${name} (${address})`),
     noAddress: (name: string) => `"${name}", whose address is not known here`,
     before: (names: string) => `, before that ${names}`,
+    left: (who: string, when: string) => `${who}, who left on ${when}`,
+    nameless: (when: string) => `somebody who left on ${when} and whose name was taken out since`,
+    keyOfLeft:
+      "Whoever left may still have its key, and whoever has it can come in as anybody who is connected.",
+    addressOfLeft: "Whoever left chose this address, so see that it is still your server's.",
     word: (who: string, person: string) => `${who}, on the word of ${person}`,
     anothers: (name: string) =>
       `${name} made the last try, and could have made it with a certificate of their own. So try it yourself, and turn it on then.`,

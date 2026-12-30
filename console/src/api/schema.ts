@@ -6278,8 +6278,11 @@ export interface components {
         };
         /** @description Who has set something of a login by SAML. */
         OutsideLoginSetter: {
-            /** @example robin@example.com */
-            address: string;
+            /**
+             * @description None where their name was taken out after they left.
+             * @example robin@example.com
+             */
+            address: string | null;
             /**
              * @description The addresses that they had in the last 30 days.
              * @example []
@@ -6295,6 +6298,13 @@ export interface components {
              * @example false
              */
             is_you: boolean;
+            /**
+             * Format: date-time
+             * @description When they left the organization. None while they belong here. Whoever left may still have the key of a
+             *     certificate that they added, and whoever has it can come in as anybody who is connected.
+             * @example null
+             */
+            left_at: string | null;
             /** @example Robin Vega */
             name: string;
             /**
@@ -22244,6 +22254,7 @@ export interface operations {
                      *                 "addresses_before": [],
                      *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *                 "is_you": false,
+                     *                 "left_at": null,
                      *                 "name": "Robin Vega",
                      *                 "names_before": []
                      *               }
@@ -22400,6 +22411,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -22518,6 +22530,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -22838,6 +22851,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -22974,6 +22988,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -23194,6 +23209,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -23395,6 +23411,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -23596,6 +23613,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -23898,6 +23916,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
@@ -24113,6 +24132,7 @@ export interface operations {
                      *             "addresses_before": [],
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "is_you": false,
+                     *             "left_at": null,
                      *             "name": "Robin Vega",
                      *             "names_before": []
                      *           }
