@@ -83,7 +83,8 @@ pub enum OutsideCommand {
         person: String,
     },
     /// Remove an account from a person, because it was never theirs. Whoever had signed in by it as them is signed out
-    /// of Hallkeep, their sign-ins to apps end, and the account is free for another to connect.
+    /// of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free
+    /// for another to connect.
     RemoveAccount {
         /// Their email address or id
         person: String,
@@ -241,7 +242,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let path = ["people", &person, "outside-accounts", named(account)?];
             let removed = server.ask(Ask::delete(&path)).await?;
             return Ok(Said::new(removed, |_| {
-                "The account is removed from them: whoever had signed in by it as them is signed out of Hallkeep, their sign-ins to apps end, and the account is free for another to connect, signed in by their own means."
+                "The account is removed from them: whoever had signed in by it as them is signed out of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free for another to connect, signed in by their own means."
                     .to_owned()
             }));
         }
