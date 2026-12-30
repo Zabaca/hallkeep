@@ -191,15 +191,24 @@ test("an outside login is added, set up, turned on and off", async ({
   await shown(page, "outside-not-theirs");
   await dialog.getByRole("button", { name: "Remove the account" }).click();
   await expect(beside(page)).not.toContainText("Accounts at outside logins");
+  await expect(beside(page)).toBeFocused();
 
   // One with people on it goes too, and says who loses a way in before it does.
   await connect("Jonas Weber");
+  // Where what goes with it cannot be read, the dialog says so and tries again.
+  await page.route("**/let-in", (route) => route.abort());
   await page.goto(`${home}/settings?open=outside.${id}`);
   await page.getByRole("button", { name: "Remove Google" }).click();
+  const again = dialog.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove Google" })).toBeDisabled();
+  await page.unroute("**/let-in");
+  await again.click();
   await expect(dialog).toContainText("1 person loses this way in.");
   await expect(dialog).toContainText("Not counted: 1 who joined or came back in the last 7 days.");
   await dialog.getByRole("button", { name: "Remove Google" }).click();
   await expect(title(page)).toHaveText("Everything here is as usual");
+  await expect(page.locator("#main")).toBeFocused();
   // Nobody took theirs off, and nothing leads to removing the row by which they are known again.
   const [{ jonas }] = await hallkeep.database`
     SELECT id::text AS jonas FROM memberships WHERE name = 'Jonas Weber'`;

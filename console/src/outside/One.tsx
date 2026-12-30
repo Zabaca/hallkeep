@@ -7,6 +7,7 @@ import { buttonClass } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { Values } from "../kit/Values.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { say } from "../lib/say.ts";
 import { words as area } from "./area.words.ts";
@@ -115,6 +116,7 @@ const Whole = ({
               ...(counts?.agents_in_all ? [words.one.removeAgents(counts.agents_in_all)] : []),
             ]}
             waits={counts === undefined}
+            unread={came.load.state === "failed" ? came.load : undefined}
             no={words.one.keep(login.title)}
             yes={{
               label: words.one.remove(login.title),
@@ -124,7 +126,9 @@ const Whole = ({
                 await api.remove("/outside-logins/{outside_login}", at, { version: read.version });
                 say(words.one.removed(login.title));
                 close();
-                readAgain();
+                await readAgain();
+                // The page closed under the dialog, when nothing behind it could take the focus yet.
+                requestAnimationFrame(() => moveFocus(document.getElementById("main")));
               },
             }}
           />
