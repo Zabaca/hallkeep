@@ -1385,9 +1385,9 @@ pub fn did(event: &Event) -> String {
             set_up,
         } => {
             format!(
-                "changed {} of the outside login {}",
-                fields(changes),
-                leads_to(login, set_up)
+                "changed the outside login {}: {}",
+                leads_to(login, set_up),
+                fields(changes)
             )
         }
         Event::OutsideLoginTried { login } => {
@@ -2305,6 +2305,34 @@ mod tests {
             ),
         ] {
             assert_eq!(told(details), says);
+        }
+    }
+
+    /// What the login is called stands before the reason, or both read as one name.
+    #[test]
+    fn a_certificate_that_goes_is_told_with_the_reason_last() {
+        let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+        for (because, reason) in [
+            ("key_may_be_known", "since somebody else may have the key"),
+            ("replaced", "since that server uses another certificate now"),
+        ] {
+            let details = json!({
+                "login": { "id": id, "name": "Northwind" },
+                "changes": [
+                    { "field": "certificates", "from": "AB:CD, EF:01", "to": "EF:01" },
+                    { "field": "taken_because", "from": "", "to": because },
+                ],
+                "set_up": {
+                    "kind": "saml", "sign_in_address": "https://sso.northwind.example/in", "lets_in": "here_or_invited",
+                    "on": true,
+                },
+            });
+            assert_eq!(
+                did(&event("outside_login_changed", &details).unwrap()),
+                format!(
+                    "changed the outside login Northwind, which leads to sso.northwind.example: certificates, {reason}"
+                )
+            );
         }
     }
 
