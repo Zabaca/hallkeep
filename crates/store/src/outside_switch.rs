@@ -4,7 +4,7 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, Maker, MembershipId, Method, Named,
+    Acting, AgentId, Change, Event, JOINED_LATELY, MOST_SHOWN, Maker, MembershipId, Method, Named,
     NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
     OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
     Through, Weighing, WhoCameBy,
@@ -87,7 +87,6 @@ impl Store {
                 tx.end_agent(&own, by, &Ref::Id(*agent), now).await?;
             }
             let is = tx.outside_login(login).await?;
-            // What it proved is held against its edition, which the database takes away with this.
             Ok((tx, is, Ended::by_the_database()))
         })
         .await
@@ -241,33 +240,32 @@ impl Tx<InOrganization> {
         } else {
             return Ok(());
         };
-        if self.is_one_on(None).await? {
+        if self.is_one_on(&[]).await? {
             return Err(why.into());
         }
         Ok(())
     }
 
-    /// Whether one that is not this one is on.
-    async fn is_one_on(&mut self, but: Option<OutsideLoginId>) -> Result<bool> {
+    /// Whether one that is not among these is on.
+    async fn is_one_on(&mut self, but: &[OutsideLoginId]) -> Result<bool> {
+        let but: Vec<Uuid> = but.iter().map(|one| one.as_uuid()).collect();
         let another = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM outside_logins
-                WHERE organization_id = $1 AND id IS DISTINCT FROM $2 AND disabled_at IS NULL)",
+                WHERE organization_id = $1 AND id <> ALL ($2) AND disabled_at IS NULL)",
         )
         .bind(self.organization())
-        .bind(but.map(OutsideLoginId::as_uuid));
+        .bind(but);
         Ok(another.fetch_one(self.connection()).await?)
     }
 
-    async fn turn_off(
+    /// What it proved is held against its edition, which the database takes away with this.
+    pub(crate) async fn turn_off(
         &mut self,
         by: &Acting,
         is: OutsideLoginSettings,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let (was, change) = self.rules_without(is.id).await?;
-        let change = change.map(|change| was.changed(&change)).transpose()?;
-        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
-        self.leaves_an_owner(by, is.id, &was, then, now).await?;
+        let change = self.leaves_an_owner(by, &[is.id], now).await?;
         // Whoever turns it off themselves does not wait for a count. Whoever says yes to an agent reads one.
         let let_in = if self.is_of_an_agent() {
             Some(self.who_came_by(is.id, now).await?.counts)
@@ -297,45 +295,48 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// The rules as they are, and what becomes of them once this login is off: when none is left that is on, they
+    /// The rules as they are, and what becomes of them once these logins are off: when none is left that is on, they
     /// take none.
     async fn rules_without(
         &mut self,
-        login: OutsideLoginId,
+        logins: &[OutsideLoginId],
     ) -> Result<(Rules, Option<RulesChange>)> {
         let rules = self.rules(None).await?.rules;
-        let another = self.is_one_on(Some(login)).await?;
+        let another = self.is_one_on(logins).await?;
         let change = (!another).then(|| rules.without_outside()).flatten();
         Ok((rules, change))
     }
 
-    /// Refuses to take the last way in from the owners. Where none of them comes by this login, none loses one.
-    async fn leaves_an_owner(
+    /// Refuses to take the last way in from the owners by turning these logins off. Where none of them comes by one, none
+    /// loses one. What becomes of the rules, when something does. It changes nothing.
+    pub(crate) async fn leaves_an_owner(
         &mut self,
         by: &Acting,
-        login: OutsideLoginId,
-        was: &Rules,
-        then: &Rules,
+        logins: &[OutsideLoginId],
         now: OffsetDateTime,
-    ) -> Result<()> {
+    ) -> Result<Option<(Rules, Vec<Change>)>> {
+        let (was, change) = self.rules_without(logins).await?;
+        let change = change.map(|change| was.changed(&change)).transpose()?;
         if !was.methods.contains(&Method::OutsideLogin) {
-            return Ok(());
+            return Ok(change);
         }
         let mut loses = false;
         for owner in self.owners(None).await? {
-            let logins = self.comes_by(owner).await?;
+            let comes_by = self.comes_by(owner).await?;
+            let goes = |one: &Uuid| logins.contains(&OutsideLoginId::from_uuid(*one));
             // The rules take it still where another one is on.
-            if logins.iter().any(|one| *one != login.as_uuid()) {
-                return Ok(());
+            if !comes_by.iter().all(goes) {
+                return Ok(change);
             }
-            loses |= logins.contains(&login.as_uuid());
+            loses |= !comes_by.is_empty();
         }
         let maker = match by.through() {
             Through::Session { person, .. } => Some(person),
             _ => None,
         };
+        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
         if !loses || self.an_owner_gets_in(maker, then, now).await? {
-            return Ok(());
+            return Ok(change);
         }
         Err(OutsideLoginFailure::NoOwnerLeft.into())
     }
@@ -390,7 +391,7 @@ impl Tx<InOrganization> {
             people.push((Named { id, name }, row.try_get("since")?));
         }
         if counts.people > 0 {
-            let (was, change) = self.rules_without(login).await?;
+            let (was, change) = self.rules_without(&[login]).await?;
             let then = match change {
                 Some(change) => was.changed(&change)?.0,
                 None => was,

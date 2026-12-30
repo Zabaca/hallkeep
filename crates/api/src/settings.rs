@@ -328,6 +328,30 @@ fn one(change: &Change) -> (String, Option<String>) {
         "saml.address_numbers" | "saml.addresses.number" => "The numbers of these addresses",
         "saml.certificates" => "The certificates that it signs its requests with",
         // Of an outside login.
+        "only_domain" => {
+            let is = |domain: &str| match domain {
+                "" => "Every account at Google comes as far as the door.".to_owned(),
+                domain => format!("Only accounts of {} at Google are let in.", quoted(domain)),
+            };
+            return (is(to), Some(is(from).trim_end_matches('.').to_owned()));
+        }
+        "only_with" => {
+            let is = |only: &str| match only {
+                "" => "Every account there comes as far as the door.".to_owned(),
+                only => format!("Only accounts with {} are believed.", quoted(only)),
+            };
+            return (is(to), Some(is(from).trim_end_matches('.').to_owned()));
+        }
+        "lets_in" => {
+            let is = |who: &str| match who {
+                "everybody" => "Everybody who comes by it joins as a plain member.",
+                _ => "Only people who are here or were invited come in by it.",
+            };
+            return (
+                is(to).to_owned(),
+                Some(is(from).trim_end_matches('.').to_owned()),
+            );
+        }
         "sign_in_address" => {
             let now = format!(
                 "People are sent to {} to sign in, to the address {}.",

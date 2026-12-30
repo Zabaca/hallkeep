@@ -153,17 +153,20 @@ pub struct TheirSaml {
 }
 
 /// One that the other server signs with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TheirCertificate {
     pub der: Vec<u8>,
     /// SHA-256 over all of it.
     pub fingerprint: [u8; 32],
     /// SHA-256 over its public key. Two certificates can have one key, and whoever has that one signs for both.
     pub key: [u8; 32],
+    #[serde(with = "time::serde::rfc3339")]
     pub ends_at: OffsetDateTime,
     /// None until it is saved.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub added_at: Option<OffsetDateTime>,
     /// When an answer was last taken by it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub last_signed_at: Option<OffsetDateTime>,
 }
 
@@ -253,7 +256,8 @@ pub fn could_bring_in_another(changes: &[Change]) -> bool {
 }
 
 /// Whom a login brings in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LetsIn {
     /// People who are here already, or who were invited.
     #[default]
@@ -278,7 +282,7 @@ impl LetsIn {
 }
 
 /// A claim that the other server has to have signed, with this text, or nobody comes in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlyIf {
     pub claim: String,
     pub is: String,

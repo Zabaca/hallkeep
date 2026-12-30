@@ -64,7 +64,7 @@ impl Reader<'_> {
             spot: part.spot,
             id: self.saml_uri(&mut part, "id", false),
             addresses: self.answer_addresses(&mut part),
-            certificates: self.certificates(&mut part, app),
+            certificates: self.of_app(&mut part, app),
             checks_requests: self.flag(&mut part, "checks_requests"),
             naming: naming.map(|part| self.naming(part)),
             attributes: self.attributes(&mut part),
@@ -140,7 +140,7 @@ impl Reader<'_> {
     }
 
     /// One of a list, which is a table with these settings and no other. `such_as` is one.
-    fn item<'a>(
+    pub(super) fn item<'a>(
         &mut self,
         at: &str,
         spot: Spot,
@@ -175,7 +175,7 @@ impl Reader<'_> {
     }
 
     /// Says that a table has to have this.
-    fn lacks(&mut self, part: &Part<'_>, name: &str, such_as: &str) {
+    pub(super) fn lacks(&mut self, part: &Part<'_>, name: &str, such_as: &str) {
         self.fault(
             part.spot,
             &within(&part.at, name),
@@ -268,7 +268,22 @@ impl Reader<'_> {
     }
 
     /// Their texts are kept beside, for whoever can read them.
-    fn certificates(&mut self, part: &mut Part<'_>, app: &str) -> Option<At<Vec<SamlCertificate>>> {
+    fn of_app(&mut self, part: &mut Part<'_>, app: &str) -> Option<At<Vec<SamlCertificate>>> {
+        let (spot, all) = self.certificates(part, app, "the app")?;
+        self.certificates.extend(all);
+        Some(At {
+            spot,
+            is: Vec::new(),
+        })
+    }
+
+    /// Those of something, and `signs` with their keys.
+    pub(super) fn certificates(
+        &mut self,
+        part: &mut Part<'_>,
+        of: &str,
+        signs: &str,
+    ) -> Option<(Spot, Vec<CertificateText>)> {
         self.may(part, "certificates", |reader, at, spot, value| {
             let all = reader.each(at, spot, value, |reader, at, spot, value| {
                 let text = reader.text(at, spot, value)?;
@@ -278,7 +293,7 @@ impl Reader<'_> {
                         at,
                         Code::SecretInFile,
                         "A private key stands here, and a file is read by others and kept for long.",
-                        "Take it out, and give the certificate alone, which is public. If anyone else has seen this file, make a new key at the app.",
+                        format!("Take it out, and give the certificate alone, which is public. If anyone else has seen this file, make a new key at {signs}."),
                     );
                     return None;
                 }
@@ -293,18 +308,14 @@ impl Reader<'_> {
                 Some(text.to_owned())
             })?;
             reader.not_twice(at, &all, |text| text.trim().to_owned())?;
-            for (number, one) in all.into_iter().enumerate() {
-                reader.certificates.push(CertificateText {
-                    at: format!("{at}[{number}]"),
-                    spot: one.spot,
-                    app: app.to_owned(),
-                    text: one.is,
-                });
-            }
-            Some(At {
-                spot,
-                is: Vec::new(),
-            })
+            let each = all.into_iter().enumerate();
+            let each = each.map(|(number, one)| CertificateText {
+                at: format!("{at}[{number}]"),
+                spot: one.spot,
+                of: of.to_owned(),
+                text: one.is,
+            });
+            Some((spot, each.collect()))
         })
     }
 }

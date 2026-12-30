@@ -7,8 +7,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::provisioning::{Connection, Ways};
 use hallkeep_core::{
-    AppConnection, AppThere, GrantThere, GroupId, Holder, Look, MembershipId, Role,
-    SamlCertificate, SamlConnection, SamlSaid, Setup, SignUpThere,
+    AppConnection, AppThere, GrantThere, GroupId, Holder, LoginCalled, Look, MembershipId,
+    OutsideKind, OutsideLoginSettings, Role, SamlConnection, SamlSaid, Setup, SignUpThere,
 };
 
 use crate::LONGEST;
@@ -27,6 +27,7 @@ pub fn write(setup: &Setup) -> String {
     let mut file = writer.beginning();
     let begun = file.len();
     writer.organization(&mut file);
+    writer.outside_logins(&mut file);
     writer.roles(&mut file);
     writer.groups(&mut file);
     writer.apps(&mut file);
@@ -112,8 +113,8 @@ fn texts(items: &[String]) -> String {
 }
 
 /// A certificate in PEM, as openssl writes it.
-fn pem(certificate: &SamlCertificate) -> String {
-    let text = STANDARD.encode(&certificate.der);
+fn pem(der: &[u8]) -> String {
+    let text = STANDARD.encode(der);
     let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
     for (number, letter) in text.chars().enumerate() {
         if number > 0 && number % 64 == 0 {
@@ -123,6 +124,14 @@ fn pem(certificate: &SamlCertificate) -> String {
     }
     pem.push_str("\n-----END CERTIFICATE-----\n");
     pem
+}
+
+/// All of them, each in lines of its own.
+fn certificates<'a>(all: impl Iterator<Item = &'a Vec<u8>>) -> String {
+    let all: String = all
+        .map(|der| format!("\"\"\"\n{}\"\"\", ", pem(der)))
+        .collect();
+    format!("[{}]", all.trim_end_matches(", "))
 }
 
 fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
@@ -191,12 +200,8 @@ fn by_saml(file: &mut String, saml: &SamlConnection, said: SamlSaid) {
         format!("{{ address = {}{number} }}", quoted(&one.address))
     });
     line(file, "addresses", list(&addresses.collect::<Vec<_>>()));
-    let certificates = saml.certificates.iter();
-    let certificates: String = certificates
-        .map(|one| format!("\"\"\"\n{}\"\"\", ", pem(one)))
-        .collect();
-    let certificates = certificates.trim_end_matches(", ");
-    line(file, "certificates", format_args!("[{certificates}]"));
+    let all = saml.certificates.iter().map(|one| &one.der);
+    line(file, "certificates", certificates(all));
     line(file, "checks_requests", saml.checks_requests);
     let naming = &saml.naming;
     let or_none = |text: &Option<String>| quoted(text.as_deref().unwrap_or_default());
@@ -227,6 +232,59 @@ fn by_saml(file: &mut String, saml: &SamlConnection, said: SamlSaid) {
     if said.has_own_ids {
         file.push_str("# Some people have an id of their own at it, which no file has: \"hallkeep saml people\" lists them.\n");
     }
+}
+
+/// An outside login, with all that a file can say of it. No secret is: it cannot be read back.
+fn outside_login(file: &mut String, called: &LoginCalled, login: &OutsideLoginSettings) {
+    let heading = format!("outside_logins.{}", quoted(&called.text()));
+    file.push('\n');
+    if let LoginCalled::Id(_) = called {
+        let title = seen(&login.title);
+        let _ = writeln!(
+            file,
+            "# {title}, by its id since its title does not tell it apart"
+        );
+    }
+    let _ = writeln!(file, "[{heading}]");
+    let or_none = |text: Option<&String>| quoted(text.map_or("", String::as_str));
+    line(file, "kind", quoted(login.kind.as_str()));
+    if let Some(issuer) = login.kind.issuer() {
+        line(file, "issuer", quoted(issuer));
+    }
+    if let Some(client_id) = &login.client_id {
+        line(file, "client_id", quoted(client_id));
+    }
+    let only = login.only.as_ref();
+    match &login.kind {
+        OutsideKind::Google => {
+            line(file, "only_domain", or_none(only.map(|only| &only.is)));
+        }
+        OutsideKind::OpenId { .. } => {
+            let claim = or_none(only.map(|only| &only.claim));
+            let is = or_none(only.map(|only| &only.is));
+            let only = format_args!("{{ claim = {claim}, is = {is} }}");
+            line(file, "only_with", only);
+        }
+        OutsideKind::GitHub | OutsideKind::Saml(_) => {}
+    }
+    line(file, "lets_in", quoted(login.lets_in.as_str()));
+    line(file, "enabled", login.on);
+    let Some(server) = login.kind.saml() else {
+        file.push_str("# Its secret cannot be read back, and no file sets it: \"hallkeep outside-login set\" does.\n");
+        return;
+    };
+    let _ = write!(file, "\n[{heading}.saml]\n");
+    if let Some(sign_in) = &server.sign_in {
+        line(file, "sign_in_address", quoted(sign_in));
+    }
+    let all = server.certificates.iter().map(|one| &one.der);
+    line(file, "certificates", certificates(all));
+    line(
+        file,
+        "address_attribute",
+        or_none(server.address_in.as_ref()),
+    );
+    line(file, "name_attribute", or_none(server.name_in.as_ref()));
 }
 
 /// How the accounts in an app are looked after. The token that lets Hallkeep in there is nowhere to be read.
@@ -271,7 +329,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, the mail server, outside logins and the tokens with which Hallkeep looks\n# after accounts in apps. Of the people here only their first and last names are in it.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, the mail server, the secrets of outside logins and who is\n# connected to them, and the tokens with which Hallkeep looks after accounts in apps. Of the people here\n# only their first and last names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
@@ -300,9 +358,23 @@ impl Writer<'_> {
             .map(|way| way.as_str().to_owned())
             .collect();
         line(file, "methods", texts(&methods));
+        if rules.take_only_outside() {
+            file.push_str("# Some owners come in with a passkey as well. An owner sets this and names them, signed in, in the console.\n# No file does.\n");
+        }
         line(file, "second_step", rules.second_step);
         line(file, "idle_minutes", rules.idle_minutes);
         line(file, "longest_hours", rules.longest_hours);
+    }
+
+    fn outside_logins(&self, file: &mut String) {
+        let all = self.setup.outside_logins.values();
+        let mut all: Vec<_> = all
+            .map(|login| (self.setup.login_called(login), login))
+            .collect();
+        all.sort_by(|one, other| one.0.cmp(&other.0));
+        for (called, login) in all {
+            outside_login(file, &called, login);
+        }
     }
 
     fn person(&self, id: MembershipId) -> String {

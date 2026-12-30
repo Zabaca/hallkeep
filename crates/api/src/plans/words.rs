@@ -5,11 +5,12 @@ use std::collections::BTreeSet;
 
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Role, Spot, Tells, TemplateLeft, There, ToTake, as_seen, by_others, is_unseen,
+    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, OnlyOutside,
+    OrganizationFailure, OutsideLoginFailure, People, PlanEntry, PlanFault, Role, Spot, Tells,
+    TemplateLeft, There, ToTake, as_seen, by_others, is_unseen,
 };
 
-use crate::problem::{Code, Fault};
+use crate::problem::{Code, Fault, Problem};
 use crate::saml::STAY_IN;
 use crate::settings;
 use crate::shown::Note;
@@ -120,6 +121,15 @@ fn settings(changes: &[Change], new: bool) -> String {
     settings.collect::<Vec<_>>().join("; ")
 }
 
+/// An outside login by its title, and by its id where the file names it so.
+pub fn login(title: &str, name: &str) -> String {
+    if title == name {
+        quoted(title)
+    } else {
+        called(title, name)
+    }
+}
+
 /// Who reads a plan.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Reader {
@@ -218,6 +228,20 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
         (Kind::FrontCheck, Does::Change) => changes(format!("the front check of the app {it}")),
         (Kind::FrontCheck, Does::Remove) => {
             format!("End the front check of the app {it}. Its proxy is refused from then on.")
+        }
+        (Kind::OutsideLogin, does) => {
+            let it = format!("the outside login {}", login(&entry.title, &entry.name));
+            let off = |change: &Change| change.field == "enabled" && change.to == "false";
+            match does {
+                Does::Add => with_settings(format!("Add {it}, turned off"), entry),
+                Does::Change if entry.changes.iter().any(off) => format!(
+                    "Turn off {it}. Nobody comes in by it from then on, and whoever is signed in by it alone is asked to sign in again."
+                ),
+                Does::Change => changes(it),
+                Does::Remove => format!(
+                    "Remove {it}, with its settings and its secret. Whoever is connected to it loses this way in."
+                ),
+            }
         }
         (Kind::ProxyKey, _) => format!(
             "Give the proxy of the app {it} the key that the file refers to. The one it has stops working at once."
@@ -542,6 +566,14 @@ fn names(names: &[String]) -> String {
     }
 }
 
+/// What the API says of the same by hand.
+fn as_by_hand(problem: Problem) -> (Code, String, String) {
+    match problem.faults.into_iter().next() {
+        Some(one) => (one.code, one.detail, one.fix),
+        None => (problem.code, problem.detail, problem.fix),
+    }
+}
+
 /// The short name of the app that a place such as `apps.wiki.provisioning` is about. No short name has a dot.
 fn app_of(at: &str) -> &str {
     at.split('.').nth(1).unwrap_or_default()
@@ -755,6 +787,83 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::NobodySaysYes,
             "Whoever signs up to this app makes an organization of their own, and nobody else is there to say yes to them.".to_owned(),
             "Leave this out, or write own = false to have everybody go into one organization.".to_owned(),
+        ),
+        Misfit::NoOutsideLogin => (
+            Code::OutsideLoginNotFound,
+            "The organization has no outside login with this id, or has it no more.".to_owned(),
+            "\"GET /api/v1/organizations/{organization}/outside-logins\" lists those there are. A new one is named by its title, as in [outside_logins.\"Google\"].".to_owned(),
+        ),
+        Misfit::SeveralLogins(title) => (
+            Code::NameTaken,
+            format!("Several outside logins here are called {}, so it does not say which one is meant.", quoted(&title)),
+            "Name it by its id in place of the title. \"GET /api/v1/organizations/{organization}/outside-logins\" lists them with their ids.".to_owned(),
+        ),
+        Misfit::LoginRenamed(all) => {
+            let called: Vec<_> = all.iter().map(|one| quoted(&one.text())).collect();
+            // Of several it is for them to say which one it was.
+            let (one, that_one, both) = match called.as_slice() {
+                [one] => (one.as_str(), "that one", "both"),
+                _ => ("\"TITLE\"", "each of those", "all"),
+            };
+            (
+                Code::OutsideLoginRenamed,
+                format!("No outside login has this title. This file set {}, of the same kind, and does not name it any more: somebody gave it another title, or it was left out of the file. A new one would be another login, to which nobody is connected.", first_of(&called)),
+                format!("To keep the title that it has now, write [outside_logins.{one}] here. To give it this title again, add renamed_from = {one}. If this is another login, name {that_one} here too, [outside_logins.{one}], and {both} stay. Only to have {that_one} removed, with everybody's connection to it, take this one out, plan the file with \"allow_remove\", apply that, and then add it."),
+            )
+        }
+        Misfit::LoginTwice => (
+            Code::NamedTwice,
+            "This outside login is in the file before, by its title or by its id.".to_owned(),
+            "Say it once: leave one of the two tables out.".to_owned(),
+        ),
+        Misfit::LoginOfKind(kind) => (
+            Code::NeverChanges,
+            format!("This outside login is of the kind {}, and that never changes: another server has other people.", kind.as_str()),
+            "Leave the kind as it is. For another server, add another login under another title.".to_owned(),
+        ),
+        Misfit::NeededForLogin => (
+            Code::SettingMissing,
+            "A new outside login of the kind open_id has to say which server it leads to.".to_owned(),
+            "Add issuer = \"https://login.example.com\", with what that server calls itself, letter for letter. For one that is there already, check its title.".to_owned(),
+        ),
+        Misfit::LoginOnByOwner(there) => (
+            Code::OutsideLoginByOwner,
+            "No file turns an outside login on. Whoever runs the other server can come in as anybody who is connected, an owner too, so an owner does that who is there and reads what it does.".to_owned(),
+            match there {
+                Some(id) => format!("Leave \"enabled\" out here. Once somebody has tried the login, an owner turns it on, signed in, on the page /console/{{organization}}/settings?open=outside.{id}. After that \"enabled = true\" fits."),
+                None => "Leave \"enabled\" out here and apply the file. Then give the login its secret and try it, and an owner turns it on, signed in, on its page in the console, under Settings. After that \"enabled = true\" fits.".to_owned(),
+            },
+        ),
+        Misfit::OutsideLogin(OutsideLoginFailure::IsOn) => (
+            Code::OutsideLoginIsOn,
+            "People sign in by this outside login, so only its title can be changed.".to_owned(),
+            "Leave the rest as it is. Or write \"enabled = false\" beside it: then it is turned off first, and everybody who is signed in by it alone is out. An owner turns it on again once somebody has tried it.".to_owned(),
+        ),
+        // What is wrong with one is the same as when it is set by hand.
+        Misfit::OutsideLogin(why) => as_by_hand(why.into()),
+        Misfit::LoginOpenTo(login, app) => (
+            Code::OutsideLoginIsOpen,
+            format!("It is open to the customers of {}. Every account that their people connected goes with it for good, and whether there are any is not known here.", quoted(&app.title)),
+            format!("To keep them, leave the login in the file, with \"enabled = false\" when nobody is to come in by it. To remove it all the same, close it first with \"DELETE /api/v1/organizations/{{organization}}/outside-logins/{login}/customers-of/{}\".", app.name),
+        ),
+        Misfit::OnlyOutsideByOwner => {
+            as_by_hand(OrganizationFailure::from(OnlyOutside::ByOwner).into())
+        }
+        Misfit::OnlyLoginOfApp => as_by_hand(OrganizationFailure::RulesShutOutOwners.into()),
+        Misfit::SecondStepWithOutside => (
+            Code::OutsideLoginSecondStep,
+            "People sign in by an outside login, and nobody is asked for a second step who comes by it. So this rule would promise what does not hold.".to_owned(),
+            format!("{} Or turn the login off in the same file, with \"enabled = false\".", crate::outside_logins::WITHOUT_A_SECOND_STEP),
+        ),
+        Misfit::OutsideStillOn => (
+            Code::OutsideLoginIsOn,
+            "An outside login is on, and its button would lead to a page that lets nobody in.".to_owned(),
+            "Leave \"outside_login\" among the methods. To have nobody come by it any more, turn the login off in the same file, with \"enabled = false\".".to_owned(),
+        ),
+        Misfit::OutsideGoesOff => (
+            Code::RulesNobodyMeets,
+            "This plan turns the last outside login off, and these methods still have \"outside_login\", by which nobody could come in any more.".to_owned(),
+            "Take \"outside_login\" out of the methods.".to_owned(),
         ),
         Misfit::NoHost => (
             Code::SettingMissing,

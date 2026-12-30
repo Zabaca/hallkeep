@@ -290,6 +290,7 @@ codes! {
     OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
     OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginRenamed "outside_login_renamed" CONFLICT "The outside login has another title by now",
     OutsideLoginIsOpen "outside_login_is_open" CONFLICT "This outside login is open to customers",
     OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
     OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",

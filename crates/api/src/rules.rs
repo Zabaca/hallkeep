@@ -114,6 +114,10 @@ pub fn link_address(value: &Value) -> Read<String> {
     held(value, values::link_address)
 }
 
+pub fn company_domain(value: &Value) -> Read<String> {
+    held(value, values::company_domain)
+}
+
 #[cfg(test)]
 mod tests {
     use hallkeep_core::GroupId;

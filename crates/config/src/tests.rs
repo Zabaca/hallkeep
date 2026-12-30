@@ -4,8 +4,9 @@ use hallkeep_core::provisioning::{
     Changes, Closing, Connection, ExternalIds, FindsByAddress, Ways,
 };
 use hallkeep_core::{
-    At, Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom,
-    SamlSigned, SamlSource, Spot, WantedApp, WantedSaml, Who,
+    At, Holder, LetsIn, LoginCalled, LoginKind, Method, OnlyIf, OutsideLoginId, Role, SamlAddress,
+    SamlCertificate, SamlNameFormat, SamlNameFrom, SamlSigned, SamlSource, Spot, TheirCertificate,
+    WantedApp, WantedSaml, Who,
 };
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
@@ -62,7 +63,10 @@ fn the_example_is_good_and_has_every_setting() {
     let mut has = std::collections::BTreeSet::new();
     fn walk(table: &DeTable<'_>, at: &str, has: &mut std::collections::BTreeSet<String>) {
         for (name, value) in table {
-            let own = matches!(at, "groups" | "apps" | "opened_apps" | "people");
+            let own = matches!(
+                at,
+                "groups" | "apps" | "opened_apps" | "people" | "outside_logins"
+            );
             let name = if own { "*" } else { name.get_ref().as_ref() };
             let at = if at.is_empty() {
                 name.to_owned()
@@ -174,14 +178,19 @@ fn how_an_app_uses_saml_is_read() {
         panic!()
     };
     assert_eq!(
-        (&*one.at, &*one.app, one.spot.line, &*one.text),
+        (&*one.at, &*one.of, one.spot.line, &*one.text),
         ("apps.a.saml.certificates[0]", "a", 3, pem)
     );
     let certificate = SamlCertificate {
         der: vec![1, 2, 3],
         fingerprint: [9; 32],
     };
-    let wanted = file.with_hashes(|_| None, |_| [0; 32], |_| Some(certificate.clone()));
+    let wanted = file.with_hashes(
+        |_| None,
+        |_| [0; 32],
+        |_| Some(certificate.clone()),
+        |_| None,
+    );
     let certificates = |app: &hallkeep_core::WantedApp| {
         let saml = app.saml.as_deref().unwrap();
         saml.certificates.as_ref().map(|all| all.is.clone())
@@ -430,7 +439,7 @@ fn a_secret_is_put_where_the_file_refers_to_it() {
         next += 1;
         [next; 32]
     };
-    let wanted = good(EXAMPLE).with_hashes(hash, new, |_| None);
+    let wanted = good(EXAMPLE).with_hashes(hash, new, |_| None, |_| None);
     let [grafana, _, wiki, _] = wanted.apps.as_slice() else {
         panic!()
     };
@@ -911,9 +920,10 @@ fn unknown(value: &Value, schema: &Value) -> Vec<String> {
     let mut names = Vec::new();
     for (name, value) in fields {
         let own = schema["patternProperties"].as_object();
-        let own = own.and_then(|own| own.values().next());
-        // A person is named by their address.
-        let own = own.filter(|_| values::is_name(name) || name.contains('@'));
+        let own = own.and_then(|own| own.iter().next());
+        // A person is named by their address, and an outside login by its title.
+        let fits = |by: &str| values::is_name(name) || name.contains('@') || by.starts_with("^.{");
+        let own = own.filter(|(by, _)| fits(by)).map(|(_, own)| own);
         // What a table of blanks holds, each by its name.
         let other = schema
             .get("additionalProperties")
@@ -958,6 +968,7 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         "organization.look",
         "apps.*.look",
         "apps.*.sign_up",
+        "outside_logins.*.saml",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {
@@ -1126,4 +1137,232 @@ fn what_does_not_go_with_a_saml_template_is_told_where_it_stands() {
     }
     let oidc = "[apps.a]\ntemplate = \"grafana\"\nblanks = { app_url = \"a.example.com\" }\n";
     assert_eq!(told(&format!("{oidc}[apps.a.saml]\n")), ["apps.a.template"]);
+}
+
+/// What a file says of an outside login, each kind with its own settings.
+#[test]
+fn how_an_outside_login_is_set_up_is_read() {
+    let all = good(EXAMPLE).wanted.outside_logins;
+    let [google, other, saml] = all.as_slice() else {
+        panic!("{all:?}")
+    };
+    let title = |title: &str| LoginCalled::Title(title.to_owned());
+    assert_eq!(
+        (&google.called, google.kind.is),
+        (&title("Google"), LoginKind::Google)
+    );
+    let narrowed = OnlyIf {
+        claim: "hd".to_owned(),
+        is: "example.com".to_owned(),
+    };
+    assert_eq!(google.only.as_ref().unwrap().is, Some(narrowed));
+    assert_eq!(google.lets_in.as_ref().unwrap().is, LetsIn::HereOrInvited);
+    assert!(!google.enabled.as_ref().unwrap().is && google.issuer.is_none());
+    assert_eq!(other.renamed_from.as_ref().unwrap().is, title("Work"));
+    assert_eq!(
+        other.issuer.as_ref().unwrap().is,
+        "https://login.example.com"
+    );
+    let only = other.only.as_ref().unwrap().is.as_ref().unwrap();
+    assert_eq!(only.in_a_line(), "department: sales");
+    // What is not said is told apart from what is empty.
+    assert!(other.client_id.is_none() && other.enabled.is_none());
+    let their = &saml.saml;
+    assert_eq!(
+        their.sign_in.as_ref().unwrap().is,
+        "https://sso.example.com/sign-in"
+    );
+    assert_eq!(their.name_in.as_ref().unwrap().is, "displayName");
+    let none = "[outside_logins.A]\nkind = \"google\"\nonly_domain = \"\"\n[outside_logins.B]\nkind = \"open_id\"\nonly_with = { claim = \"\", is = \"\" }\n";
+    for one in good(none).wanted.outside_logins {
+        assert_eq!(one.only.unwrap().is, None);
+    }
+    // By its id, for one whose title does not tell it apart.
+    let id = OutsideLoginId::new();
+    let file = good(&format!("[outside_logins.{id}]\nkind = \"github\"\n"));
+    assert_eq!(file.wanted.outside_logins[0].called, LoginCalled::Id(id));
+}
+
+/// Each certificate goes to the login that has it, and none to an app of the same name.
+#[test]
+fn certificates_of_the_other_server_go_to_their_login() {
+    let pem = |text: &str| {
+        format!("\"\"\"\n-----BEGIN CERTIFICATE-----\n{text}\n-----END CERTIFICATE-----\n\"\"\"")
+    };
+    let (one, two) = (pem("AQID"), pem("BAUG"));
+    let file = good(&format!(
+        "[apps.wiki.saml]\ncertificates = [{one}]\n[outside_logins.wiki]\nkind = \"saml\"\n[outside_logins.wiki.saml]\ncertificates = [{two}, {one}]\n[outside_logins.other]\nkind = \"saml\"\nsaml.certificates = [{one}]\n"
+    ));
+    let of_app = |one: &CertificateText| {
+        Some(SamlCertificate {
+            der: one.text.clone().into_bytes(),
+            fingerprint: [0; 32],
+        })
+    };
+    let theirs = |one: &CertificateText| {
+        Some(TheirCertificate {
+            der: one.text.clone().into_bytes(),
+            fingerprint: [0; 32],
+            key: [0; 32],
+            ends_at: time::OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        })
+    };
+    let wanted = file.with_hashes(|_| None, |_| [0; 32], of_app, theirs);
+    let app = wanted.apps[0].saml.as_ref().unwrap();
+    assert_eq!(app.certificates.as_ref().unwrap().is.len(), 1);
+    let counts = wanted.outside_logins.iter().map(|login| {
+        let all = &login.saml.certificates.as_ref().unwrap().is;
+        (login.called.text(), all.len())
+    });
+    let counts: Vec<_> = counts.collect();
+    assert_eq!(counts, [("wiki".to_owned(), 2), ("other".to_owned(), 1)]);
+}
+
+/// Refusal: neither the secret nor where it is kept, whatever stands there, and it is not said again.
+#[test]
+fn no_file_says_the_secret_of_an_outside_login() {
+    for name in ["client_secret", "secret"] {
+        for value in [
+            "\"correct horse\"",
+            "{ variable = \"HORSE\" }",
+            "{ file = \"horse\" }",
+            "7",
+        ] {
+            let text = format!("[outside_logins.Google]\nkind = \"google\"\n{name} = {value}\n");
+            let (told, fix) = fault(&text);
+            let expected = format!("3:1 outside_logins.Google.{name} secret_in_file");
+            assert_eq!(told, expected);
+            assert!(fix.contains("--secret-file") && !fix.to_lowercase().contains("horse"));
+        }
+    }
+    let key = "[outside_logins.A]\nkind = \"saml\"\nsaml.certificates = [\"-----BEGIN PRIVATE KEY-----horse\"]\n";
+    let (told, words) = fault(key);
+    assert!(
+        told.ends_with("saml.certificates[0] secret_in_file"),
+        "{told}"
+    );
+    assert!(words.contains("at the other server") && !words.contains("horse"));
+}
+
+#[test]
+fn what_does_not_go_with_an_outside_login_is_told_where_it_stands() {
+    let id = OutsideLoginId::new();
+    let with = |kind: &str, line: &str| {
+        format!("[outside_logins.\"The login\"]\nkind = \"{kind}\"\n{line}\n")
+    };
+    let at = |of: &str| format!("outside_logins.\"The login\".{of}");
+    for (text, expected) in [
+        (
+            "[outside_logins.\"The login\"]\n".to_owned(),
+            format!("1:17 {} setting_missing", at("kind")),
+        ),
+        (
+            with("okta", ""),
+            format!("2:8 {} value_wrong", at("kind")),
+        ),
+        (
+            with("google", "issuer = \"https://a.example\""),
+            format!("3:1 {} value_wrong", at("issuer")),
+        ),
+        (
+            with("saml", "client_id = \"a\""),
+            format!("3:1 {} value_wrong", at("client_id")),
+        ),
+        (
+            with("open_id", "only_domain = \"a.example\""),
+            format!("3:1 {} value_wrong", at("only_domain")),
+        ),
+        (
+            with("google", "only_domain = \"ada@a.example\""),
+            format!("3:15 {} value_wrong", at("only_domain")),
+        ),
+        (
+            with("google", "only_with = { claim = \"a\", is = \"b\" }"),
+            format!("3:1 {} value_wrong", at("only_with")),
+        ),
+        (
+            with("open_id", "only_with = { claim = \"a\", is = \"\" }"),
+            format!("3:13 {} value_wrong", at("only_with")),
+        ),
+        (
+            with("open_id", "only_with = { claim = \"a\" }"),
+            format!("3:13 {} setting_missing", at("only_with.is")),
+        ),
+        (
+            with("github", "saml.name_attribute = \"a\""),
+            format!("3:1 {} value_wrong", at("saml")),
+        ),
+        (
+            with("google", "client_id = \"\""),
+            format!("3:13 {} value_wrong", at("client_id")),
+        ),
+        (
+            with("google", "lets_in = \"anybody\""),
+            format!("3:11 {} value_wrong", at("lets_in")),
+        ),
+        (
+            with("saml", "saml.sign_in_address = \"http://a.example\""),
+            format!("3:24 {} value_wrong", at("saml.sign_in_address")),
+        ),
+        (
+            with("google", "on = true"),
+            format!("3:1 {} setting_unknown", at("on")),
+        ),
+        (
+            with("google", "title = \"Google\""),
+            format!("3:1 {} setting_unknown", at("title")),
+        ),
+        (
+            with("google", "renamed_from = \"The login\""),
+            format!("3:16 {} value_wrong", at("renamed_from")),
+        ),
+        (
+            format!("[outside_logins.{id}]\nkind = \"google\"\nrenamed_from = \"A\"\n"),
+            format!("3:16 outside_logins.{id}.renamed_from value_wrong"),
+        ),
+        (
+            "[outside_logins.\"\"]\nkind = \"google\"\n".to_owned(),
+            "1:17 outside_logins.\"\" value_wrong".to_owned(),
+        ),
+        (
+            "[outside_logins]\nkind = \"google\"\n".to_owned(),
+            "2:1 outside_logins.kind value_wrong".to_owned(),
+        ),
+        (
+            // One title, once with a space too many.
+            "[outside_logins.\"A b\"]\nkind = \"google\"\n[outside_logins.\"A b \"]\nkind = \"google\"\n"
+                .to_owned(),
+            "3:17 outside_logins.\"A b \" named_twice".to_owned(),
+        ),
+    ] {
+        assert_eq!(fault(&text).0, expected, "{text}");
+    }
+    let one = "\"\"\"\n-----BEGIN CERTIFICATE-----\n";
+    let many: Vec<_> = (0..11)
+        .map(|number| format!("{one}{number}\"\"\""))
+        .collect();
+    let (told, _) = fault(&with(
+        "saml",
+        &format!("saml.certificates = [{}]", many.join(", ")),
+    ));
+    assert_eq!(
+        told,
+        format!("3:21 {} value_wrong", at("saml.certificates"))
+    );
+}
+
+/// Nothing becomes two logins, or takes the title of one that is here as well.
+#[test]
+fn an_outside_login_has_one_title_before() {
+    for text in [
+        "[outside_logins.A]\nkind = \"google\"\nrenamed_from = \"C\"\n[outside_logins.B]\nkind = \"google\"\nrenamed_from = \"C\"\n",
+        "[outside_logins.B]\nkind = \"google\"\n[outside_logins.A]\nkind = \"google\"\nrenamed_from = \"B\"\n",
+    ] {
+        assert!(
+            fault(text).0.ends_with(".renamed_from value_wrong"),
+            "{text}"
+        );
+    }
 }
