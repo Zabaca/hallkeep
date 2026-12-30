@@ -806,6 +806,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **Ending it is said from what the page sees,** and not from the answer: so also when somebody else ended it, or the answer to the yes was lost. It stays until somebody has read it.
 - **Turning the app off changes nothing for the accounts,** and the question before it says so. What goes with removing the app stood there already.
 - **A dialog that goes away after its yes got no answer** does not say that nothing was done, but that nobody knows (`onGone` of `Confirm`).
+- **The yes of a question takes only a press that began after the question was in view for half a second** (first round), and shows until then that it takes none. On a narrow screen it lies where the button was that opened it, so a double click said yes to "Stop looking after the accounts" and to deleting three accounts. That is in `Confirm`, for every question of the console, and in `SecretOnce`, where a second press took away a secret that nobody had saved.
 
 **Left out,** since 33f has it: what waits, on Home, and the report on somebody who leaves.
 

@@ -11,6 +11,7 @@ import { mayBeDone, toProblem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
+import { MeantButton } from "./MeantButton.tsx";
 import { ProblemView } from "./ProblemView.tsx";
 import "./Confirm.css";
 
@@ -53,6 +54,7 @@ export const Confirm = ({
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const asked = useRef<HTMLElement>(null);
   const unsure = useRef(false);
   const isAway = useRef(false);
   const gone = useRef<() => void>(undefined);
@@ -88,7 +90,7 @@ export const Confirm = ({
       <AriaButton className={buttonClass(tone)}>{trigger}</AriaButton>
       <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <Modal className="modal">
-          <Dialog role="alertdialog" className="dialog">
+          <Dialog ref={asked} role="alertdialog" className="dialog">
             <Heading slot="title">{title}</Heading>
             <p>{isLoss ? words.lost : words.comes}</p>
             <ul className="lost">
@@ -99,7 +101,8 @@ export const Confirm = ({
             {note !== undefined && <p>{note}</p>}
             {problem !== undefined && <ProblemView problem={problem} />}
             <div className="buttons">
-              <Button
+              <MeantButton
+                seen={asked}
                 tone="danger"
                 busy={busy}
                 aria-disabled={waits}
@@ -109,7 +112,7 @@ export const Confirm = ({
                 }}
               >
                 {yes.label}
-              </Button>
+              </MeantButton>
               <Button
                 tone="main"
                 autoFocus

@@ -9,6 +9,7 @@ import { Checks } from "../../kit/Form.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { ProblemError } from "../../lib/problem.ts";
+import { usePressedAnew } from "../../lib/use-pressed-anew.ts";
 import { moment } from "../../people/moment.ts";
 import { Changed } from "./Changed.tsx";
 import { isUndone, type Provisioning, WAITING_PAGE, type Waiting } from "./looked.ts";
@@ -27,7 +28,6 @@ import {
   yesOf,
   yesToAll,
 } from "./questions.ts";
-import { usePressedAnew } from "./use-pressed-anew.ts";
 
 /**
  * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
