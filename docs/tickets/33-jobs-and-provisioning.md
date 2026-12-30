@@ -146,6 +146,97 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Not known:** how long 5,000 first accounts take at a real app. At 0.3 seconds for a request, about four for each person and four people at once, it is 25 minutes.
 
+## 33g on paper (2026-12-28, not yet read by the lead)
+
+One section on the app's page, **"Accounts in Notion"**, after "Who can use it", for whoever may manage the app. Whoever only opens apps sees nothing of it. No new page and no new area: 33f's lines on Home lead here. The screen says "account in Notion" or "Kim's Notion account", never "account" alone. SCIM is named once, as help for whoever looks for it in the app's settings.
+
+### Connecting
+
+1. **Before:** "Hallkeep can make an account in Notion for whoever may open it here, and close it when they may not. Nothing happens in Notion before you have seen it and said yes." One button, "Set it up".
+2. **Two fields,** "Address" and "Token". Help: "Notion calls this SCIM, or user provisioning. It gives you both there." Above them, what the app's template knows (below). The token is never shown again.
+3. **"Try it and keep it."** It is asked before anything is kept. A refusal stands at the field, with what to do: the token is refused, it may not look after accounts, the address redirects or speaks something else. Kept, the list is read at once.
+4. **Reading:** "Reading Notion's accounts, since 14:02. You can leave this page." When the app does not answer: "Notion has not answered. It is tried again. Nothing was changed."
+
+### The preview
+
+Numbers first, each a line that opens. Only lines with a number are there, in this order:
+
+| Line | Opens to |
+|---|---|
+| **6 need your word, one by one** (in the colour of what waits) | said here, answered after the first yes |
+| 3 get a new account | name and address as Notion will be told them |
+| 41 have one already | here and in Notion side by side; "nothing changes", or what changes, old and new |
+| 1 account is closed | who, and why |
+| 1 account would be deleted for good | names, and a yes of its own |
+| 12 accounts in Notion are not known here | listed. "Hallkeep never touches them." |
+| 2 get none yet | they have not shown that their address is theirs, and how they do |
+| Notion counts 42 accounts and shows 41 | "Until it shows all, nobody new gets one." |
+
+- **One button: "Yes, look after these accounts".** Where it closes accounts, a tick first: "1 person loses their account in Notion". Deleting is never in it: after the first yes, "Delete 1 account for good" with the names.
+- "Read at 14:02. You can say yes until 15:02." After that, or when the page is refused (`preview_outdated`), "Read again". Whoever signed in more than 15 minutes ago is asked to sign in first, as elsewhere.
+- **After the yes:** "Hallkeep looks after 44 accounts in Notion. 3 are being made." The number goes down as they are done.
+
+### What waits for a person
+
+One question at a time, the oldest first: "1 of 6". Each shows both sides before any button: **here** (name, address) and **in Notion** (name, user name, addresses, its id where two would look the same). An address that is not known as theirs is marked, with "not known as Kim's". There is no "no": whoever will not say yes reads how to put it right in Notion, or takes "Next question", and it goes on waiting.
+
+| Waits because | The question | The button |
+|---|---|---|
+| It has Kim's address, or a strange one too | "Is this Kim's account in Notion?" | "Yes, it is Kim's" |
+| It was set up by another login system | "Another system looks after this account. Is it Kim's?" | "Yes, it is Kim's, look after it here" |
+| Its id is of somebody who has left | "This was Robin's account. Is it Kim's now?" | "Yes, it is Kim's now" |
+| It is known as Robin's, who is here | "Is this Kim's account now?" with what Robin loses, and whether Robin gets a new one | "Yes, take it from Robin" |
+| Kim lost the app | "Close Kim's account in Notion?" with what took the app, who did it and when | "Yes, close it" |
+| The same, and closing is deleting | "Delete Kim's account for good? Nothing brings it back." and why it waits (the app refused, or many at once) | "Yes, delete it" |
+| Several accounts, or several people | what is wrong, and "Put this right in Notion" | "Look again" |
+| Kim has no first and last name | "Notion needs both." | a link to Kim |
+
+**Who may say it** is shown by the question, as 198's round decided: it takes a role that reaches everybody whom it names. Whoever may not reads in the button's place: "Only an owner can say this, since it is about Ada's account. Owners: Sam Li, Robin Vega." No button that would be refused. A question that changed meanwhile (`question_outdated`) is read anew, and says so.
+
+**Many alike:** under the question, "27 more are like this one." They open as a table, both sides on each row, none ticked, with "Tick all", and "Yes to these 27". Only those that name nobody else, up to 100 at once.
+
+### With 3 people and with 3,000
+
+| | 3 | 3,000 |
+|---|---|---|
+| Preview | every line is open, names under it, no second page | closed lines with numbers; each opens 50 and "Show more" |
+| The yes | "Yes, look after these 3 accounts" | says what it does: "Yes: make 2,900, keep 97, close 3" |
+| Questions | one at a time, no table | one at a time, and the tables of those alike |
+| Deletions | the names | the number, the names by pages, and "more than 10 in a day wait for your word" (fewer in a small app) |
+
+### When something is wrong, and at night
+
+- **The app does not answer:** "Notion has not answered since 13:00. What is to be done is done when it answers." Questions can still be answered.
+- **Stopped:** the reason in one sentence, "Nothing is asked of Notion until this is put right", and the field to do it with ("Give a new token").
+- **A new token, accounts known:** nothing is written until one of them is found there. Said so.
+- **The night's look found something:** "Last night 3 accounts were not as they should be: 2 are missing, 1 was closed in Notion." With "Read again" (a yes needs a fresh list). Where putting right is on, the same without the button.
+- **Turning the app off, removing the connection or the app:** where the page asks already, it says "44 accounts stay open in Notion. Nothing here closes them after this."
+
+### Advanced, closed
+
+The address and a new token; what closing is (turning off, or deleting with its warning); "Put right each night what differs", off; how this app differs (the `Ways`, each as a yes-or-no question, all as usual); "Stop looking after accounts here", which asks once, in words, for what stays open.
+
+### What the picker's templates know
+
+`provisioning` in the 28 files: whether the app has SCIM (11 yes, Tailscale no, 16 unknown), what it needs (a plan, mostly) and its habits (AWS: tokens last a year; Slack: nobody can be deleted; Grafana: only with SAML). **None says how the app differs (`Ways`).** That comes with whoever connects a real one, as 33a says.
+
+- With the app's template known, the form shows `needs` and `habits` above the fields, says "Nothing here tells whether this app can" for unknown, and offers no form where it is "no".
+- **An app does not remember its template** (the gap noted under 35c). Without that the page shows none of this. **To decide:** apps keep the template's name (one column, a migration number from the lead), filled when one is made by it; apps that are there have none. My word: do it, in 33g-1.
+
+### What it needs of the API (sent to hk-b12, 33e-1 is his)
+
+State, counts (waiting per answer, being done), since when the app has not answered, and the daily limit of deletions; a try that answers with a fault on the field; lines and questions shaped by the API, not `scim`'s JSON; for each question `may_answer`, the role it needs and who has it; questions filtered by answer; preview lines addressable by kind.
+
+### In parts
+
+| Part | What | Lines, without tests |
+|---|---|---|
+| **33g-1** | the section, connecting, reading, the preview and its yes, stopped | 1,200 |
+| **33g-2** | the questions, those alike, who may say it, deleting | 1,000 |
+| **33g-3** | the night, Advanced, what turning off and removing say | 600 |
+
+Each after the API that it needs. 33g-1 can go in before 33g-2 only if the preview says where the questions are answered until then (the command, when 33e has it). **Tests first:** an admin at an owner's account sees no button; a preview that ran out; a token that is refused is at its field; nothing of the token is in the page afterwards; 3,000 by a stand-in; the whole by keyboard at 360 px.
+
 ## Build
 
 - **Look up, preview, then act.** The first connection reads what the app has and shows: matched by address, to be made, there but not known here. Nothing is sent before a person or an approved agent says yes. What is not known here is never changed or closed, only listed.
