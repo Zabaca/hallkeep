@@ -216,8 +216,10 @@ describe("what is left when a certificate goes", () => {
     const saml = { ...server, certificates: all };
     return { login: login({ saml }), of: (n: number) => all[n] as Certificate };
   };
-  const unsigned = { isEmpty: false, isUnsigned: true };
-  const fine = { isEmpty: false, isUnsigned: false };
+  const unsigned = { isEmpty: false, isUnsigned: true, isOlder: false };
+  const fine = { isEmpty: false, isUnsigned: false, isOlder: false };
+  const older = { isEmpty: false, isUnsigned: false, isOlder: true };
+  const last = (name: string, at: string) => ({ ...certificate(name), last_signed_at: at });
 
   test("where only one that never signed stays, nobody may come in by it", () => {
     const two = of([signed, certificate("BB")]);
@@ -232,6 +234,7 @@ describe("what is left when a certificate goes", () => {
     expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual({
       isEmpty: true,
       isUnsigned: false,
+      isOlder: false,
     });
   });
 
@@ -241,5 +244,32 @@ describe("what is left when a certificate goes", () => {
     expect(afterTaking(four.login, four.of(2), "key_may_be_known")).toEqual(unsigned);
     expect(afterTaking(four.login, four.of(2), "replaced")).toEqual(fine);
     expect(afterTaking(four.login, four.of(3), "key_may_be_known")).toEqual(fine);
+  });
+
+  test("one that signed before the one that goes does not count", () => {
+    for (const before of ["2026-03-16T12:00:00Z", "2027-01-09T12:00:00Z"]) {
+      const two = of([signed, last("BB", before)]);
+      expect(afterTaking(two.login, two.of(0), "")).toEqual(older);
+      expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(older);
+      expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual(older);
+      // The usual change: the old one goes, and the new one signed after it.
+      expect(afterTaking(two.login, two.of(1), "replaced")).toEqual(fine);
+    }
+    const even = of([signed, last("BB", signed.last_signed_at)]);
+    expect(afterTaking(even.login, even.of(0), "replaced")).toEqual(older);
+  });
+
+  test("what a certificate with the same key signed counts for the key", () => {
+    const old = last("CC", "2026-03-16T12:00:00Z");
+    const three = of([signed, certificate("BB"), old], ["AA", "BB"]);
+    expect(afterTaking(three.login, three.of(0), "replaced")).toEqual(fine);
+    expect(afterTaking(three.login, three.of(2), "replaced")).toEqual(fine);
+  });
+
+  test("where nothing ever signed, it is said of a login that is on", () => {
+    const two = of([certificate("AA"), certificate("BB")]);
+    expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(fine);
+    const on = { ...two.login, enabled: true };
+    expect(afterTaking(on, two.of(0), "replaced")).toEqual(unsigned);
   });
 });

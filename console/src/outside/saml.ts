@@ -131,22 +131,38 @@ export const isOfWhoLeft = (
 /** A name for the key of a certificate, the same for two that have one key. */
 const keyOf = (one: Certificate) => [one.fingerprint, ...one.same_key_as].sort()[0];
 
+/** When it last signed, and before every time when it never did. */
+const signedAt = (one: Certificate) =>
+  one.last_signed_at === null ? Number.NEGATIVE_INFINITY : Date.parse(one.last_signed_at);
+
+const latest = (all: readonly Certificate[]) => Math.max(...all.map(signedAt));
+
 /**
- * What is left once this certificate is taken away. A key that may be known goes with every certificate that has it.
- * `isUnsigned` says that no key that the server has signed with stays, though one is there now.
+ * What is left once this certificate is taken away, by the rule that the API has for the owners' way in. A key that may
+ * be known goes with every certificate that has it. `isUnsigned` says that no key that stays has signed, and `isOlder`
+ * that a key that goes signed after all that stay last did: the server can still be signing with it. That is told of a
+ * key that may be known too, though the API takes it away all the same: nobody else is there to say it. Whose try a
+ * certificate signed the page does not know, so it promises nothing.
  */
 export const afterTaking = (
   login: Login,
   one: Certificate,
   because: "replaced" | "key_may_be_known" | "",
-): { isEmpty: boolean; isUnsigned: boolean } => {
+): { isEmpty: boolean; isUnsigned: boolean; isOlder: boolean } => {
   const all = login.saml?.certificates ?? [];
+  const isKnown = because === "key_may_be_known";
   const goes = (other: Certificate) =>
-    other.fingerprint === one.fingerprint ||
-    (because === "key_may_be_known" && keyOf(other) === keyOf(one));
-  const stays = all.filter((other) => !goes(other));
-  const signed = new Set(all.filter((other) => other.last_signed_at !== null).map(keyOf));
-  const has = (other: Certificate) => signed.has(keyOf(other));
-  const isEmpty = stays.length === 0;
-  return { isEmpty, isUnsigned: !isEmpty && signed.size > 0 && !stays.some(has) };
+    other.fingerprint === one.fingerprint || (isKnown && keyOf(other) === keyOf(one));
+  const keys = new Set(all.filter((other) => !goes(other)).map(keyOf));
+  if (keys.size === 0) return { isEmpty: true, isUnsigned: false, isOlder: false };
+  // A key stays as long as one certificate has it, and what any of them signed counts for it.
+  const stays = latest(all.filter((other) => keys.has(keyOf(other))));
+  const gone = latest(all.filter((other) => !keys.has(keyOf(other))));
+  const never = stays === Number.NEGATIVE_INFINITY;
+  return {
+    isEmpty: false,
+    // Of a login that is off, to which nothing was ever signed, there is nothing to tell yet.
+    isUnsigned: never && (login.enabled || latest(all) !== Number.NEGATIVE_INFINITY),
+    isOlder: !never && gone >= stays,
+  };
 };
