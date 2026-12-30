@@ -36,6 +36,9 @@ test("an admin lets people sign up, says who, and stops it", async ({ hallkeep, 
   await expect(owner).toHaveValue("robin@example.com");
   await panel.getByText("Advanced").click();
   await panel.getByLabel("New people wait for a yes").check();
+  // Its note is long, and once took all the width there is.
+  const said = await panel.getByText("New people wait for a yes", { exact: true }).boundingBox();
+  expect(said?.height).toBeLessThan(40);
   await expect(so).toContainText("Wiki opens to them once somebody there says yes.");
   await owner.fill("ops");
   await panel.getByRole("button", { name: "Let people sign up" }).click();
