@@ -8,7 +8,7 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SIGN_UP_OWN, SamlAccount,
+    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, RolesToTake, SIGN_UP_OWN, SamlAccount,
     SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
     host_in, saml_place,
 };
@@ -1040,14 +1040,18 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 /// What whoever signs up can give themselves by it, where each makes an organization of their own.
 fn to_take(event: &Event, asked: &Asked) -> Option<String> {
     let of = |app: &Mention<AppId>| asked.to_take.get(&app.id);
+    let all = |app: &Mention<AppId>| {
+        let roles = of(app).map(RolesToTake::told).unwrap_or_default();
+        settings::every_role(&app.title, &roles)
+    };
     match event {
         Event::SignUpTurnedOn {
             app, into: None, ..
-        } => Some(settings::every_role(&app.title, of(app))),
+        } => Some(all(app)),
         Event::SignUpChanged { app, changes } => {
             let own = |one: &Change| one.field == SIGN_UP_OWN && one.to == "true";
             let each = changes.iter().any(own);
-            each.then(|| settings::every_role(&app.title, of(app)))
+            each.then(|| all(app))
         }
         Event::AppRoleAdded { app, .. } => {
             of(app).map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))

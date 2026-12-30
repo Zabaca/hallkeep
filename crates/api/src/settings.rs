@@ -2,7 +2,7 @@
 //! each are here and nowhere else.
 
 use hallkeep_core::{
-    Change, NEED_APPROVAL, RolesToTake, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
+    Change, NEED_APPROVAL, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
     host_in,
 };
 
@@ -47,19 +47,29 @@ pub const NO_ROLE_OF_OTHERS: &str = "So no role may open anything of another cus
 pub const TAKES_THIS_ROLE: &str =
     "Whoever signs up to this app owns their organization, and can give themselves this role too.";
 
+/// Their titles, and how many more there are.
+pub fn named_roles(roles: &RolesTold) -> Vec<String> {
+    let mut named: Vec<_> = roles.titles.iter().map(|title| quoted(title)).collect();
+    if roles.more > 0 {
+        named.push(format!("{} more", roles.more));
+    }
+    named
+}
+
+/// Why nobody makes an organization of their own by signing up to an app of which nobody has said more.
+pub fn has_to_keep_apart(app: &str, roles: &RolesTold) -> String {
+    format!(
+        "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it does not keep them apart, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. {}",
+        every_role(app, roles)
+    )
+}
+
 /// What whoever signs up to such an app becomes there, with the roles that it has now.
-pub fn every_role(app: &str, roles: Option<&RolesToTake>) -> String {
-    let named = roles.map(|roles| {
-        let mut named: Vec<_> = roles.first.iter().map(|role| quoted(&role.title)).collect();
-        if roles.more > 0 {
-            named.push(format!("{} more", roles.more));
-        }
-        named
-    });
-    let named = named.filter(|named| !named.is_empty());
-    let these = named.map_or_else(String::new, |named| {
-        format!(" In {} these are: {}.", quoted(app), listed(&named))
-    });
+pub fn every_role(app: &str, roles: &RolesTold) -> String {
+    let these = match named_roles(roles) {
+        named if named.is_empty() => String::new(),
+        named => format!(" In {} these are: {}.", quoted(app), listed(&named)),
+    };
     format!(
         "Whoever signs up owns their organization, and can give themselves every role that the app has.{these} {NO_ROLE_OF_OTHERS}"
     )

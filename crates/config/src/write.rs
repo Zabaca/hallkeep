@@ -140,9 +140,12 @@ fn sign_up(file: &mut String, app: &str, there: &SignUpThere) {
         "domains",
         texts(&there.rules.domains.iter().cloned().collect::<Vec<_>>()),
     );
-    line(file, "waits", there.rules.waits);
+    // Whoever waits is of no concern then, and saying both is refused.
     if there.rules.own {
-        file.push_str("# Each who signs up makes an organization of their own. A file neither says nor changes that.\n");
+        file.push_str("# Each who signs up makes an organization of their own. To turn that on, say \"keeps_apart\" too.\n");
+        line(file, "own", true);
+    } else {
+        line(file, "waits", there.rules.waits);
     }
 }
 

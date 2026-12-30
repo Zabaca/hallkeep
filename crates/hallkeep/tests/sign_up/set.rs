@@ -7,14 +7,14 @@ use crate::{HERE, NOT_OPEN, OPS, Place};
 
 const SIGN_UP: &str = "/api/v1/organizations/northwind-dental/apps/notes/sign-up";
 
-async fn plans(browser: &mut Browser, of_notes: &str) -> Page {
+pub(super) async fn plans(browser: &mut Browser, of_notes: &str) -> Page {
     let text = format!("[apps.notes.sign_up]\n{of_notes}");
     let sent = json!({ "file": "hallkeep.toml", "text": text });
     browser.post(&format!("{HERE}/plans"), &sent).await
 }
 
 /// What the plan says, and what came of applying it.
-async fn does(browser: &mut Browser, of_notes: &str) -> (Value, Page) {
+pub(super) async fn does(browser: &mut Browser, of_notes: &str) -> (Value, Page) {
     let plan = plans(browser, of_notes).await;
     assert_eq!(plan.status, 200, "{}", plan.body);
     let plan = plan.json();

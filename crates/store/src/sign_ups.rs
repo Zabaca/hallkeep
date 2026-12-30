@@ -428,7 +428,8 @@ impl Tx<InOrganization> {
     }
 
     /// What a file says of it, where [`hallkeep_core::work_out`] has found that it can be so: `opens` only where there
-    /// is an organization that they go into. Rules that are set while it is off hold once it is on.
+    /// is an organization that they go into, or each makes their own. Rules that are set while it is off hold once it
+    /// is on.
     pub(crate) async fn sign_up_by_file(
         &mut self,
         by: &Acting,
@@ -439,31 +440,37 @@ impl Tx<InOrganization> {
     ) -> Result<()> {
         self.goes_before_who_signs_up(app.id).await?;
         let is = self.sign_up_of(app).await?;
-        if opens && (is.into.is_none() || is.rules.own) {
+        let rules = change.rules(&is.rules);
+        let was_on = is.on_since.is_some();
+        let is_on = opens || was_on;
+        let has_place = rules.own || is.into.is_some();
+        if is_on && !has_place || change.lacks_word(&is.rules, was_on, is_on) {
             return Err(PlanFailure::Changed(Vec::new()).into());
         }
-        let mut rules = is.rules.clone();
-        rules.domains = change.domains.clone().unwrap_or(rules.domains);
-        rules.waits = change.waits.unwrap_or(rules.waits);
-        // What is off because its organization has ended goes on being that, should somebody take the end back.
+        // What is off because its organization has ended goes on being that, should somebody take the end back. Where
+        // each is to make their own from then on it would be on by that alone, so it is off for good.
+        let ends = rules.own && !is_on;
         sqlx::query(
-            "INSERT INTO sign_ups (organization_id, app_id, domains, waits, on_since)
-            VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, app_id)
-            DO UPDATE SET domains = $3, waits = $4, on_since = coalesce($5, sign_ups.on_since)",
+            "INSERT INTO sign_ups (organization_id, app_id, domains, waits, on_since, own)
+            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (organization_id, app_id)
+            DO UPDATE SET domains = $3, waits = $4, own = $6,
+                on_since = CASE WHEN $7 THEN NULL ELSE coalesce($5, sign_ups.on_since) END",
         )
         .bind(self.organization())
         .bind(is.app.id.as_uuid())
         .bind(rules.domains.iter().collect::<Vec<_>>())
         .bind(rules.waits)
         .bind(opens.then_some(now))
+        .bind(rules.own)
+        .bind(ends)
         .execute(self.connection())
         .await?;
         self.count_app_change(is.app.id).await?;
         let event = if opens {
             Event::SignUpTurnedOn {
                 app: is.app,
-                into: is.into,
-                waits: rules.waits,
+                into: is.into.filter(|_| !rules.own),
+                waits: rules.waits_for_a_yes(),
                 domains: rules.domains.into_iter().collect(),
             }
         } else {

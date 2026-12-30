@@ -51,6 +51,7 @@ pub fn nothing() -> Setup {
         marks: BTreeMap::new(),
         keys: Vec::new(),
         own_mail_server: false,
+        made_by_signing_up: false,
     }
 }
 
@@ -237,8 +238,7 @@ fn one_step(is: &mut Setup, step: &Step) {
         Step::ChangeSignUp(app, change, opens) => {
             let there = &mut own(is, app).sign_up;
             there.is_on |= opens;
-            there.rules.domains = change.domains.unwrap_or(there.rules.domains.clone());
-            there.rules.waits = change.waits.unwrap_or(there.rules.waits);
+            there.rules = change.rules(&there.rules);
         }
         Step::StopSignUp(app) => own(is, app).sign_up.is_on = false,
         Step::FreeOutsideIds(groups) => {

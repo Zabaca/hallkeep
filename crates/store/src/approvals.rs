@@ -1071,12 +1071,7 @@ impl Tx<InOrganization> {
             )
         });
         let names = serde_json::to_string(&(names.collect::<Vec<_>>(), not_known));
-        let mut text = as_text(did)? + &names.map_err(|_| encoding())?;
-        // Apart, so that what waits already has the hash that it had. A role that somebody adds meanwhile is one that
-        // whoever says yes has not read of.
-        if !to_take.is_empty() {
-            text.push_str(&serde_json::to_string(&to_take).map_err(|_| encoding())?);
-        }
+        let text = as_text(did, &to_take)? + &names.map_err(|_| encoding())?;
         let first = i64::try_from(MOST_NAMED).unwrap_or(i64::MAX);
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
@@ -1651,7 +1646,7 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
 
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
 /// another id each time, so here those are counted.
-fn as_text(did: &Did) -> Result<String> {
+fn as_text(did: &Did, to_take: &BTreeMap<AppId, hallkeep_core::RolesToTake>) -> Result<String> {
     const LONG: usize = 36;
     let events: Vec<_> = did.events.iter().map(Event::without_counts).collect();
     let text = serde_json::to_string(&(&events, &did.elsewhere, &did.lose));
@@ -1659,6 +1654,16 @@ fn as_text(did: &Did) -> Result<String> {
     // Apart, so that what waits already has the hash that it had.
     if !did.accounts.is_empty() {
         text.push_str(&serde_json::to_string(&did.accounts).map_err(|_| encoding())?);
+    }
+    // The same. A role that somebody adds meanwhile is one that whoever says yes has not read of. They read no id, and
+    // no event has the one of a role that is new.
+    if !to_take.is_empty() {
+        let read = to_take.iter().map(|(app, roles)| {
+            let names = roles.first.iter().map(|role| (&role.name, &role.title));
+            (app, names.collect::<Vec<_>>(), roles.more)
+        });
+        let read = serde_json::to_string(&read.collect::<Vec<_>>());
+        text.push_str(&read.map_err(|_| encoding())?);
     }
     let elsewhere = did.elsewhere.iter().map(|(_, event, _)| event);
     let made = did.events.iter().chain(elsewhere).filter_map(Event::made);

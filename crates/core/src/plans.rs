@@ -18,7 +18,7 @@ use crate::{
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
     Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
     NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
-    RoleId, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
+    RoleId, RolesTold, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
     SignUpRulesChange, SignUpThere, Storage,
 };
@@ -247,6 +247,12 @@ pub struct WantedSignUp {
     /// None in it means every one.
     pub domains: Option<BTreeSet<String>>,
     pub waits: Option<At<bool>>,
+    /// Each makes an organization of their own.
+    #[serde(default)]
+    pub own: Option<At<bool>>,
+    /// The word that the app keeps its customers apart. Nothing keeps it but the file.
+    #[serde(default)]
+    pub keeps_apart: Option<At<bool>>,
 }
 
 impl WantedApp {
@@ -436,6 +442,9 @@ pub struct Setup {
     pub keys: Vec<KeyThere>,
     /// Whether it has a mail server of its own, which no file sets. An exported file says so.
     pub own_mail_server: bool,
+    /// Whether somebody made it by signing up, or as a customer of such a one. Then nobody makes one of their own by
+    /// signing up to its apps.
+    pub made_by_signing_up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -949,6 +958,17 @@ pub enum NamesThen {
     New,
 }
 
+/// Of an app where each who signs up makes an organization of their own from then on: the roles that they can give
+/// themselves there, and that whoever applies the plan has not read of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToTake {
+    /// The app's title.
+    pub app: String,
+    /// They do so only by this plan, and these are all roles that the app has. Otherwise those that come with it.
+    pub begins: bool,
+    pub roles: RolesTold,
+}
+
 /// What a plan says of itself, which is saved, and has to be the same again when it is applied.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tells {
@@ -977,6 +997,8 @@ pub struct Tells {
     pub made: Vec<AppMade>,
     #[serde(default)]
     pub outlasting: Vec<Outlasting>,
+    #[serde(default)]
+    pub to_take: Vec<ToTake>,
     #[serde(default)]
     pub saml: Vec<SamlPlanned>,
     /// New apps that nobody can open yet, though they are on.
@@ -1146,8 +1168,13 @@ pub enum Misfit {
     NoHost,
     /// Somebody turns on by hand that people sign up: it makes an organization for them and invites its owner.
     SignUpBegunByHand(String),
-    /// The same where each of them makes one of their own, which takes somebody's word on the app each time.
-    SignUpOwnByHand,
+    /// Each of them would make an organization of their own, and the file does not say that the app keeps its customers
+    /// apart. With the app's title and roles.
+    HasToKeepApart(Box<(String, RolesTold)>),
+    /// They do so already, and the file says that it does not.
+    DoesNotKeepApart,
+    /// The organization was made by somebody who signed up.
+    MadeBySigningUp,
     /// Each of them makes an organization of their own, so nobody is there to say yes to them.
     NobodySaysYes,
 }

@@ -110,6 +110,7 @@ pub(super) struct Rows {
     own_mail: Vec<PgRow>,
     looks: Vec<PgRow>,
     sign_ups: Vec<PgRow>,
+    made_by_signing_up: bool,
 }
 
 impl Tx<InOrganization> {
@@ -140,6 +141,7 @@ impl Tx<InOrganization> {
             own_mail: self.rows(OWN_MAIL).await?,
             looks: self.every_look().await?,
             sign_ups: self.every_sign_up().await?,
+            made_by_signing_up: self.counts_for().await?.is_some(),
         })
     }
 
@@ -177,6 +179,7 @@ impl Rows {
             for_good: self.for_good.into_iter().collect(),
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
             own_mail_server: !self.own_mail.is_empty(),
+            made_by_signing_up: self.made_by_signing_up,
             settings: self.settings,
             rules: self.rules,
         })

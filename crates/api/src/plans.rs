@@ -437,6 +437,7 @@ impl PlanShown {
         }
         notes.extend(beforehand::warnings(&tells.changes));
         notes.extend(beforehand::outlasting(&tells.outlasting));
+        notes.extend(words::of_roles_to_take(&tells.to_take));
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
         if tells.changes.iter().any(of_rules) {
             notes.push(Note::new(

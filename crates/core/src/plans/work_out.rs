@@ -11,7 +11,7 @@ use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
     PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step, Tells,
-    TemplateLeft, There, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
+    TemplateLeft, There, ToTake, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
     WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole,
     WantedRules, WantedSaml, WantedSignUp, Who,
 };
@@ -21,10 +21,26 @@ use crate::{
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
     MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
     NewGroup, NewPicture, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId,
-    PictureOf, Role, RoleId, RulesFault, SIGN_UP_OPEN, SamlChange, SamlConnection, SamlDoes,
-    Settings, SettingsChange, SignUpRules, SignUpRulesChange, SignUpThere, back_address, highest,
+    PictureOf, Role, RoleId, RolesToTake, RulesFault, SIGN_UP_OPEN, SamlChange, SamlConnection,
+    SamlDoes, Settings, SettingsChange, SignUpRulesChange, SignUpThere, back_address, highest,
     saml, within_makers,
 };
+
+fn said(is: &Option<At<bool>>) -> Option<bool> {
+    is.as_ref().map(|is| is.is)
+}
+
+fn mention_of(role: &AppRole) -> Mention<RoleId> {
+    Mention {
+        id: role.id,
+        name: role.name.clone(),
+        title: role.title.clone(),
+    }
+}
+
+fn roles_of(there: &AppThere) -> RolesToTake {
+    RolesToTake::of(there.roles.values().map(mention_of).collect())
+}
 
 /// How many names a fault gives to choose from.
 const NAMES_TOLD: usize = 200;
@@ -1184,42 +1200,24 @@ impl Work<'_> {
         let (name, title) = (there.row.name.name.clone(), there.row.name.title.clone());
         let Some(own) = self.own(id) else { return };
         let was = own.sign_up.clone();
-        let differs = |waits: &bool| *waits != was.rules.waits;
+        let differs = |is: bool| move |to: &bool| *to != is;
         let change = SignUpRulesChange {
             domains: wanted
                 .domains
                 .clone()
                 .filter(|domains| *domains != was.rules.domains),
-            waits: wanted.waits.as_ref().map(|waits| waits.is).filter(differs),
+            waits: said(&wanted.waits).filter(differs(was.rules.waits)),
+            own: said(&wanted.own).filter(differs(was.rules.own)),
+            keeps_apart: said(&wanted.keeps_apart),
             ..SignUpRulesChange::default()
         };
-        if let Some(waits) = wanted.waits.as_ref().filter(|waits| waits.is)
-            && was.rules.own
-            && change.waits.is_some()
-        {
-            self.fault(waits.spot, &format!("{at}.waits"), Misfit::NobodySaysYes);
-            return;
-        }
-        let is_on = wanted.open.as_ref().map_or(was.is_on, |open| open.is);
+        let is_on = said(&wanted.open).unwrap_or(was.is_on);
         let begins = is_on && !was.is_on;
-        if let Some(open) = wanted.open.as_ref().filter(|_| begins)
-            && (was.rules.own || !was.has_organization)
-        {
-            let why = match was.rules.own {
-                true => Misfit::SignUpOwnByHand,
-                false => Misfit::SignUpBegunByHand(name),
-            };
-            self.fault(open.spot, &format!("{at}.open"), why);
+        let rules = change.rules(&was.rules);
+        if let Some((spot, part, why)) = self.no_sign_up(id, wanted, &was, &change, is_on) {
+            self.fault(spot, &format!("{at}.{part}"), why);
             return;
         }
-        let rules = SignUpRules {
-            domains: change
-                .domains
-                .clone()
-                .unwrap_or_else(|| was.rules.domains.clone()),
-            waits: change.waits.unwrap_or(was.rules.waits),
-            own: was.rules.own,
-        };
         let mut changes = was.rules.changes(&rules);
         if begins || !changes.is_empty() {
             self.steps.push(Step::ChangeSignUp(id, change, begins));
@@ -1248,6 +1246,76 @@ impl Work<'_> {
         let at = at.to_owned();
         let entry = entry(Does::Change, Kind::App, at, &name, &title);
         self.tell_of(PlanEntry { changes, ..entry });
+    }
+
+    /// What of it cannot be as a file says it, and where that stands.
+    fn no_sign_up(
+        &self,
+        id: AppId,
+        wanted: &WantedSignUp,
+        was: &SignUpThere,
+        change: &SignUpRulesChange,
+        is_on: bool,
+    ) -> Option<(Spot, &'static str, Misfit)> {
+        let rules = change.rules(&was.rules);
+        let waits = wanted.waits.as_ref().filter(|waits| waits.is);
+        if let Some(waits) = waits
+            && rules.own
+            && (change.waits.is_some() || change.own.is_some())
+        {
+            return Some((waits.spot, "waits", Misfit::NobodySaysYes));
+        }
+        let changed = wanted.own.as_ref().filter(|_| change.own.is_some());
+        let changed = changed.map(|own| (own.spot, "own"));
+        let by = changed.or(wanted.open.as_ref().map(|open| (open.spot, "open")));
+        let there = self.is.apps.get(&id)?;
+        if change.own == Some(true) && self.was.made_by_signing_up {
+            return by.map(|(spot, part)| (spot, part, Misfit::MadeBySigningUp));
+        }
+        if change.lacks_word(&was.rules, was.is_on, is_on) {
+            let of = (there.row.name.title.clone(), roles_of(there).told());
+            let why = Misfit::HasToKeepApart(Box::new(of));
+            return by.map(|(spot, part)| (spot, part, why));
+        }
+        if let Some(apart) = wanted.keeps_apart.as_ref().filter(|apart| !apart.is)
+            && rules.own
+            && is_on
+        {
+            return Some((apart.spot, "keeps_apart", Misfit::DoesNotKeepApart));
+        }
+        if is_on && !rules.own && !was.has_organization {
+            let why = Misfit::SignUpBegunByHand(there.row.name.name.clone());
+            return by.map(|(spot, part)| (spot, part, why));
+        }
+        None
+    }
+
+    /// Which roles whoever signs up can give themselves by it. The page of a yes says so of itself, and whoever applies
+    /// a plan by their own word reads it here.
+    fn to_take(&mut self) {
+        let own = |there: &AppThere| {
+            let sign_up = there.own.as_ref().map(|own| &own.sign_up);
+            sign_up.is_some_and(|sign_up| sign_up.is_on && sign_up.rules.own)
+        };
+        for (id, is) in self.is.apps.iter().filter(|(_, is)| own(is)) {
+            let was = self.was.apps.get(id).filter(|was| own(was));
+            let named = |role: &AppRole| {
+                let before = was.and_then(|was| was.roles.get(&role.id));
+                before.is_some_and(|before| before.name == role.name)
+            };
+            let new = is.roles.values().filter(|role| !named(role));
+            let roles = RolesToTake::of(new.map(mention_of).collect()).told();
+            if was.is_some() && roles.titles.is_empty() {
+                continue;
+            }
+            let app = is.row.name.title.clone();
+            self.room.take(bytes(roles.titles.iter().chain([&app])));
+            self.tells.to_take.push(ToTake {
+                app,
+                begins: was.is_none(),
+                roles,
+            });
+        }
     }
 
     /// What a file says of the organization's look or of an app's, as far as it differs from what is
@@ -2487,6 +2555,7 @@ impl Work<'_> {
         }
         self.elsewhere();
         self.outlasting();
+        self.to_take();
         if self.effort.is_over() || self.room.is_over() {
             return Err(PlanFailure::TooMuch);
         }
