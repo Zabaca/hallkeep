@@ -1092,6 +1092,18 @@ pub async fn warning<S: Storage>(
                 "The configuration file {file} sets this. If it names the login by its title and that is another one now, change it there as well: until then the next plan of that file is refused. It changes back what else it says otherwise, and leaves what it says nothing of."
             );
         }
+        // What a file does not find by its name is a new one to it.
+        let named = match route {
+            "change_group" => Some(("group", "with its members and all that it gives")),
+            "change_app" => Some(("app", "with its connection, its roles and all access to it")),
+            "change_app_role" => Some(("role", "with the access that was given with it")),
+            _ => None,
+        };
+        if let Some((thing, with)) = named.filter(|_| call.body.peek("name").is_some()) {
+            return format!(
+                "The configuration file {file} sets this. If it says the name before, change it there as well, or say there with renamed_from that this {thing} gets it back: otherwise the next plan of that file adds a new {thing} with the name before and lists this one, {with}, as more than the file says. A plan that may remove things removes it. What else was changed that the file says is changed back as well."
+            );
+        }
         format!(
             "The configuration file {file} sets this. If it says anything of what was changed, change it there as well: the next plan of that file changes that back, leaves what it says nothing of, and lists what is more than it says."
         )

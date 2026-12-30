@@ -2143,3 +2143,41 @@ async fn a_login_with_another_title_by_hand_stays_the_files() {
         .await;
     assert_eq!(login(&api, "Google", &owner).await["id"], id);
 }
+
+/// Whoever renames a group, an app or a role of one by hand is told what the file's next plan does, and it does that.
+#[tokio::test]
+async fn what_is_renamed_by_hand_is_new_to_the_file() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let text = "[groups.one]\n[apps.uno]\nredirect_addresses = [\"https://uno.example.com/\"]\nroles = { boss = \"Boss\" }\n";
+    api.have("a.toml", text, json!({}), &owner).await;
+    let may = json!({ "allow_remove": true });
+    for (path, before, now, thing) in [
+        ("apps/uno/roles", "boss", "chef", "role"),
+        ("groups", "one", "two", "group"),
+        ("apps", "uno", "dos", "app"),
+    ] {
+        let change = async |name: &str, to: Value| {
+            let path = format!("{HERE}/{path}/{name}");
+            let said = api.patch(&path, to, &owner).await;
+            let told = said.header("hallkeep-warning").to_owned();
+            said.good();
+            told
+        };
+        let told = change(before, json!({ "name": now })).await;
+        let adds = format!("adds a new {thing} with the name before and lists this one");
+        assert!(told.contains(&adds), "{told}");
+        // Not a word on names where none was changed.
+        let told = change(now, json!({ "title": "Another" })).await;
+        assert!(told.contains("changes that back"), "{told}");
+
+        let plan = api.plan("a.toml", text, may.clone(), &owner).await.good();
+        let all = plan["changes"].as_array().unwrap();
+        let is = |does: &str, name: &str| {
+            all.iter()
+                .any(|one| one["does"] == does && one["name"] == name)
+        };
+        assert!(is("add", before) && is("remove", now), "{thing}: {plan}");
+        change(now, json!({ "name": before })).await;
+    }
+}
