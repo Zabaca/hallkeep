@@ -74,6 +74,7 @@ jobs:
           path: target/night
           retention-days: 7
           overwrite: true
+      # Never beside a round of fuzz targets that have a run of their own.
       - run: scripts/turn mutants
 
   judge:
