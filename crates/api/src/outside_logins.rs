@@ -984,7 +984,10 @@ fn by_saml(
 ) -> TheirSamlChange {
     let certificate = |value: &Value| {
         let text = text(value)?;
-        let is_it = |one: &&TheirCertificate| shown_fingerprint(&one.fingerprint) == text.trim();
+        // In either case of its letters, as programs print one in each.
+        let is_it = |one: &&TheirCertificate| {
+            shown_fingerprint(&one.fingerprint).eq_ignore_ascii_case(text.trim())
+        };
         if let Some(one) = had.iter().find(is_it) {
             return Ok(one.clone());
         }

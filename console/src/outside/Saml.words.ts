@@ -107,7 +107,7 @@ export const words = {
     staysUnsigned:
       "What stays has never signed anything. Nobody may come in by this login until your server uses it.",
     onlyOwnerAdds:
-      "It is the only one, and people are connected to this login, so only an owner can put one back.",
+      "No certificate would be left, and people are connected to this login, so only an owner can put one back.",
   },
   settings: {
     signIn: "Where people sign in",

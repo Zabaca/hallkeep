@@ -135,6 +135,34 @@ async fn what_a_login_by_saml_cannot_have_is_refused_at_its_field() {
     assert_eq!(refused("POST", &at, address).await, ["address"]);
 }
 
+/// A certificate that stays is named by its fingerprint, in either case of its letters. Of one that the login does not
+/// have it is said that the list was changed, and not that a certificate does not read.
+#[tokio::test]
+async fn a_certificate_that_stays_is_named_by_its_fingerprint() {
+    let (api, admin) = start().await;
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account",
+        "saml": { "certificates": [read["certificates"][0]["pem"]] },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let at = format!("{LOGINS}/{}", login["id"].as_str().unwrap());
+    let there = login["saml"]["certificates"][0].clone();
+    let small = there["fingerprint"].as_str().unwrap().to_lowercase();
+    let kept = json!({ "saml": { "certificates": [format!(" {small} ")] } });
+    let kept = api.patch(&at, kept, &admin).await.good();
+    assert_eq!(kept["saml"]["certificates"], json!([there]));
+
+    let of_none = ["AB"; 32].join(":");
+    let gone = json!({ "saml": { "certificates": [of_none] } });
+    let said = api.patch(&at, gone, &admin).await;
+    assert_eq!(faults(&said)[0].0, "saml.certificates[0]", "{}", said.text);
+    let is_said = "It was changed since you read it: this login has no certificate with that fingerprint now.";
+    assert!(said.text.contains(is_said), "{}", said.text);
+}
+
 /// Refusal R69: which of the two reasons it is decides who is signed out, so nobody is given one.
 #[tokio::test]
 async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {

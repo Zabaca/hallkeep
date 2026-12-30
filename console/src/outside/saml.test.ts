@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { commandOf, type Login, stageOf, whereItLeads } from "./outside.ts";
-import { theirs, withOneMore, without } from "./saml.ts";
+import { afterTaking, theirs, withOneMore, without } from "./saml.ts";
 
-const certificate = (fingerprint: string) => ({
-  fingerprint,
-  pem: "",
-  ends_at: "2031-02-09T00:00:00Z",
-  added_at: "2027-01-10T12:00:00Z",
-  last_signed_at: null,
-});
+// Only what these tests read is here, of a certificate and of the server.
+type Server = NonNullable<Login["saml"]>;
+type Certificate = Server["certificates"][number];
+
+const certificate = (fingerprint: string) =>
+  ({
+    fingerprint,
+    ends_at: "2031-02-09T00:00:00Z",
+    added_at: "2027-01-10T12:00:00Z",
+    last_signed_at: null,
+  }) as Certificate;
 
 const server = {
   our_id: "https://login.example.com/outside/saml/1",
@@ -18,7 +22,7 @@ const server = {
   address_attribute: null,
   name_attribute: "cn",
   certificates: [certificate("AA"), certificate("BB")],
-};
+} as Server;
 
 const login = (changed: Partial<Login> = {}): Login =>
   ({
@@ -77,5 +81,42 @@ describe("a login by SAML", () => {
         "--title Northwind --sign-in-address https://sso.northwind.example/sign-in " +
         "--name-attribute cn --certificate FILE1 --certificate FILE2",
     );
+  });
+});
+
+describe("what is left when a certificate goes", () => {
+  const signed = { ...certificate("AA"), last_signed_at: "2027-01-10T12:00:00Z" };
+  const twins = (one: string, other: string) => ({
+    code: "same_key",
+    detail: `The certificates ${one} and ${other} have one key, so whoever has it comes in by either.`,
+    fix: "",
+  });
+  const of = (certificates: Certificate[], notes: Login["notes"] = []) =>
+    login({ saml: { ...server, certificates }, notes });
+  const unsigned = { isEmpty: false, isUnsigned: true };
+  const fine = { isEmpty: false, isUnsigned: false };
+
+  test("where only one that never signed stays, nobody may come in by it", () => {
+    const two = of([signed, certificate("BB")]);
+    expect(afterTaking(two, signed, "replaced")).toEqual(unsigned);
+    expect(afterTaking(two, certificate("BB"), "replaced")).toEqual(fine);
+  });
+
+  test("one with the key that signed takes the server's answers", () => {
+    const two = of([signed, certificate("BB")], [twins("AA", "BB")]);
+    expect(afterTaking(two, signed, "")).toEqual(fine);
+    expect(afterTaking(two, signed, "replaced")).toEqual(fine);
+    expect(afterTaking(two, signed, "key_may_be_known")).toEqual({
+      isEmpty: true,
+      isUnsigned: false,
+    });
+  });
+
+  test("with a key that may be known every certificate that has it goes", () => {
+    const [bb, cc, dd] = [certificate("BB"), certificate("CC"), certificate("DD")];
+    const four = of([signed, bb, cc, dd], [twins("BB", "CC"), twins("AA", "BB")]);
+    expect(afterTaking(four, cc, "key_may_be_known")).toEqual(unsigned);
+    expect(afterTaking(four, cc, "replaced")).toEqual(fine);
+    expect(afterTaking(four, dd, "key_may_be_known")).toEqual(fine);
   });
 });
