@@ -452,10 +452,19 @@ mod tests {
         sets(&fixture, &owner, &only(&[&a.admin, &a.shared]))
             .await
             .unwrap();
-        // Each has one now, and of the two who remove it at once, one keeps it.
-        let (one, other) = tokio::join!(removes(&a.admin), removes(&a.shared));
-        let stays = |done: &Changed| *done == Changed::LastNamedOwner;
-        assert!(stays(&one) != stays(&other), "{one:?} {other:?}");
+        // Each has one now, and whoever removes theirs while the other's is going keeps it.
+        let slow = "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_catalog.pg_sleep(2); RETURN OLD; END $$;
+            CREATE TRIGGER slow BEFORE DELETE ON passkeys FOR EACH ROW EXECUTE FUNCTION slow()";
+        fixture.database.run(slow).await;
+        let second = async {
+            fixture.database.until_one_sleeps().await;
+            removes(&a.shared).await
+        };
+        let (first, second) = tokio::join!(removes(&a.admin), second);
+        assert!(matches!(first, Changed::Done(_)), "{first:?}");
+        assert_eq!(second, Changed::LastNamedOwner);
+        fixture.database.run("DROP FUNCTION slow() CASCADE").await;
         let gone = format!(
             "SELECT count(DISTINCT person_id) FROM passkeys WHERE person_id IN ('{}', '{}')",
             a.admin.person.as_uuid(),
