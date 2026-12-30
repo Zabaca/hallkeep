@@ -37,7 +37,7 @@ pub struct Login {
     pub(super) back_to: String,
     pub(super) address_in: Option<String>,
     pub(super) name_in: Option<String>,
-    pub(super) reader: library::Reader,
+    pub(crate) reader: library::Reader,
 }
 
 impl Login {

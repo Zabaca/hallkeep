@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::OutsideLoginId;
 use time::{Duration, OffsetDateTime};
 
-use crate::outside::{Begun, Fault, Login, Returned, SetUp, Theirs};
+use crate::outside::{Begun, Fault, Login, Returned, Said, SetUp, Theirs};
 use crate::{Address, App, AppMetadata, Asked, Certificate, NewKey, Refusal, Requests, Sent};
 
 pub use signed::signed;
@@ -206,6 +206,14 @@ const SIGNED: [&str; 4] = [
 /// An answer of a customer's server, as the document and as what a form has in it. Nobody comes out whom the
 /// server did not sign. Says whether anybody did.
 pub fn answer(sent: &str) -> bool {
+    let encoded = STANDARD.encode(sent);
+    // Both are tried, whatever comes of the first.
+    let taken = [sent, &encoded].map(|posted| answered(posted).is_some());
+    taken.contains(&true)
+}
+
+/// Who comes out of a posted answer, and the login that took it.
+fn answered(posted: &str) -> Option<(&'static Login, Said)> {
     let login = LOGIN.as_ref();
     assert!(login.is_ok());
     let now = OffsetDateTime::from_unix_timestamp(THEN).unwrap_or(OffsetDateTime::UNIX_EPOCH);
@@ -213,25 +221,17 @@ pub fn answer(sent: &str) -> bool {
         login: *LOGIN_ID,
         request: "_asked-1".to_owned(),
     };
-    let read = |posted: &str| {
-        let returned = Returned::read(posted, login.ok()?, now).ok()?;
-        // The other one that a key signed an answer to.
-        assert!(["_asked-1", "_asked-2"].contains(&returned.asked()));
-        returned.of(&waits).ok()
-    };
-    let mut anybody = false;
-    for posted in [sent, &STANDARD.encode(sent)] {
-        let Some(said) = read(posted) else {
-            continue;
-        };
-        anybody = true;
-        assert!(SIGNED.contains(&said.who().name()));
-        assert!(["_assertion-1", "_assertion-2"].contains(&said.assertion()));
-        if let Some(address) = &said.claims().address {
-            assert!(SIGNED.contains(&address.as_they_say().as_str()));
-        }
+    let login = login.ok()?;
+    let returned = Returned::read(posted, login, now).ok()?;
+    // The other one that a key signed an answer to.
+    assert!(["_asked-1", "_asked-2"].contains(&returned.asked()));
+    let said = returned.of(&waits).ok()?;
+    assert!(SIGNED.contains(&said.who().name()));
+    assert!(["_assertion-1", "_assertion-2"].contains(&said.assertion()));
+    if let Some(address) = &said.claims().address {
+        assert!(SIGNED.contains(&address.as_they_say().as_str()));
     }
-    anybody
+    Some((login, said))
 }
 
 /// One that is taken.
@@ -382,6 +382,56 @@ mod tests {
         }
         let taken = MADE.iter().filter(|(name, _)| !name.starts_with("no-"));
         assert_eq!((MADE.len(), taken.count()), (13, 8));
+    }
+
+    /// Writes what `xmlsec1` has to have hashed of every answer that is taken among what the nights keep, in the form
+    /// of `outside/tests.rs`.
+    #[test]
+    #[ignore = "scripts/compare-saml-nights runs it, and says what to read and where to write"]
+    fn what_the_nights_took_is_written_for_xmlsec1_to_compare() {
+        let folder = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
+        let (kept, to) = (
+            folder("HALLKEEP_FUZZ_KEPT"),
+            folder("HALLKEEP_SAML_DOCUMENTS"),
+        );
+        let inputs = |target: &str| {
+            let files = std::fs::read_dir(kept.join(target).join("inputs")).unwrap();
+            let read =
+                |file: std::io::Result<std::fs::DirEntry>| std::fs::read(file.unwrap().path());
+            let texts = files.filter_map(|file| String::from_utf8(read(file).unwrap()).ok());
+            texts.collect::<Vec<_>>()
+        };
+        let answers = inputs("saml_answer").into_iter().filter_map(|sent| {
+            let (login, said) = answered(&STANDARD.encode(&sent))?;
+            Some((sent, login, said))
+        });
+        // What one server signs with what was done to the answer of another, or a night leaves too few.
+        let mut kept = inputs("saml_signed");
+        kept.sort();
+        let parts = |sent: &String| {
+            let lines: Vec<_> = sent.split('\n').map(str::to_owned).collect();
+            let (says, done) = lines.split_at(lines.len().min(signed::SAYS));
+            (says.join("\n"), done.join("\n"))
+        };
+        let parts: Vec<_> = kept.iter().map(parts).collect();
+        let others = parts.iter().zip(parts.iter().cycle().skip(1));
+        let mixed = others.map(|((says, _), (_, done))| format!("{says}\n{done}"));
+        let signed: std::collections::BTreeSet<_> = kept.iter().cloned().chain(mixed).collect();
+        let signed = signed.iter().filter_map(|sent| signed::taken(sent));
+        let mut list = String::new();
+        for (at, (document, login, said)) in answers.chain(signed).enumerate() {
+            let read = login.reader.signed(&document).unwrap();
+            let end = read.find([' ', '>']).unwrap();
+            let element = read.get(1..end).unwrap().rsplit(':').next().unwrap();
+            let write = |end: &str, text: &str| {
+                std::fs::write(to.join(format!("{at}.{end}")), text).unwrap();
+            };
+            write("xml", &document);
+            write("read", &read);
+            write("pem", &said.certificate().pem().unwrap());
+            list.push_str(&format!("{at} {element}\n"));
+        }
+        std::fs::write(to.join("taken"), list).unwrap();
     }
 
     proptest! {
