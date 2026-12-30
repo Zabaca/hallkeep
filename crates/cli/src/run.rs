@@ -18,7 +18,7 @@ use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
     approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
-    organization, outside, people, saml, sign_up,
+    organization, outside, people, provisioning, saml, sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -102,6 +102,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::Look(command) => look::run(server, command).await,
         Command::Saml(command) => saml::run(server, command).await,
         Command::Outside(command) => outside::run(server, command).await,
+        Command::Provisioning(command) => provisioning::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Asking(command) => asking::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
@@ -176,6 +177,11 @@ pub(crate) fn notes(answer: &Value) -> String {
             "link_not_handed" => format!(
                 "Ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it, and pass it on then. With a mail server it goes out by itself.",
                 text(answer, "/id")
+            ),
+            "app_provisioning_stopped" => format!(
+                "{} \"hallkeep provisioning change {} --new-token --address ADDRESS\" gives it another token, at the address that is kept or at another one.",
+                with_commands(&text(note, "/fix")),
+                text(answer, "/app/name")
             ),
             "link_is_sent" => format!(
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
