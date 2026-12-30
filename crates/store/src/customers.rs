@@ -56,6 +56,12 @@ impl ForApp {
     fn waits_for_a_yes(&self) -> bool {
         !self.by_domain && self.rules.waits_for_a_yes()
     }
+
+    /// Whether whoever comes by themselves does so by the domain of their address: by one that an organization
+    /// lets people in by, or into the one for all of an app that takes only certain domains.
+    fn goes_by_domains(&self) -> bool {
+        self.by_domain || (!self.rules.own && !self.rules.domains.is_empty())
+    }
 }
 
 impl Customers for Store {
@@ -1331,13 +1337,11 @@ impl Tx<InOrganization> {
                 return Ok((tx, Some(SignedUp::WrongDomain)));
             }
         }
-        if app.by_domain {
-            if tx.ended_with_the_mailbox(address).await? {
-                return Ok((tx, Some(SignedUp::HasLeft)));
-            }
-            if !tx.lets_join(address, now).await? {
-                return Ok((tx, Some(SignedUp::NotOpen)));
-            }
+        if app.goes_by_domains() && tx.ended_with_the_mailbox(address).await? {
+            return Ok((tx, Some(SignedUp::HasLeft)));
+        }
+        if app.by_domain && !tx.lets_join(address, now).await? {
+            return Ok((tx, Some(SignedUp::NotOpen)));
         }
         if app.waits_for_a_yes() {
             let mut own = tx.as_person(person).await?;
@@ -1362,8 +1366,8 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// Whether somebody was ended here, or left, whose address leads to the mailbox that this one does. By a domain
-    /// nobody is asked, so what stands behind a `+` makes nobody else of them.
+    /// Whether somebody was ended here, or left, whose address leads to the mailbox that this one does. Where the
+    /// domain is what lets somebody in, nobody is asked, so what stands behind a `+` makes nobody else of them.
     pub(crate) async fn ended_with_the_mailbox(&mut self, address: &str) -> Result<bool> {
         let there: Vec<String> = sqlx::query_scalar(
             "SELECT address::text FROM memberships WHERE organization_id = $1 AND ended_at IS NOT NULL
@@ -1474,13 +1478,11 @@ impl Tx<InOrganization> {
                         return Ok((tx, SignedUp::WrongDomain));
                     }
                     ByAddress::Nobody => {
-                        if app.by_domain {
-                            if tx.ended_with_the_mailbox(&address).await? {
-                                return Ok((tx, SignedUp::HasLeft));
-                            }
-                            if !tx.lets_join(&address, now).await? {
-                                return Ok((tx, SignedUp::NotOpen));
-                            }
+                        if app.goes_by_domains() && tx.ended_with_the_mailbox(&address).await? {
+                            return Ok((tx, SignedUp::HasLeft));
+                        }
+                        if app.by_domain && !tx.lets_join(&address, now).await? {
+                            return Ok((tx, SignedUp::NotOpen));
                         }
                     }
                 }

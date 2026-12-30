@@ -305,6 +305,46 @@ async fn whoever_is_known_shows_the_address_again_where_only_some_can_sign_up() 
     assert_eq!(open.told(&by, theirs).await, Ok(false));
 }
 
+/// Refusal: the domains that an app names keep nobody back who was ended, with something behind a `+` or without.
+#[tokio::test]
+async fn whoever_was_ended_there_stays_out_where_an_app_takes_certain_domains() {
+    const TAGGED: &str = "robin+2@example.net";
+    const OWN: &str = "robin+3@example.net";
+    let open = Open::create().await;
+    open.set(&only(&["example.net"])).await;
+    assert_eq!(
+        open.comes("robin@example.net").await,
+        SignedUp::Joined(open.into)
+    );
+    let admin = &open.fixture.b.admin;
+    let by = full(&open.fixture.store, admin.person, admin.session).await;
+    open.run(&format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{}', '{OWN}', now())",
+        admin.person.as_uuid()
+    ))
+    .await;
+    open.showed(OWN, "sign_in", 7, 1).await;
+    // What they are asked while Robin is there, and press once Robin has been ended.
+    let keeps = open.keeps(&by, OWN).await;
+
+    let id = "SELECT id::text FROM memberships WHERE address = 'robin@example.net'";
+    let id = MembershipId::from_uuid(open.value(id).await.parse().unwrap());
+    let store = &open.fixture.store;
+    store
+        .end_membership(&operator(open.into), id, now())
+        .await
+        .unwrap();
+
+    assert_eq!(open.comes(TAGGED).await, SignedUp::HasLeft);
+    assert_eq!(open.told(&by, OWN).await, Err(SignedUp::HasLeft));
+    assert_eq!(open.as_known(&by, OWN, &keeps).await, SignedUp::HasLeft);
+    assert_eq!(
+        open.comes("noa@example.net").await,
+        SignedUp::Joined(open.into)
+    );
+}
+
 /// Refusal: what holds is what is set when they press the button, not what the page said.
 #[tokio::test]
 async fn a_setting_that_changes_before_the_button_holds() {
