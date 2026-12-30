@@ -435,6 +435,7 @@ const WORDS: &[&str] = &[
     "not_signed_in",
     "not_supported",
     "not_sure",
+    "not_the_customers_app",
     "not_told",
     "note",
     "nothing",

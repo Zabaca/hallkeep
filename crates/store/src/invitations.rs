@@ -2114,7 +2114,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let new = tests::new("new@example.com", [1; 32]);
     let done = store.invite(by, &new, None, now).await;
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
-    walk.did("invite", done).await;
+    walk.did("invite_to", done).await;
     let first = "SELECT id FROM invitations WHERE organization_id = ";
     let first = format!("{first}'{}' ORDER BY id LIMIT 1", side.organization);
     let first = walk.fixture.database.value(first).await;
