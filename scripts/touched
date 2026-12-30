@@ -290,9 +290,10 @@ shares() {
   local all=$((($2 + 899) / 900)) most
   case "$1" in store) most=2 ;; pages) most=3 ;; *) most=4 ;; esac
   if [ "$all" -lt 1 ]; then all=1; fi
-  # On `main` two jobs run at once, and each has 45 minutes. In one piece these took 45 and 39 on 2026-12-30.
+  # On `main` everything runs, two jobs at once, each with 45 minutes. In one piece these took 45 and 39 on
+  # 2026-12-30.
   if [ -z "$shared" ]; then
-    case "$1" in crates | pages) all=2 ;; *) all=1 ;; esac
+    case "$1${everything:+ whole}" in "crates whole" | "pages whole") all=2 ;; *) all=1 ;; esac
   fi
   [ "$all" -le "$most" ] || all="$most"
   echo "$all"
