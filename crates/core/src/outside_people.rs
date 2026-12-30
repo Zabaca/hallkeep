@@ -9,6 +9,7 @@ use std::fmt;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::id::made_at;
 use crate::{
     AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, MembershipId, Named, OrganizationId,
     OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
@@ -73,6 +74,14 @@ pub struct BegunSignIn {
     pub state: [u8; 32],
     pub login: OutsideLogin,
     pub sealed: Vec<u8>,
+}
+
+impl BegunSignIn {
+    /// When they set off, to the millisecond. What is sealed has whole seconds, and could be before the request that
+    /// they set off for.
+    pub fn set_off_at(&self) -> OffsetDateTime {
+        made_at(self.id)
+    }
 }
 
 /// What somebody was sent to an outside login for. The one never becomes the other.

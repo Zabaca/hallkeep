@@ -81,8 +81,9 @@ pub struct JustShown<T> {
     pub version: MeansVersion,
     /// The id by which their device knows the passkey.
     pub passkey: Option<Vec<u8>>,
-    /// See [`ProofRow::is_anew`].
-    pub is_anew: bool,
+    /// Of an outside login whose server was asked to sign them in anew: when it says that it did, and no moment after
+    /// that. See [`ProofRow::is_anew`].
+    pub anew_at: Option<OffsetDateTime>,
 }
 
 impl<T> From<T> for JustShown<T> {
@@ -97,7 +98,7 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: None,
-            is_anew: false,
+            anew_at: None,
         }
     }
 
@@ -106,7 +107,7 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: Some(passkey.to_vec()),
-            is_anew: false,
+            anew_at: None,
         }
     }
 
@@ -116,7 +117,7 @@ impl<T> JustShown<T> {
             what: what(self.what),
             version: self.version,
             passkey: self.passkey,
-            is_anew: self.is_anew,
+            anew_at: self.anew_at,
         }
     }
 }
@@ -574,8 +575,8 @@ impl SessionRow {
     }
 
     /// Whether what the person proved by means of their own is enough for each of these rules, and
-    /// since when. An organization that takes nothing but its own outside login is not asked, since
-    /// no means of theirs opens it. When none is left, the usual rules are. The usual also stands in
+    /// since when. One that takes nothing but its own outside login asks for the usual, as for whoever
+    /// belongs nowhere: with these they connect what opens it. The usual also stands in
     /// for a single rule that nobody can meet, or one organization's mistake would keep a person from
     /// taking a stolen passkey away.
     ///
@@ -1401,7 +1402,13 @@ mod tests {
                 vec![only_outside()],
                 Some(Missing::SecondStep),
             ),
-            (vec![PASSWORD], vec![only_outside(), alone()], None),
+            // They stay beside another organization's rules.
+            (
+                vec![PASSWORD],
+                vec![only_outside(), alone()],
+                Some(Missing::SecondStep),
+            ),
+            (vec![PASSWORD, TOTP], vec![only_outside(), alone()], None),
             (vec![PASSKEY], vec![only_outside()], None),
             // A rule that nobody can meet keeps nobody from their own means: the usual stands in.
             (vec![PASSKEY], vec![no_method()], None),

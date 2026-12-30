@@ -275,9 +275,11 @@ impl Tx<InOrganization> {
         change: RoleChange,
     ) -> Result<Whom> {
         let id = whom.name.id;
-        // Another owner who is here right now has shown that they can get in.
-        let is_here =
-            own == Role::Owner && matches!(by.actor(), Actor::Person(person) if person != id);
+        // Another owner who is here right now has shown that they can get in. Not where owners are named: they may be here
+        // by the outside login, and one has to be left who gets in while it is away.
+        let is_here = own == Role::Owner
+            && matches!(by.actor(), Actor::Person(person) if person != id)
+            && self.rules(None).await?.rules.owners_with_passkey.is_empty();
         let standing = Standing {
             by: Some(own),
             held: whom.held.clone(),

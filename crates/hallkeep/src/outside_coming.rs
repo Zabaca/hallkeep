@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use hallkeep_core::{
     Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
     OrganizationId, Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginFailure,
-    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, Role, Sessions, SignedInBy,
-    Visitor, Waiting,
+    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, Sessions,
+    SignedInBy, Visitor, Waiting,
 };
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
@@ -555,6 +555,53 @@ async fn a_recovery_takes_off_every_account_unless_all_is_kept() {
     }
 }
 
+/// Where everybody comes through the outside login, whoever has nothing yet gets something of their own by a recovery that
+/// an admin there starts, and by none that they ask for themselves.
+#[tokio::test]
+async fn a_recovery_by_an_admin_ends_where_only_the_login_is_taken() {
+    let all = start().await;
+    let (a, database) = (&all.fixture.a, &all.fixture.database);
+    let person = a.member.person.as_uuid();
+    let nothing = format!(
+        r#"UPDATE organizations SET rules = '{{"methods": ["outside_login"]}}' WHERE id = '{}';
+        DELETE FROM outside_people; DELETE FROM passkeys WHERE person_id = '{person}';
+        DELETE FROM passwords WHERE person_id = '{person}'; DELETE FROM second_steps WHERE person_id = '{person}'"#,
+        a.organization
+    );
+    database.run(nothing).await;
+    // A letter goes to an address that they showed is theirs.
+    let shown = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', 'robin@example.org', now())"
+    );
+    database.run(shown).await;
+    let started = format!("'{}'", a.organization);
+    for (by, ends_well) in [("NULL", false), (started.as_str(), true)] {
+        let link = RandomToken::new(TokenKind::Recovery).unwrap();
+        let hash = link
+            .hash()
+            .as_bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .concat();
+        // As a letter brings it, and not whoever runs Hallkeep.
+        let sent = format!(
+            "INSERT INTO recovery_links (token_hash, person_id, expires_at, sent_to, started_in)
+                VALUES ('\\x{hash}', '{person}', now() + interval '1 hour', 'robin@example.org', {by})"
+        );
+        database.run(sent).await;
+        let browser = stranger();
+        let at = format!("/recover/{}", link.expose());
+        let page = all.asks(&browser, &at, None).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(
+            page.body.contains("data-passkey=\"new\""),
+            ends_well,
+            "{}",
+            page.body
+        );
+    }
+}
+
 /// Refusal R60: whoever was ended and joins again is asked about each account, and one that they do not say is theirs
 /// gets nobody in.
 #[tokio::test]
@@ -1075,6 +1122,54 @@ async fn only_whoever_is_there_now_connects_an_account() {
     assert_eq!(all.asks(&member, &at, None).await.status, 404);
 }
 
+/// Refusal R60: somebody belongs to two organizations. One takes a code by mail alone, and in the other everybody comes
+/// through its login. What the first takes is not enough to connect an account that opens the second.
+#[tokio::test]
+async fn another_organizations_weaker_rules_connect_no_account() {
+    let all = start().await;
+    let (a, b) = (&all.fixture.a, &all.fixture.b);
+    let database = &all.fixture.database;
+    let rules = format!(
+        r#"UPDATE organizations SET rules = '{{"methods": ["outside_login"]}}' WHERE id = '{}';
+        UPDATE organizations SET rules = '{{"methods": ["passkey", "email_code"], "second_step": false}}'
+            WHERE id = '{}'"#,
+        a.organization, b.organization
+    );
+    database.run(rules).await;
+    let shared = all.signed_in(a.shared.session).await;
+    let proven = |method: &str| {
+        format!(
+            "SET session_replication_role = replica;
+            DELETE FROM session_proofs WHERE session_id = '{0}' AND method = 'outside_login';
+            UPDATE session_proofs SET method = '{method}', passkey_id = NULL, proven_at = now() WHERE session_id = '{0}'",
+            a.shared.session.as_uuid()
+        )
+    };
+    let came = comes(&all, &shared, "somebody", ADDRESS).await;
+    let (at, page) = unknown(&all, &shared, &came).await;
+    // Whether they have more than that or not.
+    let less = format!(
+        "DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
+        a.shared.person.as_uuid()
+    );
+    for less in ["", &less] {
+        database
+            .run(format!("{}; {less}", proven("email_code")))
+            .await;
+        let pressed = press(&all, &shared, &at, &page.body, "connect").await;
+        assert!(
+            location(&pressed).starts_with(&format!("{ISSUER}/sign-in?request=")),
+            "{}",
+            location(&pressed)
+        );
+        assert_eq!(connected(&all).await, "");
+    }
+    database.run(proven("passkey")).await;
+    location(&press(&all, &shared, &at, &page.body, "connect").await);
+    let theirs = format!("somebody {}", a.shared.person.as_uuid());
+    assert_eq!(connected(&all).await, theirs);
+}
+
 /// Somebody is on the way to an app in this browser. Gives the request that says so.
 pub async fn on_the_way(all: &All, browser: &Browser) -> String {
     let (_, token) = browser.known_by.split_once('=').unwrap();
@@ -1224,6 +1319,59 @@ async fn a_new_sign_in_there_is_one_only_where_that_server_says_so() {
         page.contains("does not say when you signed in there"),
         "{page}"
     );
+}
+
+/// Refusal R60: they signed in there, and the answer lies in its tab while another app asks for a new sign-in. That one is
+/// not told that there was one since. What counts is when they signed in there, between setting off and coming back.
+#[tokio::test]
+async fn an_answer_that_waited_is_no_new_sign_in_for_whoever_asked_meanwhile() {
+    let all = start().await;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &member, "theirs").await);
+    all.theirs.is("theirs", ADDRESS);
+    let database = &all.fixture.database;
+    let pause = async |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    let kept_at = "SELECT extract(epoch FROM proven_at) FROM session_proofs WHERE method = 'outside_login' AND is_anew
+        ORDER BY proven_at DESC LIMIT 1";
+
+    // Their clock is right, 40 s behind and 40 s ahead.
+    for off in [0, -40, 40] {
+        database
+            .run("DELETE FROM session_proofs WHERE method = 'outside_login'")
+            .await;
+        let browser = stranger();
+        // Early in a second, so that they set off in the same one: whole seconds would be before the request.
+        let into = u64::from(OffsetDateTime::now_utc().millisecond());
+        pause(1100 - into).await;
+        let first = on_the_way(&all, &browser).await;
+        let page = |request: &str| format!("/sign-in?request={request}&again=1");
+        let link = format!("{}?request={first}&again=1", way(all.login.id));
+        let asked = first.parse::<RequestId>().unwrap().made_at();
+        let query = leaves_by(&all, &browser, &link).await;
+        pause(1100).await;
+        let there = OffsetDateTime::now_utc().unix_timestamp();
+        all.theirs.now(Does::SignedInAt(there + off));
+        pause(50).await;
+        let second = on_the_way(&all, &browser).await;
+        pause(50).await;
+        let came = all.returns(&browser, &query).await;
+        let back = OffsetDateTime::now_utc();
+
+        let at: f64 = database.value(kept_at).await.parse().unwrap();
+        let seconds = |at: OffsetDateTime| at.unix_timestamp_nanos() as f64 / 1e9;
+        assert!(at >= seconds(asked) && at <= seconds(back), "{off}: {at}");
+        if off == 0 {
+            assert_eq!(at, there as f64);
+        }
+        let browser = Browser {
+            session: session_of(&came),
+            ..browser
+        };
+        for (request, is_done) in [(&first, true), (&second, off > 0)] {
+            let page = all.asks(&browser, &page(request), None).await.body;
+            assert_eq!(!page.contains(&way(all.login.id)), is_done, "{off}: {page}");
+        }
+    }
 }
 
 /// A sign-in page shows the logins of an organization that is named, and nothing to whoever names none where there are

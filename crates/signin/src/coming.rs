@@ -483,7 +483,7 @@ pub async fn comes<S: Storage, O: Sends>(
     returned: Returned,
     now: OffsetDateTime,
 ) -> Result<Response, Problem> {
-    let login = begun.login;
+    let (login, set_off_at) = (begun.login, begun.set_off_at());
     let Some(way) = app.way_as_it_was(login).await? else {
         return over(here, Fault::Over);
     };
@@ -523,8 +523,10 @@ pub async fn comes<S: Storage, O: Sends>(
         };
     };
     // That it was asked for is sealed with what was sent, and nobody comes back without it then.
+    // Their clock can be behind ours, and they did it after they set off.
+    let signed_in_at = said.signed_in_at().map(|at| at.max(set_off_at));
     let by = JustShown {
-        is_anew: going.asked.asks_anew().is_some(),
+        anew_at: going.asked.asks_anew().and(signed_in_at),
         ..JustShown::new(SignedInBy::OutsideLogin(login), version)
     };
     let shown = there.shown(app, person, by, None, now).await?;

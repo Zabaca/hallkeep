@@ -60,20 +60,27 @@ impl Rules {
     }
 }
 
-/// The rules that a person's own means are held against, each with the usual in place of what nobody
-/// can meet. The usual ones, when no organization takes any means of theirs.
+impl RulesRow {
+    /// What this organization asks of a person's own means, with the usual in place of what nobody can meet. One that
+    /// takes nothing but its outside login asks for the usual, and is never left out: by means of their own somebody
+    /// connects the account that opens it.
+    fn of_own(&self) -> Rules {
+        if self.rules.take_only_outside() {
+            return Rules::default();
+        }
+        Rules {
+            unread: self.rules.unread,
+            ..self.rules.or_usual()
+        }
+    }
+}
+
+/// The rules that a person's own means are held against: see [`RulesRow::of_own`]. The usual ones, when they belong to
+/// no organization.
 pub(crate) fn asked_of_own(belongs_to: &[RulesRow]) -> Vec<(Option<OrganizationId>, Rules)> {
-    let asked = belongs_to
-        .iter()
-        .filter(|row| !row.rules.take_only_outside());
+    let asked = belongs_to.iter();
     let mut asked: Vec<_> = asked
-        .map(|row| {
-            let rules = Rules {
-                unread: row.rules.unread,
-                ..row.rules.or_usual()
-            };
-            (Some(row.organization), rules)
-        })
+        .map(|row| (Some(row.organization), row.of_own()))
         .collect();
     if asked.is_empty() {
         asked.push((None, Rules::default()));
@@ -372,17 +379,11 @@ pub fn recovery_needs(
     if recovery.printed || recovery.shown.is_some() {
         return None;
     }
-    let own: Vec<_> = belongs_to
-        .iter()
-        .filter(|row| !row.rules.take_only_outside())
-        .collect();
-    let vouches = |row: &&RulesRow| recovery.vouched_by.contains(&row.organization);
-    let all_who_ask = own
-        .iter()
-        .filter(|row| row.rules.or_usual().asks_for_two() || row.rules.are_unread())
-        .all(vouches);
-    let someone = own.iter().any(vouches);
-    if all_who_ask && (someone || (!own.is_empty() && !has.second_step)) {
+    let vouches = |row: &RulesRow| recovery.vouched_by.contains(&row.organization);
+    let mut who_ask = belongs_to.iter().filter(|row| row.of_own().asks_for_two());
+    let all_who_ask = who_ask.all(vouches);
+    let someone = belongs_to.iter().any(vouches);
+    if all_who_ask && (someone || (!belongs_to.is_empty() && !has.second_step)) {
         None
     } else if has.second_step || has.recovery_codes > 0 {
         Some(RecoveryNeeds::SecondStep)
@@ -1354,15 +1355,16 @@ mod tests {
             (vec![&strict, &one_step], with_step, &by(&[&strict]), None),
             // Its rules cannot be read, so nobody knows what it asks for.
             (vec![&unread], nothing, &alone, Some(admin)),
-            // It takes no means of theirs, and so says nothing of them.
-            (vec![&one_step, &outside], nothing, &alone, None),
+            // It takes no means of theirs, and asks for two all the same, since they open the way to its login.
+            (vec![&one_step, &outside], nothing, &alone, Some(admin)),
             (
                 vec![&one_step, &outside],
-                with_step,
-                &by(&[&outside]),
-                Some(step),
+                nothing,
+                &by(&[&one_step]),
+                Some(admin),
             ),
-            (vec![&outside], nothing, &by(&[&outside]), Some(admin)),
+            (vec![&one_step, &outside], with_step, &by(&[&outside]), None),
+            (vec![&outside], nothing, &by(&[&outside]), None),
             // Whoever left: their mailbox can be somebody else's now, and no admin speaks for them.
             (vec![], nothing, &alone, Some(RecoveryNeeds::AnInvitation)),
             (
