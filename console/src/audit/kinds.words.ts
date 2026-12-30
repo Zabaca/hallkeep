@@ -90,6 +90,7 @@ export const kinds: Record<string, Kind> = {
   domain_proven: told("A domain was proven", "DNS record"),
   domain_lost: told("A domain is not proven any more", "DNS record"),
   domain_removed: told("A domain was removed"),
+  domain_joins_changed: told("Joining by a domain was turned on or off", "without an invitation"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",
@@ -244,14 +245,18 @@ export const kinds: Record<string, Kind> = {
   ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(
-    "Someone's account in an app got a yes",
-    "provisioning scim whose taken over closed deleted",
+    "A question about someone's account in an app was answered",
+    "provisioning scim yes whose not theirs taken over closed deleted",
   ),
   account_deletion_sent: told(
     "An app was told to delete an account",
     "provisioning scim left removed",
   ),
   account_stays: told("Someone's account in an app was left as it is", "provisioning scim closed"),
+  account_written: told(
+    "Someone's account in an app was made or changed",
+    "provisioning scim created changed turned off deleted closed",
+  ),
   outside_login_added: told("An outside login was added", "google github openid"),
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),

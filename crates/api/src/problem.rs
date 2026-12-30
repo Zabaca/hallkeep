@@ -20,7 +20,7 @@ use crate::plans::words::{called, count};
 use crate::route::Parameter;
 
 /// What to do before an app gets a secret with which it would know nobody again.
-const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now.";
+const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more: it keeps the ids of each app that has the short name here that is in its file from there. For an app with another one it keeps none and says nothing: give it that short name first, with \"hallkeep app change\" and --name, or add it from that file.";
 /// The same where somebody opened it from here already.
 const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
 
@@ -119,6 +119,7 @@ codes! {
     TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
     DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
     DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
+    DomainNotProven "domain_not_proven" CONFLICT "The domain is not proven",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -289,6 +290,7 @@ codes! {
     OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
     OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginRenamed "outside_login_renamed" CONFLICT "The outside login has another title by now",
     OutsideLoginIsOpen "outside_login_is_open" CONFLICT "This outside login is open to customers",
     OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
     OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",

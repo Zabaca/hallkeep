@@ -736,6 +736,8 @@ pub fn waits(said: &Value) -> Value {
     // It works from the moment that a person allows it, and is not shown again.
     if let Some(secret) = said.get("secret").and_then(Value::as_str) {
         put(&mut answer, "secret", secret.into());
+        let good = "Only once a person has allowed it. What it takes the place of, if anything, works until then. It is shown this once: keep it.";
+        put(&mut answer, "when_the_secret_works", good.into());
     }
     answer
 }
@@ -1778,54 +1780,115 @@ const BY_HAND: &str = "left_to_do_by_hand";
 /// So many of the apps that they never opened are named.
 const UNUSED_NAMED: usize = 10;
 
+/// Who has something to do about the account of somebody who leaves in one app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum To {
+    /// Hallkeep does nothing there, or knows of none of theirs: it is looked for where they used the app.
+    Remove,
+    /// It may be open, whether or not they were seen to use the app.
+    Look,
+    /// Somebody says yes before Hallkeep does it.
+    SayYes,
+    /// Hallkeep has closed it, or closes it.
+    Hallkeep,
+    Leave,
+}
+
+/// By the word of the report, as `AppLeft::needs_a_person` of the crate `core` has it. A word that is not known here
+/// is a reason to look.
+fn whose_turn(app: &Value) -> To {
+    let noted = |codes: &[&str]| {
+        items(app, "/account_notes").any(|note| codes.contains(&text(note, "/code")))
+    };
+    match text(app, "/account") {
+        "stays" => To::Leave,
+        "being_closed" => To::Hallkeep,
+        "waits_for_person" => To::SayYes,
+        "closed" if !noted(&["several_accounts", "second_account_unseen"]) => To::Hallkeep,
+        "" | "by_hand" if !noted(&["looked_after_before"]) => To::Remove,
+        "none_known" => To::Remove,
+        _ => To::Look,
+    }
+}
+
+/// An app in which something is, or was, to be done about their account.
+fn account_in(app: &Value) -> Value {
+    let mut one = short(app);
+    let last = text(app, "/last_opened_at");
+    if !last.is_empty() {
+        put(&mut one, "last_signed_in", own(last));
+    }
+    put(
+        &mut one,
+        "sign_ins_there",
+        own(text(app, "/sign_ins/state")),
+    );
+    let why = text(app, "/sign_ins/why");
+    if !why.is_empty() {
+        put(&mut one, "why", theirs(why));
+    }
+    if app.get("is_here") == Some(&Value::Bool(false)) {
+        put(&mut one, "is_here", false.into());
+    }
+    let said: Value = items(app, "/account_notes")
+        .map(|note| theirs(text(note, "/detail")))
+        .collect();
+    if said != json!([]) {
+        put(&mut one, "about_their_account", said);
+    }
+    one
+}
+
 /// What Hallkeep's report on somebody who leaves has for others to do: before it ends and after.
 fn by_hand(report: &Value) -> Value {
+    let blind = items(report, "/unread").any(|part| text(part, "") == "apps_opened");
     let was_opened = |app: &&Value| {
         let state = text(app, "/sign_ins/state");
-        !text(app, "/last_opened_at").is_empty() || !["none", ""].contains(&state)
+        blind || !text(app, "/last_opened_at").is_empty() || !["none", ""].contains(&state)
     };
-    let is_customer = |app: &&Value| text(app, "/account") == "customer";
-    let used: Vec<_> = items(report, "/apps")
-        .filter(|app| was_opened(app) && !is_customer(app))
-        .map(|app| {
-            let mut one = short(app);
-            let last = text(app, "/last_opened_at");
-            if !last.is_empty() {
-                put(&mut one, "last_signed_in", own(last));
-            }
-            put(
-                &mut one,
-                "sign_ins_there",
-                own(text(app, "/sign_ins/state")),
-            );
-            let why = text(app, "/sign_ins/why");
-            if !why.is_empty() {
-                put(&mut one, "why", theirs(why));
-            }
-            if app.get("is_here") == Some(&Value::Bool(false)) {
-                put(&mut one, "is_here", false.into());
-            }
-            one
-        })
-        .collect();
-    let unused: Vec<_> = items(report, "/apps")
-        .filter(|app| !was_opened(app) && !is_customer(app))
-        .collect();
+    let of = |turn: To| items(report, "/apps").filter(move |app| whose_turn(app) == turn);
+    let used: Vec<_> = of(To::Remove).filter(was_opened).map(account_in).collect();
+    let unused: Vec<_> = of(To::Remove).filter(|app| !was_opened(app)).collect();
     let mut left = json!({
         "accounts_inside_apps": {
-            "what": "Hallkeep cannot see the accounts inside apps. Somebody has to look for theirs in each of these and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
+            "what": "Hallkeep does nothing inside these apps, or knows of no account of theirs there. Somebody has to look for theirs in each of these and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
             "signed_in_to": used,
             "known_since": own(text(report, "/log_since")),
         },
         "tokens": "An app that checks tokens by itself can let them in for up to five minutes more.",
     });
-    if items(report, "/apps").any(|app| !is_customer(&app)) {
+    for (turn, called, what) in [
+        (
+            To::Look,
+            "accounts_that_may_be_open",
+            "Hallkeep could not make sure that nothing of theirs is open in these. Look in each, and close what is theirs there. If they have the app through another organization too, ask them first.",
+        ),
+        (
+            To::SayYes,
+            "waiting_for_a_yes",
+            "Hallkeep closes or deletes their account in these only after somebody who may manage the app has said yes in Hallkeep. Until then it stays as it is.",
+        ),
+        (
+            To::Hallkeep,
+            "hallkeep_sees_to",
+            "Hallkeep has closed their account in these, or closes it. Nobody has to remove it there.",
+        ),
+    ] {
+        let apps: Vec<_> = of(turn).map(account_in).collect();
+        if !apps.is_empty() {
+            put(&mut left, called, json!({ "what": what, "apps": apps }));
+        }
+    }
+    let is_open_to_anybody = |app: &&Value| {
+        app.get("anybody_may_sign_up") == Some(&Value::Bool(true)) && whose_turn(app) != To::Leave
+    };
+    // Where Hallkeep does it itself, nobody is told to close anything there.
+    if of(To::Look).next().is_some() || !used.is_empty() || !unused.is_empty() {
         let said = "An app that knows people by their address may give whoever has their address next the old account. Close it there before that address is invited again.";
         put(&mut left, "before_the_address_is_used_again", said.into());
     }
     let open: Value = items(report, "/apps")
-        .filter(|app| app.get("anybody_may_sign_up") == Some(&Value::Bool(true)))
-        .filter(|app| !is_customer(app))
+        .filter(is_open_to_anybody)
         .map(short)
         .collect();
     if open != json!([]) {
@@ -1843,14 +1906,11 @@ fn by_hand(report: &Value) -> Value {
         });
         put(&mut left, "could_open_and_no_sign_in_is_known", could);
     }
-    let theirs_as_well: Value = items(report, "/apps")
-        .filter(is_customer)
-        .map(short)
-        .collect();
-    if theirs_as_well != json!([]) {
+    let stays: Value = of(To::Leave).map(short).collect();
+    if stays != json!([]) {
         let said = json!({
-            "what": "They are a customer of these apps as well, and have them as that. Leave their accounts there.",
-            "apps": theirs_as_well,
+            "what": "They still have these apps, so their account in each stays. Leave it there.",
+            "apps": stays,
         });
         put(&mut left, "not_to_remove", said);
     }

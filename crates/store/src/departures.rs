@@ -11,7 +11,7 @@ use hallkeep_core::{
     Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, Failure,
     FileNames, GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept,
     Named, OrganizationFailure, Part, Permission, PersonId, RefusedOne, ReportLine, Reported,
-    RequestLeft, RoleChange, SignInsLeft, Thing, Through, Tick, TickedLine, Ticking,
+    RequestLeft, RoleChange, SignInsLeft, Thing, Through, Tick, TickedLine, Ticking, highest,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -19,6 +19,9 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+mod accounts;
+
+use self::accounts::{AccountRow, accounts_sql};
 use crate::Store;
 use crate::called::{Called, written};
 use crate::error::{Error, Result};
@@ -408,6 +411,8 @@ impl Tx<InOrganization> {
             .collect();
         self.read_customers(on, whom.person.as_uuid(), apps.values_mut())
             .await?;
+        let leaving = matches!(done, Done::Would).then(|| highest(&whom.held));
+        accounts::say(ends.accounts.0, apps.values_mut(), leaving);
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         let is_all_told = ends.is_all_told.unwrap_or_default();
         let now = sign_ins_of(
@@ -541,7 +546,7 @@ impl Tx<InOrganization> {
         opened: &[Uuid],
         done: Done,
     ) -> Result<Ending> {
-        const PARTS: [Part; 3] = [Part::Keys, Part::Access, Part::SignIns];
+        const PARTS: [Part; 4] = [Part::Keys, Part::Access, Part::SignIns, Part::Accounts];
         // From here on nothing that is told is missed: see `note_told`. It is asked before the half, in a
         // statement of its own, so that what was told while it waited is seen. When the half goes wrong the lock
         // goes with it: then nothing is said of the sign-ins, and nothing of telling is written with the report.
@@ -567,7 +572,11 @@ impl Tx<InOrganization> {
                 UNION SELECT app_id FROM access
                     WHERE organization_id = $1 AND group_id = ANY (ARRAY(SELECT id FROM mine))
                 UNION SELECT unnest($3::uuid[])
-                UNION SELECT app FROM owed WHERE called IS NOT NULL),
+                UNION SELECT app FROM owed WHERE called IS NOT NULL
+                UNION SELECT app_id FROM app_accounts WHERE organization_id = $1 AND membership_id = $2
+                    AND (account_id IS NOT NULL OR waits IS NOT NULL OR unsure_since IS NOT NULL)
+                UNION SELECT app_id FROM accounts_once_known
+                    WHERE organization_id = $1 AND membership_id = $2),
             theirs AS MATERIALIZED (
                 SELECT a.id, a.name::text AS name, a.title::text AS title, a.launch_address FROM reached r
                 JOIN app_organizations o ON o.app_id = r.app_id AND o.served_organization_id = $1
@@ -575,6 +584,7 @@ impl Tx<InOrganization> {
             SELECT
             (SELECT coalesce(jsonb_agg(g ORDER BY g.name), '[]') FROM mine g) AS groups,
             (SELECT coalesce(jsonb_agg(a), '[]') FROM theirs a) AS apps,
+            ({accounts}) AS accounts,
             (SELECT coalesce(jsonb_agg(g ORDER BY g.id), '[]') FROM ({grants}) g) AS grants,
             (SELECT coalesce(jsonb_agg(k ORDER BY k.id), '[]') FROM ({KEYS_OF}) k) AS keys,
             (SELECT coalesce(jsonb_agg(o), '[]') FROM owed o) AS owed,
@@ -589,6 +599,7 @@ impl Tx<InOrganization> {
             // An end that an app missed counts as long as the log is kept, also after a coming back: only the
             // report on the last time they left can be read.
             grants = grants_sql("ARRAY[$2]", "ARRAY(SELECT id FROM theirs)", true),
+            accounts = accounts_sql("ARRAY(SELECT id FROM theirs)"),
         );
         let read = sqlx::query_as::<_, Ending>(AssertSqlSafe(sql))
             .bind(self.organization())
@@ -833,8 +844,13 @@ impl Tx<InOrganization> {
         // It is looked up each time, and never kept.
         self.read_customers(on, row.try_get("person_id")?, report.apps.iter_mut())
             .await?;
+        // Of whoever is back, their account is theirs again, and the report is about the time before.
+        if !report.is_here {
+            self.read_accounts(on, id, report.apps.iter_mut()).await?;
+        }
         report.unread.remove(&Part::Files);
         report.unread.remove(&Part::Customers);
+        report.unread.remove(&Part::Accounts);
         report.unread.extend(reading.unread);
         let open: Vec<Uuid> = row.try_get("open_to_anybody")?;
         open_to_anybody(report.apps.iter_mut(), &open);
@@ -1057,6 +1073,7 @@ struct Told {
 struct Ending {
     groups: Json<Vec<CalledRow>>,
     apps: Json<Vec<CalledRow>>,
+    accounts: Json<Vec<AccountRow>>,
     grants: Json<Vec<GrantRow>>,
     keys: Json<Vec<KeyRow>>,
     owed: Json<Vec<OwedRow>>,
@@ -1304,6 +1321,8 @@ fn unknown(app: Mention<AppId>) -> AppLeft {
         has_front_check: None,
         is_customer: false,
         open_sign_up: false,
+        account: None,
+        accounts_then: 0,
     }
 }
 
@@ -1927,7 +1946,7 @@ mod tests {
         other.execute(hold).await.unwrap();
         let would = store.before_leaving(&by, me, now()).await.unwrap();
         // What ends is asked for at once, so it is missing together. What is only told is said all the same.
-        let ends = [Part::Keys, Part::Access, Part::SignIns];
+        let ends = [Part::Keys, Part::Access, Part::SignIns, Part::Accounts];
         assert_eq!(would.unread, ends.into());
         let wiki = of(&would, "Wiki");
         assert_eq!(

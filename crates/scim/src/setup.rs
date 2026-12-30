@@ -58,6 +58,11 @@ impl<S: Sends + Send + Sync> AppSetup for Setup<S> {
         let told = waits.step().map(step).unwrap_or_default();
         Some(match &waits {
             Waits::Step(_) | Waits::Agreed { .. } => told,
+            // Nothing of the step is to come, so nothing of it is told.
+            Waits::NotTold { .. } => StepTold {
+                why: Some(Puzzle::NotTold),
+                ..StepTold::default()
+            },
             Waits::MayBeThere(there) => StepTold {
                 account: there.as_ref().map(account),
                 why: Some(Puzzle::MayBeThere),
@@ -167,6 +172,7 @@ fn why(step: &Step) -> Option<Puzzle> {
         {
             Puzzle::ByAddress
         }
+        Step::NotTheirs(_) => Puzzle::NotTheirs,
         _ => return None,
     })
 }

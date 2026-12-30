@@ -246,6 +246,9 @@ pub enum Event {
     SignedUp {
         member: Named<MembershipId>,
         app: Mention<AppId>,
+        /// Where the organization let them in by the domain of their address (42g).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain: Option<String>,
     },
     /// Somebody whom nobody had invited came by an outside login that lets in everybody, and belongs here since.
     JoinedByOutsideLogin {
@@ -364,6 +367,11 @@ pub enum Event {
     },
     DomainRemoved {
         domain: String,
+    },
+    /// Whether people with an address there can join without being invited.
+    DomainJoinsChanged {
+        domain: String,
+        joins: bool,
     },
     /// The name and the address of somebody who had left were taken out of what the organization keeps.
     NameRemoved {
@@ -887,6 +895,12 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// The app has taken what Hallkeep sent about somebody's account.
+    AccountWritten {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        did: AccountDid,
+    },
     /// Somebody should have no account in an app any more, and theirs is left as it is, since they still have the app
     /// without this organization. It says no more than that.
     AccountStays {
@@ -989,6 +1003,17 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         brought_by_browser: bool,
     },
+}
+
+/// What was done with an account in an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountDid {
+    Made,
+    /// Also one that has become somebody's, or is open again.
+    Changed,
+    TurnedOff,
+    Deleted,
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -1154,6 +1179,7 @@ impl Event {
                 .any(|change| ["host", "proxy_networks"].contains(&change.field.as_str()))
             }
             Self::AppOfferAnswered { accepted, .. } => !accepted,
+            Self::DomainJoinsChanged { joins, .. } => !joins,
             Self::ApprovalAnswered { approved, .. } => !approved,
             // A certificate that somebody else may sign with.
             Self::OutsideLoginChanged { changes, .. } => crate::takes_a_certificate(changes),
@@ -1303,6 +1329,7 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWritten { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginTried { .. }
@@ -1338,6 +1365,7 @@ impl Event {
         "domain_proven",
         "domain_lost",
         "domain_removed",
+        "domain_joins_changed",
         "name_removed",
         "departure_ticked",
         "departure_unticked",
@@ -1432,6 +1460,7 @@ impl Event {
         "account_answered",
         "account_deletion_sent",
         "account_stays",
+        "account_written",
         // 40
         "signed_up",
         "joined_by_outside_login",
@@ -1831,6 +1860,13 @@ mod tests {
                     domain: "northwind.example".to_owned(),
                 },
                 json!({ "kind": "domain_removed", "domain": "northwind.example" }),
+            ),
+            (
+                Event::DomainJoinsChanged {
+                    domain: "northwind.example".to_owned(),
+                    joins: true,
+                },
+                json!({ "kind": "domain_joins_changed", "domain": "northwind.example", "joins": true }),
             ),
             (
                 Event::NameRemoved {
@@ -2546,11 +2582,20 @@ mod tests {
                 },
                 json!({ "kind": "account_stays", "app": wiki, "member": robin }),
             ),
+            (
+                Event::AccountWritten {
+                    app: app.clone(),
+                    member: member.clone(),
+                    did: AccountDid::TurnedOff,
+                },
+                json!({ "kind": "account_written", "app": wiki, "member": robin, "did": "turned_off" }),
+            ),
             // 40
             (
                 Event::SignedUp {
                     member: member.clone(),
                     app: app.clone(),
+                    domain: None,
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),
@@ -2852,6 +2897,10 @@ mod tests {
         };
         let app = json!({ "app": mention });
         for (kind, told) in [
+            (
+                "domain_joins_changed",
+                json!({ "domain": "lakeside.example", "joins": false }),
+            ),
             ("session_ended", json!({})),
             ("domain_removed", json!({ "domain": "example.com" })),
             ("role_taken", json!({ "from": named, "role": "admin" })),

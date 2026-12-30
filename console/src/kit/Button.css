@@ -57,8 +57,9 @@
 .button[aria-busy="true"] {
   cursor: progress;
 }
-/* Not yet allowed: an outline that says it is waiting for something above it. */
-.button[aria-disabled="true"]:not([aria-busy="true"]) {
+/* Not yet allowed: an outline that says it is waiting for something above it. Not for the moment in which a list comes to
+   rest: all its buttons would flicker. */
+.button[aria-disabled="true"]:not([aria-busy="true"], [data-at-rest="false"]) {
   background: transparent;
   border-style: dashed;
   border-color: var(--edge);

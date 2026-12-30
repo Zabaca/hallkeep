@@ -2,7 +2,7 @@
 
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
-import { ask, held, northwind, title } from "./console.ts";
+import { ask, held, northwind, takesPress, title } from "./console.ts";
 import { Device, linkIn } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
@@ -122,6 +122,8 @@ test("a no is written with its reason, and read by whoever asked", async ({
   await expect(page.getByRole("button", { name: "Give access" })).toBeVisible();
   await page.getByRole("button", { name: "Say no" }).click();
   await why.fill("The <i>office</i> looks after that.");
+  // An Enter as soon as the question opens would be the second of a pair, and does nothing.
+  await takesPress(page.getByRole("button", { name: "Say no" }));
   await why.press("Enter");
   await expect(page.getByText("You said no.")).toBeVisible();
 
@@ -154,25 +156,30 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
       await page.goto(home, { waitUntil: "networkidle" });
-      const at = `${width}-${colorScheme}`;
+      // From the top: a click that waits for its button scrolls to and fro, and what the bar at the foot then covers by half
+      // is held too small.
+      const see = async (name: string) => {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await held(page, name, `${width}-${colorScheme}`, true);
+      };
       await expect(title(page)).toHaveText("Six requests wait");
       await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(5);
-      await held(page, "home-waits", at, true);
+      await see("home-waits");
       await page.getByRole("button", { name: "Show 1 more" }).click();
       await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(6);
       await page.getByRole("button", { name: "Say no" }).nth(1).click();
       await expect(page.getByLabel("Why not? (optional)")).toBeFocused();
-      await held(page, "home-no", at, true);
+      await see("home-no");
       await page.getByLabel("Why not? (optional)").fill("a".repeat(301));
       await page.getByRole("form").getByRole("button", { name: "Say no" }).click();
       await expect(page.getByRole("alert")).toBeVisible();
-      await held(page, "home-no-wrong", at, true);
+      await see("home-no-wrong");
       await page.getByRole("button", { name: "Give access" }).first().click();
       await expect(
         page.getByText(/^You said yes\. Tomas Lind \(.+@.+\) can open Patient recall\./),
       ).toBeVisible();
       await expect(title(page)).toHaveText("Five requests wait");
-      await held(page, "home-answered", at, true);
+      await see("home-answered");
       // Somebody else was sooner.
       const { items } = await ask<{ items: { id: string }[] }>(
         page,
@@ -184,7 +191,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await ask(page, hallkeep, "POST", `/access-requests/${last}/decline`, {});
       await page.getByRole("button", { name: "Give access" }).last().click();
       await expect(page.getByText("Someone else may have answered it")).toBeVisible();
-      await held(page, "home-sooner", at, true);
+      await see("home-sooner");
     });
   }
 }

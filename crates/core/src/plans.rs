@@ -13,14 +13,19 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::provisioning::{
+    Changes, Closing, Connection, ConnectionChange, ExternalIds, FindsByAddress, Ways,
+};
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, IdsMissing, KeyId,
-    KeyLowered, Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
-    NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
-    RoleId, RolesTold, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
-    SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
-    SignUpRulesChange, SignUpThere, Storage,
+    KeyLowered, LetsIn, Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp,
+    NewAppRole, NewFrontCheck, NewGroup, NewOutsideLogin, NewSamlApp, NewSamlKey, OnlyIf,
+    OrganizationId, OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId,
+    OutsideLoginSettings, Permission, PlanId, Role, RoleId, RolesTold, Rules, RulesChange,
+    RulesFault, SamlAddress, SamlAttribute, SamlCertificate, SamlChange, SamlConnection, SamlDoes,
+    SamlNamingChange, SamlSigned, Settings, SettingsChange, SignUpRulesChange, SignUpThere,
+    Storage, TheirCertificate, TheirSaml,
 };
 
 mod effort;
@@ -99,6 +104,8 @@ pub struct Wanted {
     /// The first and last names of people who belong here.
     #[serde(default)]
     pub people: Vec<WantedPerson>,
+    #[serde(default)]
+    pub outside_logins: Vec<WantedOutsideLogin>,
 }
 
 impl Wanted {
@@ -135,6 +142,89 @@ pub struct WantedPerson {
     /// Empty text takes it away.
     pub given_name: Option<String>,
     pub family_name: Option<String>,
+}
+
+/// An outside login as a file names it. It has no short name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum LoginCalled {
+    /// What stands on the button.
+    Title(String),
+    /// Of one whose title does not tell it apart from another.
+    Id(OutsideLoginId),
+}
+
+impl LoginCalled {
+    /// As it stands in a file, without quotes.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Title(title) => title.clone(),
+            Self::Id(id) => id.to_string(),
+        }
+    }
+}
+
+/// Which server says who somebody is, without what that one calls itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    Google,
+    #[serde(rename = "github")]
+    GitHub,
+    OpenId,
+    Saml,
+}
+
+impl LoginKind {
+    pub const ALL: &'static [Self] = &[Self::Google, Self::GitHub, Self::OpenId, Self::Saml];
+
+    /// As [`OutsideKind::as_str`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::GitHub => "github",
+            Self::OpenId => "open_id",
+            Self::Saml => "saml",
+        }
+    }
+
+    /// The server itself. None where it is known only by what it calls itself and nobody said that.
+    pub fn of(self, issuer: Option<&str>) -> Option<OutsideKind> {
+        Some(match self {
+            Self::Google => OutsideKind::Google,
+            Self::GitHub => OutsideKind::GitHub,
+            Self::OpenId => OutsideKind::OpenId {
+                issuer: issuer?.to_owned(),
+            },
+            Self::Saml => OutsideKind::Saml(TheirSaml::default()),
+        })
+    }
+}
+
+/// What a file says of an outside login. **It holds no secret, and turns none on.**
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedOutsideLogin {
+    pub spot: Spot,
+    pub called: LoginCalled,
+    pub renamed_from: Option<At<LoginCalled>>,
+    pub kind: At<LoginKind>,
+    pub issuer: Option<At<String>>,
+    pub client_id: Option<At<String>>,
+    /// None in it takes the condition away.
+    pub only: Option<At<Option<OnlyIf>>>,
+    pub lets_in: Option<At<LetsIn>>,
+    pub enabled: Option<At<bool>>,
+    /// Of a server that speaks SAML alone.
+    #[serde(default)]
+    pub saml: WantedTheirSaml,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedTheirSaml {
+    pub sign_in: Option<At<String>>,
+    pub certificates: Option<At<Vec<TheirCertificate>>>,
+    /// The attributes that hold the address and the name of a person. Empty text for none.
+    pub address_in: Option<At<String>>,
+    pub name_in: Option<At<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +325,9 @@ pub struct WantedApp {
     /// It uses SAML, and nothing of OpenID Connect is said beside this.
     #[serde(default)]
     pub saml: Option<Box<WantedSaml>>,
+    /// How Hallkeep looks after the accounts that people have in it.
+    #[serde(default)]
+    pub provisioning: Option<Box<WantedProvisioning>>,
     /// What the template that the file names says of the app. It counts only when the app is made:
     /// for one that is there it changes nothing and is compared with nothing.
     #[serde(default)]
@@ -380,6 +473,49 @@ impl WantedSaml {
     }
 }
 
+/// What a file says of how Hallkeep looks after the accounts in an app. It connects none: that takes a token, which
+/// Hallkeep tries before it keeps it, and no file has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedProvisioning {
+    pub spot: Spot,
+    /// Where the app is connected. It moves nothing there: another one is refused.
+    pub address: Option<At<String>>,
+    pub closing: Option<Closing>,
+    pub puts_right: Option<bool>,
+    pub external_ids: Option<ExternalIds>,
+    pub keeps_user_name: Option<bool>,
+    pub finds_by_external_id: Option<bool>,
+    pub finds_by_address: Option<FindsByAddress>,
+    pub changes: Option<Changes>,
+    pub closed_holds_address: Option<bool>,
+    pub groups: Option<bool>,
+    pub plain_json: Option<bool>,
+}
+
+impl WantedProvisioning {
+    /// What it makes of the connection that there is. The address is held against that one before.
+    pub fn change(&self, was: &Connection) -> ConnectionChange {
+        let is = &was.ways;
+        ConnectionChange {
+            address: None,
+            token: None,
+            // Each by its name, or one that is added is in no file.
+            ways: Some(Ways {
+                external_ids: self.external_ids.unwrap_or(is.external_ids),
+                keeps_user_name: self.keeps_user_name.unwrap_or(is.keeps_user_name),
+                finds_by_external_id: self.finds_by_external_id.unwrap_or(is.finds_by_external_id),
+                finds_by_address: self.finds_by_address.unwrap_or(is.finds_by_address),
+                changes: self.changes.unwrap_or(is.changes),
+                closed_holds_address: self.closed_holds_address.unwrap_or(is.closed_holds_address),
+                groups: self.groups.unwrap_or(is.groups),
+                plain_json: self.plain_json.unwrap_or(is.plain_json),
+            }),
+            closing: self.closing,
+            puts_right: self.puts_right,
+        }
+    }
+}
+
 /// An app of the file that is there already, so that the template named at it changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateLeft {
@@ -448,6 +584,20 @@ pub struct Setup {
     /// Whether somebody made it by signing up, or as a customer of such a one. Then nobody makes one of their own by
     /// signing up to its apps.
     pub made_by_signing_up: bool,
+    pub outside_logins: BTreeMap<OutsideLoginId, OutsideLoginSettings>,
+}
+
+impl Setup {
+    /// What a file calls this login: its title, unless another one has the same or it reads as an id.
+    pub fn login_called(&self, login: &OutsideLoginSettings) -> LoginCalled {
+        let mut others = self.outside_logins.values();
+        let is_shared = others.any(|one| one.id != login.id && one.title == login.title);
+        if is_shared || Uuid::try_parse(&login.title).is_ok() {
+            LoginCalled::Id(login.id)
+        } else {
+            LoginCalled::Title(login.title.clone())
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -499,6 +649,8 @@ pub struct OwnApp {
     pub look: Box<Look>,
     pub sign_up: SignUpThere,
     pub said: SamlSaid,
+    /// How Hallkeep looks after the accounts in it, for one that is connected.
+    pub provisioning: Option<Connection>,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
     pub open_to: Vec<Mention<OrganizationId>>,
@@ -545,6 +697,7 @@ pub enum Mark {
     OpenedApp(AppId),
     /// The first and last name of one person.
     Person(MembershipId),
+    OutsideLogin(OutsideLoginId),
 }
 
 impl Mark {
@@ -561,6 +714,7 @@ impl Mark {
             Self::FrontCheck(id) => ("front_check", id.as_uuid()),
             Self::OpenedApp(id) => ("opened_app", id.as_uuid()),
             Self::Person(id) => ("person", id.as_uuid()),
+            Self::OutsideLogin(id) => ("outside_login", id.as_uuid()),
         };
         (kind.to_owned(), id)
     }
@@ -575,6 +729,7 @@ impl Mark {
             "front_check" => Self::FrontCheck(AppId::from_uuid(id)),
             "opened_app" => Self::OpenedApp(AppId::from_uuid(id)),
             "person" => Self::Person(MembershipId::from_uuid(id)),
+            "outside_login" => Self::OutsideLogin(OutsideLoginId::from_uuid(id)),
             other => Self::Role(Role::from_name(other.strip_prefix("role_")?)?),
         })
     }
@@ -603,6 +758,8 @@ pub enum Step {
     ChangeApp(AppId, AppChange),
     /// Only what differs.
     ChangeSaml(AppId, Box<SamlChange>),
+    /// Of one that is connected, and neither its address nor its token.
+    ChangeProvisioning(AppId, Box<ConnectionChange>),
     NewSecret(AppId, [u8; 32]),
     AddAppRole(AppId, RoleId, NewAppRole),
     ChangeAppRole(AppId, RoleId, AppRoleChange),
@@ -616,6 +773,11 @@ pub enum Step {
     TakeMembers(GroupId, Vec<MembershipId>),
     RemoveAppRole(AppId, RoleId),
     RemoveGroup(GroupId),
+    /// Before the rules, which the last of them that goes off changes. **There is none that turns one on.**
+    TurnOffOutsideLogin(OutsideLoginId),
+    RemoveOutsideLogin(OutsideLoginId),
+    ChangeOutsideLogin(OutsideLoginId, Box<OutsideLoginChange>),
+    AddOutsideLogin(Box<NewOutsideLogin>),
     /// Before a role is taken from anyone, and after it is given. So both are judged by the rules and the
     /// owners that there are in the end.
     ChangeRules(RulesChange),
@@ -631,6 +793,10 @@ impl Step {
             Self::ChangeSettings(_)
             | Self::ShortenLog(_)
             | Self::ChangeRules(_)
+            | Self::TurnOffOutsideLogin(_)
+            | Self::RemoveOutsideLogin(_)
+            | Self::ChangeOutsideLogin(..)
+            | Self::AddOutsideLogin(_)
             | Self::ChangeLook(None, _) => Permission::ChangeOrganization,
             Self::FreeOutsideIds(_)
             | Self::AddGroup(..)
@@ -647,6 +813,7 @@ impl Step {
             | Self::ChangeSignUp(..)
             | Self::StopSignUp(_)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
@@ -681,6 +848,8 @@ impl Step {
             | Self::RemoveAppRole(..)
             | Self::RemoveGroup(_)
             | Self::TakeRole(..)
+            | Self::TurnOffOutsideLogin(_)
+            | Self::RemoveOutsideLogin(_)
             | Self::ChangeRules(_) => true,
             Self::ChangeSettings(_)
             | Self::ChangeLook(..)
@@ -691,12 +860,15 @@ impl Step {
             | Self::AddApp(..)
             | Self::AddSamlApp(..)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
             | Self::AddFrontCheck(..)
             | Self::AddMembers(..)
             | Self::GiveAccess(..)
             | Self::GiveRole(..)
+            | Self::ChangeOutsideLogin(..)
+            | Self::AddOutsideLogin(_)
             | Self::ChangePerson(..) => false,
         }
     }
@@ -732,24 +904,29 @@ impl Step {
             Self::StopSignUp(_) => 10,
             Self::ChangeSignUp(..) => 11,
             Self::ChangeSaml(..) => 12,
-            Self::NewSecret(..) => 13,
-            Self::AddAppRole(..) => 14,
-            Self::ChangeAppRole(..) => 15,
-            Self::ChangeFrontCheck(..) => 16,
-            Self::AddFrontCheck(..) => 17,
-            Self::NewProxyKey(..) => 18,
-            Self::AddMembers(..) => 19,
-            Self::GiveAccess(..) => 20,
-            Self::GiveRole(..) => 21,
+            Self::ChangeProvisioning(..) => 13,
+            Self::NewSecret(..) => 14,
+            Self::AddAppRole(..) => 15,
+            Self::ChangeAppRole(..) => 16,
+            Self::ChangeFrontCheck(..) => 17,
+            Self::AddFrontCheck(..) => 18,
+            Self::NewProxyKey(..) => 19,
+            Self::AddMembers(..) => 20,
+            Self::GiveAccess(..) => 21,
+            Self::GiveRole(..) => 22,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 22,
-            Self::RemoveAppRole(..) => 23,
-            Self::RemoveGroup(_) => 24,
-            Self::TakeMembers(..) => 25,
-            Self::ChangeRules(_) => 26,
-            Self::TakeRole(..) => 27,
-            Self::ChangePerson(..) => 28,
+            Self::TakeAccess(..) => 23,
+            Self::RemoveAppRole(..) => 24,
+            Self::RemoveGroup(_) => 25,
+            Self::TakeMembers(..) => 26,
+            Self::TurnOffOutsideLogin(_) => 27,
+            Self::RemoveOutsideLogin(_) => 28,
+            Self::ChangeOutsideLogin(..) => 29,
+            Self::AddOutsideLogin(_) => 30,
+            Self::ChangeRules(_) => 31,
+            Self::TakeRole(..) => 32,
+            Self::ChangePerson(..) => 33,
         }
     }
 }
@@ -781,6 +958,8 @@ pub enum Kind {
     ProxyKey,
     /// Somebody's first and last name.
     Person,
+    /// By its title, and by its id where that does not tell it apart.
+    OutsideLogin,
 }
 
 /// A person or a group that an entry of a plan is about.
@@ -1179,6 +1358,10 @@ pub enum Misfit {
     PublicNeverChanges,
     PublicHasNoSecret,
     PublicNeedsPkce,
+    /// Hallkeep does not look after the accounts in the app, and a file cannot connect it.
+    NotProvisioned,
+    /// It does at this address, and a file cannot move it to another.
+    ProvisionedElsewhere(String),
     /// The app is closed to its own organization.
     NotOpenHere,
     /// There is no such app of another organization here.
@@ -1196,6 +1379,36 @@ pub enum Misfit {
     MadeBySigningUp,
     /// Each of them makes an organization of their own, so nobody is there to say yes to them.
     NobodySaysYes,
+    /// No outside login here has this id.
+    NoOutsideLogin,
+    /// Several outside logins here are called so.
+    SeveralLogins(String),
+    /// There is none with this title, and this file set these, of the same kind, which it does not name now: somebody
+    /// gave one another title, or it was left out. Which of them it was is for people to say.
+    LoginRenamed(Vec<LoginCalled>),
+    /// The file has this outside login before, by its title or by its id.
+    LoginTwice,
+    /// It is there and of this kind. Another server has other people, so it is another login.
+    LoginOfKind(LoginKind),
+    /// A new login needs it: there is no knowing which server is meant.
+    NeededForLogin,
+    /// **Only an owner turns one on, who is there and reads what it does.** None for one that is not there yet.
+    LoginOnByOwner(Option<OutsideLoginId>),
+    /// Why the login cannot be so, as when it is set by hand.
+    OutsideLogin(OutsideLoginFailure),
+    /// The rules would have everybody come through the outside login, or change that. An owner does it who is there and
+    /// shows that they get in without it.
+    OnlyOutsideByOwner,
+    /// The rules would take nothing but the login of an app, which whoever makes the app can close.
+    OnlyLoginOfApp,
+    /// The login is open to the customers of this app, which stays, and what their people connected would go with it.
+    LoginOpenTo(OutsideLoginId, Mention<AppId>),
+    /// Nobody who comes by an outside login is asked for a second step, and one is on.
+    SecondStepWithOutside,
+    /// The rules would not take outside logins any more, and one is on.
+    OutsideStillOn,
+    /// The rules would take outside logins, and the plan turns off the last one.
+    OutsideGoesOff,
 }
 
 /// What is of another organization or over is not found, and the two are not told apart.
@@ -1290,6 +1503,7 @@ pub enum Pointed {
     AppOfAccess(AccessId),
     /// Somebody's first and last name.
     Person(MembershipId),
+    OutsideLogin(OutsideLoginId),
 }
 
 #[cfg(test)]

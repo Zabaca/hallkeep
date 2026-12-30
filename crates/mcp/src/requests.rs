@@ -147,9 +147,14 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["audit-log"]) => with("search_log"),
         ("GET", ["audit-log", "export"]) => "search_log".to_owned(),
         ("GET", ["apps", app, "people"]) => format!("who_can_use with app={app}"),
+        ("GET", ["apps", app, "provisioning"]) => format!("hallkeep provisioning show {app}"),
+        ("PATCH", ["apps", app, "provisioning"]) => {
+            format!("hallkeep provisioning connect {app} --address ADDRESS")
+        }
+        ("POST", ["apps", app, "provisioning", "workspace"]) => {
+            format!("hallkeep provisioning workspace {app} --own")
+        }
         // Only a file has them.
-        // Its command comes with 33e-2.
-        (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
         ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
         (_, ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),

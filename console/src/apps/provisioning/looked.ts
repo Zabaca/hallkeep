@@ -21,9 +21,10 @@ const ORDER: Record<Kind, number> = {
   delete_at_once: 6,
   of_nobody: 7,
   not_told: 8,
-  stays: 9,
-  of_others: 10,
-  fits: 11,
+  address_taken: 9,
+  stays: 10,
+  of_others: 11,
+  fits: 12,
 };
 
 /** Those of which there are some, in their order. */
@@ -39,6 +40,10 @@ export const areFew = (counts: Preview["counts"]): boolean =>
 
 /** What a yes to the whole covers, as the API has it: never what is asked about one by one, nor what is deleted. */
 const COVERED = ["make", "match", "change", "turn_off"] as const;
+
+/** Whether some yes is asked for on such a line: the one to the whole, that to the deletions, or one by one. */
+export const takesYes = (kind: Kind): boolean =>
+  kind === "asks" || kind === "delete" || COVERED.some((one) => one === kind);
 
 /**
  * What the button says. The first yes is one to looking after them at all, so there is something to say yes to also
@@ -76,6 +81,37 @@ export const changesShown = ({
     ({ field, from, to }) =>
       field !== "external_id" && !(from === null && (to === person?.name || to === address)),
   );
+
+/** What the look of a night shows: what would be done, and not what waits above or is only to be known. */
+const DIFFER: readonly Kind[] = ["make", "match", "change", "turn_off", "delete", "delete_at_once"];
+export const differing = (counts: Preview["counts"]): Kind[] =>
+  kindsIn(counts).filter((kind) => DIFFER.includes(kind));
+
+/** What of a connection is set beside its address and token, by the names of the API. */
+export const settingsOf = ({ connection }: Pick<Provisioning, "connection">) => ({
+  closing: connection?.closing ?? "deactivate",
+  puts_right: connection?.puts_right ?? false,
+  "ways.external_ids": connection?.ways.external_ids ?? "kept",
+  "ways.finds_by_external_id": connection?.ways.finds_by_external_id ?? true,
+  "ways.finds_by_address": connection?.ways.finds_by_address ?? "standard",
+  "ways.changes": connection?.ways.changes ?? "patch",
+  "ways.keeps_user_name": connection?.ways.keeps_user_name ?? true,
+  "ways.closed_holds_address": connection?.ways.closed_holds_address ?? true,
+  "ways.plain_json": connection?.ways.plain_json ?? false,
+});
+type Settings = ReturnType<typeof settingsOf>;
+
+const namesOf = (settings: Settings) => Object.keys(settings) as (keyof Settings)[];
+
+/** How many are not as most apps have it, which is what a new connection has. */
+export const unusualIn = (settings: Settings): number => {
+  const usual = settingsOf({ connection: null });
+  return namesOf(settings).filter((name) => settings[name] !== usual[name]).length;
+};
+
+/** Whether a change makes what was read and agreed to void. What nights do was shown to nobody. */
+export const takesYesesBack = (is: Settings, becomes: Settings): boolean =>
+  namesOf(is).some((name) => name !== "puts_right" && is[name] !== becomes[name]);
 
 export type Waiting = Answer<"get", "/apps/{app}/provisioning/waiting">["items"][number];
 

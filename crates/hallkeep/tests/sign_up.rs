@@ -6,6 +6,8 @@
 
 #[path = "sign_up/agreed.rs"]
 mod agreed;
+#[path = "sign_up/by_domain.rs"]
+mod by_domain;
 #[path = "sign_up/fakes.rs"]
 mod fakes;
 #[path = "sign_up/known.rs"]
@@ -1275,7 +1277,9 @@ async fn whoever_leaves_and_is_a_customer_of_the_app_keeps_it() {
         .get(&format!("{HERE}/people/{member}/departure"))
         .await;
     for said in [ended.json(), report.json()] {
-        assert_eq!(said["apps"][0]["account"], "customer", "{said}");
+        let app = &said["apps"][0];
+        assert_eq!(app["account"], "stays", "{said}");
+        assert_eq!(app["account_notes"][0]["code"], "still_have_app", "{said}");
     }
     let app = place.value("SELECT md5('notes')::uuid").await;
     assert!(Place::is_opened(&mut there, &request_of(&app)).await);

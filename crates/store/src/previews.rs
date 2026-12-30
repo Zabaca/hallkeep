@@ -3,7 +3,7 @@
 //! A yes does nothing in the app. It writes beside each person what was agreed for them and has everybody looked at.
 //! Whoever settles an account does by it what would wait for a person otherwise.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use hallkeep_core::provisioning::{
     AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, Previews,
@@ -26,18 +26,28 @@ use crate::error::{Error, Result};
 use crate::jobs::attempts;
 use crate::manage::each;
 use crate::provisioning::names_there;
-use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
+use crate::scope::{InOrganization, ROWS_AT_ONCE, System, Tx};
 use crate::settling::known_account;
 
 fn number(count: i64) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
+/// Whether the accounts that are said not to be the person's of the line `s` are others than when it was worked out.
+macro_rules! denied_since {
+    ($app:literal) => {
+        concat!(
+            "coalesce((SELECT n.not_theirs FROM app_accounts n WHERE n.organization_id = $1 AND n.app_id = ",
+            $app,
+            " AND n.membership_id = s.membership_id), '[]') <> coalesce(s.step -> 'not_theirs', '[]')"
+        )
+    };
+}
+
 impl Tx<InOrganization> {
     /// Everybody who can open the app, and whoever is known to have an account there or to have had one when the app was
-    /// connected before, all at once. Whether an address
-    /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
-    /// they see it.
+    /// connected before, all at once. The address is the one that they said is theirs, and whether they have shown
+    /// that is not looked at here ([`Self::only_shown`]).
     async fn whom_to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
         let rows = sqlx::query(concat!(
             "WITH ",
@@ -55,7 +65,8 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
-                k.waits::text AS waits, k.only_off IS TRUE AS only_off, coalesce(h.ids, '{}') AS had, m.address::text AS shown
+                coalesce(k.not_theirs, '[]') AS not_theirs, k.waits::text AS waits, k.only_off IS TRUE AS only_off,
+                coalesce(h.ids, '{}') AS had, m.address::text AS shown
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
@@ -93,6 +104,42 @@ impl Tx<InOrganization> {
             })
         };
         rows.iter().map(read).collect()
+    }
+
+    /// Without the address of whoever has not shown that it is theirs, as [`Tx::profile`] leaves it out: else the page
+    /// offers an account that the job then does not make. It is looked at only for those who said to this
+    /// organization that it is theirs. Of anybody else the answer must not hang on it (refusal R43).
+    async fn only_shown(self, mut all: Vec<ToRead>) -> Result<(Self, Vec<ToRead>)> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        let said = all.iter().filter(|one| one.address.is_some());
+        let members: Vec<Uuid> = said.map(|one| one.known.member.as_uuid()).collect();
+        let mut own = self;
+        let whose: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT id, person_id, address::text FROM memberships
+            WHERE organization_id = $1 AND id = ANY ($2) AND address_said",
+        )
+        .bind(own.organization())
+        .bind(&members)
+        .fetch_all(own.connection())
+        .await?;
+        let mut finding = own.enter(System::FindPerson).await?;
+        let shown: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT one.member FROM unnest($1::uuid[], $2::uuid[], $3::text[]) one (member, person, address)
+            WHERE EXISTS (SELECT FROM person_emails e WHERE e.person_id = one.person AND e.verified_at IS NOT NULL
+                AND e.address_key = lower(one.address COLLATE \"C\"))",
+        )
+        .bind(each(&whose, |(member, ..)| *member))
+        .bind(each(&whose, |(_, person, _)| *person))
+        .bind(whose.iter().map(|(.., address)| address.as_str()).collect::<Vec<_>>())
+        .fetch_all(finding.connection())
+        .await?;
+        let shown: HashSet<Uuid> = shown.into_iter().collect();
+        for one in &mut all {
+            if !shown.contains(&one.known.member.as_uuid()) {
+                one.address = None;
+            }
+        }
+        Ok((finding.in_organization(organization).await?, all))
     }
 
     /// Whatever was read of an app, and every yes to it, is of the connection as it was then. With another one there is
@@ -184,9 +231,9 @@ impl Tx<InOrganization> {
                 "INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
                 SELECT $1, $2, ($3 + n - 1)::integer, member,
                     jsonb_build_object('kind', kind, 'should', should, 'step', step::jsonb,
-                        'used', used)
-                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[]) WITH ORDINALITY
-                    AS each (member, kind, should, step, used, n)",
+                        'used', used, 'not_theirs', not_theirs)
+                FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::jsonb[]) WITH ORDINALITY
+                    AS each (member, kind, should, step, used, not_theirs, n)",
             )
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -196,6 +243,7 @@ impl Tx<InOrganization> {
             .bind(each(some, |line| line.member.map(|(_, side)| side.as_str())))
             .bind(each(some, |line| line.step.as_deref()))
             .bind(each(some, |line| line.used.as_str()))
+            .bind(each(some, |line| Json(&line.not_theirs)))
             .execute(self.connection())
             .await?;
         }
@@ -221,11 +269,33 @@ impl Tx<InOrganization> {
         Ok(there.eq(shown))
     }
 
+    /// Whether somebody has said of an account since the preview was worked out that it is not theirs for whom one of these
+    /// lines is, or has taken that back. Whoever holds the connection finds the last word on it.
+    async fn is_denied_since(
+        &mut self,
+        app: AppId,
+        id: PreviewId,
+        covered: &[&str],
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT FROM provisioning_steps s
+                WHERE s.organization_id = $1 AND s.preview_id = $3 AND s.step ->> 'kind' = ANY ($4) AND ",
+            denied_since!("$2"),
+            ")"
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id.as_uuid())
+        .bind(covered)
+        .fetch_one(self.connection())
+        .await?)
+    }
+
     /// Writes beside each person of these kinds what was agreed for them, and beside those of the others what they
     /// wait with. Those of the smaller membership first, as everybody here locks them.
     ///
     /// Whoever should have no account, and has to be looked at or seems to have none, goes on waiting with what they wait
-    /// with. It says which account that is, and the step need not.
+    /// with. It says which account that is, and the step need not. Whose question was answered since is asked nothing by it.
     async fn agree_for_each(
         &mut self,
         app: AppId,
@@ -237,13 +307,14 @@ impl Tx<InOrganization> {
         let mut last = Some(Uuid::nil());
         while let Some(after) = last {
             last = sqlx::query_scalar(
-                "WITH these AS MATERIALIZED (
-                    SELECT membership_id, step -> 'step' AS step,
+                concat!("WITH these AS MATERIALIZED (
+                    SELECT membership_id, step -> 'step' AS step, step -> 'should' AS should,
                         step ->> 'kind' = ANY ($4) AS is_covered,
                         step ->> 'should' = 'have_none' AND step ->> 'kind' IN ('asks', 'fits') AS goes_on
-                    FROM provisioning_steps
+                    FROM provisioning_steps s
                     WHERE organization_id = $1 AND preview_id = $2 AND membership_id > $3
                         AND (step ->> 'kind' = ANY ($4) OR step ->> 'kind' = ANY ($5))
+                        AND NOT (", denied_since!("$9"), ")
                     ORDER BY membership_id LIMIT $6),
                 -- With the end of these and not with each: a table that was just filled is thought to be
                 -- empty, and then each row of the preview is held against each of these.
@@ -256,18 +327,24 @@ impl Tx<InOrganization> {
                 -- How `Waits` of the crate `scim` is written, which reads this.
                 beside AS (
                     INSERT INTO app_accounts AS k
-                        (organization_id, app_id, membership_id, wanted, waits, waits_since)
-                    SELECT $1, $9, membership_id, 1, CASE WHEN is_covered
+                        (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+                    SELECT $1, $9, membership_id, 1, jsonb_build_object('should', should), $8, CASE WHEN is_covered
                         THEN jsonb_build_object('agreed', jsonb_build_object('step', step, 'until', $10::bigint))
                         ELSE jsonb_build_object('step', step) END, $8
                     FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                         wanted = k.wanted + 1,
+                        -- What a yes would mean hangs on it, and nobody has looked at some of them yet.
+                        seen = coalesce(k.seen, excluded.seen), seen_at = coalesce(k.seen_at, excluded.seen_at),
+                        -- A yes is to what somebody has read, also where it was said before that it is not theirs.
+                        not_theirs = CASE WHEN excluded.waits ? 'agreed' THEN jsonb_path_query_array(k.not_theirs,
+                            '$[*] ? (!(@.id == $ids[*]))', jsonb_build_object('ids',
+                                jsonb_path_query_array(excluded.waits, '$.**.id'))) ELSE k.not_theirs END,
                         (waits, waits_since) = (SELECT CASE WHEN goes_on THEN k.waits ELSE excluded.waits END,
                                 CASE WHEN goes_on THEN k.waits_since ELSE excluded.waits_since END
                             FROM (SELECT k.waits IS NOT NULL AND k.membership_id IN
                                 (SELECT membership_id FROM these WHERE goes_on) AS goes_on) one))
-                SELECT membership_id FROM these ORDER BY membership_id DESC LIMIT 1",
+                SELECT membership_id FROM these ORDER BY membership_id DESC LIMIT 1"),
             )
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -286,6 +363,15 @@ impl Tx<InOrganization> {
     }
 }
 
+/// When somebody said yes to the deletions of the preview `v`. It is one yes to all of them, so any of them says it.
+macro_rules! deletions_agreed_at {
+    () => {
+        "CASE WHEN v.counts ? 'delete' THEN (SELECT s.agreed_at FROM provisioning_steps s
+            WHERE s.organization_id = v.organization_id AND s.preview_id = v.id AND s.step ->> 'kind' = 'delete'
+            LIMIT 1) END AS deletions_agreed_at"
+    };
+}
+
 fn preview(row: &PgRow) -> Result<Preview> {
     let by: Option<Uuid> = row.try_get("agreed_by")?;
     let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
@@ -300,6 +386,7 @@ fn preview(row: &PgRow) -> Result<Preview> {
         unread: number(unread.into()),
         left_out: number(left_out.into()),
         agreed: by.zip(at),
+        deletions_agreed_at: row.try_get("deletions_agreed_at")?,
     })
 }
 
@@ -333,11 +420,11 @@ impl Previews for Store {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
-                FROM provisioning_previews
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
-                ORDER BY made_at DESC, id DESC LIMIT 1",
+                ORDER BY made_at DESC, id DESC LIMIT 1"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -378,6 +465,7 @@ impl Previews for Store {
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
                     s.step ->> 'used' AS used,
+                    jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)') AS is_denied,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -417,6 +505,7 @@ impl Previews for Store {
                         // What a later version says is not known here.
                         StillUsed::from_word(&used).unwrap_or(StillUsed::Unsure)
                     }),
+                    is_denied: row.try_get("is_denied")?,
                     step: row.try_get("step")?,
                 })
             };
@@ -444,12 +533,12 @@ impl Previews for Store {
             }
             let old = || Error::from(ProvisioningFailure::PreviewOld);
             let shown = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
                     AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1
-                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))",
+                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -473,7 +562,8 @@ impl Previews for Store {
                     (is_right && !counts.is_empty(), Vec::new())
                 }
             };
-            if !is_right {
+            let covered = words(|kind| part.covers(kind));
+            if !is_right || tx.is_denied_since(app, id, &covered).await? {
                 return Err(old());
             }
             let whose = asker(by.actor()).ok_or(NotAllowed::Permission)?;
@@ -498,7 +588,6 @@ impl Previews for Store {
                 .execute(tx.connection())
                 .await?;
             }
-            let covered = words(|kind| part.covers(kind));
             tx.agree_for_each(app, id, [&covered, &waiting], whose, now)
                 .await?;
             tx.begin_finds(tx.organization(), Some(app), None).await?;
@@ -520,7 +609,7 @@ impl Store {
     pub async fn who_is_to_read(&self, owner: OrganizationId, app: AppId) -> Result<Vec<ToRead>> {
         self.in_organization(owner, |mut tx| async move {
             let found = tx.whom_to_read(app).await?;
-            Ok((tx, found))
+            tx.only_shown(found).await
         })
         .await
     }

@@ -23,7 +23,7 @@ touched() {
   done
 }
 
-everything=('tests store 1/1 all()' 'check busy' 'tests others 1/1 all()' 'check console' 'check browser 1/1' 'check library')
+everything=('tests store 1/1 all()' 'check busy' 'tests others 1/2 all()' 'tests others 2/2 all()' 'check console' 'check browser 1/2' 'check browser 2/2' 'check library')
 
 # What has no place, and what every test rests on.
 for one in what/nobody.knows crates/no-such-crate/src/lib.rs Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml \
@@ -121,7 +121,7 @@ done
 
 # The sweep leaves nothing out.
 plan="$(scripts/touched --plan --all 2>/dev/null)"
-[ "$(jq '.jobs | length' <<<"$plan")" -eq 7 ] || wrong "all of it is seven jobs, and here are: $(jq -c '[.jobs[].name]' <<<"$plan")"
+[ "$(jq '.jobs | length' <<<"$plan")" -eq 9 ] || wrong "all of it is nine jobs, and here are: $(jq -c '[.jobs[].name]' <<<"$plan")"
 [ "$(jq '.judges | length' <<<"$plan")" -eq "$(wc -l <<<"$known")" ] || wrong "all of it has every judge"
 [ "$(jq .most <<<"$plan")" -eq 2 ] || wrong "the sweep has two machines beside its judges, and gives way to pull requests"
 

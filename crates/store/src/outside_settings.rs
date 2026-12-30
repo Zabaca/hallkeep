@@ -39,12 +39,7 @@ impl From<OutsideLoginFailure> for Error {
 impl OutsideLogins for Store {
     async fn outside_logins(&self, by: &Acting) -> Result<Vec<OutsideLoginSettings>> {
         self.read(by, |mut tx| async move {
-            let rows = sqlx::query(select!("ORDER BY l.id"))
-                .bind(tx.organization())
-                .fetch_all(tx.connection())
-                .await?;
-            let mut logins = rows.iter().map(settings).collect::<Result<Vec<_>>>()?;
-            tx.add_certificates(&mut logins).await?;
+            let logins = tx.every_outside_login().await?;
             Ok((tx, logins))
         })
         .await
@@ -66,38 +61,8 @@ impl OutsideLogins for Store {
                     made => Ok((tx, Made::Before(made?))),
                 };
             }
-            let there: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM outside_logins WHERE organization_id = $1",
-            )
-            .bind(tx.organization())
-            .fetch_one(tx.connection())
-            .await?;
-            if there >= i64::from(MOST_OUTSIDE_LOGINS) {
-                return Err(OutsideLoginFailure::TooMany.into());
-            }
-            let mut login = OutsideLoginSettings::new(new.id, new.kind.clone(), now);
-            login.apply(&new.set)?;
-            sqlx::query(
-                "INSERT INTO outside_logins
-                    (id, organization_id, disabled_at, created_at, kind, issuer, title)
-                VALUES ($1, $2, $3, $3, $4, $5, $6)",
-            )
-            .bind(login.id.as_uuid())
-            .bind(tx.organization())
-            .bind(now)
-            .bind(login.kind.as_str())
-            .bind(login.kind.issuer())
-            .bind(&login.title)
-            .execute(tx.connection())
-            .await
-            .map_err(same_server)?;
-            tx.save_outside_login(by.actor(), &login, &new.set).await?;
-            let event = Event::OutsideLoginAdded {
-                login: named(&login),
-                set_up: (&login).into(),
-            };
-            tx.record(by.actor(), &event).await?;
-            let login = tx.outside_login(login.id).await?;
+            tx.add_outside_login(by, new, now).await?;
+            let login = tx.outside_login(new.id).await?;
             Ok((tx, Made::Now(login)))
         })
         .await
@@ -113,17 +78,20 @@ impl OutsideLogins for Store {
         // What somebody else may sign with goes before every change that waits.
         if change.saml.taken_because.is_some() {
             return self
-                .take_away(by, NEEDS, |tx, own| async move {
-                    let changed = tx.change_login(by, own.role(), login, version, change);
-                    let (tx, is) = changed.await?;
+                .take_away(by, NEEDS, |mut tx, own| async move {
+                    tx.change_outside_login(by, own.role(), login, version, change)
+                        .await?;
+                    let is = tx.outside_login(login).await?;
                     // The login has another edition then, against which what it proved is held.
                     Ok((tx, is, Ended::by_the_database()))
                 })
                 .await;
         }
-        self.change(by, NEEDS, |tx, own| async move {
-            tx.change_login(by, own.role(), login, version, change)
-                .await
+        self.change(by, NEEDS, |mut tx, own| async move {
+            tx.change_outside_login(by, own.role(), login, version, change)
+                .await?;
+            let is = tx.outside_login(login).await?;
+            Ok((tx, is))
         })
         .await
     }
@@ -135,37 +103,7 @@ impl OutsideLogins for Store {
         version: Option<i64>,
     ) -> Result<()> {
         self.take_away(by, NEEDS, |mut tx, _| async move {
-            let was = tx.outside_login(login).await?;
-            expected(version, was.version)?;
-            if was.on {
-                return Err(OutsideLoginFailure::IsOn.into());
-            }
-            // What people of customers connected goes with it for good, of whom nothing is known here.
-            if !was.customers_of.is_empty() {
-                return Err(OutsideLoginFailure::IsOpen.into());
-            }
-            // What is connected by it stays written down without its login, so that whoever was ended is known
-            // again. What it let in cannot be found by it any more: whoever says yes to an agent reads of it.
-            let let_in = if tx.is_of_an_agent() {
-                Some(
-                    tx.who_came_by(login, OffsetDateTime::now_utc())
-                        .await?
-                        .counts,
-                )
-            } else {
-                None
-            };
-            sqlx::query("DELETE FROM outside_logins WHERE organization_id = $1 AND id = $2")
-                .bind(tx.organization())
-                .bind(login.as_uuid())
-                .execute(tx.connection())
-                .await?;
-            let event = Event::OutsideLoginRemoved {
-                login: named(&was),
-                set_up: (&was).into(),
-                let_in,
-            };
-            tx.record(by.actor(), &event).await?;
+            tx.remove_outside_login(by, login, version).await?;
             // It is off, so nobody comes in by it.
             Ok((tx, (), Ended::no_access()))
         })
@@ -332,7 +270,6 @@ macro_rules! select {
         )
     };
 }
-use select;
 
 pub(crate) fn named(login: &OutsideLoginSettings) -> Named<OutsideLoginId> {
     Named {
@@ -435,15 +372,150 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
     })
 }
 
+/// The server of this one of them, where it speaks SAML.
+fn server_of(logins: &mut [OutsideLoginSettings], of: Uuid) -> Option<&mut TheirSaml> {
+    let login = logins.iter_mut().find(|login| login.id.as_uuid() == of)?;
+    match &mut login.kind {
+        OutsideKind::Saml(server) => Some(server),
+        _ => None,
+    }
+}
+
+/// Without who added it and tried it.
+fn certificate(row: &PgRow) -> Result<TheirCertificate> {
+    Ok(TheirCertificate {
+        der: row.try_get("certificate")?,
+        fingerprint: row.try_get("fingerprint")?,
+        key: row.try_get("key_hash")?,
+        ends_at: row.try_get("ends_at")?,
+        added_at: row.try_get("added_at")?,
+        added_by: None,
+        last_signed_at: row.try_get("last_signed_at")?,
+        last_tried_by: None,
+    })
+}
+
 impl Tx<InOrganization> {
-    async fn change_login(
-        mut self,
+    /// All of them, the oldest first.
+    pub(crate) async fn every_outside_login(&mut self) -> Result<Vec<OutsideLoginSettings>> {
+        let rows = sqlx::query(select!("ORDER BY l.id"))
+            .bind(self.organization())
+            .fetch_all(self.connection())
+            .await?;
+        let mut logins = rows.iter().map(settings).collect::<Result<Vec<_>>>()?;
+        self.add_certificates(&mut logins).await?;
+        Ok(logins)
+    }
+
+    /// The same as a file has them: of nobody it says who set or tried what, and nobody is read for it.
+    pub(crate) async fn outside_logins_of_a_file(&mut self) -> Result<Vec<OutsideLoginSettings>> {
+        let rows = sqlx::query(select!("ORDER BY l.id"))
+            .bind(self.organization())
+            .fetch_all(self.connection())
+            .await?;
+        let mut logins = rows.iter().map(settings).collect::<Result<Vec<_>>>()?;
+        let rows = sqlx::query(
+            "SELECT login_id, certificate, fingerprint::bytea, key_hash::bytea, ends_at, added_at, last_signed_at
+            FROM outside_certificates WHERE organization_id = $1 ORDER BY added_at, fingerprint",
+        )
+        .bind(self.organization())
+        .fetch_all(self.connection())
+        .await?;
+        for row in rows {
+            if let Some(server) = server_of(&mut logins, row.try_get("login_id")?) {
+                server.certificates.push(certificate(&row)?);
+            }
+        }
+        Ok(logins)
+    }
+
+    /// It is off, whoever adds it.
+    pub(crate) async fn add_outside_login(
+        &mut self,
+        by: &Acting,
+        new: &NewOutsideLogin,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let there: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM outside_logins WHERE organization_id = $1")
+                .bind(self.organization())
+                .fetch_one(self.connection())
+                .await?;
+        if there >= i64::from(MOST_OUTSIDE_LOGINS) {
+            return Err(OutsideLoginFailure::TooMany.into());
+        }
+        let mut login = OutsideLoginSettings::new(new.id, new.kind.clone(), now);
+        login.apply(&new.set)?;
+        sqlx::query(
+            "INSERT INTO outside_logins
+                (id, organization_id, disabled_at, created_at, kind, issuer, title)
+            VALUES ($1, $2, $3, $3, $4, $5, $6)",
+        )
+        .bind(login.id.as_uuid())
+        .bind(self.organization())
+        .bind(now)
+        .bind(login.kind.as_str())
+        .bind(login.kind.issuer())
+        .bind(&login.title)
+        .execute(self.connection())
+        .await
+        .map_err(same_server)?;
+        self.save_outside_login(by.actor(), &login, &new.set)
+            .await?;
+        let event = Event::OutsideLoginAdded {
+            login: named(&login),
+            set_up: (&login).into(),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(())
+    }
+
+    /// The same by a file. **It says nothing of whom a login by SAML believes while people come in by it, or could since
+    /// they are connected:** an owner does that who has read what is there, and says why a certificate goes. The rest
+    /// is changed as by hand, on the list that is there.
+    pub(crate) async fn change_outside_login_by_file(
+        &mut self,
+        by: &Acting,
+        role: Role,
+        login: OutsideLoginId,
+        change: &OutsideLoginChange,
+    ) -> Result<()> {
+        sqlx::query("SELECT FROM outside_logins WHERE organization_id = $1 AND id = $2 FOR UPDATE")
+            .bind(self.organization())
+            .bind(login.as_uuid())
+            .execute(self.connection())
+            .await?;
+        self.may_be_changed_by_file(login, change).await?;
+        let version = self.outside_login(login).await?.version;
+        self.change_outside_login(by, role, login, Some(version), change)
+            .await
+    }
+
+    /// Refuses what a file may not change of a login. It changes nothing.
+    pub(crate) async fn may_be_changed_by_file(
+        &mut self,
+        login: OutsideLoginId,
+        change: &OutsideLoginChange,
+    ) -> Result<()> {
+        let is = self.outside_login(login).await?;
+        let is_another = is
+            .kind
+            .saml()
+            .is_some_and(|server| server.believes_another(&change.saml).is_some());
+        if is_another && (is.on || self.is_somebody_connected(login).await?) {
+            return Err(OutsideLoginFailure::NotByFile.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn change_outside_login(
+        &mut self,
         by: &Acting,
         role: Role,
         login: OutsideLoginId,
         version: Option<i64>,
         change: &OutsideLoginChange,
-    ) -> Result<(Self, OutsideLoginSettings)> {
+    ) -> Result<()> {
         // Whoever turns it on at this moment turns it on as it is before this or after it, and knows which.
         sqlx::query("SELECT FROM outside_logins WHERE organization_id = $1 AND id = $2 FOR UPDATE")
             .bind(self.organization())
@@ -473,7 +545,7 @@ impl Tx<InOrganization> {
             self.takes_an_owner(by, role)?;
         }
         if changes.is_empty() {
-            return Ok((self, is));
+            return Ok(());
         }
         if is.on
             && takes_a_certificate(&changes)
@@ -481,7 +553,7 @@ impl Tx<InOrganization> {
                 .goes_on_signing(&is, had.as_deref(), change.saml.taken_because)
                 .await?
         {
-            self.leaves_an_owner_without(by, login, OffsetDateTime::now_utc())
+            self.leaves_an_owner(by, &[login], OffsetDateTime::now_utc())
                 .await?;
         }
         self.save_outside_login(by.actor(), &is, change).await?;
@@ -494,8 +566,48 @@ impl Tx<InOrganization> {
             set_up,
         };
         self.record(by.actor(), &event).await?;
-        let is = self.outside_login(login).await?;
-        Ok((self, is))
+        Ok(())
+    }
+
+    /// Only one that is off.
+    pub(crate) async fn remove_outside_login(
+        &mut self,
+        by: &Acting,
+        login: OutsideLoginId,
+        version: Option<i64>,
+    ) -> Result<()> {
+        let was = self.outside_login(login).await?;
+        expected(version, was.version)?;
+        if was.on {
+            return Err(OutsideLoginFailure::IsOn.into());
+        }
+        // What people of customers connected goes with it for good, of whom nothing is known here.
+        if !was.customers_of.is_empty() {
+            return Err(OutsideLoginFailure::IsOpen.into());
+        }
+        // What is connected by it stays written down without its login, so that whoever was ended is known
+        // again. What it let in cannot be found by it any more: whoever says yes to an agent reads of it.
+        let let_in = if self.is_of_an_agent() {
+            Some(
+                self.who_came_by(login, OffsetDateTime::now_utc())
+                    .await?
+                    .counts,
+            )
+        } else {
+            None
+        };
+        sqlx::query("DELETE FROM outside_logins WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(login.as_uuid())
+            .execute(self.connection())
+            .await?;
+        let event = Event::OutsideLoginRemoved {
+            login: named(&was),
+            set_up: (&was).into(),
+            let_in,
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(())
     }
 
     /// Whether a certificate that stays, or another one with its key, is known to be the server's (see [`Self::signs`]).
@@ -637,21 +749,13 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         for row in rows {
-            let of: Uuid = row.try_get("login_id")?;
-            let login = logins.iter_mut().find(|login| login.id.as_uuid() == of);
-            let Some(OutsideKind::Saml(server)) = login.map(|login| &mut login.kind) else {
-                continue;
-            };
-            server.certificates.push(TheirCertificate {
-                der: row.try_get("certificate")?,
-                fingerprint: row.try_get("fingerprint")?,
-                key: row.try_get("key_hash")?,
-                ends_at: row.try_get("ends_at")?,
-                added_at: row.try_get("added_at")?,
-                added_by: Some(who_set(&row)?),
-                last_signed_at: row.try_get("last_signed_at")?,
-                last_tried_by: member(&row, "last_tried_by", "tried_name")?,
-            });
+            if let Some(server) = server_of(logins, row.try_get("login_id")?) {
+                server.certificates.push(TheirCertificate {
+                    added_by: Some(who_set(&row)?),
+                    last_tried_by: member(&row, "last_tried_by", "tried_name")?,
+                    ..certificate(&row)?
+                });
+            }
         }
         let named = logins.iter().filter_map(|login| login.kind.saml());
         let named: BTreeSet<_> = named.flat_map(TheirSaml::names).collect();
@@ -690,9 +794,7 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         for row in rows {
-            let of: Uuid = row.try_get("id")?;
-            let login = logins.iter_mut().find(|login| login.id.as_uuid() == of);
-            let Some(OutsideKind::Saml(server)) = login.map(|login| &mut login.kind) else {
+            let Some(server) = server_of(logins, row.try_get("id")?) else {
                 continue;
             };
             let is_set = row.try_get::<Option<OffsetDateTime>, _>("sign_in_set_at")?;

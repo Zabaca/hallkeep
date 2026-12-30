@@ -202,18 +202,21 @@ pub struct SignedTry {
 }
 
 /// One that the other server signs with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TheirCertificate {
     pub der: Vec<u8>,
     /// SHA-256 over all of it.
     pub fingerprint: [u8; 32],
     /// SHA-256 over its public key. Two certificates can have one key, and whoever has that one signs for both.
     pub key: [u8; 32],
+    #[serde(with = "time::serde::rfc3339")]
     pub ends_at: OffsetDateTime,
     /// None until it is saved.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub added_at: Option<OffsetDateTime>,
     pub added_by: Option<WhoSet>,
     /// When an answer was last taken by it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub last_signed_at: Option<OffsetDateTime>,
     /// In whose try that was. None for somebody who came to sign in.
     pub last_tried_by: Option<Named<MembershipId>>,
@@ -326,6 +329,22 @@ impl TheirSaml {
         );
         set.maybe("name_attribute", &mut self.name_in, &change.name_in);
         Ok(())
+    }
+
+    /// Which of the two this change makes another: by whom an answer has to be signed, or where people sign in. By name,
+    /// as a setting.
+    pub fn believes_another(&self, change: &TheirSamlChange) -> Option<&'static str> {
+        let is_another = |all: &Vec<TheirCertificate>| {
+            let comes = all.iter().any(|one| !is_in(&self.certificates, one));
+            comes || self.certificates.iter().any(|one| !is_in(all, one))
+        };
+        if change.certificates.as_ref().is_some_and(is_another) {
+            Some(CERTIFICATES)
+        } else if change.sign_in.is_some() && change.sign_in != self.sign_in {
+            Some(SIGN_IN)
+        } else {
+            None
+        }
     }
 
     /// Whoever set its address or a certificate, or said yes to that.
@@ -507,7 +526,8 @@ impl InUse {
 }
 
 /// Whom a login brings in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LetsIn {
     /// People who are here already, or who were invited.
     #[default]
@@ -532,7 +552,7 @@ impl LetsIn {
 }
 
 /// A claim that the other server has to have signed, with this text, or nobody comes in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlyIf {
     pub claim: String,
     pub is: String,
@@ -849,6 +869,8 @@ pub enum OutsideLoginFailure {
     NamesAreAddresses,
     /// Its certificates change while it is on, and nobody said which version of it was read.
     VersionWanted,
+    /// People come in by it, or are connected to it, and a file would say anew whom it believes.
+    NotByFile,
 }
 
 /// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to

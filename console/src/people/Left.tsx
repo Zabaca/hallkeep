@@ -184,16 +184,22 @@ const Report = ({
     blind ||
     app.last_opened_at !== null ||
     app.sign_ins.state !== "none" ||
-    app.account !== "by_hand";
-  const used = apps.filter(isUsed);
+    app.account !== "by_hand" ||
+    app.account_notes.length > 0;
+  // Those that wait come first.
+  const used = apps.filter(isUsed).sort((one, other) => rankOf(one) - rankOf(other));
   const unused = apps.filter((app) => !isUsed(app));
-  // Why an account is to be removed, where one is: not where they keep it as a customer.
+  // Why an account is to be removed, where one is: not where Hallkeep sees to it, or they keep it.
   const removes = used.some((app) => app.account === "by_hand");
+  const isLookedAfter = apps.some((app) => app.account !== "by_hand" && app.account !== "stays");
   const agents = agentsOf(report);
   // The colour goes once each account that waits has been seen to.
-  const waits = used.some((app) => app.account !== "customer" && app.ticked === null);
+  const waits = used.some(
+    (app) => app.ticked === null && (app.line !== null || !seenTo.includes(app.account)),
+  );
   // Who can have the old account: whoever is invited at their address next, and they themselves.
-  const theirs = apps.filter((app) => app.account !== "customer");
+  const theirs = apps.filter((app) => app.account !== "stays");
+  const hand = isLookedAfter ? words.hand.titleAccounts : words.hand.title;
   const open = theirs.filter((app) => app.anybody_may_sign_up).map((app) => app.title);
   const page = useRef<HTMLDivElement>(null);
   useOpenedToPrint(page);
@@ -217,11 +223,11 @@ const Report = ({
         )}
       </div>
 
-      <Section title={words.hand.title}>
+      <Section title={hand}>
         {used.length > 0 ? (
           <div className={waits ? "waiting ask" : "stack"}>
             {removes && <p>{words.hand.same}</p>}
-            <Lines label={words.hand.title}>
+            <Lines label={hand}>
               {used.map((app) => (
                 <li key={app.id} className="outcome">
                   <p>
@@ -233,8 +239,9 @@ const Report = ({
                     blind && <p>{words.hand.signedUnread}</p>
                   )}
                   <p>
-                    <b>{todoFor(app)}</b> {noticeOf(app, when)}
+                    <b>{todoFor(app, when)}</b> {noticeOf(app, when)}
                   </p>
+                  <Account app={app} />
                   <OpenApp app={app} />
                   <Done report={report} of={app} what={words.done.app(app.title)} />
                 </li>
@@ -311,7 +318,8 @@ const Report = ({
         {open.length > 0 && <p>{words.hand.openToAll(shared.list(open))}</p>}
         {now < until && <p>{words.until(clockUntil(until, onPaper))}</p>}
         <p className="soft small">
-          {words.unseen} {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
+          {!isLookedAfter && words.unseen}{" "}
+          {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
           {report.kept_until !== null &&
             words.kept(
               onPaper
@@ -380,10 +388,66 @@ const OpenApp = ({ app }: { app: LeftApp }) =>
     </p>
   );
 
-const todoFor = (app: LeftApp): string => {
-  if (app.account === "customer") return words.hand.customer;
-  if (app.account !== "by_hand") return words.hand.look;
-  return app.last_opened_at === null ? words.hand.removeIf : words.hand.remove;
+const todoFor = (app: LeftApp, when: (at: string) => string): string => {
+  switch (app.account) {
+    case "by_hand":
+      return app.last_opened_at === null ? words.hand.removeIf : words.hand.remove;
+    case "closed":
+      return words.hand.closed(app.account_closed_at === null ? null : when(app.account_closed_at));
+    case "being_closed":
+      return words.hand.beingClosed;
+    case "waits_for_person":
+      return words.hand.waitsForPerson;
+    case "not_sure":
+      return words.hand.notSure;
+    case "none_known":
+      return words.hand.noneKnown;
+    case "stays":
+      return words.hand.stays;
+    default:
+      return words.hand.look;
+  }
+};
+
+/** Of these there is nothing to do, but where the report has a line for them. */
+const seenTo: readonly LeftApp["account"][] = ["closed", "being_closed", "none_known", "stays"];
+
+const ranks: Partial<Record<LeftApp["account"], number>> = {
+  waits_for_person: 0,
+  not_sure: 1,
+  being_closed: 2,
+  by_hand: 3,
+  closed: 4,
+  none_known: 5,
+  stays: 6,
+};
+
+/** A word that this page does not know may be open. */
+const rankOf = (app: LeftApp): number => ranks[app.account] ?? 1;
+
+/** What there is to know beside what became of the account, and where to answer. */
+const Account = ({ app }: { app: LeftApp }) => {
+  const { show } = useOpen();
+  const inApp = app.account_in_app;
+  // What is said above says these already.
+  const notes = app.account_notes.filter((note) => note.code !== "still_have_app");
+  return (
+    <>
+      {notes.map((note) => (
+        <p key={note.code}>
+          {note.detail}
+          {/* A request of the API is not for this page. */}
+          {!note.fix.includes('"') && ` ${note.fix}`}
+        </p>
+      ))}
+      {inApp !== null && <p>{words.hand.inApp(inApp.user_name || inApp.name || inApp.id)}</p>}
+      {app.account === "waits_for_person" && app.is_here === true && (
+        <button type="button" className="link-button" onClick={() => show(thingId("app", app.id))}>
+          {words.hand.answer}
+        </button>
+      )}
+    </>
+  );
 };
 
 /** The time until which, with the day where it is read on another one. */
@@ -395,7 +459,7 @@ const clockUntil = (until: number, onPaper: boolean): string => {
 /** How this app learns that they are out. */
 const noticeOf = (app: LeftApp, when: (at: string) => string): string => {
   // Their sign-ins as a member end as all do, and as a customer they sign in again.
-  if (app.account === "customer") return "";
+  if (app.account === "stays") return "";
   const gone =
     app.is_here === true
       ? ""

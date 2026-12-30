@@ -19,10 +19,34 @@ terms_address = "https://example.com/terms"
 privacy_address = "https://example.com/privacy"
 
 [rules]                            # What everyone needs to sign in to anything here.
-methods = ["passkey", "password"]  # Also "email_code" and "outside_login".
+methods = ["passkey", "password"]  # Also "email_code", and "outside_login" while one of those below is on.
 second_step = true                 # Whether a password or an emailed code needs one.
 idle_minutes = 1440                # Away for longer than this, they sign in again.
 longest_hours = 168                # So long a sign-in counts, however busy they are.
+
+# The logins of other servers by which people may come in, each by its title. Two that have one title are
+# named by their ids. A secret never stands here: "hallkeep outside-login set ID --secret-file FILE" takes it.
+[outside_logins."Google"]
+kind = "google"                    # Also "github", "saml", and "open_id" for any other. It never changes.
+client_id = "123.apps.googleusercontent.com"   # "hallkeep outside-login show" says what Google asks for.
+only_domain = "example.com"        # Only your company's accounts there. "" for every one there is.
+lets_in = "here_or_invited"        # Or "everybody" who comes by it, as a plain member.
+enabled = false                    # At once. Only an owner turns one on, by hand. Then true fits.
+
+[outside_logins."Example login"]
+renamed_from = "Work"              # As for a group, by the title or the id that it has now.
+kind = "open_id"
+issuer = "https://login.example.com"   # What it calls itself, letter for letter. It never changes.
+only_with = { claim = "department", is = "sales" }   # What the other server has to say. Both "" for none.
+
+[outside_logins."Example by SAML"]
+kind = "saml"
+
+[outside_logins."Example by SAML".saml]
+sign_in_address = "https://sso.example.com/sign-in"
+certificates = []                  # What it signs with, each whole, in PEM. Whoever has a key to one gets in.
+address_attribute = "mail"         # Where the address of whoever comes stands. "" for none.
+name_attribute = "displayName"     # And their name.
 
 [roles]                            # Who may do what inside Hallkeep. Each list is all who have the role.
 # A new owner is named by the id from "hallkeep person list". For whoever is one, the address will do.
@@ -128,6 +152,22 @@ attributes = [{ name = "displayName", from = "name" }]
 signed = "both"                    # Also "answer" or "assertion", which is what is said of the person.
 answers_anyway = false             # Whether people get in also where it asks for more than they have.
 another_account = false            # With true, its people are its own, whichever other app has its id.
+
+# How Hallkeep looks after the accounts that people have in the app (SCIM). It has to be connected first, by
+# hand, since that takes a token that the app makes, and no file has one. Without this table all of it stays.
+[apps.notes.provisioning]
+address = "https://notes.example.com/scim/v2"   # Where it is connected. A file cannot move it.
+closing = "deactivate"             # Or "delete", for good, with whatever the app deletes along with it.
+puts_right = false                 # Whether what differs at night is put right, and not only shown.
+# How this app does what the standard leaves open. As below it is with most.
+external_ids = "kept"              # What becomes of our id for an account: also "kept_as_made", "not_kept".
+keeps_user_name = true             # Whether it keeps the user name that it is sent.
+finds_by_external_id = true        # Whether it finds an account by our id.
+finds_by_address = "standard"      # Also "email", a name of its own for the address, or "never".
+changes = "patch"                  # How it is told a change: also "patch_together" or "put".
+closed_holds_address = true        # Whether a deactivated account still holds its address.
+groups = true                      # Whether it has groups that could be filled from here.
+plain_json = false                 # Whether it wants application/json.
 
 # The first and last name of somebody who belongs here, by their address or their id, for apps that
 # want the two. Nobody is added or removed by this. "" takes one away.

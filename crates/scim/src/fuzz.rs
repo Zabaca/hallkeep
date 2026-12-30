@@ -204,6 +204,7 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
         account: None,
         known_as: vec![ADDRESS.to_owned()],
         other_id: None,
+        not_theirs: Vec::new(),
         turned_off: None,
         should,
     };
@@ -334,6 +335,7 @@ mod tests {
             account: None,
             known_as: Vec::new(),
             other_id: None,
+            not_theirs: Vec::new(),
             turned_off: None,
             should: Should::HaveNone,
         };

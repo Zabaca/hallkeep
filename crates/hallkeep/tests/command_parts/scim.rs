@@ -1,7 +1,10 @@
-//! An app that has `Users` by SCIM 2.0, on this machine, as far as the command needs one.
+//! An app that has `Users` by SCIM 2.0, on this machine, as far as these tests need one.
+
+#![allow(dead_code, reason = "each file of tests uses a part of it")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -11,6 +14,8 @@ pub const TOKEN: &str = "a-token-of-the-app";
 pub struct ScimApp {
     pub address: String,
     accounts: Arc<Mutex<Vec<Value>>>,
+    is_down: Arc<AtomicBool>,
+    turned_away: Arc<AtomicUsize>,
 }
 
 impl ScimApp {
@@ -18,14 +23,41 @@ impl ScimApp {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/scim/v2", listener.local_addr().unwrap());
         let accounts = Arc::<Mutex<Vec<Value>>>::default();
-        let theirs = accounts.clone();
+        let is_down = Arc::<AtomicBool>::default();
+        let turned_away = Arc::<AtomicUsize>::default();
+        let (theirs, down, away) = (accounts.clone(), is_down.clone(), turned_away.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                let accounts = theirs.clone();
-                std::thread::spawn(move || answer(&stream.unwrap(), &accounts));
+                let (accounts, down, away) = (theirs.clone(), down.clone(), away.clone());
+                std::thread::spawn(move || {
+                    if down.load(Ordering::SeqCst) {
+                        away.fetch_add(1, Ordering::SeqCst);
+                    }
+                    answer(&stream.unwrap(), &accounts, &down);
+                });
             }
         });
-        Self { address, accounts }
+        Self {
+            address,
+            accounts,
+            is_down,
+            turned_away,
+        }
+    }
+
+    /// From then on it says of everything that it cannot, as an app that is down.
+    pub fn goes_down(&self) {
+        self.is_down.store(true, Ordering::SeqCst);
+    }
+
+    /// How often it was asked while it was down.
+    pub fn turned_away(&self) -> usize {
+        self.turned_away.load(Ordering::SeqCst)
+    }
+
+    /// The accounts as they stand in the app.
+    pub fn accounts(&self) -> Vec<Value> {
+        self.accounts.lock().unwrap().clone()
     }
 
     /// As somebody in the app makes it.
@@ -40,7 +72,7 @@ impl ScimApp {
     }
 }
 
-fn answer(mut stream: &TcpStream, accounts: &Mutex<Vec<Value>>) {
+fn answer(mut stream: &TcpStream, accounts: &Mutex<Vec<Value>>, is_down: &AtomicBool) {
     let mut from = BufReader::new(stream);
     let mut first = String::new();
     if from.read_line(&mut first).unwrap_or_default() == 0 {
@@ -64,7 +96,9 @@ fn answer(mut stream: &TcpStream, accounts: &Mutex<Vec<Value>>) {
     from.read_exact(&mut body).unwrap();
     let mut words = first.split(' ');
     let (method, path) = (words.next().unwrap(), words.next().unwrap());
-    let (status, said) = if is_known {
+    let (status, said) = if is_down.load(Ordering::SeqCst) {
+        (503, json!({}))
+    } else if is_known {
         does(method, path, &body, &mut accounts.lock().unwrap())
     } else {
         (401, json!({}))

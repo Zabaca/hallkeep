@@ -239,7 +239,6 @@ impl OutsideSaml for Store {
 
 #[cfg(test)]
 mod tests {
-    use aws_lc_rs::digest::{SHA256, digest};
     use hallkeep_core::{OutsideLogin, OutsidePeople};
 
     use super::*;
@@ -307,13 +306,19 @@ mod tests {
         }
     }
 
+    /// Of the certificate that the login of the fixture has.
+    const FINGERPRINT: [u8; 32] = [
+        0xfc, 0x62, 0x29, 0xdb, 0xb3, 0x1d, 0xc8, 0x12, 0x22, 0x81, 0xb2, 0xe1, 0xdc, 0x61, 0x65,
+        0xd3, 0x01, 0x39, 0xe6, 0x9e, 0x11, 0xe6, 0x2b, 0xdf, 0x7f, 0xe5, 0x9f, 0xac, 0xee, 0x20,
+        0x3a, 0x84,
+    ];
+
     /// Signed with the certificate that the fixture gives every login.
     fn counts(assertion: u8) -> SamlCounts {
-        let certificate = digest(&SHA256, b"certificate");
         SamlCounts {
             assertion: [assertion; 32],
             until: now() + Duration::minutes(6),
-            certificate: certificate.as_ref().try_into().unwrap(),
+            certificate: FINGERPRINT,
             tried_by: None,
         }
     }

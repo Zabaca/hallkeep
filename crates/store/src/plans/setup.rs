@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, AgentId, AppId, AppRole, AppThere, ForGood, FrontCheck, FrontCheckThere, GrantThere,
     Group, GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
-    OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid, Settings, Setup,
-    SignUpThere,
+    OrganizationId, OutsideLoginSettings, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid,
+    Settings, Setup, SignUpThere,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,6 +20,7 @@ use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::Result;
 use crate::looks::look_of;
 use crate::organization::known_by_id;
+use crate::provisioning::connection;
 use crate::scope::{InOrganization, Tx};
 use crate::sign_ups::there_in;
 
@@ -87,6 +88,9 @@ const KEYS: &str = "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r
         AND a.ended_at IS NULL AND b.ended_at IS NULL
         AND k.created_at > coalesce(m.last_ended_at, '-infinity')
     ORDER BY k.id";
+/// How the accounts in its apps are looked after. The token is not read.
+const PROVISIONING: &str = "SELECT app_id, address, ways, closing, puts_right FROM provisioning
+    WHERE organization_id = $1";
 const OWN_MAIL: &str = "SELECT FROM mail_settings WHERE organization_id = $1";
 const MARKS: &str = "SELECT kind, object_id, file FROM managed WHERE organization_id = $1";
 
@@ -108,9 +112,11 @@ pub(super) struct Rows {
     marks: Vec<PgRow>,
     keys: Vec<PgRow>,
     own_mail: Vec<PgRow>,
+    provisioning: Vec<PgRow>,
     looks: Vec<PgRow>,
     sign_ups: Vec<PgRow>,
     made_by_signing_up: bool,
+    outside_logins: Vec<OutsideLoginSettings>,
 }
 
 impl Tx<InOrganization> {
@@ -139,9 +145,11 @@ impl Tx<InOrganization> {
             marks,
             keys: self.rows(KEYS).await?,
             own_mail: self.rows(OWN_MAIL).await?,
+            provisioning: self.rows(PROVISIONING).await?,
             looks: self.every_look().await?,
             sign_ups: self.every_sign_up().await?,
             made_by_signing_up: self.counts_for().await?.is_some(),
+            outside_logins: self.outside_logins_of_a_file().await?,
         })
     }
 
@@ -180,6 +188,11 @@ impl Rows {
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
             own_mail_server: !self.own_mail.is_empty(),
             made_by_signing_up: self.made_by_signing_up,
+            outside_logins: self
+                .outside_logins
+                .into_iter()
+                .map(|login| (login.id, login))
+                .collect(),
             settings: self.settings,
             rules: self.rules,
         })
@@ -238,6 +251,7 @@ impl Rows {
                             another_account: row.try_get("another_account")?,
                             another_says_so: row.try_get("another_says_so")?,
                         },
+                        provisioning: None,
                         open_to: Vec::new(),
                         look: Box::default(),
                         sign_up: SignUpThere::default(),
@@ -260,6 +274,12 @@ impl Rows {
             };
             if let Some(own) = there.and_then(|there| there.own.as_mut()) {
                 own.open_to.push(called);
+            }
+        }
+        for row in &self.provisioning {
+            let there = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?));
+            if let Some(own) = there.and_then(|there| there.own.as_mut()) {
+                own.provisioning = Some(connection(row)?);
             }
         }
         for row in &self.roles {

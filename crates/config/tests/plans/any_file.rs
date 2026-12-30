@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hallkeep_config::write;
-use hallkeep_core::{AppId, AppThere, SamlConnection, Setup, There, Wanted};
+use hallkeep_core::{AppId, AppThere, OutsideLoginSettings, SamlConnection, Setup, There, Wanted};
 use proptest::prelude::*;
 
 use crate::model::*;
@@ -38,6 +38,21 @@ const BY_SAML: [&str; 2] = ["s1", "s2"];
 /// Any three letters are a certificate to these tests.
 const CERTIFICATES: [&str; 2] = ["AQID", "BAUG"];
 const ROLES: [&str; 3] = ["r1", "r2", "r3"];
+/// Outside logins by their titles, each with what makes it one of its kind.
+const LOGINS: [(&str, &str); 6] = [
+    ("Google", "kind = \"google\""),
+    ("GitHub", "kind = \"github\""),
+    (
+        "The first",
+        "kind = \"open_id\"\nissuer = \"https://1.example.com\"",
+    ),
+    (
+        "The second",
+        "kind = \"open_id\"\nissuer = \"https://2.example.com\"",
+    ),
+    ("S1", "kind = \"saml\"\nissuer = \"urn:one\""),
+    ("S2", "kind = \"saml\"\nissuer = \"urn:two\""),
+];
 const TITLES: [&str; 4] = [
     "One",
     "Two \\\"2\\\"",
@@ -127,7 +142,65 @@ fn file(picks: &mut Picks<'_>) -> String {
         let _ = writeln!(file, "[apps.{name}]");
         saml_app(picks, &mut file, name, &groups);
     }
+    for (title, kind) in LOGINS {
+        if picks.one_in(3) {
+            outside_login(picks, &mut file, title, kind);
+        }
+    }
     owners_by_id(&file)
+}
+
+fn outside_login(picks: &mut Picks<'_>, file: &mut String, title: &str, kind: &str) {
+    let _ = writeln!(file, "[outside_logins.\"{title}\"]\n{kind}");
+    // As when somebody gives another its place: what was before is of the same kind, so it can become this one.
+    if title == "The second" && !file.contains("\"The first\"") && picks.one_in(4) {
+        file.truncate(file.len() - "https://2.example.com\"\n".len());
+        file.push_str("https://1.example.com\"\nrenamed_from = \"The first\"\n");
+    }
+    if picks.one_in(2) {
+        let _ = writeln!(file, "enabled = {}", picks.one_in(6));
+    }
+    if picks.one_in(3) {
+        let all = ["here_or_invited", "everybody"];
+        let _ = writeln!(file, "lets_in = \"{}\"", picks.of(&all));
+    }
+    let is = |of: &str| kind.contains(of);
+    if is("google") && picks.one_in(2) {
+        let domain = picks.of(&["", "a.example", "b.example"]);
+        let _ = writeln!(file, "only_domain = \"{domain}\"");
+    }
+    if is("open_id") && picks.one_in(2) {
+        let (claim, says) = [("", ""), ("team", "one"), ("team", "two")][picks.below(3)];
+        let _ = writeln!(
+            file,
+            "only_with = {{ claim = \"{claim}\", is = \"{says}\" }}"
+        );
+    }
+    if !is("saml") {
+        if picks.one_in(2) {
+            let _ = writeln!(file, "client_id = \"{}\"", picks.of(&["one", "two"]));
+        }
+        return;
+    }
+    let _ = writeln!(file, "[outside_logins.\"{title}\".saml]");
+    if picks.one_in(2) {
+        let _ = writeln!(
+            file,
+            "sign_in_address = \"https://{}.example.com/in\"",
+            picks.below(3)
+        );
+    }
+    if picks.one_in(2) {
+        let all = picks.some(&CERTIFICATES);
+        let _ = writeln!(file, "certificates = {}", list(all.iter().map(pem)));
+    }
+    if picks.one_in(2) {
+        let _ = writeln!(file, "name_attribute = \"{}\"", picks.of(&["", "cn"]));
+    }
+}
+
+fn pem(one: &&str) -> String {
+    format!("\"\"\"\n-----BEGIN CERTIFICATE-----\n{one}\n-----END CERTIFICATE-----\n\"\"\"")
 }
 
 fn saml_app(picks: &mut Picks<'_>, file: &mut String, name: &str, groups: &[&str]) {
@@ -159,9 +232,6 @@ fn saml_app(picks: &mut Picks<'_>, file: &mut String, name: &str, groups: &[&str
             &CERTIFICATES[..1 + picks.below(2)]
         } else {
             &CERTIFICATES[..picks.below(3)]
-        };
-        let pem = |one: &&str| {
-            format!("\"\"\"\n-----BEGIN CERTIFICATE-----\n{one}\n-----END CERTIFICATE-----\n\"\"\"")
         };
         let _ = writeln!(file, "certificates = {}", list(all.iter().map(pem)));
         let _ = writeln!(file, "checks_requests = {checks}");
@@ -322,8 +392,26 @@ fn made(files: &[Vec<u8>]) -> Setup {
     is
 }
 
+/// The same, with some of its outside logins on, which no file does.
+fn made_and_on(files: &[Vec<u8>], on: u8) -> Setup {
+    let mut is = made(files);
+    for (number, (title, _)) in LOGINS.iter().enumerate() {
+        // One by SAML is on with a certificate alone.
+        let can_be_on = |one: &OutsideLoginSettings| {
+            let server = one.kind.saml();
+            server.is_none_or(|server| !server.certificates.is_empty())
+        };
+        let mut logins = is.outside_logins.values();
+        let is_there = logins.any(|one| one.title == *title && can_be_on(one));
+        if is_there && on & (1 << number) != 0 {
+            is = turned_on(is, title);
+        }
+    }
+    is
+}
+
 fn some_files() -> impl Strategy<Value = Vec<Vec<u8>>> {
-    prop::collection::vec(prop::collection::vec(any::<u8>(), 200), 0..3)
+    prop::collection::vec(prop::collection::vec(any::<u8>(), 260), 0..3)
 }
 
 fn differences(was: &Setup, is: &Setup) -> BTreeMap<String, (usize, usize, usize)> {
@@ -354,8 +442,8 @@ proptest! {
 
     /// What is written of an organization asks for nothing when it is read again, whoever made it.
     #[test]
-    fn an_exported_file_changes_nothing(files in some_files()) {
-        let mut is = made(&files);
+    fn an_exported_file_changes_nothing(files in some_files(), on in any::<u8>()) {
+        let mut is = made_and_on(&files, on);
         let text = write(&is);
         for allow_remove in [false, true] {
             let planned = plan(&is, &Wanted { allow_remove, ..wanted(&text) });
@@ -378,8 +466,10 @@ proptest! {
     /// Every step of a plan can be done where it comes, all of them make what the file asks for, and
     /// what is said of who gains and loses is what comes of it.
     #[test]
-    fn a_plan_does_what_it_says(files in some_files(), last in prop::collection::vec(any::<u8>(), 200)) {
-        let was = made(&files);
+    fn a_plan_does_what_it_says(
+        files in some_files(), on in any::<u8>(), last in prop::collection::vec(any::<u8>(), 260),
+    ) {
+        let was = made_and_on(&files, on);
         let text = file(&mut Picks(last.iter()));
         for wanted in [removing(&text), wanted(&text), letting_go(&text)] {
             let Ok(planned) = try_plan(&was, &wanted) else { continue };

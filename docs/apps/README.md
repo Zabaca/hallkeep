@@ -56,7 +56,7 @@ An organization that is there already takes your app by an offer. You run `hallk
 hallkeep app sign-up notes --own --keeps-apart
 ```
 
-From then on whoever is new types their address and the digits of a letter, says what their organization is called, and owns it. Your app is open to it at once. It is a customer like the one above, and stands in the same list. In your app, lead to `hallkeep.signUpPath()`.
+From then on whoever is new types their address and the digits of a letter, says what their organization is called, and owns it. Your app is open to it at once. It is a customer like the one above, and stands in the same list. In your app, lead to `hallkeep.signUpPath()`, as [the example](../../examples/app/README.md) does. They have the app without a role, and give themselves one in their console.
 
 **`--keeps-apart` is your word that the app keeps its customers apart by the claim `organization`,** which is the second and the third of [what the app does](#what-the-app-does). Hallkeep cannot see whether that is so, and refuses without the word. If it is not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had: they sign up again and make one of their own. The word is asked for again each time that this is turned on. The console asks for it under "Signing up" on the app's page, and a [configuration file](../configuration-files/README.md) says `keeps_apart = true` beside `own = true`.
 

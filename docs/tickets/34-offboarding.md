@@ -52,7 +52,7 @@ The report, ahead of the rest (`leaving`, migration 0022), because the console p
 - **An agent's date always waits** (`changes_leaving`); one about an admin or an owner needs a sign-in from the last minutes of whoever allows it.
 - **A date ends** when the membership ends, when somebody comes back, and when the organization ends, also one that is brought back. At most two years ahead.
 - **The person is told nothing.** Before the date is set the console and the command say so when the person has a role and can therefore read it.
-- **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `customer`.
+- **What they keep as a customer** (the report on leaving) is a part of the report with its own time, `customers` in `unread`. While it is not read, no app says `stays` for that reason.
 - *Measured:* about 10 ends a second on a machine with a load of 40 to 55: 5,000 due at one moment take 8 minutes. Killed midway, every end is whole, and the next start goes on with the rest.
 
 ### 34a, ticks and print (migration 0072)
@@ -179,3 +179,10 @@ Order: 34b, 34a, 34c, 34d, 34e, 34f.
 2. Does the person see their own date? I say no: a date is often set before they are told.
 3. Handing a key to somebody: drop it? Whoever leaves knows the key's secret, so a key handed over is a key that they still have. Whoever takes the work on makes a new one.
 4. An agent's date always waits for a yes?
+
+### 34f, done when
+
+`leaving::whoever_leaves_is_out_everywhere_that_the_report_says_so_and_no_further` (`crates/hallkeep/tests/leaving.rs`) runs the program, and somebody leaves who is in five apps: one that keeps a session as Grafana does and is told when it ends, one with SAML, one behind a front check, and two with accounts that Hallkeep looks after, of which the second goes down before they leave. Each app is looked into and held against the report: the first was told of that very sign-in, the SAML app gets nobody any more and the report claims no more than `ended` for it, the proxy's next request is turned away, the account is closed in the app before the report says so, and of the app that is down it says `telling` and `being_closed`, with its account open. The apps are stand-ins in the test; a real Grafana was in the trial of the deployment alone.
+
+*Seen on the way, and mended after:* for somebody whose address was said and not shown, the preview offered to make their account, the yes was taken, and then nothing was asked of the app and it stayed `being done`. The preview now reads the address as the job does, and their line says why (ticket 33, who stands there as `not_told`).
+

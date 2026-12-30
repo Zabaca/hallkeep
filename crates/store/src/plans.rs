@@ -7,9 +7,9 @@ use std::time::Duration;
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
     Holder, IdsMissing, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen,
-    NewSamlKey, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans,
-    Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup, Step, Tells, Thing,
-    Through, Wanted, work_out,
+    NewSamlKey, NotAllowed, OutsideLoginChange, OutsideLoginId, PLAN_LASTS, Permission, Plan,
+    PlanFailure, PlanId, Planned, Plans, Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned,
+    SettingsChange, Setup, Step, Tells, Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,31 @@ use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
 mod setup;
+
+/// The outside logins that these turn off. None where they make somebody an owner first, who may be the one that gets
+/// in: only applying it can tell.
+fn logins_going_off(steps: &[Step]) -> Vec<OutsideLoginId> {
+    if steps
+        .iter()
+        .any(|step| matches!(step, Step::GiveRole(_, Role::Owner)))
+    {
+        return Vec::new();
+    }
+    let off = steps.iter().filter_map(|step| match step {
+        Step::TurnOffOutsideLogin(id) => Some(*id),
+        _ => None,
+    });
+    off.collect()
+}
+
+/// The outside logins that these change, with how.
+fn logins_changed(steps: &[Step]) -> Vec<(OutsideLoginId, OutsideLoginChange)> {
+    let changed = steps.iter().filter_map(|step| match step {
+        Step::ChangeOutsideLogin(id, change) => Some((*id, change.as_ref().clone())),
+        _ => None,
+    });
+    changed.collect()
+}
 
 impl Plans for Store {
     async fn setup(&self, by: &Acting) -> Result<Setup> {
@@ -59,6 +84,10 @@ impl Plans for Store {
             };
             let to_count = (planned.to_count(), planned.say_again());
             let get_secrets = planned.get_secrets;
+            let logins = (
+                logins_going_off(&planned.steps),
+                logins_changed(&planned.steps),
+            );
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -76,9 +105,27 @@ impl Plans for Store {
                 (plan, planned.seen, named, asked, tells),
                 to_count,
                 get_secrets,
+                logins,
             ))
         });
-        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets) = made.await?;
+        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets, logins) =
+            made.await?;
+        // Whoever may turn one off hears it now and not only once it is applied. To others it would tell what an owner
+        // has to sign in with.
+        let (go_off, changed) = &logins;
+        let is_any = !go_off.is_empty() || !changed.is_empty();
+        if is_any && by.may(Permission::ChangeOrganization) {
+            self.read(by, |mut tx| async move {
+                for (login, change) in changed {
+                    tx.may_be_changed_by_file(*login, change).await?;
+                }
+                if !go_off.is_empty() {
+                    tx.leaves_an_owner(by, go_off, now).await?;
+                }
+                Ok((tx, ()))
+            })
+            .await?;
+        }
         let then = &plan.tells;
         let is_new = !then.with_secret.is_empty() || !then.without_secret.is_empty();
         if !to_count.0.is_empty() || !get_secrets.is_empty() || is_new {
@@ -757,6 +804,15 @@ impl<'a> Work<'a> {
                 self.ended
                     .push(tx.remove_app_role(taking, by, app, &role).await?);
             }
+            Step::TurnOffOutsideLogin(id) => {
+                let is = tx.outside_login(id).await?;
+                // Apart, or what it holds would be on the stack of every step.
+                Box::pin(tx.turn_off(by, is, now)).await?;
+                self.ended.push(Ended::by_the_database());
+            }
+            Step::RemoveOutsideLogin(id) => {
+                Box::pin(tx.remove_outside_login(by, id, None)).await?;
+            }
             Step::TakeRole(person, role) => {
                 // Which keys do less by all of the plan is in what it tells.
                 tx.take_role(taking, by, person, role).await?;
@@ -808,6 +864,10 @@ impl<'a> Work<'a> {
                 let (_, shares) = tx.change_saml(by, &Ref::Id(id), None, &change).await?;
                 self.shares.extend(shares);
             }
+            Step::ChangeProvisioning(id, change) => {
+                // Apart, as for a look.
+                Box::pin(tx.change_connection(by, &Ref::Id(id), None, &change)).await?;
+            }
             Step::ChangeAppRole(app, id, change) => {
                 let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
                 let was = was.ok_or(missing(Thing::Role))?;
@@ -818,6 +878,13 @@ impl<'a> Work<'a> {
             Step::ChangeFrontCheck(id, change) => {
                 tx.change_front_check(None, by, &Ref::Id(id), None, &change)
                     .await?;
+            }
+            Step::ChangeOutsideLogin(id, change) => {
+                let role = self.judged.role();
+                Box::pin(tx.change_outside_login_by_file(by, role, id, &change)).await?;
+            }
+            Step::AddOutsideLogin(new) => {
+                Box::pin(tx.add_outside_login(by, &new, now)).await?;
             }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
             Step::ChangePerson(person, change) => {
@@ -842,6 +909,8 @@ impl<'a> Work<'a> {
             | Step::TakeMembers(..)
             | Step::RemoveAppRole(..)
             | Step::RemoveGroup(_)
+            | Step::TurnOffOutsideLogin(_)
+            | Step::RemoveOutsideLogin(_)
             | Step::TakeRole(..)
             | Step::ChangeRules(_) => return Err(PlanFailure::Changed(Vec::new()).into()),
         }
@@ -1362,6 +1431,7 @@ impl Tx<InOrganization> {
                 (&["app", "opened_app"], app, None)
             }
             Pointed::Person(person) => (&["person"], Some(person.as_uuid()), None),
+            Pointed::OutsideLogin(login) => (&["outside_login"], Some(login.as_uuid()), None),
         };
         let kinds: Vec<&str> = kinds.to_vec();
         let found = sqlx::query_scalar(

@@ -292,7 +292,8 @@ impl Event {
             }
             | Self::SignUpTurnedOn { .. }
             | Self::OutsideLoginOpened { .. }
-            | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
+            | Self::CustomerMakingTurnedOn { .. }
+            | Self::DomainJoinsChanged { joins: true, .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
             }
@@ -402,6 +403,7 @@ impl Event {
             | Self::DepartureTicked { .. }
             | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWritten { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
@@ -446,6 +448,7 @@ impl Event {
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
             | Self::DomainRemoved { .. }
+            | Self::DomainJoinsChanged { joins: false, .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
@@ -553,6 +556,7 @@ impl Event {
             | Self::SignUpTurnedOn { .. }
             | Self::OutsideLoginOpened { .. }
             | Self::CustomerMakingTurnedOn { .. }
+            | Self::DomainJoinsChanged { joins: true, .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
@@ -742,6 +746,7 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
             | Self::AccountStays { member, .. }
+            | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -917,6 +922,7 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::AccountStays { app, .. }
+            | Self::AccountWritten { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }

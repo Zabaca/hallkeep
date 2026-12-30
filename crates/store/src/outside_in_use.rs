@@ -373,7 +373,7 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
 }
 
 /// The login is on, and the owner has been here for long and comes in by outside logins alone.
-fn by_logins_alone(tried: &Tried) -> String {
+pub(crate) fn by_logins_alone(tried: &Tried) -> String {
     format!(
         "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{}';
         UPDATE memberships SET created_at = now() - interval '30 days';

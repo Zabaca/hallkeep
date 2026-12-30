@@ -2987,7 +2987,7 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
 #[tokio::test]
 async fn an_outside_login_is_set_up_with_the_command() {
     let server = Server::start().await;
-    server.set_up().await;
+    let (mut browser, _) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     let none = owner.types("outside-login list").good();
     assert!(none.contains("There is no outside login."), "{none}");
@@ -3076,8 +3076,10 @@ async fn an_outside_login_is_set_up_with_the_command() {
         "{let_in}"
     );
     owner.types(&format!("outside-login turn-off {id}")).good();
-    let removed = owner.types(&format!("outside-login remove {id}")).good();
-    assert!(removed.contains("is removed"), "{removed}");
+    // Accounts of an app's customers could go with one at Google, so an agent waits for a person.
+    let waits = owner.types(&format!("outside-login remove {id}"));
+    let read = person_allows(&mut browser, waits).await;
+    assert!(read.contains("the customers of an app"), "{read}");
     assert!(
         owner
             .types("outside-login list")
@@ -3217,6 +3219,33 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     person_allows(&mut browser, waits).await;
     let said = owner.types("provisioning show notes").good();
     assert!(said.contains("this organization's alone"), "{said}");
+    // Where somebody else than an owner has said it, it does not count for accounts of owners, and it is not passed off
+    // as said for all. (Here an owner's key said it, so the database takes that away.)
+    server
+        .database
+        .run("UPDATE provisioning SET said_by_owner = false")
+        .await;
+    let said = owner
+        .types("provisioning workspace notes --own")
+        .bad(2, "not_sure");
+    assert!(
+        said.contains("For accounts of owners that does not count"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"hallkeep provisioning waiting notes\""),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"hallkeep provisioning workspace notes --own --closes 0\""),
+        "{said}"
+    );
+    let waits = owner.types("provisioning workspace notes --own --closes 0");
+    person_allows(&mut browser, waits).await;
+    let said = owner.types("provisioning workspace notes --own").good();
+    assert!(said.contains("It is said already"), "{said}");
+    let said = owner.types("provisioning again notes").good();
+    assert!(said.contains("Notes"), "{said}");
     let said = owner.types("provisioning workspace notes --not-own").good();
     assert!(said.contains("not said whose"), "{said}");
 
@@ -3314,7 +3343,10 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
         said.contains("does not look after the accounts in Notes"),
         "{said}"
     );
-    assert!(said.contains("stay as they are"), "{said}");
+    assert!(
+        said.contains("One App account that was looked after stays as it is"),
+        "{said}"
+    );
 }
 
 /// Says yes to what waits, on the page that the command names.

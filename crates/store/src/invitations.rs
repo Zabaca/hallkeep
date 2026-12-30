@@ -1518,7 +1518,6 @@ impl Tx<InOrganization> {
         Ok(left.is_some_and(|left| !invited.is_some_and(|used| used.brings_back(left))))
     }
 
-    /// The app that this one brings, while the app is open here.
     /// The app that whoever invites names, which they can then open once they join. Naming it gives it, so it takes
     /// what giving an app takes. Only the app that this organization is a customer of can be named: of no other
     /// does the invitation's page say who sees them there.

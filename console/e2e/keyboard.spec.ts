@@ -150,6 +150,8 @@ test.describe("the parts", () => {
     const first = page.locator("#requests .ask").first();
     const yes = first.getByRole("button", { name: "Yes, make Tom an admin" });
     await tabTo(page, yes, 10);
+    // The buttons of a list that has just come wait for a moment too.
+    await expect(yes).toBeEnabled();
     await hold(page);
     await page.keyboard.press("Enter");
     const waiting = first.getByRole("button", { name: "Making Tom an admin…" });
@@ -165,14 +167,19 @@ test.describe("the parts", () => {
     await expect(first).toContainText("You said yes. Tom Okafor is an admin.");
     await expect(first).toContainText("Mara Lindqvist");
 
-    await tabTo(page, first.getByRole("button", { name: "Undo" }), 4);
+    const undo = first.getByRole("button", { name: "Undo" });
+    await tabTo(page, undo, 4);
+    // The answer changed the height of the line, so its buttons wait for a moment.
+    await expect(undo).toBeEnabled();
     await page.keyboard.press("Enter");
     await expect(yes).toBeFocused();
   });
 
   test("a request that fails stays waiting and says why", async ({ page }) => {
     const second = page.locator("#requests .ask").nth(1);
-    await second.getByRole("button", { name: "Yes, add it" }).focus();
+    const yes = second.getByRole("button", { name: "Yes, add it" });
+    await expect(yes).toBeEnabled();
+    await yes.focus();
     await page.keyboard.press("Enter");
     await expect(second.getByRole("alert")).toContainText("Load the page again");
     await expect(second.getByRole("button", { name: "Yes, add it" })).toBeVisible();
@@ -304,7 +311,9 @@ test.describe("the parts", () => {
     const secret = "example-secret-9fK2";
     await expect(page.locator("#secret")).toContainText(secret);
     await at(page, "secret");
-    await tabTo(page, page.getByRole("button", { name: "I have saved it" }), 5);
+    const saved = page.getByRole("button", { name: "I have saved it" });
+    await tabTo(page, saved, 5);
+    await expect(saved).toBeEnabled();
     await page.keyboard.press("Enter");
     await expect(page.getByText("will not be shown again")).toBeFocused();
     expect(await page.content()).not.toContain(secret);
@@ -356,7 +365,9 @@ test.describe("the parts", () => {
     await expect(trigger).toBeFocused();
 
     await page.keyboard.press("Enter");
-    await tabTo(page, dialog.getByRole("button", { name: "Yes, remove Notion" }), 3);
+    const yes = dialog.getByRole("button", { name: "Yes, remove Notion" });
+    await tabTo(page, yes, 3);
+    await expect(yes).toBeEnabled();
     await page.keyboard.press("Enter");
     // While it runs it cannot be dismissed.
     await page.keyboard.press("Escape");
@@ -368,7 +379,9 @@ test.describe("the parts", () => {
     await page.getByRole("button", { name: "End Tom's membership" }).last().focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("alertdialog");
-    await dialog.getByRole("button", { name: "Yes, end it" }).focus();
+    const yes = dialog.getByRole("button", { name: "Yes, end it" });
+    await yes.focus();
+    await expect(yes).toBeEnabled();
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(dialog).toBeVisible();

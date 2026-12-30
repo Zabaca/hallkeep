@@ -2,11 +2,14 @@
 //! who may, and is in nobody's way. What a file means is tested in `config`, and what someone sees of
 //! all this in `hallkeep`.
 
+use hallkeep_core::provisioning::{Closing, ExternalIds, OwnConnection, Provisioning};
 use hallkeep_core::{
-    AppChange, At, EntryFilter, Failure, GroupChange, MOST_WAYS, Management, Method, NewKey,
-    OrganizationFailure, Organizations, Page, RulesChange, SamlAddress, Sessions, SignedInBy, Spot,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, WantedSaml, Who, decide_key,
+    AppChange, At, EntryFilter, Failure, GroupChange, LoginCalled, LoginKind, MOST_WAYS,
+    Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
+    OutsideLoginId, Page, Risk, RulesChange, SamlAddress, Sessions, SignedInBy, Spot, WantedAccess,
+    WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
+    WantedOutsideLogin, WantedProvisioning, WantedRole, WantedRules, WantedSaml, WantedTheirSaml,
+    Who, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -15,6 +18,7 @@ use tokio::task::JoinSet;
 use super::*;
 use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
+use crate::outside_in_use::{Is, Tried, by_logins_alone, certificate};
 use crate::testing::{Fixture, Side, until};
 use hallkeep_core::Role::{Admin, Auditor, Helper, Owner};
 
@@ -419,6 +423,16 @@ fn checked(front_check: WantedFrontCheck) -> Wanted {
     })
 }
 
+fn closing(closing: Closing) -> Wanted {
+    of_app(WantedApp {
+        provisioning: Some(Box::new(WantedProvisioning {
+            closing: Some(closing),
+            ..WantedProvisioning::default()
+        })),
+        ..app("wiki")
+    })
+}
+
 fn titled(title: &str) -> Wanted {
     of_group(WantedGroup {
         title: some(title),
@@ -441,6 +455,29 @@ fn roles(lists: &[(Role, &[MembershipId])]) -> Wanted {
 fn rules(change: RulesChange) -> WantedRules {
     let spot = Spot::default();
     WantedRules { spot, change }
+}
+
+/// One at GitHub, which says nothing of it but that.
+fn outside(title: &str) -> WantedOutsideLogin {
+    WantedOutsideLogin {
+        spot: Spot::default(),
+        called: LoginCalled::Title(title.to_owned()),
+        renamed_from: None,
+        kind: at(LoginKind::GitHub),
+        issuer: None,
+        client_id: None,
+        only: None,
+        lets_in: None,
+        enabled: None,
+        saml: Default::default(),
+    }
+}
+
+fn of_login(login: WantedOutsideLogin) -> Wanted {
+    Wanted {
+        outside_logins: vec![login],
+        ..file("a.toml")
+    }
 }
 
 fn access(to: &str, role: Option<&str>) -> WantedAccess {
@@ -492,7 +529,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         ..app("with-saml")
     };
     // None of them needs one before it, since not all are made in every one of these walks.
-    let plans: [(&'static str, Wanted); 24] = [
+    let plans: [(&'static str, Wanted); 29] = [
         (
             "apply_or_try settings",
             Wanted {
@@ -513,6 +550,10 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
                 title: some("New"),
                 ..app("wiki")
             }),
+        ),
+        (
+            "apply_or_try changes how accounts are looked after",
+            closing(Closing::Delete),
         ),
         (
             "apply_or_try adds a role in an app",
@@ -626,6 +667,25 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             }),
         ),
         ("apply_or_try ends a front check", of_app(app("wiki"))),
+        (
+            "apply_or_try adds an outside login",
+            of_login(outside("New by a file")),
+        ),
+        (
+            "apply_or_try changes an outside login",
+            of_login(WantedOutsideLogin {
+                client_id: Some(at("hallkeep".to_owned())),
+                ..outside("Of a file")
+            }),
+        ),
+        (
+            "apply_or_try turns an outside login off",
+            of_login(WantedOutsideLogin {
+                enabled: Some(at(false)),
+                ..outside("Of a file")
+            }),
+        ),
+        ("apply_or_try removes an outside login", file("a.toml")),
         ("apply_or_try removes a group", file("a.toml")),
         ("apply_or_try removes an app", file("a.toml")),
     ];
@@ -645,6 +705,18 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             VALUES (gen_random_uuid(), '{organization}', '{app}', '{}', {role})",
         side.admin.membership.as_uuid(),
     );
+    let by_file = OutsideLoginId::new();
+    let login = format!(
+        "DELETE FROM outside_logins WHERE title = 'Of a file';
+        INSERT INTO outside_logins (id, organization_id, kind, title, disabled_at)
+        VALUES ('{by_file}', '{organization}', 'github', 'Of a file', now())"
+    );
+    // Not by a change that anything counts.
+    let is_on = format!(
+        "SET LOCAL session_replication_role = replica;
+        UPDATE outside_logins SET disabled_at = NULL WHERE id = '{by_file}';
+        SET LOCAL session_replication_role = origin"
+    );
     for (name, wanted) in plans {
         let mark = |kind: &str, id: Uuid| {
             format!(
@@ -663,6 +735,14 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
                 let mark = mark("group", side.group.as_uuid());
                 let on = "UPDATE apps SET disabled_at = NULL";
                 walk.prepare(format!("{mark}; {on}; {again}")).await;
+            }
+            "apply_or_try changes an outside login" => walk.prepare(login.clone()).await,
+            "apply_or_try turns an outside login off" => {
+                walk.prepare(format!("{login}; {is_on}")).await;
+            }
+            "apply_or_try removes an outside login" => {
+                let mark = mark("outside_login", by_file.as_uuid());
+                walk.prepare(format!("{login}; {mark}")).await;
             }
             "apply_or_try removes an app" => {
                 let mark = mark("app", side.app.as_uuid());
@@ -778,6 +858,68 @@ async fn a_plan_that_is_only_tried_leaves_nothing() {
     assert_eq!(title(&fixture).await, "New");
     // One that would be refused waits for nobody.
     assert_eq!(store.would_wait(&by, small.id, now()).await, Ok(None));
+}
+
+/// Refusals R26 and R40. A file is no way around the word that the change by itself takes, and says nothing beside it: the
+/// address, the token and whose the workspace is stay.
+#[tokio::test]
+async fn an_agents_file_asks_before_it_decides_over_accounts() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [9; 32]).await;
+    let before = store.connection_of(a.organization, a.app).await.unwrap();
+    let before = before.unwrap();
+    assert_eq!(before.connection.closing, Closing::Deactivate);
+    let with = |of: WantedProvisioning| {
+        of_app(WantedApp {
+            provisioning: Some(Box::new(of)),
+            ..app("wiki")
+        })
+    };
+    let kept = before.connection.ways.external_ids;
+    let other = ExternalIds::ALL.iter().find(|one| **one != kept);
+    for wanted in [
+        closing(Closing::Delete),
+        with(WantedProvisioning {
+            puts_right: Some(true),
+            ..WantedProvisioning::default()
+        }),
+        with(WantedProvisioning {
+            external_ids: other.copied(),
+            ..WantedProvisioning::default()
+        }),
+    ] {
+        let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+        assert_eq!(store.would_wait(&by, made.id, now()).await, Ok(Some(Admin)));
+        let asked = store.apply_plan(&by, made.id, now()).await;
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) = asked else {
+            panic!("{asked:?}");
+        };
+        assert!(asked.risks.contains(&Risk::ChangesAppAccounts));
+        let now = store.connection_of(a.organization, a.app).await.unwrap();
+        assert_eq!(now, Some(before.clone()));
+    }
+
+    // How the app writes something decides over nobody.
+    let ways = with(WantedProvisioning {
+        plain_json: Some(!before.connection.ways.plain_json),
+        ..WantedProvisioning::default()
+    });
+    let made = store.make_plan(&by, &ways, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let after = store.connection_of(a.organization, a.app).await.unwrap();
+    let after = after.unwrap();
+    assert_ne!(after.connection.ways, before.connection.ways);
+    let same = |of: &OwnConnection| {
+        (
+            of.connection.address.clone(),
+            of.connection.closing,
+            of.token.clone(),
+            of.place,
+            of.own_workspace,
+        )
+    };
+    assert_eq!(same(&after), same(&before));
 }
 
 /// When there was no time to see whether something of it is left to do, nobody is told that there is.
@@ -929,6 +1071,13 @@ async fn whatever_a_plan_looked_at_has_to_be_the_same() {
         (
             format!(
                 "UPDATE oidc_connections SET client_secret_hash = pg_catalog.sha256('x'::bytea) WHERE app_id = '{}'",
+                a.app
+            ),
+            &["apps.wiki"],
+        ),
+        (
+            format!(
+                "UPDATE provisioning SET puts_right = NOT puts_right WHERE app_id = '{}'",
                 a.app
             ),
             &["apps.wiki"],
@@ -1107,6 +1256,7 @@ async fn a_file_that_leaves_the_ways_in_alone_is_not_refused_for_an_owner() {
     set_roles(&fixture, a, a.admin.membership, &["owner"]).await;
     let sql = format!(
         "UPDATE organizations SET rules = '{{\"methods\": [\"password\"], \"second_step\": false}}';
+        UPDATE outside_logins SET disabled_at = now();
         DELETE FROM passwords WHERE person_id = '{}'",
         a.admin.person.as_uuid()
     );
@@ -1389,6 +1539,7 @@ async fn what_a_file_sets_is_known() {
         Pointed::App(Ref::Name("wiki".to_owned())),
         Pointed::FrontCheck(Ref::Id(a.app)),
         Pointed::AppOfAccess(grant),
+        Pointed::OutsideLogin(a.outside.id),
     ];
     let asked = async || {
         let mut files = Vec::new();
@@ -1407,10 +1558,12 @@ async fn what_a_file_sets_is_known() {
             SELECT '{organization}', kind, id, '{prefix}' || kind FROM (VALUES
                 ('organization', '{organization}'::uuid), ('rules', '{organization}'),
                 ('role_admin', '{organization}'), ('role_owner', '{organization}'),
-                ('group', '{}'), ('app', '{}'), ('front_check', '{}')) marks (kind, id);",
+                ('group', '{}'), ('app', '{}'), ('front_check', '{}'), ('outside_login', '{}'))
+                marks (kind, id);",
             side.group,
             side.app,
             side.app,
+            side.outside.id,
             organization = side.organization
         )
     };
@@ -1428,6 +1581,7 @@ async fn what_a_file_sets_is_known() {
         "a/app",
         "a/front_check",
         "a/app",
+        "a/outside_login",
     ];
     assert_eq!(files, expected);
     let theirs = Pointed::Group(Ref::Id(fixture.b.group));
@@ -2001,4 +2155,273 @@ async fn what_another_organization_takes_while_a_plan_waits_is_named() {
     let names = is_changed(&applied).unwrap_or_else(|| panic!("{applied:?}"));
     let at = format!("opened_apps.{}", a.app);
     assert!(names.iter().any(|name| name.starts_with(&at)), "{names:?}");
+}
+
+/// Refusal R27: a plan that was made while a login was off does nothing to it once an owner turned it on, and the other
+/// way round. That somebody tried it or came by it meanwhile is no change of it.
+#[tokio::test]
+async fn a_plan_rests_on_whether_an_outside_login_is_on() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = Acting::operator(a.organization);
+    let set = |what: &str| {
+        format!(
+            "UPDATE outside_logins SET {what} WHERE id = '{}'",
+            a.outside.id
+        )
+    };
+    let wanted = |client: &str| {
+        of_login(WantedOutsideLogin {
+            kind: at(LoginKind::Google),
+            client_id: Some(at(client.to_owned())),
+            enabled: Some(at(false)),
+            ..outside("Google")
+        })
+    };
+    for (before, meanwhile) in [("now()", "NULL"), ("NULL", "now()")] {
+        let is = |disabled: &str| set(&format!("disabled_at = {disabled}"));
+        fixture.database.run(is(before)).await;
+        let made = plan(&fixture, &wanted("another")).await;
+        fixture.database.run(is(meanwhile)).await;
+        let applied = store.apply_plan(&by, made.id, now()).await;
+        let told = is_changed(&applied).unwrap().to_vec();
+        assert_eq!(told, ["outside_logins.Google"]);
+    }
+    let made = plan(&fixture, &wanted("hallkeep")).await;
+    let tried = set("tried_at = now(), version = version + 1");
+    fixture.database.run(tried).await;
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let is = "SELECT client_id || ' ' || (disabled_at IS NOT NULL)::text || ' ' || (tried_at IS NULL)::text";
+    let is = format!("{is} FROM outside_logins WHERE id = '{}'", a.outside.id);
+    assert_eq!(fixture.database.value(is).await, "hallkeep true true");
+}
+
+/// Refusal R51: a file does not take the last way in from the owners either. It is one change with all else that the
+/// file does, so nothing of that is done.
+#[tokio::test]
+async fn a_file_turns_off_no_login_that_an_owner_needs() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let owner = a.admin.membership;
+    let person = a.admin.person.as_uuid();
+    let sql = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM membership_roles WHERE organization_id = '{0}' AND role_id = '{1}';
+        INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{owner}', '{1}');
+        UPDATE memberships SET created_at = now() - interval '30 days', came_back_at = NULL, address_said = true;
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}}';
+        DELETE FROM passkeys WHERE person_id = '{person}'",
+        a.organization, a.roles.owner
+    );
+    fixture.database.run(sql).await;
+    let wanted = Wanted {
+        groups: vec![group("new")],
+        ..of_login(WantedOutsideLogin {
+            kind: at(LoginKind::Google),
+            enabled: Some(at(false)),
+            ..outside("Google")
+        })
+    };
+    let by = Acting::operator(a.organization);
+    let expected = Error::Management(Failure::OutsideLogin(OutsideLoginFailure::NoOwnerLeft));
+    // Whoever may turn it off hears it from the plan.
+    let refused = store.make_plan(&by, &wanted, now()).await.map(drop);
+    assert_eq!(refused, Err(expected.clone()));
+    // Whoever only reads hears nothing of what an owner has. Whoever then applies it does.
+    set_roles(&fixture, a, a.member.membership, &["auditor"]).await;
+    let auditor = inside(store, a, &a.member).await;
+    assert!(!auditor.may(Permission::ChangeOrganization));
+    let made = store.make_plan(&auditor, &wanted, now()).await.unwrap();
+    let applied = store.apply_plan(&by, made.id, now()).await.map(drop);
+    assert_eq!(applied, Err(expected.clone()));
+    let new = "SELECT count(*)::text FROM groups WHERE name = 'new'";
+    assert_eq!(fixture.database.value(new).await, "0");
+
+    // A file that first makes somebody an owner who gets in is held up by no plan, and is done.
+    let (admin, member) = (a.admin.membership, a.member.membership);
+    let with_owner = Wanted {
+        roles: roles(&[(Owner, &[admin, member])]).roles,
+        ..wanted.clone()
+    };
+    let made = store.make_plan(&by, &with_owner, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let before = format!(
+        "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{}';
+        SET session_replication_role = replica;
+        DELETE FROM groups WHERE name = 'new';
+        DELETE FROM membership_roles WHERE role_id = '{}' AND membership_id = '{member}'",
+        a.outside.id, a.roles.owner
+    );
+    fixture.database.run(before).await;
+
+    // Where everybody has to come through it, the same holds, and with a passkey of an owner it is the way back.
+    let only = format!(
+        "UPDATE organizations SET rules = '{{\"methods\": [\"outside_login\"], \"owners_with_passkey\": [\"{owner}\"], \"second_step\": false}}'
+        WHERE id = '{}'",
+        a.organization
+    );
+    fixture.database.run(only).await;
+    let refused = store.make_plan(&by, &wanted, now()).await.map(drop);
+    assert_eq!(refused, Err(expected));
+    let passkey = format!(
+        "SET session_replication_role = replica;
+        UPDATE passkeys SET person_id = '{person}' WHERE person_id = '{}'",
+        a.member.person.as_uuid()
+    );
+    fixture.database.run(passkey).await;
+    let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let rules = format!(
+        "SELECT rules::text FROM organizations WHERE id = '{}'",
+        a.organization
+    );
+    let rules = fixture.database.value(rules).await;
+    let rules =
+        hallkeep_core::Rules::read(&serde_json::from_str::<serde_json::Value>(&rules).unwrap());
+    assert_eq!(rules.methods, hallkeep_core::Rules::default().methods);
+    assert!(rules.owners_with_passkey.is_empty());
+}
+
+/// Refusal: nobody tells by a plan that everybody comes through the outside login, not even an owner who could by hand.
+#[tokio::test]
+async fn a_file_does_not_have_everybody_come_through_an_outside_login() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    set_roles(&fixture, a, a.admin.membership, &["owner"]).await;
+    let wanted = Wanted {
+        rules: Some(rules(RulesChange {
+            methods: Some([Method::OutsideLogin].into()),
+            second_step: Some(false),
+            ..RulesChange::default()
+        })),
+        ..file("a.toml")
+    };
+    let owner = inside(store, a, &a.admin).await;
+    for by in [owner, Acting::operator(a.organization)] {
+        let refused = store.make_plan(&by, &wanted, now()).await.unwrap_err();
+        let Error::Management(Failure::Plan(PlanFailure::Misfits(faults))) = refused else {
+            panic!("{refused:?}")
+        };
+        assert_eq!(
+            faults.first[0].why,
+            hallkeep_core::Misfit::OnlyOutsideByOwner
+        );
+    }
+}
+
+/// Refusal R69: no file says anew whom a login by SAML believes that is on or that somebody is connected to, whoever
+/// applies it. It is told when the plan is made, and asked again when it is applied: then nothing of the file is done.
+#[tokio::test]
+async fn no_file_says_whom_a_login_by_saml_in_use_believes() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    database.run("TRUNCATE managed").await;
+    let by = Acting::operator(a.organization);
+    let said = |saml: WantedTheirSaml| Wanted {
+        groups: vec![group("new")],
+        ..of_login(WantedOutsideLogin {
+            called: LoginCalled::Id(tried.login),
+            kind: at(LoginKind::Saml),
+            saml,
+            ..outside("")
+        })
+    };
+    let certificates = |all: &[u8]| {
+        said(WantedTheirSaml {
+            certificates: Some(at(all.iter().map(|of| certificate(*of, *of)).collect())),
+            ..WantedTheirSaml::default()
+        })
+    };
+    let elsewhere = said(WantedTheirSaml {
+        sign_in: Some(at("https://sso.example.com/other".to_owned())),
+        ..WantedTheirSaml::default()
+    });
+    let refused = Err(Error::from(OutsideLoginFailure::NotByFile));
+    let anew = [certificates(&[1, 2, 3]), certificates(&[1]), elsewhere];
+    for is in [Is::On, Is::Connected] {
+        let is_on = matches!(is, Is::On);
+        tried.set(is).await;
+        for wanted in &anew {
+            let made = store.make_plan(&by, wanted, now()).await;
+            if is_on {
+                let Err(Error::Management(Failure::Plan(PlanFailure::Misfits(faults)))) = made
+                else {
+                    panic!("{made:?}")
+                };
+                let why = hallkeep_core::Misfit::OutsideLogin(OutsideLoginFailure::NotByFile);
+                assert_eq!(faults.first[0].why, why);
+            } else {
+                assert_eq!(made.map(drop), refused);
+            }
+        }
+        // What is there fits, and what lets nobody in is changed beside it.
+        let mut same = certificates(&[1, 2]);
+        same.outside_logins[0].saml.name_in = Some(at(String::from(if is_on { "cn" } else { "" })));
+        let made = store.make_plan(&by, &same, now()).await.unwrap();
+        store.apply_plan(&by, made.id, now()).await.unwrap();
+        let server = tried.is().await.kind;
+        let server = server.saml().unwrap();
+        assert_eq!(server.name_in.as_deref(), is_on.then_some("cn"));
+        assert_eq!(server.certificates.len(), 2);
+        database.run("DELETE FROM groups WHERE name = 'new'").await;
+    }
+    // Somebody connects an account after the plan was made.
+    tried.set(Is::Off).await;
+    let connects = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}', 'https://sso.example.com/metadata', 'a', now(), true)",
+        a.organization, a.member.person.as_uuid(), tried.login
+    );
+    let new = "SELECT count(*)::text FROM groups WHERE name = 'new'";
+    for wanted in &anew {
+        let made = store.make_plan(&by, wanted, now()).await.unwrap();
+        database.run(connects.clone()).await;
+        let applied = store.apply_plan(&by, made.id, now()).await;
+        assert_eq!(applied.map(drop), refused);
+        assert_eq!(database.value(new).await, "0");
+        database.run("DELETE FROM outside_people").await;
+    }
+    // Nobody is connected, so a file sets it up.
+    let made = store.make_plan(&by, &anew[0], now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let server = tried.is().await.kind;
+    assert_eq!(server.saml().unwrap().certificates.len(), 3);
+}
+
+/// Refusals R51 and R69: a login by SAML that is on holds up no file that turns the owners' other one off, unless a
+/// certificate of it is known to be its server's. By hand it is the same.
+#[tokio::test]
+async fn a_file_counts_no_login_as_a_way_in_whose_certificates_never_signed() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    tried.make_owner(a, &a.member).await;
+    tried.set(Is::Connected).await;
+    let google = format!(
+        "TRUNCATE managed;
+        UPDATE outside_logins SET disabled_at = NULL WHERE id = '{0}';
+        INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+        VALUES (gen_random_uuid(), '{1}', '{2}', '{0}', 'https://accounts.google.com', 'b', now())",
+        a.outside.id, a.organization, a.member.person.as_uuid()
+    );
+    let never = "UPDATE outside_certificates SET last_signed_at = NULL";
+    let ready = [&google, &by_logins_alone(&tried), never].join(";");
+    database.run(ready).await;
+    let by = Acting::operator(a.organization);
+    let off = of_login(WantedOutsideLogin {
+        kind: at(LoginKind::Google),
+        enabled: Some(at(false)),
+        ..outside("Google")
+    });
+    let refused = store.make_plan(&by, &off, now()).await.map(drop);
+    assert_eq!(refused, Err(OutsideLoginFailure::NoOwnerLeft.into()));
+    database
+        .run("UPDATE outside_certificates SET last_signed_at = now()")
+        .await;
+    let made = store.make_plan(&by, &off, now()).await.unwrap();
+    // It is asked again when it is applied.
+    database.run(never).await;
+    let refused = store.apply_plan(&by, made.id, now()).await.map(drop);
+    assert_eq!(refused, Err(OutsideLoginFailure::NoOwnerLeft.into()));
 }

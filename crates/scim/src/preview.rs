@@ -77,6 +77,8 @@ pub enum Step {
     },
     /// They should have none, and none that is open is known.
     Nothing,
+    /// None is made for them: this one has their address or their name, and somebody has said that it is not theirs.
+    NotTheirs(AppAccount),
     /// It cannot be told whose account it is. Only this person is left alone: the others go on.
     Unclear(Unclear),
 }
@@ -88,7 +90,7 @@ impl Step {
             Self::Matched { account, .. }
             | Self::Change { account, .. }
             | Self::Close { account, .. } => Some(account),
-            Self::Make(_) | Self::Nothing | Self::Unclear(_) => None,
+            Self::Make(_) | Self::Nothing | Self::NotTheirs(_) | Self::Unclear(_) => None,
         }
     }
 
@@ -99,7 +101,8 @@ impl Step {
                 Unclear::AnotherId(account)
                 | Unclear::NoLongerFits(account)
                 | Unclear::SomebodyElses { account, .. },
-            ) => Some(account),
+            )
+            | Self::NotTheirs(account) => Some(account),
             Self::Unclear(Unclear::SeveralPeople { account, .. }) => account.as_ref(),
             step => step.account(),
         }
@@ -112,7 +115,7 @@ impl Step {
             Self::Matched { strange, .. }
             | Self::Change { strange, .. }
             | Self::Close { strange, .. } => strange,
-            Self::Make(_) | Self::Nothing | Self::Unclear(_) => &[],
+            Self::Make(_) | Self::Nothing | Self::NotTheirs(_) | Self::Unclear(_) => &[],
         }
     }
 
@@ -135,7 +138,7 @@ impl Step {
                 let says_whose = *by == By::ExternalId && *how == Closing::Deactivate;
                 *by == By::Address || is_strange && !says_whose
             }
-            Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
+            Self::Make(_) | Self::Nothing | Self::NotTheirs(_) | Self::Unclear(_) => false,
         }
     }
 
@@ -150,6 +153,7 @@ impl Step {
             Self::Matched { by, .. } | Self::Change { by, .. } if *by == By::Address => Kind::Match,
             Self::Change { .. } => Kind::Change,
             Self::Matched { .. } | Self::Nothing => Kind::Fits,
+            Self::NotTheirs(_) => Kind::AddressTaken,
             Self::Close { how, .. } if *how == Closing::Delete => Kind::Delete,
             Self::Close { .. } => Kind::TurnOff,
         }
@@ -169,6 +173,9 @@ pub enum Waits {
     Refused(Undone),
     /// It could not be done for a day.
     GivenUp(Undone),
+    /// They show that their address is theirs. Until then the app may not be told of them, and nothing is asked of it.
+    /// The step is what stood here before, so that the account in it is not forgotten.
+    NotTold { step: Option<Step> },
     /// Nothing: a person has said yes to this step. It counts until then, in seconds since 1970, and for as long as
     /// the step is still the one to do ([`App::is_agreed`](crate::App)).
     Agreed { step: Step, until: i64 },
@@ -182,6 +189,9 @@ pub struct Undone {
     /// it is not forgotten.
     #[serde(default)]
     pub step: Option<Step>,
+    /// Somebody has had it tried again. Then whatever takes a yes is asked anew, so that it can be answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl From<Fault> for Undone {
@@ -189,6 +199,7 @@ impl From<Fault> for Undone {
         Self {
             why: fault.to_string(),
             step: None,
+            again: false,
         }
     }
 }
@@ -199,6 +210,7 @@ impl Waits {
         match self {
             Self::Step(step) | Self::Agreed { step, .. } => Some(step),
             Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref(),
+            Self::NotTold { step } => step.as_ref(),
             Self::MayBeThere(_) => None,
         }
     }
@@ -227,7 +239,9 @@ impl Waits {
     pub fn is_for_a_person(&self) -> bool {
         match self {
             Self::Step(_) | Self::MayBeThere(_) | Self::Agreed { .. } => true,
-            Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref().is_some_and(
+            Self::Refused(Undone { step, .. })
+            | Self::GivenUp(Undone { step, .. })
+            | Self::NotTold { step } => step.as_ref().is_some_and(
                 |step| matches!(step, Step::Close { how, .. } if *how == Closing::Delete),
             ),
         }

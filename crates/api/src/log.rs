@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
+use hallkeep_core::provisioning::says_tried_again;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
-    Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId,
-    Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page,
-    Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS,
-    SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp,
-    day_and_time, decide_inside, host_in,
+    AccountDid, Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry,
+    EntryFilter, EntryId, Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed,
+    Maker, MembershipId, Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId,
+    OutsideLoginNoted, Page, Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS,
+    SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing,
+    Through, TickedLine, ToldApp, day_and_time, decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -239,9 +240,12 @@ pub struct Details {
     /// Of which domains an address has to be to sign up. Not there when each could.
     #[schema(nullable = false, example = json!(["northwind.example"]))]
     domains: Option<Vec<String>>,
-    /// The domain that the organization added, proved or removed (42g).
+    /// The domain that the organization added, proved or removed, or by which somebody joined (42g).
     #[schema(nullable = false, example = "northwind.example")]
     domain: Option<String>,
+    /// Whether people with an address at that domain can join without being invited.
+    #[schema(nullable = false)]
+    joins: Option<bool>,
     /// Whether whoever signs up waits for a yes. Not there when they did not.
     #[schema(nullable = false)]
     waits: Option<bool>,
@@ -1076,9 +1080,12 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
-                ("is left alone", "are left alone")
-            }
+            Kind::Asks
+            | Kind::AddressTaken
+            | Kind::NotTold
+            | Kind::Stays
+            | Kind::OfOthers
+            | Kind::OfNobody => ("is left alone", "are left alone"),
         };
         count(usize::try_from(*many).unwrap_or(usize::MAX), one, more)
     });
@@ -1225,7 +1232,14 @@ pub fn did(event: &Event) -> String {
             format!("brought the organization {} back", organization.title)
         }
         // Whoever did it is who joined.
-        Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
+        Event::SignedUp {
+            app: one, domain, ..
+        } => {
+            let by = domain
+                .as_ref()
+                .map_or_else(String::new, |domain| format!(" by the domain {domain}"));
+            format!("signed up to {} and joined{by}", app(one))
+        }
         Event::JoinedByOutsideLogin { login, .. } => {
             format!("came by the outside login {} and joined", login.name)
         }
@@ -1286,9 +1300,13 @@ pub fn did(event: &Event) -> String {
             format!("found the record of the domain {domain}, which is proven by it")
         }
         Event::DomainLost { domain } => format!(
-            "found that the record of the domain {domain} has not been there for three days, so it is not proven any more"
+            "has not seen the record of the domain {domain} for three days, so it is not proven any more"
         ),
         Event::DomainRemoved { domain } => format!("removed the domain {domain}"),
+        Event::DomainJoinsChanged { domain, joins } => {
+            let now = if *joins { "can" } else { "can no longer" };
+            format!("changed who joins: people with an address at {domain} {now} join without being invited")
+        }
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {
                 ", and what apps call them stays"
@@ -1308,6 +1326,10 @@ pub fn did(event: &Event) -> String {
             format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
+        Event::AppChanged { app: one, changes } if says_tried_again(changes) => format!(
+            "had Hallkeep try again what it could not do with accounts in {}",
+            app(one)
+        ),
         Event::AppChanged { app: one, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" => {
                 let how = if only.to == "true" { "on" } else { "off" };
@@ -1647,6 +1669,19 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountWritten {
+            app: one,
+            member,
+            did,
+        } => {
+            let (name, app) = (&member.name, app(one));
+            match did {
+                AccountDid::Made => format!("makes an account for {name} in {app}"),
+                AccountDid::Changed => format!("changes the account of {name} in {app}"),
+                AccountDid::TurnedOff => format!("turns off the account of {name} in {app}"),
+                AccountDid::Deleted => format!("deletes the account of {name} in {app}"),
+            }
+        }
         Event::AccountStays { app: one, member } => format!(
             "leaves the account of {} in {} as it is, because they still have this app",
             member.name,
@@ -1678,6 +1713,9 @@ pub fn did(event: &Event) -> String {
                 },
                 YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
                 YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+                YesTo::NotTheirs => {
+                    format!("said that an account in {app} is not that of {whose}")
+                }
             }
         }
         // 10b

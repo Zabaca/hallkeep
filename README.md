@@ -95,6 +95,8 @@ They go in turn: one from each network that asks, or from each person who is sig
 
 The two lists can be files, one domain on each line: `HALLKEEP_SIGN_UP_THROWAWAY_DOMAINS_FILE` and `HALLKEEP_SIGN_UP_SHARED_DOMAINS_FILE`. Whoever opens an invitation is held up by neither.
 
+**Domains of an organization.** An organization can show that a domain is its own, by a TXT record that Hallkeep looks for, and can then let whoever has an address there join where it is a customer of your app. Hallkeep asks the name servers that its machine asks anyway, and believes them: it does not check signed answers (DNSSEC), so whoever answers in their place can make a domain look proven. Run it with name servers that you trust. The value of the record names your server, and whoever sets one has to see that it is the address where they are signed in.
+
 Whoever manages the app says who can sign up to it:
 
 - `hallkeep app sign-up wiki --only northwind.example` takes only addresses at that domain, and none below it. Say it once for each domain. The page tells everybody that only certain domains can sign up, and not which. Whoever is known here shows the address by a code again, since they may have left that company. `--all-domains` takes every address.
@@ -128,6 +130,7 @@ Apps are told the name that the organization shows of somebody, and the address 
 - `hallkeep provisioning agree wiki` says what a yes to the whole covers, and the command that says it. What would be deleted for good takes a yes of its own.
 - `hallkeep provisioning waiting wiki` lists whose account waits for a person, and `hallkeep provisioning answer wiki robin@example.com` what a yes would mean, with the command that says it.
 - Until somebody says that the workspace at the app is this organization's alone (`hallkeep provisioning workspace wiki --own`, which says first what follows from it), a person is asked about each account whose person loses the app, and none is deleted.
+- `hallkeep provisioning again wiki` has what the app refused, or what was given up after a day, tried again.
 - `hallkeep provisioning remove wiki` says how many accounts stay as they are, and with `--yes` leaves the app alone.
 
 The command has a key, so these are an agent's requests. A yes to a preview or to an account, and saying whose a workspace is, wait for a person, who is shown a page to allow it on. What the app says of an account is shown to people, and to no key.

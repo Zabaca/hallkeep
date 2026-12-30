@@ -72,7 +72,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 43a | Pictures made harmless, and the shades of a colour, ahead of 40 | 25 | merged 263fc44 |
 | 45a | The decision on reading a customer's signed XML, by trying, ahead of 40 | 32a | merged 86ffc9e |
 | 46a | The TypeScript library over what 11 has, ahead of 40 | 11 | merged 101a6c7 |
-| 41 | Open sign-up, protection from fake sign-ups | 40 | doing |
+| 41 | Open sign-up, protection from fake sign-ups | 40 | merged 85245c3 |
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | merged 91bbfd9 |
 | 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |

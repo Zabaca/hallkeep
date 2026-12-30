@@ -9,22 +9,23 @@ use super::effort::Effort;
 use super::opens::openings;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
-    KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
-    PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step, Tells,
-    TemplateLeft, There, ToTake, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
-    WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole,
-    WantedRules, WantedSaml, WantedSignUp, Who,
+    KeyThere, Kind, LoginCalled, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp,
+    People, PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step,
+    Tells, TemplateLeft, There, ToTake, Wanted, WantedAccess, WantedApp, WantedAppRole,
+    WantedFrontCheck, WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson,
+    WantedProvisioning, WantedRole, WantedSaml, WantedSignUp, Who,
 };
 use crate::manage::Setter;
 use crate::{
     AccessId, App, AppChange, AppConnection, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
     MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
-    NewGroup, NewPicture, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId,
-    PictureOf, Role, RoleId, RolesToTake, RulesFault, SIGN_UP_OPEN, SamlChange, SamlConnection,
-    SamlDoes, Settings, SettingsChange, SignUpRulesChange, SignUpThere, back_address, highest,
-    saml, within_makers,
+    NewGroup, NewPicture, NewSamlApp, OidcConnection, OrganizationId, PictureOf, Role, RoleId,
+    RolesToTake, SIGN_UP_OPEN, SamlChange, SamlConnection, SamlDoes, Settings, SettingsChange,
+    SignUpRulesChange, SignUpThere, back_address, highest, saml, within_makers,
 };
+
+mod outside;
 
 fn said(is: &Option<At<bool>>) -> Option<bool> {
     is.as_ref().map(|is| is.is)
@@ -103,9 +104,8 @@ pub fn work_out(
     if let Some(organization) = &wanted.organization {
         work.organization(organization);
     }
-    if let Some(rules) = &wanted.rules {
-        work.rules(rules);
-    }
+    work.outside_logins();
+    work.rules(wanted.rules.as_ref());
     let groups: Vec<_> = wanted
         .groups
         .iter()
@@ -141,6 +141,7 @@ pub fn work_out(
         work.role(role);
     }
     work.owners();
+    work.open_logins_stay();
     work.keys();
     work.effects();
     work.done()
@@ -615,46 +616,12 @@ impl Work<'_> {
         }
     }
 
-    fn rules(&mut self, wanted: &WantedRules) {
-        let at = "rules";
-        self.mark(Mark::Rules, wanted.spot, at);
-        let was = &self.was.rules;
-        self.looked_at(at.to_owned(), Some(format!("{was:?}")), Some(Mark::Rules));
-        match was.changed(&wanted.change) {
-            Ok((_, changes)) if changes.is_empty() => {}
-            Ok((becomes, changes)) => {
-                let called = &self.was.settings.organization;
-                let entry = PlanEntry {
-                    changes,
-                    ..entry(
-                        Does::Change,
-                        Kind::SignInRules,
-                        at.to_owned(),
-                        &called.name,
-                        &called.title,
-                    )
-                };
-                self.is.rules = becomes;
-                self.tell(Step::ChangeRules(wanted.change.clone()), entry);
-            }
-            Err(why) => {
-                let why = match why {
-                    OrganizationFailure::RulesNobodyMeets(fault) => Misfit::RulesNobodyMeets(fault),
-                    OrganizationFailure::RulesUnread => Misfit::RulesUnread,
-                    // Nothing else comes of it.
-                    _ => Misfit::RulesNobodyMeets(RulesFault::NoMethod),
-                };
-                self.fault(wanted.spot, at, why);
-            }
-        }
-    }
-
     /// What there is by one of two names. That no two of a file have one name before, and none the name
     /// of another, was seen to when the file was read.
     fn found<I: Copy>(
         &mut self,
         at: &str,
-        renamed_from: Option<&At<String>>,
+        renamed_from: Option<Spot>,
         (is, was): (Option<I>, Option<I>),
         new: fn() -> I,
     ) -> Option<Found<I>> {
@@ -664,11 +631,11 @@ impl Work<'_> {
         let at = format!("{at}.renamed_from");
         match (is, was) {
             (Some(_), Some(_)) => {
-                self.fault(before.spot, &at, Misfit::BothNamesThere);
+                self.fault(before, &at, Misfit::BothNamesThere);
                 None
             }
             (None, None) => {
-                self.fault(before.spot, &at, Misfit::NothingToRename);
+                self.fault(before, &at, Misfit::NothingToRename);
                 None
             }
             // It was renamed before.
@@ -686,6 +653,7 @@ impl Work<'_> {
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
         self.looked_at(at.clone(), None, None);
+        let before = before.map(|name| name.spot);
         let found = self.found(&at, before, both, GroupId::new)?;
         let (Found::There(id) | Found::New(id)) = found;
         self.look_at_group(id);
@@ -702,6 +670,7 @@ impl Work<'_> {
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
         self.looked_at(at.clone(), None, None);
+        let before = before.map(|name| name.spot);
         let found = self.found(&at, before, both, AppId::new)?;
         let (Found::There(id) | Found::New(id)) = found;
         self.look_at_app(id);
@@ -735,6 +704,8 @@ impl Work<'_> {
                 // There is always one of these, so there is nothing to remove.
                 Mark::Organization | Mark::Rules => self.let_go(mark, mark_place(mark)),
                 // The file names them further on.
+                // Seen to with the logins that the file names.
+                Mark::OutsideLogin(_) => {}
                 Mark::Role(role) if self.wanted.roles.iter().any(|one| one.role == role) => {}
                 Mark::OpenedApp(id) if opened.contains(&id) => {}
                 // A line that is left out empties nobody's name: "" does.
@@ -997,6 +968,8 @@ impl Work<'_> {
             // whoever has one that gets another name keeps it.
             Step::AddApp(..)
             | Step::ChangeLook(..)
+            // Only the accounts of its own people are looked after.
+            | Step::ChangeProvisioning(..)
             | Step::ChangeSignUp(..)
             | Step::StopSignUp(_)
             | Step::AddSamlApp(..)
@@ -1015,6 +988,10 @@ impl Work<'_> {
             | Step::TakeAccess(..)
             | Step::TakeMembers(..)
             | Step::RemoveGroup(_)
+            | Step::TurnOffOutsideLogin(_)
+            | Step::RemoveOutsideLogin(_)
+            | Step::ChangeOutsideLogin(..)
+            | Step::AddOutsideLogin(_)
             | Step::ChangeRules(_)
             | Step::TakeRole(..)
             | Step::ChangePerson(..) => None,
@@ -1176,6 +1153,9 @@ impl Work<'_> {
         if let Some(front_check) = &wanted.front_check {
             self.front_check(id, front_check, &format!("{at}.front_check"));
         }
+        if let Some(provisioning) = &wanted.provisioning {
+            self.provisioning(id, provisioning, &format!("{at}.provisioning"));
+        }
         if let Some(access) = &wanted.access {
             self.access(id, access, &format!("{at}.access"));
         }
@@ -1318,6 +1298,46 @@ impl Work<'_> {
                 roles,
             });
         }
+    }
+
+    /// What a file says of how Hallkeep looks after the accounts in an app. Connecting it and moving it take a token,
+    /// which is tried first, so whoever has that does both by themselves.
+    fn provisioning(&mut self, id: AppId, wanted: &WantedProvisioning, at: &str) {
+        let Some(there) = self.is.apps.get(&id) else {
+            return;
+        };
+        let called = there.row.name.clone();
+        let own = there.own.as_ref();
+        let Some(was) = own.and_then(|own| own.provisioning.as_ref()) else {
+            self.fault(wanted.spot, at, Misfit::NotProvisioned);
+            return;
+        };
+        if let Some(address) = &wanted.address
+            && address.is != was.address
+        {
+            let is = Misfit::ProvisionedElsewhere(was.address.clone());
+            self.fault(address.spot, &format!("{at}.address"), is);
+            return;
+        }
+        let change = wanted.change(was);
+        // Without an address and a token there is nothing in it that could be refused.
+        let Ok((_, changes)) = change.apply(Some(was)) else {
+            return;
+        };
+        if changes.is_empty() {
+            return;
+        }
+        let entry = PlanEntry {
+            changes,
+            ..entry(
+                Does::Change,
+                Kind::App,
+                at.to_owned(),
+                &called.name,
+                &called.title,
+            )
+        };
+        self.tell(Step::ChangeProvisioning(id, Box::new(change)), entry);
     }
 
     /// What a file says of the organization's look or of an app's, as far as it differs from what is
@@ -1864,7 +1884,7 @@ impl Work<'_> {
             let before = role.renamed_from.as_ref();
             let both = (named(&role.name), before.and_then(|name| named(&name.is)));
             let both = (both.0.map(|role| role.id), both.1.map(|role| role.id));
-            let found = self.found(&at, before, both, RoleId::new);
+            let found = self.found(&at, before.map(|name| name.spot), both, RoleId::new);
             let Some(found) = found else {
                 // What is wrong with one is not said of the other as well.
                 kept.extend([both.0, both.1].into_iter().flatten());
@@ -2612,6 +2632,7 @@ fn mark_place(mark: Mark) -> String {
         Mark::Role(role) => format!("roles.{}", role.as_str()),
         Mark::OpenedApp(id) => place_of_opened(id),
         Mark::Person(id) => format!("people.{id}"),
+        Mark::OutsideLogin(id) => LoginCalled::Id(id).place(),
         Mark::Group(id) => place_of_group(&id.to_string()),
         Mark::App(id) | Mark::FrontCheck(id) => place_of_app(&id.to_string()),
     }
@@ -2674,6 +2695,7 @@ fn there(app: App, secret: Option<[u8; 32]>, here: OrganizationId) -> AppThere {
             secret,
             front_check: None,
             said: SamlSaid::default(),
+            provisioning: None,
             open_to: Vec::new(),
         }),
         owner_title: None,

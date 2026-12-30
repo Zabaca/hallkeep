@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::MembershipId;
-use hallkeep_core::provisioning::{Everybody, Somebody, Who, compared};
+use hallkeep_core::provisioning::{Everybody, Somebody, Who, compared, points_to};
 
 use crate::ExternalIds;
 use crate::reading::shown;
@@ -29,10 +29,41 @@ pub enum Whose {
     NotTheirs,
 }
 
+/// Whether what somebody has said still goes for this account: that it is not this person's. None where nobody has.
+fn is_denied(person: &Person, account: &AppAccount) -> Option<bool> {
+    let mut said = person.not_theirs.iter();
+    let said = said.find(|one| one.id == account.id.as_str())?;
+    let own = person.known_as.iter().chain(told(person));
+    let own = own.chain(called(person)).map(String::as_str);
+    let there = account.addresses.iter().chain([&account.user_name]);
+    let id = account.external_id.as_deref();
+    let points = points_to(person.id, own, id, there.map(String::as_str));
+    Some(said.is_said_of(&points))
+}
+
+/// Whether an account has the address or the name of somebody who should have one, and is not theirs, as somebody has said.
+pub fn is_in_the_way(person: &Person, account: &AppAccount, ways: &Ways) -> bool {
+    is_denied(person, account) == Some(true)
+        && (has_their_address(person, account, ways) || has_their_name(person, account, ways))
+}
+
+/// Whether an account is this person's. What somebody has said counts before anything in the account. When something new in
+/// it points to them, also our id, nothing says by itself that it is theirs, and a person is asked.
+pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
+    match (
+        is_denied(person, account),
+        whose_by_itself(person, account, ways),
+    ) {
+        (Some(true), _) => Whose::NotTheirs,
+        (Some(false), Whose::Theirs(_)) => Whose::Theirs(By::Address),
+        (_, whose) => whose,
+    }
+}
+
 /// Whether an account is this person's, from what it says itself. It is asked right before anything is
 /// written, whatever was found before. That it was theirs once is no more than where to look, wherever the
 /// app takes our id. Where it does not, that counts for as long as the account still fits them.
-pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
+fn whose_by_itself(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     let was_theirs = person.account.as_ref() == Some(&account.id);
     let is_led_to = was_theirs
         || has_their_address(person, account, ways)
@@ -236,6 +267,16 @@ impl<'a> Accounts<'a> {
         }
     }
 
+    /// The first that is in the way of making one for this person.
+    fn in_the_way(&self, person: &Person, ways: &Ways) -> Option<(usize, &'a AppAccount)> {
+        if person.not_theirs.is_empty() {
+            return None;
+        }
+        let led_to = self.places.led_to(person).into_iter();
+        let mut there = led_to.filter_map(|at| Some((at, self.all.get(at)?)));
+        there.find(|(_, account)| is_in_the_way(person, account, ways))
+    }
+
     /// All that something leads to from this person, and whose each is.
     fn of_person(&self, person: &Person, ways: &Ways) -> Vec<Found<'a>> {
         let found = self.places.led_to(person).into_iter().filter_map(|at| {
@@ -310,6 +351,7 @@ impl From<&Somebody> for Other {
                 known_as: one.known_as.clone(),
                 other_id: one.other_id.clone(),
                 turned_off: None,
+                not_theirs: one.not_theirs.clone(),
                 should: should.map_or(Should::HaveNone, Should::Have),
             },
         }
@@ -407,6 +449,9 @@ pub fn steps(
         // What is said does not hang on the order in which the app sent them.
         found.sort_by(|one, other| one.account.id.cmp(&other.account.id));
         somebodys.extend(found.iter().map(|one| one.at));
+        if found.is_empty() {
+            somebodys.extend(accounts.in_the_way(person, ways).map(|(at, _)| at));
+        }
         asked.push((person, address, found));
     }
     for other in others {
@@ -501,7 +546,10 @@ pub fn steps(
         } else {
             match theirs.as_slice() {
                 [] => match &person.should {
-                    Should::Have(profile) => Step::Make(profile.clone()),
+                    Should::Have(profile) => match accounts.in_the_way(person, ways) {
+                        Some((_, account)) => Step::NotTheirs(account.clone()),
+                        None => Step::Make(profile.clone()),
+                    },
                     Should::HaveNone => Step::Nothing,
                 },
                 [(one, by)] => {

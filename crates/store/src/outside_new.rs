@@ -6,7 +6,7 @@
 use hallkeep_core::{
     Actor, Connected, Event, JoinedAs, JoinsBy, LetsIn, MayJoin, MeansVersion, MembershipId,
     Method, Named, NewByAccount, Opens, OrganizationId, OutsideAccount, OutsideLogin, OutsideNew,
-    PersonId, ShownCode, StaysOut, UnknownAccount, shown_fingerprint,
+    PersonId, ShownCode, SignUpRules, StaysOut, UnknownAccount, shown_fingerprint,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -203,8 +203,17 @@ impl Tx<InOrganization> {
                 ByAddress::Nobody => None,
             };
             let mut tx = tx;
-            if invited.is_none() && !tx.takes_domain_of(&address).await? {
-                return Ok((tx, Err(StaysOut::WrongDomain)));
+            if invited.is_none() {
+                let rules = tx.signs_up_here().await?;
+                if !rules.iter().all(|rules| rules.takes(&address)) {
+                    return Ok((tx, Err(StaysOut::WrongDomain)));
+                }
+                // Where the domain is what lets somebody in, as when they sign up to the app.
+                if rules.iter().any(|rules| !rules.domains.is_empty())
+                    && tx.ended_with_the_mailbox(&address).await?
+                {
+                    return Ok((tx, Err(StaysOut::WasThere)));
+                }
             }
             let brought = Brought {
                 login,
@@ -388,15 +397,15 @@ impl Tx<InOrganization> {
         Ok((tx, Ok(joined)))
     }
 
-    /// Where an app signs people up into this organization, whoever comes by a login of it meets that app's domains too.
-    async fn takes_domain_of(&mut self, address: &str) -> Result<bool> {
+    /// What each app says that signs people up into this organization. Whoever comes by a login of it meets that
+    /// app's domains too.
+    async fn signs_up_here(&mut self) -> Result<Vec<SignUpRules>> {
         let rows =
             sqlx::query("SELECT domains, waits, own FROM sign_ups WHERE into_organization_id = $1")
                 .bind(self.organization())
                 .fetch_all(self.connection())
                 .await?;
-        let rules = rows.iter().map(rules_in).collect::<Result<Vec<_>>>()?;
-        Ok(rules.iter().all(|rules| rules.takes(address)))
+        rows.iter().map(rules_in).collect()
     }
 }
 
@@ -1252,5 +1261,46 @@ pub(crate) mod tests {
         let shown = shows(&fixture, &unknown, "Kim@example.com").await;
         let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
         assert_eq!(done, Ok(Err(StaysOut::WasThere)));
+    }
+
+    /// Refusals R60 and R73: where certain domains are taken, whoever was ended brings nobody new in with something
+    /// behind a `+`.
+    #[tokio::test]
+    async fn whoever_was_ended_comes_by_no_login_with_a_plus_where_certain_domains_are_taken() {
+        for certain in [true, false] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let login = open(&fixture, a).await;
+            if certain {
+                let takes = "UPDATE sign_ups SET domains = '{example.com}'".to_owned();
+                fixture.database.run(takes).await;
+            }
+            let place = a.member.membership;
+            let becomes =
+                format!("UPDATE memberships SET address = 'kim@example.com' WHERE id = '{place}'");
+            fixture.database.run(becomes).await;
+            let by = Acting::operator(a.organization);
+            let ended = store.end_membership(&by, place, OffsetDateTime::now_utc());
+            ended.await.unwrap();
+
+            let unknown = came(store, login).await;
+            let shown = shows(&fixture, &unknown, "kim+x@example.com").await;
+            let done = joins(store, &unknown, "another", JoinsBy::Digits(shown)).await;
+            match certain {
+                true => assert_eq!(done, Ok(Err(StaysOut::WasThere))),
+                false => assert!(matches!(done, Ok(Ok(_))), "{done:?}"),
+            }
+            // Whoever was never there, and whoever is there still with something behind a `+`.
+            for (n, address) in ["noa@example.com", "noa+x@example.com"].iter().enumerate() {
+                let mut unknown = came(store, login).await;
+                unknown.browser = [50 + u8::try_from(n).unwrap(); 32];
+                unknown.id = Uuid::now_v7();
+                let kept = store.keep_unknown_account(&unknown, None, OffsetDateTime::now_utc());
+                kept.await.unwrap();
+                let shown = shows(&fixture, &unknown, address).await;
+                let done = joins(store, &unknown, address, JoinsBy::Digits(shown)).await;
+                assert!(matches!(done, Ok(Ok(_))), "{address}: {done:?}");
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@ use hallkeep_core::{
     InvitationId, InvitedInto, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
     MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Method, Named, NewCustomer, NotAllowed,
     Offered, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode,
-    SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp,
+    SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, mailbox,
     waits_for_most,
 };
 use serde_json::json;
@@ -46,6 +46,22 @@ struct ForApp {
     owner_title: String,
     /// Of whoever signs up by themselves.
     rules: SignUpRules,
+    /// They join by the domain of their address, which this organization has proven and lets people in by.
+    by_domain: bool,
+}
+
+impl ForApp {
+    /// Whether somebody there says yes to whoever signs up. Not to whoever joins by the domain that the
+    /// organization lets people in by: that is its yes.
+    fn waits_for_a_yes(&self) -> bool {
+        !self.by_domain && self.rules.waits_for_a_yes()
+    }
+
+    /// Whether whoever comes by themselves does so by the domain of their address: by one that an organization
+    /// lets people in by, or into the one for all of an app that takes only certain domains.
+    fn goes_by_domains(&self) -> bool {
+        self.by_domain || (!self.rules.own && !self.rules.domains.is_empty())
+    }
 }
 
 impl Customers for Store {
@@ -345,7 +361,7 @@ impl Customers for Store {
     ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
         let asked = match to {
-            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) => {
+            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) | SignsUpTo::ByDomain(id) => {
                 self.in_organization(*id, |tx| async move {
                     let brings = to.brings(app);
                     let (tx, app) = tx.app_to_sign_up_to(to, app).await?;
@@ -382,7 +398,7 @@ impl Customers for Store {
                     if invited.is_none() && brings.is_some() {
                         return Ok((tx.anywhere(), Err(SignedUp::NotOpen)));
                     }
-                    let waits = app.rules.waits_for_a_yes() && invited.is_none();
+                    let waits = app.waits_for_a_yes() && invited.is_none();
                     let invited = match &invited {
                         Some(used) => Some(tx.invited_there(used).await?),
                         None => None,
@@ -447,7 +463,7 @@ impl Customers for Store {
 
     async fn sign_up(&self, new: &SignsUp<'_>, now: OffsetDateTime) -> Result<SignedUp> {
         let done = match &new.to {
-            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) => {
+            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) | SignsUpTo::ByDomain(id) => {
                 let turn = self.turn_to_sign_up(*id).await?;
                 let done = self.change_in(*id, None, |mut tx| async move {
                     // Whoever ends a membership there or closes the app waits, or was before this.
@@ -631,6 +647,27 @@ fn short_name_of(id: OrganizationId) -> String {
 }
 
 impl Tx<System> {
+    /// Only in [`System::SignIn`]. Whether this browser showed the address by digits a moment ago.
+    pub(crate) async fn has_shown_lately(
+        &mut self,
+        address: &str,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let has_shown = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM email_codes WHERE address_key = lower($1 COLLATE \"C\")
+                AND browser_hash = $2 AND used_at IS NOT NULL AND shown_until > $3)",
+        )
+        .bind(address)
+        .bind(browser.as_slice())
+        .bind(now)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(has_shown)
+    }
+}
+
+impl Tx<System> {
     /// Only in [`System::FindApp`]. None when it is off or not there, or when whoever signs up to it makes no
     /// organization of their own. That stays so until this is saved.
     async fn app_for_customers(mut self, app: AppId) -> Result<(Tx<Anywhere>, Option<ForApp>)> {
@@ -663,6 +700,7 @@ impl Tx<System> {
             owner,
             owner_title: tx.settings(None).await?.organization.title,
             rules: rules_in(&rules)?,
+            by_domain: false,
         };
         Ok((tx.anywhere(), Some(app)))
     }
@@ -964,6 +1002,7 @@ impl Tx<InOrganization> {
             owner: by.organization(),
             owner_title: tx.settings(None).await?.organization.title,
             rules: SignUpRules::default(),
+            by_domain: false,
         };
         if new.link.letter.is_some() {
             tx.may_write_to_more_customers(letters_a_day, now).await?;
@@ -1179,10 +1218,28 @@ impl Tx<InOrganization> {
         to: &SignsUpTo,
         app: AppId,
     ) -> Result<(Self, Option<ForApp>)> {
+        if matches!(to, SignsUpTo::ByDomain(_)) {
+            let (tx, found) = self.app_by_domain(app).await?;
+            if found.is_some() {
+                return Ok((tx, found));
+            }
+            // Where each makes their own, a customer of the app takes them by its domain as well.
+            let (tx, found) = tx.app_of_a_customer(app).await?;
+            let by_domain = |app| ForApp {
+                by_domain: true,
+                ..app
+            };
+            return Ok((tx, found.map(by_domain)));
+        }
         if to.brings(app).is_none() {
             let app = self.app_that_takes_people(app).await?;
             return Ok((self, app));
         }
+        self.app_of_a_customer(app).await
+    }
+
+    /// The app, when each who signs up to it makes their own, and this organization is a customer of it.
+    async fn app_of_a_customer(mut self, app: AppId) -> Result<(Self, Option<ForApp>)> {
         let here = OrganizationId::from_uuid(self.organization());
         let is_customer: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM app_organizations
@@ -1222,7 +1279,45 @@ impl Tx<InOrganization> {
             owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
             owner_title: row.try_get("owner_title")?,
             rules: rules_in(&row)?,
+            by_domain: false,
         }))
+    }
+
+    /// The app, when whoever has an address at the domain of this organization joins it, which is a customer of
+    /// the app.
+    async fn app_by_domain(mut self, app: AppId) -> Result<(Self, Option<ForApp>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        // What the app says of who signs up stays so until this is saved.
+        self.signs_up_to(app).await?;
+        // Its settings are its owner's, and name another organization than this one.
+        let mut finding = self.enter(System::FindApp).await?;
+        let row = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text, o.organization_id, o.owner_title::text,
+                s.domains, s.waits, s.own
+            FROM app_organizations o JOIN apps a ON a.id = o.app_id AND a.disabled_at IS NULL
+            JOIN sign_ups s ON s.app_id = o.app_id AND s.on_since IS NOT NULL AND NOT s.own
+            JOIN app_organizations i ON i.app_id = s.app_id
+                AND i.served_organization_id = s.into_organization_id AND i.made_for_app
+            WHERE o.served_organization_id = $1 AND o.app_id = $2 AND o.made_for_app
+                AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = s.into_organization_id AND e.taken_back_at IS NULL)",
+        )
+        .bind(here.as_uuid())
+        .bind(app.as_uuid())
+        .fetch_optional(finding.connection())
+        .await?;
+        let tx = finding.in_organization(here).await?;
+        let Some(row) = row else {
+            return Ok((tx, None));
+        };
+        let found = ForApp {
+            app: mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
+            owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
+            owner_title: row.try_get("owner_title")?,
+            rules: rules_in(&row)?,
+            by_domain: true,
+        };
+        Ok((tx, Some(found)))
     }
 
     /// See [`SignedUp::GoesByOwner`].
@@ -1245,17 +1340,10 @@ impl Tx<InOrganization> {
     ) -> Result<(Self, Option<SignedUp>)> {
         let here = OrganizationId::from_uuid(self.organization());
         let mut tx = self;
-        if !app.rules.domains.is_empty() {
+        // By a domain, whoever had the address once and has left it since would else still join.
+        if !app.rules.domains.is_empty() || app.by_domain {
             let mut signing_in = tx.enter(System::SignIn).await?;
-            let has_shown: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM email_codes WHERE address_key = lower($1 COLLATE \"C\")
-                    AND browser_hash = $2 AND used_at IS NOT NULL AND shown_until > $3)",
-            )
-            .bind(address)
-            .bind(browser.as_slice())
-            .bind(now)
-            .fetch_one(signing_in.connection())
-            .await?;
+            let has_shown = signing_in.has_shown_lately(address, browser, now).await?;
             tx = signing_in.in_organization(here).await?;
             if !has_shown {
                 return Ok((tx, Some(SignedUp::ShowAgain)));
@@ -1264,7 +1352,13 @@ impl Tx<InOrganization> {
                 return Ok((tx, Some(SignedUp::WrongDomain)));
             }
         }
-        if app.rules.waits_for_a_yes() {
+        if app.goes_by_domains() && tx.ended_with_the_mailbox(address).await? {
+            return Ok((tx, Some(SignedUp::HasLeft)));
+        }
+        if app.by_domain && !tx.lets_join(address, now).await? {
+            return Ok((tx, Some(SignedUp::NotOpen)));
+        }
+        if app.waits_for_a_yes() {
             let mut own = tx.as_person(person).await?;
             let mut all = own.asked_for().await?;
             tx = own.in_organization(here).await?;
@@ -1285,6 +1379,24 @@ impl Tx<InOrganization> {
             Some((_, Some(_))) => Some(SignedUp::HasLeft),
             None => None,
         })
+    }
+
+    /// Whether somebody was ended here, or left, with an address, the last one or one from before (R58), that leads
+    /// to the mailbox that this one does. Where the domain is what lets somebody in, nobody is asked, so what stands
+    /// behind a `+` makes nobody else of them.
+    pub(crate) async fn ended_with_the_mailbox(&mut self, address: &str) -> Result<bool> {
+        let there: Vec<String> = sqlx::query_scalar(
+            "SELECT had.address FROM memberships m
+            CROSS JOIN LATERAL unnest(m.earlier_addresses || m.address_key) AS had (address)
+            WHERE m.organization_id = $1 AND m.ended_at IS NOT NULL
+                AND split_part(had.address, '@', 2) = lower(split_part($2, '@', 2) COLLATE \"C\")",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_all(self.connection())
+        .await?;
+        let theirs = mailbox(address);
+        Ok(there.iter().any(|one| mailbox(one) == theirs))
     }
 
     /// What an address brings here that somebody new has shown to be theirs. Only they may be told.
@@ -1362,6 +1474,7 @@ impl Tx<InOrganization> {
         let here = OrganizationId::from_uuid(self.organization());
         let brings = new.to.brings(new.app);
         let mut invited = None;
+        let mut address_shown = String::new();
         let (mut tx, member) = match &new.who {
             WhoSignsUp::New {
                 person,
@@ -1373,7 +1486,7 @@ impl Tx<InOrganization> {
                 let Some(address) = address else {
                     return Ok((tx, SignedUp::NotShown));
                 };
-                let (tx, brought) = tx.brought_by(&address, brings, now).await?;
+                let (mut tx, brought) = tx.brought_by(&address, brings, now).await?;
                 match brought {
                     ByAddress::Known => return Ok((tx, SignedUp::Not(Accepted::IsKnown))),
                     ByAddress::WasThere => return Ok((tx, SignedUp::HasLeft)),
@@ -1382,8 +1495,16 @@ impl Tx<InOrganization> {
                     ByAddress::Nobody if !app.rules.takes(&address) => {
                         return Ok((tx, SignedUp::WrongDomain));
                     }
-                    ByAddress::Nobody => {}
+                    ByAddress::Nobody => {
+                        if app.goes_by_domains() && tx.ended_with_the_mailbox(&address).await? {
+                            return Ok((tx, SignedUp::HasLeft));
+                        }
+                        if app.by_domain && !tx.lets_join(&address, now).await? {
+                            return Ok((tx, SignedUp::NotOpen));
+                        }
+                    }
                 }
+                address_shown.clone_from(&address);
                 let brings = Brings {
                     person: *person,
                     name: &new.name,
@@ -1458,6 +1579,7 @@ impl Tx<InOrganization> {
                         return Ok((inside, why_not));
                     }
                 }
+                address_shown = (*address).to_owned();
                 let mut joining = inside.joining(here, person).await?;
                 let id = joining.join_as(&new.name, address, true).await?;
                 joining.set_name_parts(id, &new.parts).await?;
@@ -1477,7 +1599,7 @@ impl Tx<InOrganization> {
             WhoSignsUp::New { person, .. } => *person,
             WhoSignsUp::Known { by, .. } => by.person(),
         };
-        if app.rules.waits_for_a_yes() && invited.is_none() {
+        if app.waits_for_a_yes() && invited.is_none() {
             tx = tx.has_to_wait(member.id, person, &app.app, now).await?;
         } else if brought != Some(app.app.id) {
             // An invitation that brings this app has given it, with its role, and they have it once.
@@ -1493,9 +1615,13 @@ impl Tx<InOrganization> {
             tx.record(Actor::System, &given).await?;
         }
         let actor = Actor::Person(member.id);
+        let domain = (app.by_domain && invited.is_none())
+            .then(|| hallkeep_core::domain_of(&address_shown))
+            .flatten();
         let event = Event::SignedUp {
             member,
             app: app.app.clone(),
+            domain: domain.map(|domain| domain.to_string()),
         };
         tx.record(actor, &event).await?;
         if let Some(agreed) = &new.agreed {

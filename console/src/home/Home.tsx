@@ -11,6 +11,7 @@ import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
 import { Happened } from "../log/Happened.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
+import { Accounts } from "./Accounts.tsx";
 import { type Approval, answers } from "./AgentAsk.tsx";
 import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
@@ -46,6 +47,7 @@ const endingOf = ({ logins }: Outside) =>
     return isSoon && ends !== undefined ? [{ id, title, ends }] : [];
   });
 
+type ToSeeTo = Answer<"get", "/provisioning">;
 type NotCome = Answer<"get", "/not-come/counts">;
 const useNotCome = () => useRead("/not-come/counts", {});
 
@@ -57,6 +59,7 @@ const WhoeverAnswers = () => (
     saml={useRead("/saml", {})}
     outside={useRead("/outside-logins", {})}
     notCome={useNotCome()}
+    accounts={useRead("/provisioning", {})}
   />
 );
 /** Whoever reads a date in the API reads it here, also one that is held. */
@@ -77,6 +80,7 @@ const Shown = ({
   saml,
   outside,
   notCome,
+  accounts,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
@@ -84,6 +88,7 @@ const Shown = ({
   saml?: Read<Login>;
   outside?: Read<Outside>;
   notCome?: Read<NotCome>;
+  accounts?: Read<ToSeeTo>;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -107,9 +112,8 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [asked, agents, dates, saml, outside, notCome, log].every(
-    (one) => one?.load.state !== "loading",
-  );
+  const reads = [asked, agents, dates, saml, outside, notCome, accounts];
+  const settled = [load, ...reads.map((one) => one?.load)].every((one) => one?.state !== "loading");
   const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
@@ -125,7 +129,9 @@ const Shown = ({
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
   const theirs = [trusted !== undefined, unverified, onePasskey, write];
-  const owed = list || !settled ? 0 : theirs.filter(Boolean).length + ending.length;
+  const apps = accounts?.load.state === "ready" ? accounts.load.value.apps : [];
+  const mine = theirs.filter(Boolean).length + ending.length + apps.length;
+  const owed = list || !settled ? 0 : mine;
   return (
     <Page
       title={words.title}
@@ -181,6 +187,8 @@ const Shown = ({
               </p>
             </div>
           )}
+          {accounts !== undefined &&
+            apps.map((app) => <Accounts key={app.app.id} app={app} fresh={accounts.fresh} />)}
           {dates !== undefined && <Leaving of={dates} />}
           {brought?.is_due === true && (
             <div className="home-owed stack-tight">

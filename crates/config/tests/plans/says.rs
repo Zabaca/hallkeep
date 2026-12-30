@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use hallkeep_core::provisioning::{Closing, Connection, Ways};
 use hallkeep_core::*;
 
 use crate::model::*;
@@ -1869,6 +1870,132 @@ fn a_changed_app_with_saml_is_told_once() {
     assert!(plan(&by_saml(), &wanted(nothing)).steps.is_empty());
 }
 
+/// The wiki, connected as most apps are.
+fn provisioned() -> Setup {
+    let mut setup = small();
+    let own = setup
+        .apps
+        .values_mut()
+        .filter_map(|there| there.own.as_mut());
+    let wiki = own.into_iter().find(|own| own.app.name == "wiki").unwrap();
+    wiki.provisioning = Some(Connection {
+        address: "https://wiki.example.com/scim/v2".to_owned(),
+        ways: Ways {
+            groups: false,
+            ..Ways::default()
+        },
+        closing: Closing::Deactivate,
+        puts_right: false,
+    });
+    setup
+}
+
+/// What a file says of it is told and done, and the rest stays, also a way that the file was written before.
+#[test]
+fn a_file_says_how_accounts_in_an_app_are_looked_after() {
+    let was = provisioned();
+    let written = hallkeep_config::write(&was);
+    assert!(plan(&was, &removing(&written)).tells.changes.is_empty());
+    for (from, to) in [
+        ("closing = \"deactivate\"", "closing = \"delete\""),
+        ("puts_right = false", "puts_right = true"),
+        ("external_ids = \"kept\"", "external_ids = \"not_kept\""),
+        ("keeps_user_name = true", "keeps_user_name = false"),
+        (
+            "finds_by_external_id = true",
+            "finds_by_external_id = false",
+        ),
+        (
+            "finds_by_address = \"standard\"",
+            "finds_by_address = \"never\"",
+        ),
+        ("changes = \"patch\"", "changes = \"put\""),
+        (
+            "closed_holds_address = true",
+            "closed_holds_address = false",
+        ),
+        ("groups = false", "groups = true"),
+        ("plain_json = false", "plain_json = true"),
+    ] {
+        let there = format!("\n{from}\n");
+        assert_eq!(written.matches(&there).count(), 1, "{from} in {written}");
+        // Without the line, whatever is there stays.
+        let changed = written.replace(&there, &format!("\n{to}\n"));
+        let is = apply(&was, &wanted(&changed));
+        let without = wanted(&written.replace(&there, "\n"));
+        assert!(plan(&is, &without).tells.changes.is_empty(), "{from}");
+        let planned = plan(&was, &wanted(&changed));
+        let [entry] = &planned.tells.changes[..] else {
+            panic!("{:?}", planned.tells.changes);
+        };
+        let word = |text: &str| text.split_once(" = ").unwrap().1.replace('"', "");
+        let name = from.split_once(' ').unwrap().0;
+        assert_eq!(
+            line(entry),
+            format!(
+                "Change App apps.wiki.provisioning, provisioning.{name} \"{}\" to \"{}\"",
+                word(from),
+                word(to)
+            )
+        );
+        assert!(!planned.tells.takes_away && !planned.tells.needs_owner);
+        assert_eq!(hallkeep_config::write(&is), changed);
+    }
+}
+
+/// An app that nobody names any more, or whose table is gone, is looked after as before.
+#[test]
+fn no_file_ends_how_accounts_are_looked_after() {
+    let written = hallkeep_config::write(&provisioned());
+    let is = apply(&provisioned(), &removing(&written));
+    let (before, rest) = written.split_once("\n[apps.wiki.provisioning]").unwrap();
+    let after = rest.split_once("\n[").map_or("", |(_, after)| after);
+    let without = format!("{before}\n[{after}");
+    let without = without.trim_end_matches('[');
+    let planned = plan(&is, &removing(without));
+    assert_eq!(
+        (planned.tells.changes, planned.tells.left),
+        (vec![], vec![])
+    );
+}
+
+/// Refusal R40. Either takes a token, with which Hallkeep would send to wherever the file says.
+#[test]
+fn a_file_connects_no_app_and_moves_none() {
+    let at = "apps.wiki.provisioning".to_owned();
+    let text = "[apps.wiki.provisioning]\nclosing = \"delete\"";
+    let told = |setup: &Setup, text: &str| faults(setup, &wanted(text));
+    assert_eq!(
+        told(&small(), text),
+        [(1, at.clone(), Misfit::NotProvisioned)]
+    );
+    let new = "[apps.new]\nredirect_addresses = [\"https://new.example.com/\"]\n[apps.new.provisioning]\naddress = \"https://new.example.com/scim\"";
+    assert_eq!(
+        told(&provisioned(), new),
+        [(
+            3,
+            "apps.new.provisioning".to_owned(),
+            Misfit::NotProvisioned
+        )]
+    );
+    let here = "https://wiki.example.com/scim/v2";
+    for other in [
+        "https://other.example.com/scim/v2",
+        "https://wiki.example.com/scim/v2?a=b",
+        "https://wiki.example.com/other",
+        "",
+    ] {
+        let text = format!("{text}\naddress = \"{other}\"");
+        let moves = Misfit::ProvisionedElsewhere(here.to_owned());
+        assert_eq!(
+            told(&provisioned(), &text),
+            [(3, format!("{at}.address"), moves)]
+        );
+    }
+    let same = format!("{text}\naddress = \" {here} \"");
+    assert_eq!(plan(&provisioned(), &wanted(&same)).steps.len(), 1);
+}
+
 /// The wiki with an organization that everybody who signs up goes into, as somebody made it by hand.
 fn signed_up_to(there: SignUpThere) -> Setup {
     let mut is = small();
@@ -2081,5 +2208,616 @@ fn a_plan_names_the_roles_that_whoever_signs_up_can_take() {
         signed_up_to(owning(false, true)),
     ] {
         assert_eq!(taken(&off, more), []);
+    }
+}
+
+const LOGINS: &str = r#"
+[rules]
+methods = ["passkey"]
+[outside_logins."Google"]
+kind = "google"
+client_id = "one"
+[outside_logins."Work"]
+kind = "open_id"
+issuer = "https://login.example.com"
+"#;
+
+fn login(setup: &Setup, title: &str) -> OutsideLoginId {
+    let mut all = setup.outside_logins.values();
+    all.find(|one| one.title == title).unwrap().id
+}
+
+/// The file of the logins with something else in it.
+fn login_with(from: &str, to: &str) -> String {
+    assert!(LOGINS.contains(from), "{from}");
+    LOGINS.replace(from, to)
+}
+
+/// Refusal: no file turns one on, whether it is there or not, and the plan has no step that could.
+#[test]
+fn no_file_turns_an_outside_login_on() {
+    let text = login_with(
+        "client_id = \"one\"\n",
+        "client_id = \"one\"\nenabled = true\n",
+    );
+    let at = || "outside_logins.Google.enabled".to_owned();
+    assert_eq!(
+        faults(&nothing(), &wanted(&text)),
+        [(7, at(), Misfit::LoginOnByOwner(None))]
+    );
+    let was = applied(&nothing(), LOGINS);
+    let id = login(&was, "Google");
+    assert_eq!(
+        faults(&was, &wanted(&text)),
+        [(7, at(), Misfit::LoginOnByOwner(Some(id)))]
+    );
+    // Once an owner did, the same file changes nothing.
+    let is = turned_on(was, "Google");
+    let methods = "[rules]\nmethods = [\"passkey\", \"outside_login\"]";
+    let text = text.replace("[rules]\nmethods = [\"passkey\"]", methods);
+    assert!(plan(&is, &removing(&text)).tells.is_empty());
+    // However long ago it was tried, also when that would not do to turn it on now: what is written out fits.
+    for tried_at in [None, Some(NOW - time::Duration::days(4000))] {
+        let mut is = is.clone();
+        is.outside_logins.get_mut(&id).unwrap().tried_at = tried_at;
+        let written = hallkeep_config::write(&is);
+        assert!(written.contains("enabled = true"), "{written}");
+        assert!(plan(&is, &removing(&written)).tells.is_empty());
+    }
+}
+
+/// It is said by name, with what becomes of the rules, and it takes something away.
+#[test]
+fn a_file_turns_an_outside_login_off() {
+    let one_on = turned_on(applied(&nothing(), LOGINS), "Google");
+    let off = login_with("client_id = \"one\"\n", "enabled = false\n").replace(
+        "[rules]\nmethods = [\"passkey\"]\n",
+        "[rules]\nidle_minutes = 7\n",
+    );
+    let planned = plan(&one_on, &wanted(&off));
+    assert_eq!(
+        lines(&planned.tells.changes),
+        [
+            "Change OutsideLogin outside_logins.Google, enabled \"true\" to \"false\"",
+            "Change SignInRules rules, methods \"passkey, outside_login\" to \"passkey\", idle_minutes \"1440\" to \"7\"",
+        ]
+    );
+    assert!(planned.tells.takes_away);
+    // Without a word on the rules they follow all the same, and are said, and stay nobody's.
+    let alone = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    let mut unmarked = one_on.clone();
+    unmarked.marks.clear();
+    let planned = plan(&unmarked, &wanted(alone));
+    assert_eq!(planned.steps.len(), 1);
+    assert_eq!(
+        lines(&planned.tells.changes)[1],
+        "Change SignInRules rules, methods \"passkey, outside_login\" to \"passkey\""
+    );
+    let is = apply(&unmarked, &wanted(alone));
+    assert!(!is.marks.contains_key(&Mark::Rules));
+    // While another is on, the rules go on as they are.
+    let both = turned_on(one_on, "Work");
+    assert_eq!(lines(&plan(&both, &wanted(alone)).tells.changes).len(), 1);
+}
+
+/// Refusal: what would leave a login on that the rules do not take, or beside a second step that nobody who comes by
+/// it is asked for.
+#[test]
+fn the_rules_of_a_file_go_with_the_logins_that_are_on() {
+    let was = turned_on(applied(&nothing(), LOGINS), "Google");
+    let rules = |line: &str| format!("[rules]\n{line}\n");
+    let methods = |all: &str| rules(&format!("methods = [{all}]"));
+    let refused = |text: &str| faults(&was, &wanted(text));
+    assert_eq!(
+        refused(&methods("\"passkey\"")),
+        [(1, "rules.methods".into(), Misfit::OutsideStillOn)]
+    );
+    assert_eq!(
+        refused(&rules("second_step = true")),
+        [(1, "rules.second_step".into(), Misfit::SecondStepWithOutside)]
+    );
+    let off = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    assert_eq!(
+        refused(&format!(
+            "{}{off}",
+            methods("\"passkey\", \"outside_login\"")
+        )),
+        [(1, "rules.methods".into(), Misfit::OutsideGoesOff)]
+    );
+    // With the last one off in the same plan, both fit.
+    let text = format!("[rules]\nmethods = [\"passkey\", \"password\"]\nsecond_step = true\n{off}");
+    let is = apply(&was, &wanted(&text));
+    assert!(is.rules.second_step && !is.rules.methods.contains(&Method::OutsideLogin));
+}
+
+/// One that is on stays what it is, until it is off. The same file can say that.
+#[test]
+fn an_outside_login_that_is_on_is_not_changed() {
+    let was = turned_on(applied(&nothing(), LOGINS), "Google");
+    let other = "[outside_logins.Google]\nkind = \"google\"\nclient_id = \"two\"\n";
+    let why = Misfit::OutsideLogin(OutsideLoginFailure::IsOn);
+    assert_eq!(
+        faults(&was, &wanted(other)),
+        [(1, "outside_logins.Google".into(), why)]
+    );
+    let planned = plan(&was, &wanted(&format!("{other}enabled = false\n")));
+    // Off before it is changed.
+    assert!(matches!(
+        planned.steps.as_slice(),
+        [Step::TurnOffOutsideLogin(_), Step::ChangeOutsideLogin(..)]
+    ));
+}
+
+/// Refusal R69: a file says nothing anew of whom a login by SAML believes that is on, also where it is to go off in the
+/// same file. What is there already fits, and so does all that lets nobody in.
+#[test]
+fn no_file_says_whom_a_login_by_saml_in_use_believes() {
+    let file = |title: &str, more: &str, saml: &str| {
+        format!(
+            "[outside_logins.{title}]\nkind = \"saml\"\n{more}[outside_logins.{title}.saml]\n{saml}"
+        )
+    };
+    let pem =
+        |of: &str| format!("\"-----BEGIN CERTIFICATE-----\\n{of}\\n-----END CERTIFICATE-----\"");
+    let certificates = |all: &[&str]| {
+        let all: Vec<_> = all.iter().map(|one| pem(one)).collect();
+        format!("certificates = [{}]\n", all.join(", "))
+    };
+    let at = |host: &str| format!("sign_in_address = \"https://{host}.example.com/in\"\n");
+    let own = certificates(&["AQID"]) + &at("sso");
+    let was = turned_on(applied(&nothing(), &file("S", "", &own)), "S");
+    let why = Misfit::OutsideLogin(OutsideLoginFailure::NotByFile);
+    for (saml, of) in [
+        (certificates(&["AQID", "BAUG"]), "certificates"),
+        (certificates(&["BAUG"]), "certificates"),
+        ("certificates = []\n".to_owned(), "certificates"),
+        (at("other"), "sign_in_address"),
+    ] {
+        for more in ["", "enabled = false\n"] {
+            let text = file("S", more, &saml);
+            let found = faults(&was, &wanted(&text));
+            let line = if more.is_empty() { 4 } else { 5 };
+            let place = format!("outside_logins.S.saml.{of}");
+            assert_eq!(found, [(line, place, why.clone())], "{text}");
+        }
+    }
+    let same = plan(&was, &wanted(&file("S", "", &own)));
+    assert!(same.tells.is_empty(), "{:?}", same.steps);
+    let more = own.clone() + "name_attribute = \"cn\"\n";
+    let renamed = file("T", "renamed_from = \"S\"\n", &more);
+    let is = apply(&was, &wanted(&renamed));
+    let login = &is.outside_logins[&login(&is, "T")];
+    assert!(login.on && login.kind.saml().unwrap().name_in.as_deref() == Some("cn"));
+}
+
+/// Refusal: it goes only when that is allowed, and only one that this file set.
+#[test]
+fn an_outside_login_that_is_left_out_goes_when_that_is_allowed() {
+    let was = turned_on(applied(&nothing(), LOGINS), "Google");
+    let left = plan(&was, &wanted("")).tells;
+    assert!(left.changes.is_empty() && !left.takes_away);
+    let names: Vec<_> = left.left.iter().map(|one| one.at.as_str()).collect();
+    assert!(
+        names.contains(&"outside_logins.Google") && names.contains(&"outside_logins.Work"),
+        "{names:?}"
+    );
+    let planned = plan(&was, &removing(""));
+    let told = lines(&planned.tells.changes);
+    for line in [
+        "Change OutsideLogin outside_logins.Google, enabled \"true\" to \"false\"",
+        "Remove OutsideLogin outside_logins.Google",
+        "Remove OutsideLogin outside_logins.Work",
+    ] {
+        assert!(told.contains(&line.to_owned()), "{told:?}");
+    }
+    assert!(planned.tells.takes_away);
+    // Set by hand, or by another file, it is not this file's to remove.
+    let mut by_hand = was.clone();
+    by_hand.marks.clear();
+    assert!(plan(&by_hand, &removing("")).tells.is_empty());
+    let mut of_another = was;
+    let marks = of_another.marks.values_mut();
+    marks.for_each(|file| *file = "b.toml".into());
+    assert!(plan(&of_another, &removing("")).tells.is_empty());
+}
+
+/// The title is what people read, so it can change while the login stays, with all who are connected to it.
+#[test]
+fn an_outside_login_keeps_its_id_under_a_new_title() {
+    let was = applied(&nothing(), LOGINS);
+    let id = login(&was, "Work");
+    let renamed = login_with(
+        "[outside_logins.\"Work\"]\n",
+        "[outside_logins.\"The company\"]\nrenamed_from = \"Work\"\n",
+    );
+    let planned = plan(&was, &removing(&renamed));
+    assert_eq!(
+        lines(&planned.tells.changes),
+        ["Change OutsideLogin outside_logins.\"The company\", title \"Work\" to \"The company\""]
+    );
+    let is = apply(&was, &removing(&renamed));
+    assert_eq!(login(&is, "The company"), id);
+    // By its id as well, and then nothing of the title is said.
+    let by_id = login_with("\"Work\"", &format!("{id}"));
+    assert!(plan(&was, &removing(&by_id)).tells.is_empty());
+}
+
+/// Refusal: a name that says several, one that is not there, one said twice, and what cannot be another.
+#[test]
+fn an_outside_login_that_does_not_fit_is_told_where_it_stands() {
+    let mut was = applied(&nothing(), LOGINS);
+    let of = |kind: &str, line: &str| format!("kind = \"{kind}\"\n{line}");
+    let work = login(&was, "Work");
+    let another = OutsideLoginId::new();
+    let failure = Misfit::OutsideLogin;
+    for (text, line, at, why) in [
+        (
+            format!("[outside_logins.{another}]\n{}", of("google", "")),
+            1,
+            format!("outside_logins.{another}"),
+            Misfit::NoOutsideLogin,
+        ),
+        (
+            format!(
+                "[outside_logins.Work]\n{0}[outside_logins.{work}]\n{0}",
+                of("open_id", "")
+            ),
+            3,
+            format!("outside_logins.{work}"),
+            Misfit::LoginTwice,
+        ),
+        (
+            format!("[outside_logins.Work]\n{}", of("github", "")),
+            2,
+            "outside_logins.Work.kind".into(),
+            Misfit::LoginOfKind(LoginKind::OpenId),
+        ),
+        (
+            format!(
+                "[outside_logins.Work]\n{}",
+                of("open_id", "issuer = \"https://other.example.com\"\n")
+            ),
+            3,
+            "outside_logins.Work.issuer".into(),
+            failure(OutsideLoginFailure::AnotherServer),
+        ),
+        (
+            format!(
+                "[outside_logins.Work]\n{0}[outside_logins.New]\n{0}",
+                of("open_id", "")
+            ),
+            3,
+            "outside_logins.New.issuer".into(),
+            Misfit::NeededForLogin,
+        ),
+        (
+            format!(
+                "[outside_logins.New]\n{}",
+                of("google", "renamed_from = \"Never\"\n")
+            ),
+            3,
+            "outside_logins.New.renamed_from".into(),
+            Misfit::NothingToRename,
+        ),
+    ] {
+        let told = faults(&was, &wanted(&text));
+        assert_eq!(told, [(line, at, why)], "{text}");
+    }
+    let mut same = was.outside_logins[&work].clone();
+    same.id = another;
+    was.outside_logins.insert(another, same);
+    let text = format!("[outside_logins.Work]\n{}", of("open_id", ""));
+    let several = Misfit::SeveralLogins("Work".into());
+    assert_eq!(
+        faults(&was, &wanted(&text)),
+        [(1, "outside_logins.Work".into(), several)]
+    );
+    // An export names each of the two by its id, and changes nothing.
+    let text = hallkeep_config::write(&was);
+    assert!(text.contains(&format!("[outside_logins.\"{another}\"]")));
+    assert!(plan(&was, &wanted(&text)).tells.changes.is_empty());
+}
+
+/// Refusal: more than there can be, and two that are one server by SAML.
+#[test]
+fn the_logins_are_judged_together() {
+    let many: String = (0..21)
+        .map(|at| format!("[outside_logins.L{at}]\nkind = \"github\"\n"))
+        .collect();
+    let told = faults(&nothing(), &wanted(&many));
+    assert_eq!(
+        told,
+        [(
+            41,
+            "outside_logins.L20".into(),
+            Misfit::OutsideLogin(OutsideLoginFailure::TooMany)
+        )]
+    );
+    let two = "[outside_logins.A]\nkind = \"saml\"\nissuer = \"urn:one\"\n[outside_logins.B]\nkind = \"saml\"\nissuer = \"urn:one\"\n";
+    let same = Misfit::OutsideLogin(OutsideLoginFailure::SameServer);
+    assert_eq!(
+        faults(&nothing(), &wanted(two)),
+        [(6, "outside_logins.B.issuer".into(), same)]
+    );
+    // One takes the place of another in one plan, where there is no room for both.
+    let full: String = (0..20)
+        .map(|at| format!("[outside_logins.L{at}]\nkind = \"github\"\n"))
+        .collect();
+    let was = applied(&nothing(), &full);
+    let other = full.replace(
+        "[outside_logins.L19]\nkind = \"github\"",
+        "[outside_logins.Google]\nkind = \"google\"",
+    );
+    assert_eq!(apply(&was, &removing(&other)).outside_logins.len(), 20);
+}
+
+/// What a plan rests on is all that is set, and not when somebody last came by it or tried it.
+#[test]
+fn a_plan_outlasts_a_sign_in_by_an_outside_login() {
+    let was = applied(&nothing(), LOGINS);
+    let wanted = wanted(LOGINS);
+    let seen = |setup: &Setup| plan(setup, &wanted).seen;
+    let changed = |change: &dyn Fn(&mut OutsideLoginSettings)| {
+        let mut is = was.clone();
+        let id = login(&is, "Google");
+        change(is.outside_logins.get_mut(&id).unwrap());
+        seen(&is) != seen(&was)
+    };
+    assert!(!changed(&|is| is.tried_at = Some(NOW)));
+    assert!(!changed(&|is| is.version += 1));
+    assert!(!changed(&|is| is.has_secret = true));
+    assert!(changed(&|is| is.client_id = None));
+    assert!(changed(&|is| {
+        is.only = Some(OnlyIf {
+            claim: "hd".into(),
+            is: "example.com".into(),
+        });
+        is.lets_in = LetsIn::Everybody;
+    }));
+    assert!(changed(&|is| is.on = true));
+    // By SAML each sign-in is written down beside the certificate that it was taken by.
+    let file = "[outside_logins.S]\nkind = \"saml\"\nsaml.certificates = [\"-----BEGIN CERTIFICATE-----\\nAQID\\n-----END CERTIFICATE-----\"]\n";
+    let was = applied(&nothing(), file);
+    let id = login(&was, "S");
+    let seen = |change: &dyn Fn(&mut TheirCertificate)| {
+        let mut is = was.clone();
+        let login = is.outside_logins.get_mut(&id).unwrap();
+        let OutsideKind::Saml(server) = &mut login.kind else {
+            panic!("it speaks SAML")
+        };
+        change(&mut server.certificates[0]);
+        plan(&is, &crate::model::wanted(file)).seen
+    };
+    let before = seen(&|_| {});
+    assert_eq!(seen(&|one| one.last_signed_at = Some(NOW)), before);
+    let robin = Named {
+        id: MembershipId::new(),
+        name: "Robin".to_owned(),
+    };
+    let set = |one: &mut TheirCertificate| {
+        one.last_tried_by = Some(robin.clone());
+        one.added_by = Some(WhoSet {
+            by: Maker::Person(robin.clone()),
+            on_word_of: None,
+        });
+    };
+    assert_eq!(seen(&set), before);
+    assert_ne!(seen(&|one| one.key = [7; 32]), before);
+}
+
+/// With everybody coming through Google, as an owner set it who is named.
+fn only_by_google() -> (Setup, MembershipId) {
+    let mut is = turned_on(applied(&nothing(), LOGINS), "Google");
+    let named = MembershipId::new();
+    is.rules.methods = [Method::OutsideLogin].into();
+    is.rules.owners_with_passkey = [named].into();
+    (is, named)
+}
+
+/// Refusal R19: rules by which nothing of a person's own opens anything, whichever logins are there, on or off. An owner
+/// says so who shows that they get in all the same, and a file shows nothing.
+#[test]
+fn no_file_has_everybody_come_through_an_outside_login() {
+    let off = applied(&nothing(), LOGINS);
+    let on = turned_on(off.clone(), "Google");
+    let mut with_app = off.clone();
+    with_app.rules.methods.insert(Method::OutsideLoginOfApp);
+    let (only, _) = only_by_google();
+    let goes_off = "\n[outside_logins.Google]\nkind = \"google\"\nenabled = false";
+    let outside = "\"outside_login\"";
+    let of_app = "\"outside_login_of_app\"";
+    let both = format!("{outside}, {of_app}");
+    for (was, methods, more, why) in [
+        (&nothing(), outside, "", Misfit::OnlyOutsideByOwner),
+        (&off, outside, "", Misfit::OnlyOutsideByOwner),
+        (&on, outside, "", Misfit::OnlyOutsideByOwner),
+        (&on, outside, goes_off, Misfit::OnlyOutsideByOwner),
+        (&only, outside, goes_off, Misfit::OnlyOutsideByOwner),
+        (&with_app, outside, "", Misfit::OnlyOutsideByOwner),
+        (&off, of_app, "", Misfit::OnlyLoginOfApp),
+        (&with_app, of_app, "", Misfit::OnlyLoginOfApp),
+        (&on, &both, "", Misfit::OnlyLoginOfApp),
+        (&only, &both, "", Misfit::OnlyLoginOfApp),
+    ] {
+        let text = format!("[rules]\nmethods = [{methods}]\nsecond_step = false{more}");
+        let told = faults(was, &wanted(&text));
+        assert_eq!(told, [(1, "rules.methods".into(), why)], "{text}");
+    }
+}
+
+/// What an owner set stays when it is written out and put in again, and the rest can change beside it.
+#[test]
+fn a_file_leaves_that_everybody_comes_through_an_outside_login() {
+    let (is, named) = only_by_google();
+    let written = hallkeep_config::write(&is);
+    assert!(written.contains("methods = [\"outside_login\"]") && written.contains("No file does."));
+    assert!(plan(&is, &removing(&written)).tells.is_empty());
+    let sooner = written.replace("idle_minutes = 1440", "idle_minutes = 7");
+    let then = apply(&is, &removing(&sooner));
+    assert_eq!(
+        (then.rules.idle_minutes, then.rules.owners_with_passkey),
+        (7, [named].into())
+    );
+}
+
+/// The way back when the other server is away: off with the login the usual ways count again, and nobody is named.
+#[test]
+fn a_file_turns_off_the_login_that_everybody_comes_through() {
+    let (is, _) = only_by_google();
+    let off = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    let told = lines(&plan(&is, &wanted(off)).tells.changes);
+    assert!(
+        told[1].contains("methods \"outside_login\" to \"passkey, password\""),
+        "{told:?}"
+    );
+    let then = apply(&is, &wanted(off)).rules;
+    let usual = Rules::default();
+    assert_eq!(
+        (then.methods, then.second_step),
+        (usual.methods, usual.second_step)
+    );
+    assert!(then.owners_with_passkey.is_empty());
+    // With the app's login beside it, that one is not left alone.
+    let mut is = is;
+    is.rules.owners_with_passkey.clear();
+    is.rules.methods.insert(Method::OutsideLoginOfApp);
+    let then = apply(&is, &wanted(off)).rules.methods;
+    let left = [Method::Passkey, Method::Password, Method::OutsideLoginOfApp];
+    assert_eq!(then, left.into());
+}
+
+/// Refusal R51: what people of customers connected would go with it, unless the app goes as well.
+#[test]
+fn a_file_removes_no_login_that_is_open_to_customers() {
+    let text =
+        format!("{LOGINS}[apps.notes]\nredirect_addresses = [\"https://notes.example.com/\"]\n");
+    let text = text.replace("[rules]\nmethods = [\"passkey\"]\n", "");
+    let mut is = turned_on(applied(&nothing(), &text), "Google");
+    let app = is
+        .apps
+        .values()
+        .find_map(|there| there.own.as_ref())
+        .unwrap();
+    let app = Mention {
+        id: app.app.id,
+        name: app.app.name.clone(),
+        title: app.app.title.clone(),
+    };
+    let id = login(&is, "Google");
+    is.outside_logins.get_mut(&id).unwrap().customers_of = vec![app.clone()];
+    let without = text.replace(
+        "[outside_logins.\"Google\"]\nkind = \"google\"\nclient_id = \"one\"\n",
+        "",
+    );
+    let open = Misfit::LoginOpenTo(id, app);
+    assert_eq!(
+        faults(&is, &removing(&without)),
+        [(0, "outside_logins.Google".into(), open)]
+    );
+    // It is left as it is, turned off, or goes with the app.
+    assert!(plan(&is, &wanted(&without)).tells.changes.is_empty());
+    let off = text.replace(
+        "client_id = \"one\"\n",
+        "client_id = \"one\"\nenabled = false\n",
+    );
+    assert!(!apply(&is, &removing(&off)).outside_logins[&id].on);
+    assert!(!apply(&is, &removing("")).outside_logins.contains_key(&id));
+}
+
+/// Refusal R51: somebody gave a login another title by hand, and the file has the one before. The login that people are
+/// connected to is not listed for removal beside an empty one of its name.
+#[test]
+fn a_login_with_another_title_by_hand_is_not_added_again() {
+    let mut is = applied(&nothing(), LOGINS);
+    let (google, work) = (login(&is, "Google"), login(&is, "Work"));
+    let title = |is: &mut Setup, id, title: &str| {
+        is.outside_logins.get_mut(&id).unwrap().title = title.into();
+    };
+    title(&mut is, google, "Staff");
+    let renamed = |all: &[&str]| {
+        Misfit::LoginRenamed(
+            all.iter()
+                .map(|one| LoginCalled::Title((*one).into()))
+                .collect(),
+        )
+    };
+    let told = [(4, "outside_logins.Google".into(), renamed(&["Staff"]))];
+    // Whether it may remove anything or not, and under another name of the file.
+    assert_eq!(faults(&is, &wanted(LOGINS)), told);
+    assert_eq!(faults(&is, &removing(LOGINS)), told);
+    let moved = Wanted {
+        file: "b.toml".into(),
+        takes_over: Some(wanted(LOGINS).file),
+        ..wanted(LOGINS)
+    };
+    assert_eq!(faults(&is, &moved), told);
+
+    // Both things that it says to do keep the login.
+    let kept = login_with("\"Google\"", "\"Staff\"");
+    assert!(plan(&is, &removing(&kept)).tells.is_empty());
+    let back = login_with("\"Google\"]", "\"Google\"]\nrenamed_from = \"Staff\"");
+    assert_eq!(login(&apply(&is, &removing(&back)), "Google"), google);
+    // And the third is for another one: first what was goes.
+    let without = login_with(
+        "[outside_logins.\"Google\"]\nkind = \"google\"\nclient_id = \"one\"\n",
+        "",
+    );
+    let then = apply(&is, &removing(&without));
+    assert_ne!(login(&apply(&then, &removing(LOGINS)), "Google"), google);
+
+    // One that this file did not set is another one, as is one of another kind or at another server.
+    let mark = Mark::OutsideLogin(google);
+    for file in [None, Some("b.toml")] {
+        let mut is = is.clone();
+        is.marks.remove(&mark);
+        is.marks.extend(file.map(|file| (mark, file.to_owned())));
+        assert_eq!(apply(&is, &wanted(LOGINS)).outside_logins.len(), 3);
+    }
+    // Here Google was given its title in the file as well, and so was the other, under which it was not set up.
+    let staff = "[outside_logins.Staff]\nkind = \"google\"\n";
+    for other in [
+        "[outside_logins.Work]\nkind = \"github\"\n",
+        "[outside_logins.New]\nkind = \"open_id\"\nissuer = \"https://other.example.com\"\n",
+    ] {
+        let mut is = is.clone();
+        title(&mut is, work, "Old");
+        let then = apply(&is, &wanted(&format!("{staff}{other}")));
+        assert_eq!(then.outside_logins.len(), 3, "{other}");
+        assert_eq!(then.outside_logins[&work].title, "Old");
+    }
+
+    // Of two nobody but they can say which it was, and none is added either.
+    let two = LOGINS.replace(
+        "[outside_logins.\"Work\"]\n",
+        "[outside_logins.\"Third\"]\nkind = \"google\"\n[outside_logins.\"Work\"]\n",
+    );
+    let mut is = applied(&nothing(), &two);
+    for (was, now) in [("Google", "One"), ("Third", "Two")] {
+        let id = login(&is, was);
+        title(&mut is, id, now);
+    }
+    let told = faults(&is, &wanted(&two));
+    let places: Vec<_> = told.iter().map(|one| one.1.as_str()).collect();
+    assert_eq!(places, ["outside_logins.Google", "outside_logins.Third"]);
+    assert_eq!(told[0].2, renamed(&["One", "Two"]));
+}
+
+/// A file that gives one login another title names it by that, so another one of its kind can come in the same plan.
+#[test]
+fn a_login_is_renamed_beside_a_new_one_of_its_kind() {
+    let is = applied(&nothing(), LOGINS);
+    let google = login(&is, "Google");
+    let title = "[outside_logins.\"Google\"]\n";
+    for (now, before) in [
+        ("Staff", "Google".to_owned()),
+        ("Staff", google.to_string()),
+    ] {
+        let both = format!(
+            "[outside_logins.Partners]\nkind = \"google\"\n[outside_logins.{now}]\nrenamed_from = \"{before}\"\n"
+        );
+        let then = apply(&is, &removing(&login_with(title, &both)));
+        assert_eq!(then.outside_logins.len(), 3);
+        assert_eq!(login(&then, now), google);
+        assert_ne!(login(&then, "Partners"), google);
     }
 }

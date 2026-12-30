@@ -6,7 +6,8 @@ type Asked = Exclude<keyof typeof words.ask, "none">;
 
 /** Which question it is: what a yes means, and whose the account was. Undefined where nobody can say yes here. */
 export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_by" | "step">) => {
-  if (answer === null) return undefined;
+  // The last is what somebody says, and no question.
+  if (answer === null || answer === "not_theirs") return undefined;
   if (answer === "take_over") return had_by === null ? "from_elsewhere" : "of_before";
   // With nobody named, it is asked as what it is all the same.
   if (answer === "hand_over" && had_by === null) return "theirs";
@@ -14,6 +15,10 @@ export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_
   if (answer === "hand_over" && step?.why?.code !== "somebody_elses") return "of_both";
   return answer satisfies Asked;
 };
+
+/** They have yet to show that their address is theirs. It is no question to anybody, and the API does not count it. */
+export const isNotTold = ({ step }: Pick<Waiting, "step">): boolean =>
+  step?.why?.code === "not_told";
 
 export const questionOf = (one: Waiting, app: string): string =>
   words.ask[askedOf(one) ?? "none"](one.person.name, app, one.had_by?.name ?? "");
@@ -55,9 +60,9 @@ const isSame = (one: string, other: string | null | undefined): boolean =>
   one.toLowerCase() === other?.toLowerCase();
 
 /**
- * What is wrong with one address in an account, or undefined where it is known as theirs. The API says it of accounts that
- * fit one person. Where one goes from somebody or something else to them, it names none, and only the address that they
- * have here is known to be theirs. `had` is whoever had it.
+ * What is wrong with one address in an account, or undefined where nothing is. The API says it of accounts that fit one
+ * person. Where one goes from somebody or something else to them, it says nothing of any, also not which are theirs from
+ * before. So of each other than the one that they have here, that is all that is said. `had` is whoever had it.
  */
 export const strangeIn = (
   one: Waiting,
@@ -69,7 +74,7 @@ export const strangeIn = (
     const changesHands = one.answer === "hand_over" || one.answer === "take_over";
     if (!changesHands || isSame(address, one.address)) return undefined;
     const whose = had && isSame(address, had.address) ? [words.ofOthers([had.name])] : [];
-    return [words.notTheirs(one.person.name), ...whose].join(", ");
+    return [words.notHere(one.person.name), ...whose].join(", ");
   }
   return [
     words.notTheirs(one.person.name),
@@ -85,6 +90,19 @@ export const addressesIn = ({ step }: Waiting): string[] => [
     ...(step?.strange ?? []).map((one) => one.address),
   ]),
 ];
+
+/** Whether the account has the address that this person has here: then no other can be made for them. */
+export const hasTheirAddress = (one: Waiting): boolean => {
+  const theirs = one.address?.toLowerCase();
+  const there = [...addressesIn(one), one.step?.account?.user_name ?? ""];
+  return theirs !== undefined && there.some((address) => address.toLowerCase() === theirs);
+};
+
+/** Something can be answered here, and only by a higher role. The API takes a "no" wherever one account is named. */
+export const isAboveTheirRole = (one: Waiting): boolean =>
+  !one.may_answer &&
+  !one.may_say_not_theirs &&
+  (askedOf(one) !== undefined || one.step?.account != null);
 
 /** An account in one line, for a row of a table. */
 export const rowOf = (one: Waiting, app: string): string => {

@@ -365,6 +365,8 @@ async fn a_change_that_waits_says_who_answers_and_not_to_try_again() {
         "https://login.example.com/approvals/0199a1b2-0000-7000-8000-000000000001/0199a1b2-0000-7000-8000-000000000001"
     );
     assert_eq!(said["secret"], "hk_key_once");
+    let works = said["when_the_secret_works"].as_str().unwrap();
+    assert!(works.starts_with("Only once a person has allowed it"));
     assert!(said.get("you_act_for").is_none(), "{said}");
     let next = said["next"].as_str().unwrap();
     assert!(
@@ -467,9 +469,9 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
             "sign_ins": { "state": "not_told", "why": "It answered with 500." } }),
         json!({ "name": "old", "title": "old", "is_here": false, "last_opened_at": null,
             "sign_ins": { "state": "unknown", "why": null } }),
-        // They keep this one as a customer of it, so it is in neither list of what to remove.
+        // They still have this one, so it is in neither list of what to remove.
         json!({ "name": "notes", "title": "Notes", "is_here": true, "last_opened_at": "2027-01-08T09:30:00Z",
-            "account": "customer", "sign_ins": { "state": "told", "why": null } }),
+            "account": "stays", "sign_ins": { "state": "told", "why": null } }),
     ];
     apps.extend(unused);
     let report = json!({
@@ -1027,4 +1029,71 @@ fn why_somebody_said_no_is_told_as_their_words() {
     let never = waits(&json!({ "approval": { "said_no_before": null } }));
     assert!(never.get("said_no_before").is_none());
     assert!(!never["next"].as_str().unwrap().contains("said no"));
+}
+
+/// Every word that the API has for what became of an account says who has something to do, and no other: nobody is sent
+/// to remove what Hallkeep has closed, closes or leaves, and what may be open is not passed over. The words are those
+/// that the API describes itself with, so that a new one, or another one, is noticed here.
+#[test]
+fn every_word_for_an_account_of_whoever_leaves_says_who_has_something_to_do() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let described = std::fs::read_to_string(here.join("../../docs/api/openapi.json")).unwrap();
+    let described: Value = serde_json::from_str(&described).unwrap();
+    let words = described["components"]["schemas"]["AccountLeft"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(!words.is_empty());
+    let lists = [
+        "/accounts_inside_apps/signed_in_to",
+        "/accounts_that_may_be_open/apps",
+        "/waiting_for_a_yes/apps",
+        "/hallkeep_sees_to/apps",
+        "/not_to_remove/apps",
+        "/could_open_and_no_sign_in_is_known/some",
+    ];
+    let told = |word: &str, is_used: bool, note: &str| {
+        let opened = is_used.then_some("2027-01-08T09:30:00Z");
+        let notes: Vec<_> = (!note.is_empty())
+            .then(|| json!({ "code": note, "detail": "So it is." }))
+            .into_iter()
+            .collect();
+        let app = json!({ "name": "wiki", "title": "Wiki", "account": word, "account_notes": notes,
+            "last_opened_at": opened, "sign_ins": { "state": "none", "why": null } });
+        let left = by_hand(&json!({ "apps": [app] }));
+        let found = lists.into_iter().filter(|at| {
+            let some = left.pointer(at).and_then(Value::as_array);
+            some.is_some_and(|some| !some.is_empty())
+        });
+        let found: Vec<_> = found.collect();
+        let closes = left.get("before_the_address_is_used_again").is_some();
+        (found, closes)
+    };
+    for word in words {
+        let word = word.as_str().unwrap();
+        // Where it is told of one that they used, and of one that they never did.
+        let (used, unused) = match word {
+            "by_hand" => (Some(lists[0]), Some(lists[5])),
+            "none_known" => (Some(lists[0]), Some(lists[5])),
+            "not_sure" => (Some(lists[1]), Some(lists[1])),
+            "waits_for_person" => (Some(lists[2]), Some(lists[2])),
+            "closed" | "being_closed" => (Some(lists[3]), Some(lists[3])),
+            "stays" => (Some(lists[4]), Some(lists[4])),
+            new => panic!("Say who has something to do about an account that is {new}."),
+        };
+        for (is_used, at) in [(true, used), (false, unused)] {
+            let (found, closes) = told(word, is_used, "");
+            assert_eq!(found, Vec::from_iter(at), "{word} {is_used}");
+            let is_for_others = [Some(lists[0]), Some(lists[1]), Some(lists[5])].contains(&at);
+            assert_eq!(closes, is_for_others, "{word} {is_used}");
+        }
+    }
+    // What the report says beside the word can leave something to look for.
+    for (word, note) in [
+        ("closed", "several_accounts"),
+        ("closed", "second_account_unseen"),
+        ("by_hand", "looked_after_before"),
+    ] {
+        assert_eq!(told(word, false, note).0, [lists[1]], "{word} {note}");
+    }
+    assert_eq!(told("a_word_of_later", false, "").0, [lists[1]]);
 }

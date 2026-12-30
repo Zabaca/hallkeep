@@ -131,6 +131,18 @@ pub fn is_unseen(letter: char) -> bool {
             | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// The mailbox that an address is of, as far as anybody can see from outside. Many addresses lead to one: what follows
+/// a `+` is for its owner to sort by, and Google takes no notice of dots.
+pub fn mailbox(address: &str) -> String {
+    let address = address.to_lowercase();
+    let (name, domain) = address.rsplit_once('@').unwrap_or((&address, ""));
+    let name = name.split_once('+').map_or(name, |(name, _)| name);
+    match domain {
+        "gmail.com" | "googlemail.com" => format!("{}@gmail.com", name.replace('.', "")),
+        _ => format!("{name}@{domain}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +278,22 @@ mod tests {
 
     fn is_unseen_but_a_space(letter: char) -> bool {
         letter != ' ' && is_unseen(letter)
+    }
+
+    #[test]
+    fn many_spellings_of_one_mailbox_are_one() {
+        for (address, is_of) in [
+            ("robin@example.com", "robin@example.com"),
+            ("Robin+notes@Example.com", "robin@example.com"),
+            ("robin+a+b@example.com", "robin@example.com"),
+            ("r.o.b.i.n+x@gmail.com", "robin@gmail.com"),
+            ("ro.bin@googlemail.com", "robin@gmail.com"),
+            // Elsewhere these are two people.
+            ("ro.bin@example.com", "ro.bin@example.com"),
+            ("+robin@example.com", "@example.com"),
+        ] {
+            assert_eq!(mailbox(address), is_of, "{address}");
+        }
     }
 
     /// Each stands beside its plain one, so one too many or too few would name a wrong letter.

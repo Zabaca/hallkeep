@@ -50,5 +50,16 @@ export const words = {
   seeCertificates: "See its certificates",
   writeToThem: "See who, and send them a letter",
   seeNotCome: "See who",
+  /** What waits in the apps where Hallkeep looks after the accounts. */
+  accounts: {
+    stopped: (app: string) => `Hallkeep asks nothing of ${app} any more.`,
+    waits: (n: number, app: string) =>
+      `${n === 1 ? "1 account" : `${n} accounts`} in ${app} ${n === 1 ? "waits" : "wait"} for an answer.`,
+    notDone: (n: number, app: string) =>
+      `Hallkeep could not do what was to be done with ${n === 1 ? "1 account" : `${n} accounts`} in ${app}.`,
+    open: (app: string) => `Open ${app}`,
+    again: (app: string) => `Try again in ${app}`,
+    trying: "Trying…",
+  },
   happened: "What happened",
 } as const;

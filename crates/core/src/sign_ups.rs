@@ -218,13 +218,17 @@ pub enum GoesInto {
     Invited { id: OrganizationId, title: String },
     /// One that they make, as its owner.
     TheirOwn,
+    /// A customer of the app that lets them in by the domain of their address, in place of the one for all (42g).
+    ByDomain { id: OrganizationId, title: String },
 }
 
 impl GoesInto {
     /// The organization, where there is one already.
     pub fn there(&self) -> Option<(OrganizationId, &str)> {
         match self {
-            Self::OneForAll { id, title } | Self::Invited { id, title } => Some((*id, title)),
+            Self::OneForAll { id, title }
+            | Self::Invited { id, title }
+            | Self::ByDomain { id, title } => Some((*id, title)),
             Self::TheirOwn => None,
         }
     }
@@ -234,6 +238,7 @@ impl GoesInto {
         match self {
             Self::OneForAll { id, .. } => SignsUpTo::Customer(*id),
             Self::Invited { id, .. } => SignsUpTo::Invited(*id),
+            Self::ByDomain { id, .. } => SignsUpTo::ByDomain(*id),
             Self::TheirOwn => SignsUpTo::New(title.to_owned()),
         }
     }
@@ -246,7 +251,8 @@ pub enum WantsInto {
     /// Nothing yet, so whoever is invited is asked.
     Unsaid,
     TheirOwn,
-    /// The customer that has this id, where an invitation is open to them.
+    /// The customer that has this id, where an invitation is open to them, or that lets them in by the domain of
+    /// their address.
     Invited(OrganizationId),
 }
 
@@ -313,11 +319,19 @@ pub enum MaySignUp {
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,
+        /// The customers of the app that let them in by the domain of their address, in place of `takes`. None for
+        /// whoever is invited.
+        by_domain: Vec<ByDomain>,
     },
-    /// They are invited to others already, and say first which it is to be, or that they make their own.
+    /// Of an app where each makes their own: they are invited to others already, and say first which it is to be,
+    /// or that they make their own.
     Choose {
+        /// The one that they have shown.
+        address: String,
         takes: Box<TakesPeople>,
         offered: Offered,
+        /// Those that let them in by the domain of their address as well, and have not invited them.
+        by_domain: Vec<ByDomain>,
     },
     /// The app takes nobody any more.
     NotOpen,
@@ -327,6 +341,22 @@ pub enum MaySignUp {
     NotWithThis,
     /// Those digits are over, were used, or are another browser's.
     Over,
+}
+
+/// A customer of the app that has proven the domain of an address, and lets people there join (42g).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByDomain {
+    pub organization: OrganizationId,
+    pub title: String,
+}
+
+/// Where somebody who is signed in would join by the domain of an address of theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinsByDomain {
+    Nowhere,
+    /// Somewhere, once they have shown the address again. Which organizations is not said before.
+    ShowAgain,
+    To(Vec<ByDomain>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -437,6 +467,17 @@ pub trait SignUps: Storage {
         wants: WantsInto,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
+
+    /// Which customers of the app would let this person in by the domain of an address that counts as theirs.
+    /// Those that they belong to, or did, are not among them.
+    fn joins_by_domain(
+        &self,
+        person: PersonId,
+        app: AppId,
+        address: &str,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<JoinsByDomain, Self::Error>> + Send;
 
     fn sign_up_set(
         &self,
