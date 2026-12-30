@@ -1484,6 +1484,7 @@ dependencies = [
  "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-look",
+ "hallkeep-sign-up",
  "ipnet",
  "proptest",
  "regex-lite",

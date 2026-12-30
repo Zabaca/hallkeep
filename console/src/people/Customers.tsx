@@ -69,7 +69,6 @@ const Invite = ({ app }: { app: NonNullable<MyOrganization["customer_of"]> }) =>
           {...adding.field("opens")}
           label={words.opens(app.title)}
           note={words.opensNot}
-          under
         />
       </SavingForm>
       {made !== undefined && (

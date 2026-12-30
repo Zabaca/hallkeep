@@ -11,6 +11,7 @@ publish.workspace = true
 base64.workspace = true
 hallkeep-core.workspace = true
 hallkeep-look.workspace = true
+hallkeep-sign-up.workspace = true
 ipnet.workspace = true
 regex-lite.workspace = true
 serde.workspace = true

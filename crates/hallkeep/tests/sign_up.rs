@@ -12,6 +12,8 @@ mod fakes;
 mod known;
 #[path = "sign_up/own.rs"]
 mod own;
+#[path = "sign_up/set.rs"]
+mod set;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;

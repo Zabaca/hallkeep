@@ -155,6 +155,8 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
 pub const SIGN_UP_OWN: &str = "sign_up.own";
+/// Whether anybody can at all, as a plan says it. The log has entries of their own for that.
+pub const SIGN_UP_OPEN: &str = "sign_up.open";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.

@@ -110,6 +110,8 @@ pub struct SignUpRulesChange {
     /// The word of whoever sets it that the app keeps its customers apart, by the organization that it is told with
     /// each person. It is needed each time that `own` begins to hold.
     pub keeps_apart: bool,
+    /// Of the app, as whoever says this has read it. With another one nothing is changed.
+    pub version: Option<i64>,
 }
 
 impl SignUpRulesChange {
@@ -203,6 +205,17 @@ pub struct SignUpSet {
     pub rules: SignUpRules,
     /// How many have signed up there and wait for a yes, also when nobody new does.
     pub waiting: u64,
+    /// The app's, which goes up with each change of this as well.
+    pub version: i64,
+}
+
+/// As much of it as a file can say, so nothing that changes by itself when somebody signs up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignUpThere {
+    pub is_on: bool,
+    /// Whether there is an organization that everybody goes into. No file makes one.
+    pub has_organization: bool,
+    pub rules: SignUpRules,
 }
 
 /// What the organization is called that is made for whoever signs up to an app.
@@ -458,6 +471,7 @@ mod tests {
                 into: None,
                 rules: is,
                 waiting: 0,
+                version: 1,
             };
             assert_eq!(change.of(&set), comes, "{set:?} {change:?}");
         }
@@ -471,6 +485,7 @@ mod tests {
             into: None,
             rules: own(one()),
             waiting: 0,
+            version: 1,
         };
         assert_eq!(waits.of(&set), Err(NobodySaysYes));
 

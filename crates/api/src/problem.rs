@@ -226,6 +226,7 @@ codes! {
     // 41
     HasToKeepApart "has_to_keep_apart" CONFLICT "The app has to keep its customers apart",
     NobodySaysYes "nobody_says_yes" CONFLICT "There would be nobody to say yes",
+    SignUpByHand "sign_up_by_hand" CONFLICT "People signing up is turned on by hand here",
     MadeBySigningUp "made_by_signing_up" CONFLICT "The organization was made by signing up",
 
     // 25b
