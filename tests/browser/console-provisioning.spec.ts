@@ -1247,16 +1247,8 @@ for (const closing of ["delete", "deactivate"]) {
     const take = who.filter({ hasText: "Mina Okafor" }).getByRole("button", { name: /Take access away/ });
     await expect(take).toBeEnabled();
     await take.scrollIntoViewIfNeeded();
-    const place = await take.boundingBox();
-    if (place === null) throw new Error("it is not there");
-    const [x, y] = [place.x + place.width / 2, place.y + place.height / 2];
-    const line = await take.elementHandle();
-    await page.mouse.click(x, y);
-    // Looked for at each frame: `expect` can come a whole second later, and then a press counts again.
-    await page.waitForFunction((one) => one?.isConnected === false, line);
-    await page.mouse.click(x, y);
-    const next = await who.filter({ hasText: "Tomas Lind" }).getByRole("button", { name: /Take/ }).boundingBox();
-    expect(next?.y, "Tomas moved up under the pointer").toBeCloseTo(place.y, 0);
+    // The button of Tomas, who moved up, is the one that the second press falls on.
+    await pressedTwice(page, take, 20, 15);
 
     const open = () => app.accounts.filter((one) => one.active).map((one) => one.userName);
     await expect.poll(open, { timeout: 30_000 }).not.toContain("mina.okafor@example.com");

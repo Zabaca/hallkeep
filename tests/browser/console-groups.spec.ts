@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
+import { addPeople, ask, beside, listTitle, northwind, pictures, pressedTwice, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 const lostAnswer = "Hallkeep did not answer, so this may have been";
@@ -231,18 +231,15 @@ test.describe("when a line goes, the next one comes to lie under the pointer", (
     if (place === null) throw new Error("nobody can be taken out");
     return [place.x + place.width / 2, place.y + place.height / 2] as const;
   };
-  /** Does `press` and waits until that line is gone, looking at each frame: `expect` can come a whole second later. */
+  /** As `pressedTwice`, for a finger and a key: does `press`, and looks at each frame whether that line is gone. */
   const untilGone = async (page: Page, press: () => Promise<void>) => {
     const line = await people(page).first().elementHandle();
     await press();
     await page.waitForFunction((one) => one?.isConnected === false, line);
   };
   const presses = {
-    "four clicks in a row": async (page: Page, x: number, y: number) => {
-      for (let times = 0; times < 4; times++) {
-        await page.mouse.click(x, y);
-        await page.waitForTimeout(100);
-      }
+    "two clicks": async (page: Page) => {
+      await pressedTwice(page, out(page).first(), 20, 15);
     },
     "two taps": async (page: Page, x: number, y: number) => {
       await untilGone(page, () => page.touchscreen.tap(x, y));
