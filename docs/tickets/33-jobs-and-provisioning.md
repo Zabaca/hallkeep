@@ -711,6 +711,11 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Decided here**
 
 - **A question stays where it is until something is pressed.** Whoever looks in the app and comes back presses at once, and by then the list may have been read again: the yes would be to another account. When it is answered or has changed meanwhile, that is said, and there is no yes any more.
+- **A press counts for what was there before it.** What takes the place of a question that was answered takes no press for half a second after it came into view, and none that began before that: the second click of a double click said yes to the next one (`use-pressed-anew.ts`).
+- **The dialog on deleting names the accounts,** the first ten of them, and belongs to the preview that it was opened on. When the accounts are read again it closes, and the page says that nothing was deleted by it. The names are read before the yes can be pressed.
+- **A preview that is read is not replaced by the next one by itself.** The page says that the accounts were read again, and shows the new one after a press, with nothing ticked. The older one is gone from the API, so its numbers go from the page too.
+- **An account that fits two people** ("This account fits both Kim and Robin. Is it Kim's?") is only said to be known as somebody's where the API's reason is that (`somebody_elses`).
+- **Of an account that goes from somebody or something else to them,** the API marks no address. The page marks each that is not the one that they have here, and says whose it is where it is that of whoever had the account. So an address of theirs from before is marked too.
 - **Those alike** have the same answer and the same reason, name nobody else and close nothing. None is ticked. Up to 100 go in one yes, which is what the API takes.
 - **What the app has refused is none of the questions,** and is not counted among them. It stands above them with the app's reason. Where the first 100 that wait are all refused, a button looks further on.
 - **Whose the workspace is** is said in one place: that no account is closed by itself yet, and under it the button that changes it.
@@ -721,6 +726,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
+- A double click on what opens a dialog can land on a button of that dialog. That is so of all dialogs of the console, and is not mended here.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.
 

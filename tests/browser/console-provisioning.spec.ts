@@ -289,6 +289,12 @@ async function lookedAfter(page: Page, hallkeep: Hallkeep, path: string, app: Ac
   await ask(page, hallkeep, "POST", `${path}/preview/${await last()}/yes`, { part: "usual" });
 }
 
+const nowOf = (page: Page, hallkeep: Hallkeep, path: string) =>
+  ask<{ known: number; waiting: number; state: string }>(page, hallkeep, "GET", path);
+
+/** A question that has just taken the place of another takes no press yet, which a second click would be. */
+const inViewForAMoment = (page: Page) => page.waitForTimeout(700);
+
 const question = (page: Page) => section(page).getByRole("heading", { level: 4 });
 
 test("whoever is asked about is answered one by one, with both sides beside it", async ({
@@ -316,6 +322,7 @@ test("whoever is asked about is answered one by one, with both sides beside it",
   await expect(question(page)).toHaveText(ana);
   await expect(here).toContainText("desk@example.org not known as Ana Duarte's");
   await expect(here).toContainText("Ana D.");
+  await inViewForAMoment(page);
   await here.getByRole("button", { name: "Yes, it is Ana Duarte's" }).click();
   await expect(here).toContainText("The yes about Ana Duarte's account is kept.");
   await expect(question(page)).toBeFocused();
@@ -326,6 +333,7 @@ test("whoever is asked about is answered one by one, with both sides beside it",
   await expect(here).toContainText("from-another-system");
   const jonas = app.accounts.find((one) => one.userName.startsWith("jonas"));
   expect(jonas?.externalId).toBe("from-another-system");
+  await inViewForAMoment(page);
   await here.getByRole("button", { name: "Yes, it is Jonas Weber's, look after it from here" }).click();
   await expect(here).toContainText("Nobody waits any more.");
   await expect.poll(() => jonas?.externalId, { timeout: 20_000 }).not.toBe("from-another-system");
@@ -448,10 +456,153 @@ test("whoever loses the app is asked about until the workspace is said to be the
   await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
   expect(isOn("jonas")).toBe(true);
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  await expect(here).toContainText("is closed without asking");
+  await expect(here).toContainText("is turned off without asking");
   await expect.poll(() => isOn("jonas"), { timeout: 20_000 }).toBe(false);
   await here.getByRole("button", { name: "Ask about each again" }).click();
   await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
+  app.close();
+});
+
+test("the second click of a double click is no yes to the next question", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path, groups, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(3);
+  for (const name of ["Ana Duarte", "Jonas Weber", "Sam Whitlock"]) {
+    await ask(page, hallkeep, "DELETE", `/groups/${groups.get("front-desk")}/members/${people.get(name)}`);
+  }
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).waiting, { timeout: 30_000 }).toBe(3);
+  await page.setViewportSize({ width: 1440, height: 2000 });
+  await page.goto(at);
+  const here = section(page);
+  const yes = here.getByRole("button", { name: "Yes, turn it off" });
+  await yes.click();
+  await expect(here).toContainText("1 of 2");
+  // From here on the line on what was said stands there, so nothing moves with the next yes.
+  await inViewForAMoment(page);
+  const sent: string[] = [];
+  page.on("request", (one) => {
+    if (one.url().endsWith("/waiting/yes")) sent.push(one.postData() ?? "");
+  });
+  const box = await yes.boundingBox();
+  if (box === null) throw new Error("There is no button.");
+  await page.mouse.click(box.x + 30, box.y + 20);
+  await expect(here).toContainText("1 of 1");
+  await page.mouse.click(box.x + 30, box.y + 20);
+  // One that is held down since before counts as little when it is let go.
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(sent).toHaveLength(1);
+  // A press of its own does, also one that a program makes, as a screen reader does.
+  await yes.evaluate((one: HTMLElement) => one.click());
+  await expect(here).toContainText("Nobody waits any more.");
+  expect(sent).toHaveLength(2);
+  app.close();
+});
+
+test("an account that fits two people is not said to be known as either's", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const addresses = ["ana.duarte@example.com", "desk@example.org", "sam.whitlock@example.com"];
+  const emails = addresses.map((value) => ({ value }));
+  const app = await AccountsApp.open([by("ana.duarte@example.com", "Ana Duarte", { emails })]);
+  await lookedAfter(page, hallkeep, path, app);
+  await page.goto(at);
+  const here = section(page);
+  await expect(question(page)).toHaveText(/^This account fits both .+ and .+\. Is it (Ana Duarte|Sam Whitlock)'s\?$/, {
+    timeout: 15_000,
+  });
+  const [, whose = ""] = (await question(page).innerText()).match(/Is it (.+)'s\?/) ?? [];
+  const other = whose === "Ana Duarte" ? "Sam Whitlock" : "Ana Duarte";
+  await expect(here).toContainText(`desk@example.org not known as ${whose}'s`);
+  await expect(here).toContainText(`@example.com not known as ${whose}'s, it is ${other}'s`);
+  await expect(here.getByRole("button", { name: `Yes, it is ${whose}'s` })).toBeVisible();
+  app.close();
+});
+
+test("what is agreed to is what was read, also when the accounts are read again meanwhile", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  let last: { id: string; who: string; kind: string } = { id: "", who: "", kind: "" };
+  const shows = (n: number, who: string, kind: string) => {
+    last = { id: `01a2c000-0000-7000-8000-00000000000${n}`, who, kind };
+  };
+  await page.route(`**${path}/preview`, async (route) => {
+    const answer = await route.fetch();
+    const json = await answer.json();
+    const counts = Object.fromEntries(Object.keys(json.last.counts).map((kind) => [kind, 0]));
+    const agreed_at = null;
+    const now = { ...json.last, id: last.id, asked_for: true, agreed_at, counts: { ...counts, [last.kind]: 1 } };
+    await route.fulfill({ response: answer, json: { last: now, under_way: null } });
+  });
+  await page.route(`**${path}/preview/*/lines?**`, (route) => {
+    const person = { id: people.get(last.who), name: last.who };
+    const line = { person, address: "one@example.com", kind: last.kind, others: [], step: null };
+    return route.fulfill({ json: { items: [line], next: null } });
+  });
+  const sent: string[] = [];
+  await page.route(`**${path}/preview/*/yes`, (route) => {
+    sent.push(route.request().url());
+    return route.fulfill({ status: 409, json: { code: "preview_outdated", title: "Old", detail: "" } });
+  });
+  // As when somebody comes back from the app's tab. What was read in the last 5 seconds is not read again.
+  const comesBack = async () => {
+    await page.waitForTimeout(5_500);
+    await page.evaluate("window.dispatchEvent(new Event('focus'))");
+  };
+  const here = section(page);
+
+  shows(1, "Jonas Weber", "delete");
+  await page.goto(at);
+  await here.getByRole("button", { name: "Delete 1 account for good" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Jonas Weber, one@example.com");
+  await expect(dialog).toContainText("Whatever is in it goes with it");
+  shows(2, "Sam Whitlock", "delete");
+  await comesBack();
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  const gone = here.getByText("the question about it was closed. Nothing was deleted by it.");
+  await expect(gone).toBeFocused();
+  // The other one does not take its place under the pointer.
+  await expect(here.getByText("would be deleted for good")).toHaveCount(0);
+  await expect(here.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  await here.getByRole("button", { name: "See what would be done now" }).click();
+  await here.getByRole("button", { name: "Delete 1 account for good" }).click();
+  await expect(dialog).toContainText("Sam Whitlock");
+  await dialog.getByRole("button", { name: "Delete nothing" }).click();
+
+  // The same for the yes to the rest, with its tick.
+  shows(3, "Ana Duarte", "turn_off");
+  await comesBack();
+  await here.getByRole("button", { name: "See what would be done now" }).click({ timeout: 15_000 });
+  await here.getByText("1 person loses their account in Patient recall").click();
+  await expect(here.getByRole("checkbox")).toBeChecked();
+  shows(4, "Sam Whitlock", "turn_off");
+  await comesBack();
+  await expect(here).toContainText("The accounts were read again meanwhile", { timeout: 15_000 });
+  await expect(here.getByRole("button", { name: /^Yes/ })).toHaveCount(0);
+  await here.getByRole("button", { name: "See what would be done now" }).click();
+  await expect(here).toContainText("Sam Whitlock");
+  await expect(here.getByRole("checkbox")).not.toBeChecked();
+  expect(sent).toEqual([]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   app.close();
 });
 
@@ -556,9 +707,6 @@ test("deletions above the limit of a day wait, and take one yes together", async
   await expect(here.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
   app.close();
 });
-
-const nowOf = (page: Page, hallkeep: Hallkeep, path: string) =>
-  ask<{ known: number; waiting: number; state: string }>(page, hallkeep, "GET", path);
 
 test("that no account is closed yet is said for as long as nobody has said whose the workspace is", async ({
   hallkeep,

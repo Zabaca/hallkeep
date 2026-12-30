@@ -5,12 +5,14 @@ import { words } from "./Questions.words.ts";
 type Asked = Exclude<keyof typeof words.ask, "none">;
 
 /** Which question it is: what a yes means, and whose the account was. Undefined where nobody can say yes here. */
-export const askedOf = ({ answer, had_by }: Pick<Waiting, "answer" | "had_by">) => {
+export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_by" | "step">) => {
   // The last is what somebody says, and no question.
   if (answer === null || answer === "not_theirs") return undefined;
   if (answer === "take_over") return had_by === null ? "from_elsewhere" : "of_before";
   // With nobody named, it is asked as what it is all the same.
   if (answer === "hand_over" && had_by === null) return "theirs";
+  // Only this reason says that somebody was known by it. Else it fits both, which is so in each case.
+  if (answer === "hand_over" && step?.why?.code !== "somebody_elses") return "of_both";
   return answer satisfies Asked;
 };
 
@@ -50,10 +52,26 @@ export const yesToAll = (one: Waiting, many: number): string => {
   return words.yesToAll[asked](many);
 };
 
-/** What is wrong with one address in an account, or undefined where it is known as theirs. */
-export const strangeIn = (one: Waiting, address: string): string | undefined => {
+const isSame = (one: string, other: string | null | undefined): boolean =>
+  one.toLowerCase() === other?.toLowerCase();
+
+/**
+ * What is wrong with one address in an account, or undefined where it is known as theirs. The API says it of accounts that
+ * fit one person. Where one goes from somebody or something else to them, it names none, and only the address that they
+ * have here is known to be theirs. `had` is whoever had it.
+ */
+export const strangeIn = (
+  one: Waiting,
+  address: string,
+  had?: { name: string; address: string },
+): string | undefined => {
   const strange = one.step?.strange.find((other) => other.address === address);
-  if (strange === undefined) return undefined;
+  if (strange === undefined) {
+    const changesHands = one.answer === "hand_over" || one.answer === "take_over";
+    if (!changesHands || isSame(address, one.address)) return undefined;
+    const whose = had && isSame(address, had.address) ? [words.ofOthers([had.name])] : [];
+    return [words.notTheirs(one.person.name), ...whose].join(", ");
+  }
   return [
     words.notTheirs(one.person.name),
     ...(strange.of.length > 0 ? [words.ofOthers(strange.of.map((who) => who.name))] : []),

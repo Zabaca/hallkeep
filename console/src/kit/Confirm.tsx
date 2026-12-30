@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -27,6 +27,7 @@ export const Confirm = ({
   no,
   waits = false,
   isLoss = true,
+  onGone,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
   note?: string | undefined;
@@ -43,9 +44,14 @@ export const Confirm = ({
   waits?: boolean;
   /** Not where nothing goes, and it only cannot be taken back or reaches further than it seems. */
   isLoss?: boolean;
+  /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
+  onGone?: () => void;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const gone = useRef<() => void>(undefined);
+  gone.current = open && !busy ? onGone : undefined;
+  useEffect(() => () => gone.current?.(), []);
   return (
     <DialogTrigger
       isOpen={open}

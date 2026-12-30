@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../../api/organization.ts";
-import { readAgain, useInLists, useList } from "../../api/read.ts";
+import { readAgain, useInLists, useList, useRead } from "../../api/read.ts";
 import { Handle } from "../../app/Page.tsx";
 import { useOpen } from "../../frame/use-open.ts";
 import { ActionButton, Button } from "../../kit/Button.tsx";
@@ -27,6 +27,7 @@ import {
   yesOf,
   yesToAll,
 } from "./questions.ts";
+import { usePressedAnew } from "./use-pressed-anew.ts";
 
 /**
  * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
@@ -60,6 +61,8 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
 
   const box = useRef<HTMLHeadingElement>(null);
   const pressed = useRef(false);
+  /** Whether the one that stands here came by a press, in the place of another. */
+  const [isInPlace, setInPlace] = useState(false);
   // The same question as it was read last: only after somebody was looked at does the API say what a yes would mean.
   const one = (held && all[placeOf(held, all)]) ?? held ?? first;
   const shown = one && `${one.person.id} ${one.read}`;
@@ -70,6 +73,7 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
   }, [shown]);
   const goTo = (next: Waiting | undefined) => {
     pressed.current = true;
+    setInPlace(true);
     setHeld(next);
   };
 
@@ -126,6 +130,7 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
               many={is.waiting - undone}
               at={at}
               title={box}
+              isInPlace={isInPlace}
               isOver={at < 0}
               alike={alikeTo(one, all)}
               agree={agree}
@@ -159,6 +164,7 @@ const Question = ({
   many,
   at,
   title,
+  isInPlace,
   isOver,
   alike,
   agree,
@@ -172,7 +178,8 @@ const Question = ({
   /** How many questions there are. */
   many: number;
   at: number;
-  title: React.Ref<HTMLHeadingElement>;
+  title: React.RefObject<HTMLHeadingElement | null>;
+  isInPlace: boolean;
   isOver: boolean;
   alike: Waiting[];
   agree: (to: readonly Waiting[]) => Promise<void>;
@@ -182,13 +189,14 @@ const Question = ({
   next: (() => Promise<void>) | undefined;
 }) => {
   const { show } = useOpen();
+  const anew = usePressedAnew(isInPlace, title);
   const app = is.app.title;
   const asked = askedOf(one);
   const yes = yesOf(one);
   const why = one.step?.why;
   const forGood = asked === "delete";
   return (
-    <div className="question stack-tight">
+    <div className="question stack-tight" {...anew}>
       <div className="question-ask waiting">
         {!isOver && <p>{words.place(at + 1, Math.max(many, at + 1))}</p>}
         <h4 ref={title} tabIndex={-1}>
@@ -270,9 +278,23 @@ const NotTheirs = ({ one, app, say }: { one: Waiting; app: string; say: () => Pr
     </div>
   );
 };
+type Had = { name: string; address: string };
 
 /** Who it is here and what the app says, before anything can be pressed. */
-const Sides = ({ one, app }: { one: Waiting; app: string }) => {
+const Sides = ({ one, app }: { one: Waiting; app: string }) =>
+  one.had_by === null ? (
+    <Both one={one} app={app} />
+  ) : (
+    <BothOfTwo one={one} app={app} had={one.had_by} />
+  );
+
+/** The question names whoever had it, and not which address in the account is theirs. */
+const BothOfTwo = ({ one, app, had }: { one: Waiting; app: string; had: { id: string } }) => {
+  const { load } = useRead("/people/{person}", { person: had.id });
+  return <Both one={one} app={app} had={load.state === "ready" ? load.value : undefined} />;
+};
+
+const Both = ({ one, app, had }: { one: Waiting; app: string; had?: Had | undefined }) => {
   const account = one.step?.account ?? null;
   const addresses = addressesIn(one);
   // What is closed is not changed beside that, and what is said of it stands in the question.
@@ -303,7 +325,7 @@ const Sides = ({ one, app }: { one: Waiting; app: string }) => {
           <dl>
             <dt>{words.labels.addresses}</dt>
             {addresses.map((address) => {
-              const strange = strangeIn(one, address);
+              const strange = strangeIn(one, address, had);
               return (
                 <dd key={address}>
                   <bdi>{address}</bdi>

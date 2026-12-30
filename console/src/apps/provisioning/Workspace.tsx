@@ -35,7 +35,7 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
   if (is.own_workspace) {
     return (
       <>
-        <p>{say.said(own, app)}</p>
+        <p>{say.said(own, app, deletes)}</p>
         <ActionButton
           label={say.back}
           busyLabel={say.takingBack}
