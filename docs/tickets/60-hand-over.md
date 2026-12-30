@@ -113,6 +113,9 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Signing up can make each person an organization of their own. A role that only the app's own organization gives is not there, but the app has to look at the organization as well as the role where its maker's staff have roles | An app that looks at the role alone could take a customer for staff. The page and the guide say it | 41 |
 | Whoever signs up can do so again with other addresses: seventy addresses at seventy domains make seventy organizations | The maker closes the app to them one by one | 41 |
 | Whoever is invited while they sign up gets no button that is put first, and one warning more to read | One more moment, so that nobody joins somebody else's organization by habit | 41 |
+| Whoever was ended can come in anew with another account and another address where a login takes everybody, as by signing up, and nothing says so to an admin | Such a login is for apps with customers, not for a company's own people | 44 |
+| Whoever runs an outside login and holds an invitation to somebody's address learns that they have something else or belong elsewhere, never which | Told to nobody else; without it the person would not know why they are turned away | 44 |
+| Removing somebody's account at an outside login ends every sign-in of theirs to this organization's apps, also those by their own passkey | They sign in once more | 44 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

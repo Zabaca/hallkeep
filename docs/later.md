@@ -711,3 +711,18 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Nothing looks for a new version of the library that reads a customer's signed answer (`samael`) | A weekly job, as for known vulnerabilities | 45f-1 |
 | Nobody has tried Shibboleth, nor signed in from the real Entra ID, Okta, Google or AD FS; three servers of our own and nine recorded answers were tried | With the first who has one | 45f-1 |
 | `scripts/test-saml-servers` leaves a container ending in `-worker` when it is stopped during `docker run`; `scripts/touched` does not place that script, nor `journeys/around.ts`, at the job `saml`; the guide's `jq .notes` shows only `null` when a save is refused | Three small mends | 45f-1 |
+| Invited back: where only the outside login is taken, whoever joined as new at the same address can do nothing, since that account stays the old person's | Another account there, or an admin who changes the rules | 44, PR 270 |
+| Invited back: the last page shows the name at the other server and not the one that they come back under; two people can have one address there when the second never showed it | Name both; ask for the address first | 44, PR 270 |
+| A file that takes `outside_login` out of the rules while a login is on gets its plan, and only applying it is refused | Refuse at the plan | 44, 2b-3 |
+| Removing an outside login: counts that cannot be read leave "Remove" dead without a word, and accounts that cannot be read leave their section out | Say it, with "Try again" | 44, 4b and 4c |
+| Removing an outside login: who then needs a recovery is a number without names, and the list goes with the login; somebody removed first and ended after comes back as new where everybody may come | A list to take along; "End them instead" beside it | 44, 4b |
+| Removing an account, an agent, an app, a group or a login in the console leaves the focus on the page's body, and an old row stays after "no such account" | One place in the kit | 44, 4b and 4c |
+| Whoever had only the account that was taken off finds the way out, "I cannot get in", two pages on | A link on the first page | 44, 4b |
+| "Set up by" at an outside login is whoever last changed anything but its title, so an owner who only gives a new secret stands there | The server's address stands above it. Keep who set the server apart | 44, 4c |
+| No test holds that who tried a login is told only to whoever may read the log; the program does | A test is written, by role | 44, 4c |
+| Domains: two apps' makers on one server get the same kind of value, so a record says for which organization it is and not for which app | Name the app too | 42g |
+| Domains: several copies each ask about every domain that is due, and thousands with silent name servers slow the daily look, ten at once | One copy takes each | 42g |
+| Domains: no test notices when two are added at once past the limit without waiting for each other | One test | 42g |
+| Moving over: a new secret for an app that is open to other organizations is given without a word that no ids are kept for their people; the owner's page does not show who had not signed in for 200 days | The note there too | 36e-3 |
+| Moving over: an app that was closed to others less than a day ago is refused with "give people --move once more", which cannot help before that day is over | Say until when | 36e-3 |
+| A double click on what opens a dialog can land on a button in it | The kit holds presses for half a second, as the console for provisioning does | 33g-2 |
