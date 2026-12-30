@@ -988,6 +988,16 @@ fn by_saml(
         if let Some(one) = had.iter().find(is_it) {
             return Ok(one.clone());
         }
+        // A fingerprint of one that is not here is from a list that has changed since. It is said before the version is
+        // held, so it has to say so itself: no certificate failed to read.
+        let pairs = || text.trim().split(':');
+        let is_pair = |two: &str| two.len() == 2 && two.bytes().all(|one| one.is_ascii_hexdigit());
+        if pairs().count() == 32 && pairs().all(is_pair) {
+            return wrong(
+                "It was changed since you read it: this login has no certificate with that fingerprint now. Nothing was changed.",
+                "Read the login again, and send what it shows then, with what is to be added.",
+            );
+        }
         reads(text).or_else(|why| {
             wrong(
                 why,

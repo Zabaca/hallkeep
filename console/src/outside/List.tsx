@@ -8,6 +8,7 @@ import { words as settings } from "../settings/words.ts";
 import { words as area } from "./area.words.ts";
 import { words } from "./Outside.words.ts";
 import { type Login, stageOf, titlesOn } from "./outside.ts";
+import { words as saml } from "./Saml.words.ts";
 import "../kit/RuledList.css";
 
 /** The organization's outside logins, and the way to another. */
@@ -30,7 +31,8 @@ export default function OutsideLogins() {
 const List = ({ logins }: { logins: readonly Login[] }) => {
   const { show } = useOpen();
   const may = useOrganization().may("change_organization");
-  const add = (kind: "google" | "github" | "open_id") => () => show(thingId("new-outside", kind));
+  const add = (kind: "google" | "github" | "open_id" | "saml") => () =>
+    show(thingId("new-outside", kind));
   return (
     <div className="stack">
       <p>{words.list.what}</p>
@@ -61,6 +63,7 @@ const List = ({ logins }: { logins: readonly Login[] }) => {
             <summary>{words.list.more}</summary>
             <div className="buttons">
               <Button onClick={add("open_id")}>{words.list.openId}</Button>
+              <Button onClick={add("saml")}>{saml.list}</Button>
             </div>
           </details>
         </div>

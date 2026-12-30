@@ -170,6 +170,22 @@ pub(crate) fn notes(answer: &Value) -> String {
             "app_is_off" => {
                 format!("Turn it on again with \"hallkeep app change {name} --enabled true\".")
             }
+            "server_missing" => format!(
+                "Give them with \"hallkeep outside-login set {0} --metadata-file FILE\", or --issuer and --sign-in-address with \"set\" and the certificate with \"hallkeep outside-login add-certificate {0} FILE\".",
+                text(answer, "/id")
+            ),
+            "certificate_not_used" => format!(
+                "Compare it with what the other server shows. Once it has signed, take the one from before away with \"hallkeep outside-login remove-certificate {} FINGERPRINT --because replaced\".",
+                text(answer, "/id")
+            ),
+            "certificate_ends" => format!(
+                "Get the new one from whoever looks after that server, and add it with \"hallkeep outside-login add-certificate {} FILE\".",
+                text(answer, "/id")
+            ),
+            "same_key" => format!(
+                "That is usual when a server makes its certificate anew. When somebody else may have the key, \"hallkeep outside-login remove-certificate {} FINGERPRINT --because key-may-be-known\" takes both.",
+                text(answer, "/id")
+            ),
             "link_not_shown" => format!(
                 "If it is lost, make a new one with \"hallkeep invitation send-again {}\".",
                 text(answer, "/id")

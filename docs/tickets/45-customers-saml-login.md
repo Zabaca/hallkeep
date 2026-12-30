@@ -308,6 +308,19 @@ gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer s
 - **The bytes of a few hundred that were taken, against `xmlsec1`:** by hand after the eight hours, with `scripts/compare-saml-nights`. Whoever has the key opens what the run kept, and the script writes down each answer that is taken, mixes more out of those, and wants 300 at least. After fourteen minutes of the fuzzer on a Mac it had 332, and `xmlsec1` had hashed the very bytes of each.
 - What `saml_signed` makes up is text. It signs no assertion with two names or a second statement in it.
 
+## Result of 45i, the console's form and the command
+
+Built 2026-12-29. A company's own server is set up, looked at, changed, tried and removed in the console and by `hallkeep outside-login`, and its certificates come and go there. Nothing turns it on, and both say so.
+
+| | |
+|---|---|
+| Adding | It asks for what stands on the button, and then shows our values: each login has an ID of its own, so there is none before there is the login. Theirs is read from their metadata, which stands there in sentences before it is saved, or typed |
+| Certificates | Each with when it last signed and until when. One more, and one taken away with why. A change is held to the version that was read, so that a list from before takes nothing out |
+| By command | `read` shows what metadata says and saves nothing. `set --metadata-file` saves it. `add-certificate` and `remove-certificate` make the list from the login as they read it |
+| Home | The sentence about a certificate that ends leads to the login's page |
+
+**Not done, or not checked:** no real server was set up from the console; the page of somebody who is no owner, while somebody is connected, was not walked in a browser (the API refuses them there). Who set each certificate and the address is 45g-2's list, which the console does not show.
+
 ## On paper (2026-12-29), agreed
 
 Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.
@@ -475,15 +488,20 @@ It has shown enough when all three targets went through without a find, each too
 
 ### 8. The words
 
-**The form** (console; the API's sentences are the same). Our side first, since most servers show theirs only afterwards:
+**The form** (console; the API's sentences are the same). It is added by its title first, since our values have the login's own ID in them. Then our side, since most servers show theirs only afterwards:
 
 ```
- Add a login: your company's own server, by SAML
+ Add your company's own server, by SAML
 
  For Entra ID, Okta, Google Workspace, Keycloak, AD FS and others. If
  yours can do OpenID Connect too, take that: it changes its keys by itself.
 
- 1. Put these into your server
+ What stands on the button       [ Northwind                            ]
+ [ Add it, turned off ]
+
+ Then, on the login's own page:
+
+ Put these into your server
  Where it adds an app by hand. Many read the first and need nothing else:
    Our metadata          https://login.example.com/outside/saml/0193...   [Copy]
  v It asks for them one at a time
@@ -495,7 +513,7 @@ It has shown enough when all three targets went through without a find, each too
  email address. An address can go to somebody else one day, and whoever
  has it then comes in as the person before them.
 
- 2. Tell Hallkeep about your server
+ Tell Hallkeep about your server
    Its metadata: the link, or the text of the file
                                  [                                      ]
                                  [ Read it ]
@@ -505,9 +523,6 @@ It has shown enough when all three targets went through without a find, each too
    Where people sign in          [                                      ]
      Also called SSO URL or login URL.
    Its certificate               [ -----BEGIN CERTIFICATE-----          ]
-
- What stands on the button?      [ Northwind                            ]
- [ Add it, turned off ]          Nobody can sign in by it yet.
 ```
 
 **After "Read it":** "Read from sso.northwind.example. Nothing is saved yet. It calls itself ... People sign in at ... Look at this address: is it your company's? It signs with one certificate, good until 9 February 2031." It says what is missing where something is: "It takes sign-ins only by POST, which Hallkeep does not send. Look for an address with HTTP-Redirect." The link is read once. Hallkeep never goes back by itself, because whoever changed that page could then come in as anybody.

@@ -425,7 +425,7 @@ fn its_certificate(given: &str) -> Result<Value, Problem> {
 }
 
 /// What is in a file, or on standard input, and may be sent.
-fn in_file(file: &str, flag: &str) -> Result<String, Problem> {
+pub(crate) fn in_file(file: &str, flag: &str) -> Result<String, Problem> {
     let wrong = |why: String| {
         Problem::usage(
             "file_unreadable",
