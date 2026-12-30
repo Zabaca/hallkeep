@@ -20,6 +20,7 @@ export const area: Area = {
   },
   jobs: [
     job(words.signIn, words.signInWords, "signin"),
+    job(words.domains, words.domainsWords, "domains"),
     job(words.lasting, words.lastingWords, "lasting"),
     job(words.agents, words.agentsWords, "agents"),
     job(words.mail, words.mailWords, "mail"),

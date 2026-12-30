@@ -7,7 +7,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
 import { words as lookWords } from "../look/Look.words.ts";
 import { summary } from "../look/look.ts";
-import { lastingNow, signInNow } from "./summaries.ts";
+import { domainsNow, lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
 import "../kit/RuledList.css";
@@ -31,6 +31,7 @@ export default function Settings() {
   const mail = useRead("/mail", {});
   const look = useRead("/look", {});
   const saml = useRead("/saml", {});
+  const domains = useRead("/domains", {});
   // The others are shown without it where it does not come.
   const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
 
@@ -39,6 +40,7 @@ export default function Settings() {
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
+    domains.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
           (() => {
@@ -59,6 +61,13 @@ export default function Settings() {
                 now: signInNow(rules.load.value),
                 unusual: counts.signIn > 0,
                 setBy: byRules,
+              },
+              {
+                id: "setting.domains",
+                title: words.groups.domains,
+                now: domainsNow(domains.load.value),
+                unusual: false,
+                setBy: null,
               },
               {
                 id: "setting.lasting",
@@ -132,7 +141,9 @@ export default function Settings() {
             ? mail.load
             : look.load.state === "failed"
               ? look.load
-              : { state: "loading" };
+              : domains.load.state === "failed"
+                ? domains.load
+                : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

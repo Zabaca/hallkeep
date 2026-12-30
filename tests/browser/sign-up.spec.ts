@@ -230,3 +230,44 @@ test("whoever came in by an outside login alone is led to a way of their own", a
   await page.getByRole("button", { name: "Use your passkey" }).press("Enter");
   await expect(heading(page)).toHaveText("First show that an address is yours");
 });
+
+test("of two that let an address join by its domain one is chosen by keyboard", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await letPeopleSignUp(hallkeep, page);
+  const customers = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/wiki/customers`;
+  for (const title of ["Lakeside Bakery", "Harbor Books"]) {
+    const made = await page.request.post(customers, {
+      headers: { origin: hallkeep.address },
+      data: { title, owner: "boss@example.net" },
+    });
+    expect(made.ok(), await made.text()).toBe(true);
+  }
+  await hallkeep.database`INSERT INTO domains (organization_id, domain, value, added_at, seen_at, joins)
+    SELECT id, 'lakeside.example', 'v', now(), now(), true FROM organizations
+    WHERE title IN ('Lakeside Bakery', 'Harbor Books')`;
+  await page.context().clearCookies();
+
+  const noa = "noa@lakeside.example";
+  await page.goto(app.address);
+  await page.getByRole("link", { name: "Sign up" }).press("Enter");
+  await page.getByLabel("Your email address").fill(noa);
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Look at your email");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(noa));
+  await page.keyboard.press("Enter");
+
+  await expect(heading(page)).toHaveText("Which one do you join?");
+  await looksRight(page, "which");
+  await byKeyboard(page, "which");
+  await page.getByRole("link", { name: "Harbor Books" }).press("Enter");
+  await expect(heading(page)).toHaveText("What are you called?");
+  await expect(page.getByText("Your address is at a domain of Harbor Books")).toBeVisible();
+  await looksRight(page, "by-domain");
+});

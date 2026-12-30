@@ -4,6 +4,8 @@ export const words = {
   setting: "Setting",
   signIn: "Change how people sign in",
   signInWords: "sign in passkey password second step rules security",
+  domains: "Add your domain",
+  domainsWords: "domain dns txt record join invitation prove",
   lasting: "Change how long a sign-in lasts",
   lastingWords: "session timeout idle logout",
   agents: "Change whether agents wait for a person",

@@ -31,7 +31,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.goto(`${home}/settings`);
   await expect(title(page)).toHaveText("Everything here is as usual");
   const list = page.getByRole("list", { name: "Settings" });
-  await expect(list.getByRole("button")).toHaveCount(7);
+  await expect(list.getByRole("button")).toHaveCount(8);
   await expect(list).toContainText("With a passkey or a password, and a second step");
   await shown(page, "walk-settings");
 
@@ -324,4 +324,45 @@ pictures(async ({ look }) => {
   await look("settings", "/settings");
   await look("settings-signin", "/settings?open=setting.signin");
   await look("settings-mail", "/settings?open=setting.mail");
+});
+
+test("a domain is added, proven, lets people join and is removed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings`);
+  const list = page.getByRole("list", { name: "Settings" });
+  await expect(list).toContainText("None added");
+  await list.getByRole("button", { name: /Your domains/ }).click();
+  await page.getByLabel("Domain", { exact: true }).fill("Lakeside.Example");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(beside(page)).toContainText("_hallkeep.lakeside.example");
+  await expect(beside(page)).toContainText(/hallkeep-domain=[^/]+\/[0-9a-f]{32}/);
+  await expect(beside(page)).toContainText("Not looked at yet.");
+  await expect(list).toContainText("1 added, none proven");
+  // The name is one that nobody holds, so whatever answers, it is not proven.
+  await page.getByRole("button", { name: "Check lakeside.example now" }).click();
+  await expect(beside(page)).toContainText("Not proven.");
+  await shown(page, "walk-domain-added");
+
+  await hallkeep.database`UPDATE domains SET found = 'here', seen_at = now(), told_proven = true`;
+  await page.reload();
+  await expect(beside(page)).toContainText("Proven. The record was there");
+  await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();
+  await expect(beside(page)).toContainText("can join without being invited.");
+  await shown(page, "walk-domain-joins");
+  await page.getByRole("button", { name: "Stop letting people at lakeside.example join" }).click();
+  await expect(
+    page.getByRole("button", { name: "Let people at lakeside.example join" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove lakeside.example" }).click();
+  const asked = page.getByRole("alertdialog");
+  await expect(asked).toContainText("Whoever joined by it stays.");
+  await asked.getByRole("button", { name: "Remove lakeside.example" }).click();
+  await expect(beside(page)).toContainText("No domain yet.");
+  await expect(list).toContainText("None added");
 });

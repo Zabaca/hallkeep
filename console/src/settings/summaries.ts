@@ -13,5 +13,8 @@ export const lasts = (minutes: number): string => {
 export const signInNow = (rules: Rules): string =>
   words.signInNow(ways(rules.methods), rules.second_step);
 
+export const domainsNow = (all: { items: readonly { proven: boolean }[] }): string =>
+  words.domainsNow(all.items.length, all.items.filter((one) => one.proven).length);
+
 export const lastingNow = (rules: Rules): string =>
   words.lastingNow(lasts(rules.longest_hours * 60), lasts(rules.idle_minutes));

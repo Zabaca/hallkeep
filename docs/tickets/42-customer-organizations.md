@@ -134,7 +134,7 @@ A record `_hallkeep.<domain>` in TXT with a value of the organization's own; loo
 
 Where this differs from what is above, this is newer.
 
-1. **An admin of a customer,** under Sign-in, "Your domains", adds `lakeside.example`. The page gives one TXT record to set, `_hallkeep.lakeside.example` with a value of this organization's own that names the server, and "Check now". Refused: an address, a whole ending such as `co.uk`, and every domain of the large mail services, of the list of throwaway domains and of the operator's lines, and what is under one of those.
+1. **An admin of a customer,** under Settings, "Your domains", adds `lakeside.example`. The page gives one TXT record to set, `_hallkeep.lakeside.example` with a value of this organization's own that names the server, and "Check now". Refused: an address, a whole ending such as `co.uk`, and every domain of the large mail services, of the list of throwaway domains and of the operator's lines, and what is under one of those.
 2. **Found, it reads "Proven", with the day it was last seen.** Not found, it says which: no record there, only other values, or the name server did not answer.
 3. **Then, and only if they say so,** "People with an address there can join without being invited", off until turned on. It takes a fresh sign-in, and an agent waits. The log has each: added, proven, joining on or off, the record gone, the domain removed.
 4. **What it changes:** somebody who signs up at the app with a shown address at the domain comes into this organization, at once. It goes around the yes and nothing else: not around "ended there", the limits, or the maker's domains. It opens no sign-up: where the maker has it off, nobody new comes. Invited, known and belonging there already go as now.
@@ -144,7 +144,7 @@ Where this differs from what is above, this is newer.
 8. **The library: `hickory-resolver` 0.26.4** (MIT or Apache-2.0), without its defaults: no DNSSEC, no DNS over HTTPS or QUIC, no cache. It brings 13 crates that are not here yet, about 75,000 lines. `simple-dns` (MIT, one crate) only reads and writes messages, so ids, ports, TCP and time limits would be our own code: not that.
 9. **Kept:** one table (0090) by organization and domain: the value, when last seen, whether it lets join. It is removed with its organization. R73: nobody comes in by a domain that is not proven now, is another organization's, another app's, or where the organization did not say so.
 
-**In two parts, each of which can go to `main` alone.** **42g-1 proves a domain:** 0090 with the whole table, the four routes (list, add, check, remove), the daily look, and the log's words in the API and the console. Nothing is let in by it, so nothing of point 4 or R73 is there yet, and the lock of point 3 has nothing to lock. **42g-2 joins through it:** point 3's setting, the sign-up page that asks which one, and R73. **42g-3 is the console's "Your domains"** under Sign-in.
+**In two parts, each of which can go to `main` alone.** **42g-1 proves a domain:** 0090 with the whole table, the four routes (list, add, check, remove), the daily look, and the log's words in the API and the console. Nothing is let in by it, so nothing of point 4 or R73 is there yet, and the lock of point 3 has nothing to lock. **42g-2 joins through it:** point 3's setting, the sign-up page that asks which one, and R73. **42g-3 is the console's "Your domains",** a line of its own under Settings.
 
 ##### Result of 42g-1 (2026-12-29)
 
@@ -162,6 +162,11 @@ Where this differs from what is above, this is newer.
 - **Who goes elsewhere first:** whoever is invited where the app takes people in, and whoever came through an organization that the app named, go as before.
 - **From the readers of 42g-1:** the record's value names the server that asks (`hallkeep-domain=<host>/<number>`); a look that had no answer is due again after an hour; the machine's name servers are read at each look; what was found is kept only while the domain has the value that was looked for; a key for some apps begins no look.
 - **Left:** two makers on one server can still hand each other's value to a customer, since it names no app. Several copies each ask about every domain that is due. A name server that is silent for thousands of domains slows the daily look, which asks 10 at once.
+
+##### Result of 42g-3 (2026-12-29)
+
+- **Settings has a line "Your domains"**, and the box that finds things has "Add your domain". For each domain: what is known of its record in words, the record to copy, "Check now", letting people at it join or no longer, and "Remove", which asks first.
+- Whoever only reads the settings sees the list and the records, and no button.
 
 ### 6. The cut
 
