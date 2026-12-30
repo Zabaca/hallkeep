@@ -46,12 +46,12 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let agreed = store
         .agree_to_accounts(by, &Ref::Id(side.app), &[whom], now())
         .await;
-    walk.did("agree_to_accounts", agreed).await;
+    walk.did("answer yes", agreed).await;
     let whom = waits(walk.fixture, side).await;
     let said = store
         .say_not_theirs(by, &Ref::Id(side.app), whom, now())
         .await;
-    walk.did("say_not_theirs", said).await;
+    walk.did("answer not theirs", said).await;
 }
 
 /// Refusal R26. Whose an account in an app is, an agent does not say, also where agents do everything else at once. It

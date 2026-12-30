@@ -121,6 +121,22 @@ signed = "both"                    # Also "answer" or "assertion", which is what
 answers_anyway = false             # Whether people get in also where it asks for more than they have.
 another_account = false            # With true, its people are its own, whichever other app has its id.
 
+# How Hallkeep looks after the accounts that people have in the app (SCIM). It has to be connected first, by
+# hand, since that takes a token that the app makes, and no file has one. Without this table all of it stays.
+[apps.notes.provisioning]
+address = "https://notes.example.com/scim/v2"   # Where it is connected. A file cannot move it.
+closing = "deactivate"             # Or "delete", for good, with whatever the app deletes along with it.
+puts_right = false                 # Whether what differs at night is put right, and not only shown.
+# How this app does what the standard leaves open. As below it is with most.
+external_ids = "kept"              # What becomes of our id for an account: also "kept_as_made", "not_kept".
+keeps_user_name = true             # Whether it keeps the user name that it is sent.
+finds_by_external_id = true        # Whether it finds an account by our id.
+finds_by_address = "standard"      # Also "email", a name of its own for the address, or "never".
+changes = "patch"                  # How it is told a change: also "patch_together" or "put".
+closed_holds_address = true        # Whether a deactivated account still holds its address.
+groups = true                      # Whether it has groups that could be filled from here.
+plain_json = false                 # Whether it wants application/json.
+
 # The first and last name of somebody who belongs here, by their address or their id, for apps that
 # want the two. Nobody is added or removed by this. "" takes one away.
 [people."ada@example.com"]

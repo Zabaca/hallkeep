@@ -33,7 +33,7 @@ fn known<T>(read: Option<T>) -> Result<T> {
     read.ok_or_else(|| Failure::Fault.into())
 }
 
-fn connection(row: &PgRow) -> Result<Connection> {
+pub(crate) fn connection(row: &PgRow) -> Result<Connection> {
     let ways: Value = row.try_get("ways")?;
     Ok(Connection {
         address: row.try_get("address")?,
@@ -122,55 +122,7 @@ impl Provisioning for Store {
         change: &ConnectionChange,
     ) -> Result<ProvisionedApp> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
-            let id = tx.hold_app(app).await?;
-            expected(version, tx.app_version(id).await?)?;
-            let was = tx.provisioned(id).await?;
-            // The token is for the host, so it is kept where only the path is another.
-            let had = tx.own_connection(id).await?.map(|had| had.token);
-            let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
-            // Two are never connected at once: every change holds the organization first, in all copies of the program.
-            tx.is_alone_at(id, &becomes.address).await?;
-            let mut known = 0;
-            let was_own = was.as_ref().is_some_and(|was| was.own_workspace);
-            // Whether nights put right is nothing that anybody was shown.
-            let shown = |of: &Connection| Connection {
-                puts_right: false,
-                ..of.clone()
-            };
-            let is_another = change.token.is_some()
-                || was
-                    .as_ref()
-                    .is_some_and(|was| shown(&was.connection) != shown(&becomes));
-            if let Some(was) = was {
-                if changes.is_empty() {
-                    return Ok((tx, was));
-                }
-                // An id from there is somebody else's here.
-                if was.connection.is_elsewhere(&becomes) {
-                    known = tx.forget_connection(id).await?.known;
-                    changes.extend(forgotten(known));
-                }
-            }
-            tx.save_connection(id, &becomes, change.token.as_ref().or(had.as_ref()))
-                .await?;
-            if is_another {
-                tx.take_yeses_back(id).await?;
-            }
-            // One that had stopped can go on, and has much to catch up with.
-            tx.begin_finds(tx.organization(), Some(id), None).await?;
-            tx.count_app_change(id).await?;
-            let is = tx.provisioned(id).await?;
-            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
-            if was_own && !is.own_workspace {
-                changes.extend(whose_workspace(None, is.connection.closing));
-            }
-            let app = is.app.clone();
-            tx.record(by.actor(), &Event::AppChanged { app, changes })
-                .await?;
-            let is = ProvisionedApp {
-                forgotten: known,
-                ..is
-            };
+            let is = tx.change_connection(by, app, version, change).await?;
             Ok((tx, is))
         })
         .await
@@ -493,6 +445,66 @@ impl Tx<InOrganization> {
             })
         };
         row.as_ref().map(read).transpose()
+    }
+
+    /// Changes how an app is connected, or connects it, and writes that down. A file does it as the change by itself.
+    pub(crate) async fn change_connection(
+        &mut self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &ConnectionChange,
+    ) -> Result<ProvisionedApp> {
+        let id = self.hold_app(app).await?;
+        expected(version, self.app_version(id).await?)?;
+        let was = self.provisioned(id).await?;
+        // The token is for the host, so it is kept where only the path is another.
+        let had = self.own_connection(id).await?.map(|had| had.token);
+        let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
+        // Two are never connected at once: every change holds the organization first, in all copies of the program.
+        self.is_alone_at(id, &becomes.address).await?;
+        let mut known = 0;
+        let was_own = was.as_ref().is_some_and(|was| was.own_workspace);
+        // Whether nights put right is nothing that anybody was shown.
+        let shown = |of: &Connection| Connection {
+            puts_right: false,
+            ..of.clone()
+        };
+        let is_another = change.token.is_some()
+            || was
+                .as_ref()
+                .is_some_and(|was| shown(&was.connection) != shown(&becomes));
+        if let Some(was) = was {
+            if changes.is_empty() {
+                return Ok(was);
+            }
+            // An id from there is somebody else's here.
+            if was.connection.is_elsewhere(&becomes) {
+                known = self.forget_connection(id).await?.known;
+                changes.extend(forgotten(known));
+            }
+        }
+        self.save_connection(id, &becomes, change.token.as_ref().or(had.as_ref()))
+            .await?;
+        if is_another {
+            self.take_yeses_back(id).await?;
+        }
+        // One that had stopped can go on, and has much to catch up with.
+        self.begin_finds(self.organization(), Some(id), None)
+            .await?;
+        self.count_app_change(id).await?;
+        let is = self.provisioned(id).await?;
+        let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+        if was_own && !is.own_workspace {
+            changes.extend(whose_workspace(None, is.connection.closing));
+        }
+        let app = is.app.clone();
+        self.record(by.actor(), &Event::AppChanged { app, changes })
+            .await?;
+        Ok(ProvisionedApp {
+            forgotten: known,
+            ..is
+        })
     }
 
     /// [`ProvisioningFailure::SamePlace`] when another app of the organization is connected there.

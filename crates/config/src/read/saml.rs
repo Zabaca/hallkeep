@@ -117,7 +117,7 @@ impl Reader<'_> {
     }
 
     /// One of the words that there are for something.
-    fn word<T: Copy>(
+    pub(super) fn word<T: Copy>(
         &mut self,
         part: &mut Part<'_>,
         name: &str,
