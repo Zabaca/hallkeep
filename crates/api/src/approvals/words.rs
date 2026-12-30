@@ -264,6 +264,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
                 YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
                 YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+                YesTo::NotTheirs => format!("Say which account is not that of {whose} in {app}"),
             }
         }
         Event::SamlPersonIdChanged {
@@ -1382,6 +1383,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::TurnOff => format!("Close the account of {whose} in the app {app}."),
                 YesTo::Delete => format!(
                     "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back."
+                ),
+                YesTo::NotTheirs => format!(
+                    "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
                 ),
             };
             if beside.is_empty() {
@@ -3581,6 +3585,10 @@ mod tests {
             (
                 answered(YesTo::TurnOff, None, &[called("Kim")]),
                 "Close the account of \"Robin\" in the app \"Wiki\" (wiki). It has an address in it that is that of \"Kim\" here.",
+            ),
+            (
+                answered(YesTo::NotTheirs, None, &[]),
+                "Say that an account in the app \"Wiki\" (wiki) is not that of \"Robin\". It stays there as it is, also when \"Robin\" leaves.",
             ),
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));

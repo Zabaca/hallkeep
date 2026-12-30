@@ -1047,9 +1047,12 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
-                ("is left alone", "are left alone")
-            }
+            Kind::Asks
+            | Kind::AddressTaken
+            | Kind::NotTold
+            | Kind::Stays
+            | Kind::OfOthers
+            | Kind::OfNobody => ("is left alone", "are left alone"),
         };
         count(usize::try_from(*many).unwrap_or(usize::MAX), one, more)
     });
@@ -1627,6 +1630,9 @@ pub fn did(event: &Event) -> String {
                 },
                 YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
                 YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+                YesTo::NotTheirs => {
+                    format!("said that an account in {app} is not that of {whose}")
+                }
             }
         }
         // 10b

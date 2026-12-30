@@ -808,6 +808,10 @@ impl<'a> Work<'a> {
                 let (_, shares) = tx.change_saml(by, &Ref::Id(id), None, &change).await?;
                 self.shares.extend(shares);
             }
+            Step::ChangeProvisioning(id, change) => {
+                // Apart, as for a look.
+                Box::pin(tx.change_connection(by, &Ref::Id(id), None, &change)).await?;
+            }
             Step::ChangeAppRole(app, id, change) => {
                 let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
                 let was = was.ok_or(missing(Thing::Role))?;

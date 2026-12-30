@@ -100,7 +100,7 @@ pub enum ProvisioningCommand {
         /// The app's short name or id
         app: String,
         /// Only one kind, as the numbers count them: asks, delete, delete_at_once, make, match, change, turn_off,
-        /// fits, not_told, stays, of_others or of_nobody
+        /// fits, not_told, address_taken, stays, of_others or of_nobody
         #[arg(long, value_name = "KIND")]
         kind: Option<String>,
         /// The id of a preview. Without it, the last one
@@ -685,6 +685,11 @@ const KINDS: &[(&str, &str, &str)] = &[
         "not_told",
         "Not told of, having shown no address",
         "nothing is done: they have not shown that the address is theirs",
+    ),
+    (
+        "address_taken",
+        "Address taken by an account that is not theirs",
+        "nothing is done: an account that is not theirs has their address. Give it its own address in the app, or them another one here",
     ),
     (
         "stays",

@@ -512,12 +512,39 @@ pub fn of_saml(tells: &Tells, is_done: bool) -> Vec<Note> {
     about.chain(anyway).collect()
 }
 
+/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is.
+pub fn of_accounts(tells: &Tells) -> Option<Note> {
+    let deletes = tells.changes.iter().filter(|entry| {
+        let mut changes = entry.changes.iter();
+        entry.kind == Kind::App
+            && changes.any(|one| one.field == "provisioning.closing" && one.to == "delete")
+    });
+    let apps: Vec<_> = deletes
+        .map(|entry| called(&entry.title, &entry.name))
+        .collect();
+    (!apps.is_empty()).then(|| {
+        Note::new(
+            "accounts_deleted",
+            format!(
+                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back.",
+                first_of(&apps)
+            ),
+            "To have them turned off, which can be undone, write closing = \"deactivate\".",
+        )
+    })
+}
+
 fn names(names: &[String]) -> String {
     if names.is_empty() {
         "There are none yet.".to_owned()
     } else {
         format!("There are: {}.", each_named(names).join(", "))
     }
+}
+
+/// The short name of the app that a place such as `apps.wiki.provisioning` is about. No short name has a dot.
+fn app_of(at: &str) -> &str {
+    at.split('.').nth(1).unwrap_or_default()
 }
 
 /// Something in the file that does not fit what is there.
@@ -678,6 +705,22 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "An app without a secret has nothing but PKCE to show that it is the one that asked.".to_owned(),
             "Leave pkce_required out, or make it true.".to_owned(),
         ),
+        Misfit::NotProvisioned => {
+            let app = app_of(&fault.at);
+            (
+                Code::AppNotProvisioned,
+                "Hallkeep does not look after the accounts in this app yet. A file cannot begin it: that takes a token, which goes into no file.".to_owned(),
+                format!("First plan and apply the file without [{}]. Then connect the app with \"PATCH /api/v1/organizations/{{organization}}/apps/{app}/provisioning\", with the address and a token that the app gives for SCIM. Then plan and apply the file with that table.", fault.at),
+            )
+        }
+        Misfit::ProvisionedElsewhere(is) => {
+            let app = app_of(&fault.at);
+            (
+                Code::ValueWrong,
+                format!("The app is connected at {}. A file cannot move it to another address: that takes the token once more, and what is known of the accounts there is forgotten.", quoted(&is)),
+                format!("Write the address that is there, or leave the line out. To move the app, use \"PATCH /api/v1/organizations/{{organization}}/apps/{app}/provisioning\" with the address and the token, and then write that address here."),
+            )
+        }
         Misfit::NotOpenHere => (
             Code::NotOpenHere,
             "The app is closed to its own organization, so nobody here can be given access.".to_owned(),

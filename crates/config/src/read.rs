@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress};
 use hallkeep_core::{
     AppId, At, Effort, Holder, MOST_SIGN_UP_DOMAINS, MembershipId, Method, NoAddress, Role,
     RulesChange, SamlCertificate, SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted,
     WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedLook,
-    WantedOpenedApp, WantedOrganization, WantedPerson, WantedRole, WantedRules, WantedSaml,
-    WantedSignUp, Who, mail_address,
+    WantedOpenedApp, WantedOrganization, WantedPerson, WantedProvisioning, WantedRole, WantedRules,
+    WantedSaml, WantedSignUp, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -1156,6 +1157,8 @@ impl<'t> Reader<'t> {
         let saml = self.saml(name, &mut part, by_template);
         let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
         let front_check = front_check.map(|part| self.front_check(name, part));
+        let provisioning = self.table(&mut part, "provisioning", "apps.*.provisioning");
+        let provisioning = provisioning.map(|part| Box::new(self.provisioning(part)));
         let public = self.flag(&mut part, "public");
         let is_public = public.as_ref().is_some_and(|public| public.is);
         let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
@@ -1240,6 +1243,7 @@ impl<'t> Reader<'t> {
             sign_up: self.sign_up(&mut part),
             front_check,
             saml,
+            provisioning,
             of_template,
             template: None,
         };
@@ -1439,6 +1443,51 @@ impl<'t> Reader<'t> {
             proxy_key: None,
             unknown_key: [0; 32],
         }
+    }
+
+    fn provisioning(&mut self, mut part: Part<'_>) -> WantedProvisioning {
+        if let Some((spot, _)) = part.left.remove("token") {
+            self.fault(
+                spot,
+                &within(&part.at, "token"),
+                Code::SecretInFile,
+                "The token of an app goes into no file: a file is read by others and kept for long.",
+                "Take it out, and give it to Hallkeep where you connect the app. If anyone else has seen this file, make a new token at the app.",
+            );
+        }
+        let address = self.may(&mut part, "address", |reader, at, spot, value| {
+            let is = reader.text(at, spot, value)?.trim().to_owned();
+            Some(At { spot, is })
+        });
+        let flag = |reader: &mut Self, part: &mut Part<'_>, name: &str| {
+            reader.flag(part, name).map(|flag| flag.is)
+        };
+        let wanted = WantedProvisioning {
+            spot: part.spot,
+            address,
+            closing: self.word(&mut part, "closing", Closing::ALL, Closing::as_str),
+            puts_right: flag(self, &mut part, "puts_right"),
+            external_ids: self.word(
+                &mut part,
+                "external_ids",
+                ExternalIds::ALL,
+                ExternalIds::as_str,
+            ),
+            keeps_user_name: flag(self, &mut part, "keeps_user_name"),
+            finds_by_external_id: flag(self, &mut part, "finds_by_external_id"),
+            finds_by_address: self.word(
+                &mut part,
+                "finds_by_address",
+                FindsByAddress::ALL,
+                FindsByAddress::as_str,
+            ),
+            changes: self.word(&mut part, "changes", Changes::ALL, Changes::as_str),
+            closed_holds_address: flag(self, &mut part, "closed_holds_address"),
+            groups: flag(self, &mut part, "groups"),
+            plain_json: flag(self, &mut part, "plain_json"),
+        };
+        self.done(part);
+        wanted
     }
 
     /// Where a secret is kept. Only that is read, here and on the server.

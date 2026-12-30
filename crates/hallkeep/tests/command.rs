@@ -3173,7 +3173,10 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
         said.contains("does not look after the accounts in Notes"),
         "{said}"
     );
-    assert!(said.contains("stay as they are"), "{said}");
+    assert!(
+        said.contains("One App account that was looked after stays as it is"),
+        "{said}"
+    );
 }
 
 /// Says yes to what waits, on the page that the command names.

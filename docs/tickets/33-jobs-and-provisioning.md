@@ -652,7 +652,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
+- A stranger's account with an old number is asked about for as long as it is open, or until somebody says that it is not theirs (33e-1d, second half).
 - Where it cannot be told whether an account is still used, a yes can still give it to somebody else here. Whoever is asked is told to look first (33e-1d).
 - A yes to the question of whoever left can turn off an account that somebody here is asked about. That can be undone in the app.
 
@@ -677,7 +677,46 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
-- "It is not theirs" is the second half.
+
+## Result of 33e-1d, second half
+
+**There is:** POST `/apps/{app}/provisioning/waiting/not-theirs` with `person` and `read`. Somebody says of the one account in a question that it is not this person's. The question is over, nothing is done in the app, and the log has who said it.
+
+**Decided here**
+
+- **It is offered wherever the question names one account** (`may_say_not_theirs`), also where no yes is taken, and also while somebody still uses the account: it takes nothing from them. A question about several accounts has no such answer.
+- **It takes the role that a yes to the same question takes,** and is said of the question as it was read. An agent's word waits for a person.
+- **What pointed to them then is kept with it** (`not_theirs`, migration 0088): our id, and each address and name of theirs in the account. The hourly look, the list of each night and the preview ask anew only when something else points to them. Then a person is always asked, also where it is our id, which otherwise needs no word.
+- **The account counts as known for them no more,** and is not closed when they leave. Whose it was stays known (`accounts_once_known`), so they are named when it goes to somebody else.
+- **As long as it has their address, no other one is made for them.** An app would refuse the second one, or have two with one address. The preview counts them under a kind of their own, `address_taken`, and says what to do.
+- **A later yes takes it back,** by name or to a whole preview. So does an account that the app has just made for them with the same id.
+- **It goes with the connection:** at another place the same id can be another account.
+- **A preview from before is old for a yes that covers such an account.** Each line keeps what was said of that person's accounts when it was worked out. When that is no longer the same, the yes to its part is refused and the app is read again. Whoever only waited is not asked the same again by it. A line of a later preview says that somebody had said so (`said_not_theirs`), since a yes to it takes that back.
+- **The word on a workspace goes as far as the role of whoever says it.** After an admin's word a person is still asked about the account of an owner, or of somebody who was one when they left (`said_by_owner`, in 0088 too). `closed_when_said` counts for whoever reads it, and `waiting_for_owner` says how many wait for an owner, also in the answer to the word. An owner can say it on top, with how many that closes, and until then a note says that it does not count for owners.
+- **What an app calls somebody by an address is named among what stays of them** after their name is taken out, also where it is only the id of an account that is not theirs, or that was theirs once.
+- **What the app shows at the last read before an account is deleted counts.** Where it went to somebody else after the yes, it stays and a person is asked anew.
+- **A token goes with its address, or with the version that was read.** Alone it is refused, and the refusal names the address that is kept.
+- **It outlasts their name.** Once somebody's name is taken out, the word stays, without the addresses and names that are not kept as theirs anyway. Without it an account with our id would count as theirs again, and be closed.
+- **A connection that was changed since it was read is not tried** (`version_old`). Before, that was seen only when it was saved.
+- **A preview says when its deletions had their yes** (`deletions_agreed_at`), which is a yes of its own.
+- **What a yes would mean is said right after the first yes to a preview.** The preview's own word on who should have an account counts until somebody has been looked at.
+- **Whoever allows an agent's word on a workspace reads that nothing brings back what is deleted,** where the app deletes (`provisioning.deletes` in the log, in the place of `provisioning.closes`).
+
+**The words for the console and the command (33g, 33e-2):**
+
+- The answer: "It is not theirs". Before it is sent: "Nothing is done in {app}. The account stays there as it is, also when {person} leaves. You are asked again only when something else in it points to {person}."
+- Where it has their address, besides: "No other account is made for {person} as long as this one has their address."
+- The kind `address_taken`: "Their address is taken by an account that is not theirs". What to do: "Give the account its own address in {app}, or {person} another one here."
+- Whoever may not say it reads whose role it takes (`needs_role`), as with a yes.
+
+**Tried:** 21 guards were taken out one at a time. 16 made a test fail, for four there is a test now, and one did nothing and is gone.
+
+**Known**
+
+- When our id newly appears in such an account, the reason says that nothing but an address leads to it.
+- An app that gives the id out again for an account with the same address of theirs is not asked about.
+- Of more than 50 such accounts of one person, the first are asked about again.
+- An account that goes to somebody else in the app after the last read, right as it is deleted, is still deleted.
 
 ## Result of 33g-1
 
@@ -748,7 +787,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - **A token with a secret of Hallkeep's own in it is refused** before anything is sent, such as a key from the file that keeps it.
 - **A new token says where it goes:** `change` with `--new-token` or `--token-file` takes `--address`, or `--if-version`, and else names the address that is kept, before it asks for the token.
-- **The deletions are offered after the other yes only.** `agree --deletions` before it says so. Once their yes is said, `preview` offers them no more: that reads `deletions_agreed_at`, which comes with 33e-3 and until then is never there.
+- **The deletions are offered after the other yes only.** `agree --deletions` before it says so. Once their yes is said, `preview` offers them no more: that reads `deletions_agreed_at`.
 - At the prompt, an empty line is not the end, and whatever is typed after the line is thrown away.
 
 **Tried:** the command test runs connect to remove against an app on this machine, with a person allowing what waits. The prompt for the token was tried in a terminal: nothing shown, 3,000 bytes whole, Ctrl-C gives up, and the terminal is as it was.
@@ -756,4 +795,22 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - A `lines` or `waiting` list says no reason why somebody is asked about: the API keeps that with the account, and gives a key neither. A person who allows a key's yes is shown the account.
-- The API says "1 App accounts that were looked after" (`accounts_stay`). The words are its own, and are left to whoever next works on that file.
+
+## Result of 33e-3
+
+**There is:** the table `[apps.NAME.provisioning]` in a file, with `address`, `closing`, `puts_right` and the eight ways beside them. A plan shows what changes in it, an apply does it as the API's change does, and an export writes it for each app that is connected.
+
+**Decided here**
+
+- **A file connects no app and moves none.** Either takes the app's token, which goes into no file and no plan. Where the app is not connected (`app_not_provisioned`), or connected at another address, the plan as a whole is refused at that line and says what to do. The order for a new installation stands in the guide: apply without the table, connect the app, apply with it.
+- **The address is held against the one of the connection letter by letter.** It is there so that a file for one place changes nothing at another.
+- **What is not said stays,** and a missing table changes nothing, with `--allow-remove` too.
+- **The yeses are not in a file:** whose the workspace is, a preview, who waits, and what is not theirs. Each is said by somebody who has looked.
+- **An agent's plan waits for a person where the same change by itself does,** decided at the same place.
+- **A plan that begins to delete accounts says so** in a note (`accounts_deleted`).
+- **A `token` in the table is refused without showing it** (`secret_in_file`).
+- **An export that is read back changes nothing.** It has no token, and a line beside the table says where that is given.
+
+**Known**
+
+- A preview by hand that somebody is looking at is gone after a plan that changes the connection, as after the API's change.

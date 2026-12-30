@@ -80,6 +80,13 @@ pub const SOURCES: &[&str] = &[
     "roles",
 ];
 pub const SIGNED: &[&str] = &["both", "answer", "assertion"];
+pub const CLOSINGS: &[&str] = &["deactivate", "delete"];
+pub const EXTERNAL_IDS: &[&str] = &["kept", "kept_as_made", "not_kept"];
+pub const FINDS_BY_ADDRESS: &[&str] = &["standard", "email", "never"];
+pub const CHANGES: &[&str] = &["patch", "patch_together", "put"];
+
+/// How long the address can be at which an app is connected, as the API has it.
+pub const LONGEST_ADDRESS: usize = 2000;
 
 const RENAMED: &str = "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.";
 
@@ -337,6 +344,72 @@ pub const SECTIONS: &[Section] = &[
                 "saml",
                 Takes::Table,
                 "How an app uses SAML. Nothing of OpenID Connect and no front check goes with it, and an app never goes from the one to the other. A template of an app that uses SAML goes with it: what is said here counts before the template.",
+            ),
+            setting(
+                "provisioning",
+                Takes::Table,
+                "How Hallkeep looks after the accounts that people have in the app (SCIM). The app has to be connected first, which no file does.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*.provisioning",
+        what: "How Hallkeep looks after the accounts that people have in the app. A file changes this for an app that is connected. It connects none, since that takes a token, and no file has one.",
+        settings: &[
+            setting(
+                "address",
+                Takes::Text(LONGEST_ADDRESS),
+                "Where the app is connected. It only says which connection this is for: with another address than the one that is there, the file is refused.",
+            ),
+            setting(
+                "closing",
+                Takes::One(CLOSINGS),
+                "What is done with an account that somebody should no longer have. With \"delete\" it is deleted, with whatever the app deletes along with it.",
+            ),
+            setting(
+                "puts_right",
+                Takes::Flag,
+                "Whether what is found to differ in the app at night is put right, and not only shown.",
+            ),
+            setting(
+                "external_ids",
+                Takes::One(EXTERNAL_IDS),
+                "What becomes of externalId, the id that Hallkeep gives an account there.",
+            ),
+            setting(
+                "keeps_user_name",
+                Takes::Flag,
+                "Whether the app keeps the user name that it is sent.",
+            ),
+            setting(
+                "finds_by_external_id",
+                Takes::Flag,
+                "Whether it finds an account by externalId.",
+            ),
+            setting(
+                "finds_by_address",
+                Takes::One(FINDS_BY_ADDRESS),
+                "How it finds an account by its address: by emails.value, by a name of its own (email), or not at all.",
+            ),
+            setting(
+                "changes",
+                Takes::One(CHANGES),
+                "How it is told a change of an account: by PATCH with a part for each field, by PATCH with all in one, or by PUT.",
+            ),
+            setting(
+                "closed_holds_address",
+                Takes::Flag,
+                "Whether a deactivated account still holds its address there.",
+            ),
+            setting(
+                "groups",
+                Takes::Flag,
+                "Whether it has groups that could be filled from here.",
+            ),
+            setting(
+                "plain_json",
+                Takes::Flag,
+                "Whether it wants application/json, and not application/scim+json.",
             ),
         ],
     },
@@ -693,6 +766,44 @@ pub const COVERED: &[(&str, &str)] = &[
     ),
     ("end_front_check", "apps.*.front_check"),
     ("new_proxy_key", "apps.*.front_check.proxy_key"),
+    ("change_provisioning.address", "apps.*.provisioning.address"),
+    ("change_provisioning.closing", "apps.*.provisioning.closing"),
+    (
+        "change_provisioning.puts_right",
+        "apps.*.provisioning.puts_right",
+    ),
+    (
+        "change_provisioning.ways.external_ids",
+        "apps.*.provisioning.external_ids",
+    ),
+    (
+        "change_provisioning.ways.keeps_user_name",
+        "apps.*.provisioning.keeps_user_name",
+    ),
+    (
+        "change_provisioning.ways.finds_by_external_id",
+        "apps.*.provisioning.finds_by_external_id",
+    ),
+    (
+        "change_provisioning.ways.finds_by_address",
+        "apps.*.provisioning.finds_by_address",
+    ),
+    (
+        "change_provisioning.ways.changes",
+        "apps.*.provisioning.changes",
+    ),
+    (
+        "change_provisioning.ways.closed_holds_address",
+        "apps.*.provisioning.closed_holds_address",
+    ),
+    (
+        "change_provisioning.ways.groups",
+        "apps.*.provisioning.groups",
+    ),
+    (
+        "change_provisioning.ways.plain_json",
+        "apps.*.provisioning.plain_json",
+    ),
     ("change_look.colour", "organization.look.colour"),
     ("change_look.line", "organization.look.line"),
     ("change_look.help_address", "organization.look.help_address"),
@@ -754,8 +865,8 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("end_saml_key", "It ends for good, and is done once."),
     ("read_saml_metadata", "It only looks."),
     (
-        "change_provisioning",
-        "It takes a token that the app is tried with at once, so it is done by hand.",
+        "change_provisioning.token",
+        "It is a secret that Hallkeep has to use, so it is no hash, and the app is tried with it at once. So an app is connected by hand, and a file says how from then on.",
     ),
     (
         "remove_provisioning",
@@ -773,6 +884,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "agree_to_accounts",
         "It is a yes to what somebody has read, once.",
+    ),
+    (
+        "say_account_not_theirs",
+        "It is said of what somebody has read, once.",
     ),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),

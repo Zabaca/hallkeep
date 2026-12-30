@@ -130,7 +130,7 @@ impl World {
         }
     }
 
-    async fn is_a_day_later(&self) {
+    pub async fn is_a_day_later(&self) {
         self.run("UPDATE app_accounts SET seen_at = seen_at - interval '25 hours'")
             .await;
     }
@@ -1629,7 +1629,7 @@ impl World {
         self.hours(peer).await;
     }
 
-    async fn is_night(&self, peer: &StandIn) {
+    pub async fn is_night(&self, peer: &StandIn) {
         self.run("UPDATE jobs SET next_at = now() WHERE key LIKE '% each night'")
             .await;
         self.does_kind(peer, "read_accounts").await;
