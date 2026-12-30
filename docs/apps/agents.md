@@ -63,6 +63,8 @@ hallkeep access grant --app tasks-dev --person robin@example.com --role editor
 
 **Another customer** is `hallkeep app customers add tasks-dev --title "Lakeside Bakery" --owner june@example.com`, once your person wants a real one. With your key it is not done at once: it waits for a person (9). That changes only when a person turns on `hallkeep app customers on tasks-dev`, from when a key that names the app makes the customer at once and a letter goes to a real person. Where that Hallkeep has no mail server, as `scripts/demo` has none, it is refused with `no_mail_server` (6) until whoever runs it names one. Do not wait with it: nothing in the app needs to know a customer beforehand, so go on with step 3. The tests of step 4 have two organizations without it, and so does `scripts/demo`, below.
 
+**Inviting a colleague from the app,** when your person wants it ("An invitation from the app", in 3), takes one more key, of the app alone: `hallkeep key create tasks-dev --role admin --app tasks-dev`. It waits for a person too. It is a secret of the app's server and not yours to use.
+
 ## 3. Change the app
 
 In this order. Each step leaves an app that runs.
@@ -98,6 +100,25 @@ In this order. Each step leaves an app that runs.
 10. **Send `cache-control: no-store`** with every page, file and answer behind signing in, **and let each page ask again when it is seen again.** The first empties the button Back once somebody signed out in the app. It does not in Chromium when they signed out in Hallkeep or lost the app, because no cookie changed. The lines for it are in the README, under "A page that is seen again"; `HallkeepProvider` does it by itself.
 11. **Let no error end the app.** Express 4 does not catch what an `async` function throws, and then one address of another organization ends Node for everybody. The README has `caught` for it.
 12. **Signing out** is a form that sends a `POST` to `hallkeep.signOutPath`. With several customers there is one more, to `hallkeep.switchPath`.
+
+**An invitation from the app,** only when your person asked for it. It works at organizations that were made for the app (`hallkeep app customers add`), where Hallkeep has a mail server, and is one request from the app's server:
+
+```ts
+await fetch(`${issuer}/api/v1/organizations/${maker}/apps/${app}/customers/${session.organization.id}/invitations`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+  body: JSON.stringify({ address }), // without a role
+});
+```
+
+`maker` is the organization that the app belongs to. [examples/app/invite.ts](../../examples/app/invite.ts) has it whole, with the refusals.
+
+- **The key stays on the server.** It can invite people at every customer of the app, and it reads what an admin of the maker reads. It goes into no page, no log and no answer. Make it for this app alone, with `--app`.
+- **Who may invite is a role of the app, and they give no role.** An invitation lets somebody in at that customer. In the example, editors invite, and whoever they invite only reads. So nobody passes on more than they were trusted with, and who writes stays for the customer's admins to say. Ask with `refresh` whether they still have the role: a letter cannot be taken back.
+- **What an admin there took away stays away.** Hallkeep answers `their_admin_decides` (409). Say "ask an admin of your organization", and look for no other way.
+- **Do not say whether the address is known.** The answer is the same for somebody who belongs there already and for somebody who is new, and so is what the app says.
+
+**A link into the customer's own pages** is `<issuer>/console/<the organization's id>/people`. There its admins say who belongs to it, who has the app and as what. The app does not know who is an admin, so it shows the link to everybody and says whom it is for.
 
 Never:
 
@@ -145,6 +166,7 @@ function signedIn(id: string, roles: string[], now = roles): Hallkeep {
 - [ ] Somebody without the role: 403 at every address that changes something, also without the button.
 - [ ] **A role that was taken away a minute ago:** with `signedIn(id, ["editor"], [])`, each address that does what cannot be undone gives 403, and nothing is gone. It goes red when one of them takes `session` in the place of `refresh`.
 - [ ] A `POST` with `Sec-Fetch-Site: same-site`, one with neither that nor `Origin`, and one with only the `Origin` of another host: 403.
+- [ ] An invitation, where the app has one: 403 without the role and with one that was taken away a minute ago, 409 for another customer, and the key in no page and no answer.
 - [ ] Every address of your list that gives data sends `cache-control: no-store`, and every page has the script that asks again, or the provider.
 - [ ] A name and a title with `<` in them stand in every page as text.
 - [ ] The data from before belongs to the organization whose id was given, after the change ran on a copy of it. Run again, it changes nothing.

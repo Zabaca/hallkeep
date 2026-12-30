@@ -224,6 +224,29 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that every sign-in from here ends, that an app which does not listen for sign-outs, or uses SAML, is told nothing and keeps whoever is in it until it ends that itself, and that only the other organization can open it again. The API and the command said that everybody is signed out, for giving up, for closing and for somebody who leaves; they say the same as the page now.
 - A link to such an app from a person, a group or an agent leads to this page.
 
-**Left out:** saying yes to an offer in the console; the command and the page for a yes do that.
+**Left out:** saying yes to an offer in the console; the command and the page for a yes do that. (Built since, below.)
+
+**Result of 46b-5b, first piece: an offer is answered in the console**
+
+- **Where.** On the page of apps, above one's own apps, and only while something is offered. The list of apps waits for that answer, so that it does not move down under a press.
+- **Accepting is one press,** since nobody gets in by it. Before it stands, as on the page for an agent's yes, that whoever opens the app is made known to the other organization by name and address; also that it learns the name and id of this one, and that both names are its own words. Then the app's page opens, where somebody is let in.
+- **Refusing asks first:** every other offer of that organization goes too, and it can make none for a day. An offer gives the name of its organization and no id, and two can have one name. So the others are listed as "also offered under the name", not as the ones that go.
+- **Whoever may not manage apps** sees what is offered, and no button.
+- **An offer that was answered meanwhile** opens nothing, and the page says so.
+- **The question before a refusal holds the offer it was opened on.** When that one goes meanwhile, the question closes and the page says that nothing was refused.
+- **A double click answers one offer.** The next one moves to where the button was, and the second click accepted it too. So each that moves up takes no press before it was in view for half a second (`usePressedAnew`, as for the questions of 33g-2), after a yes and after a no.
+- **The names are shown as words, in quote marks,** and a quote mark in one is written as `\"`, so that nobody writes a sentence of ours with their name. Hidden marks are taken out where a name is read from the database, as with every title.
+
+**Left out:** Home does not name an offer that waits, and nobody is told of one by mail.
+
+**Result of 46b-5b, second piece: Notes has real customers, and invites**
+
+- **Both customers are made for Notes** by Robin, with the route of `hallkeep app customers add`. Their owners come in by the letter. At an organization that took the app by an offer, the app's key may do nothing.
+- **An editor invites by an address, and gives no role.** Whoever comes reads. Notes asks Hallkeep first whether they are still an editor, and says the same whether the address is known there or not.
+- **The key is for Notes alone** and on its server. It still reads what an admin of Northwind Dental reads, which the README, the page for agents and `invite.ts` say. `let_app_make_customers` is off, since nothing here makes a customer with the key.
+- **Letters are taken by `examples/app/mail.ts`,** on 127.0.0.1, which prints whom each is for and its link, and sends none. `scripts/demo` got one variable for its port, `DEMO_MAIL_PORT`; by itself it has no mail server, as before. When it was started by itself first, Notes runs and says that nobody can be invited.
+- **The link into their own pages** stands on every page of notes, with whom it is for.
+
+**Left out:** signing up as a customer of one's own, which waits for 41's 4b-2.
 
 **Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.
