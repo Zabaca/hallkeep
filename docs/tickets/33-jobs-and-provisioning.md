@@ -587,3 +587,21 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
 - "It is not theirs" is the second half.
+
+## Result of 33e-2
+
+**There is:** `hallkeep provisioning`, with `show`, `connect`, `change`, `remove`, `preview`, `lines`, `agree`, `workspace`, `waiting` and `answer`, each with `--json`. No route and no text of the API is new. Where the API names a request, the command names its own.
+
+**Decided here**
+
+- **The token is asked for at the terminal, without showing it, or read by `--token-file`, also from standard input.** No flag takes it.
+- **What closes or deletes is said first, and nothing is done.** `remove`, `agree`, `answer` and `workspace --own` without `--yes` (or `--closes`) print the count and the command that does it. `agree --yes` takes the id of the preview that was read, and `answer --yes` each person with the print of their question, so a yes is never to something that nobody saw.
+- **The command is an agent's, always,** since it has a key. It is shown no account: who, what kind and what a yes would mean, and the line "What the app says of an account is shown to people, and to no key". Its yes to a preview or to an account, and whose a workspace is, wait for a person.
+- **The command does not wait for what a yes leads to.** `preview` waits up to a minute for the app's list, since its numbers are what was asked for.
+
+**Tried:** the command test runs connect to remove against an app on this machine, with a person allowing what waits. The prompt for the token was tried in a terminal: nothing shown, 3,000 bytes whole, Ctrl-C gives up, and the terminal is as it was.
+
+**Known**
+
+- A `lines` or `waiting` list says no reason why somebody is asked about: the API keeps that with the account, and gives a key neither. A person who allows a key's yes is shown the account.
+- The API says "1 App accounts that were looked after" (`accounts_stay`). The words are its own, and are left to whoever next works on that file.

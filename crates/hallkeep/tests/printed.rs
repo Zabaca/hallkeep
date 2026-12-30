@@ -115,9 +115,36 @@ crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
+crates/cli/src/problem.rs: hallkeep provisioning agree {app}
+crates/cli/src/problem.rs: hallkeep provisioning connect {app}
+crates/cli/src/problem.rs: hallkeep provisioning preview {app}
+crates/cli/src/problem.rs: hallkeep provisioning show {app}
+crates/cli/src/problem.rs: hallkeep provisioning workspace {app}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/problem.rs: hallkeep saml give-id {app}
 crates/cli/src/problem.rs: hallkeep saml sign-with {key}
+crates/cli/src/provisioning.rs: --closes {closes}
+crates/cli/src/provisioning.rs: hallkeep provisioning agree {app} --preview {id}
+crates/cli/src/provisioning.rs: hallkeep provisioning agree {app} --preview {id}
+crates/cli/src/provisioning.rs: hallkeep provisioning agree {app} --preview {id}
+crates/cli/src/provisioning.rs: hallkeep provisioning agree {app} --preview {id}{part}
+crates/cli/src/provisioning.rs: hallkeep provisioning answer {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning answer {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning answer {app} {people}
+crates/cli/src/provisioning.rs: hallkeep provisioning change {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning connect {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning lines {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning lines {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning remove {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning show {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
 crates/cli/src/run.rs: --blank {blank_name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
 crates/cli/src/run.rs: hallkeep access grant --app {name}
@@ -132,6 +159,7 @@ crates/cli/src/run.rs: hallkeep group add-member {name}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
+crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}

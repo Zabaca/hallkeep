@@ -4,6 +4,8 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+#[path = "command_parts/scim.rs"]
+mod scim;
 mod support;
 
 use std::io::{Read, Write};
@@ -15,9 +17,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_keys::{RandomToken, TokenKind};
+use scim::{ScimApp, TOKEN};
 use serde_json::{Value, json};
 use support::authentik::an_authentik;
-use support::{ISSUER, Server, command};
+use support::{Browser, ISSUER, Server, command};
 use tempfile::TempDir;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -2746,4 +2749,205 @@ async fn a_picture_is_set_from_a_file_and_taken_away_again() {
     owner
         .types("look picture nowhere.png")
         .bad(2, "file_not_read");
+}
+
+/// Refusal R40. An app is connected, looked at and said yes to with the command alone. Its token is never an argument,
+/// nothing is done by a command that only says what it would do, and a yes by name is to what was read.
+#[tokio::test]
+async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = ScimApp::start();
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    owner
+        .types("app add notes --title Notes --redirect https://notes.example.com/back")
+        .good();
+    let grant = "access grant --app notes --person robin@example.com";
+    owner.types(grant).good();
+
+    let said = owner.types("provisioning show notes").good();
+    assert!(said.contains("does not look after the accounts"), "{said}");
+    let connects = "\"hallkeep provisioning connect notes --address ADDRESS\"";
+    assert!(said.contains(connects), "{said}");
+    for line in [
+        "provisioning preview notes",
+        "provisioning remove notes",
+        "provisioning workspace notes --own",
+    ] {
+        let said = owner.types(line).bad(6, "app_not_provisioned");
+        assert!(said.contains(connects), "{said}");
+    }
+
+    let at = &app.address;
+    let connect = format!("provisioning connect notes --address {at}");
+    // Where nobody can be asked for it, it comes from a file, and never stands in the command.
+    owner.types(&connect).bad(2, "token_not_given");
+    let said = owner.types(&format!("{connect} --token {TOKEN}"));
+    assert_eq!(said.exit, 2, "{}", said.err);
+    assert!(!said.err.contains(TOKEN), "{}", said.err);
+    let file = |name: &str, holds: &str| {
+        let path = owner.home.path().join(name);
+        std::fs::write(&path, holds).unwrap();
+        path.display().to_string()
+    };
+    let wrong = file("wrong", "another\n");
+    let said = owner
+        .types(&format!("{connect} --token-file {wrong}"))
+        .bad(7, "request_wrong");
+    assert!(
+        said.contains("--token-file: The app refuses this token."),
+        "{said}"
+    );
+    let token = file("token", &format!("{TOKEN}\n"));
+    let said = owner
+        .types(&format!("{connect} --token-file {token}"))
+        .good();
+    assert!(
+        said.contains("Notes is connected, and nothing is done there yet."),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"hallkeep provisioning preview notes\""),
+        "{said}"
+    );
+    assert!(!said.contains(TOKEN), "{said}");
+
+    owner
+        .types("provisioning change notes")
+        .bad(2, "nothing_to_change");
+    let said = owner
+        .types("provisioning change notes --closing delete")
+        .good();
+    assert!(said.contains("deletes it, at most"), "{said}");
+    let said = owner
+        .types("provisioning change notes --closing deactivate --finds-by-address standard")
+        .good();
+    assert!(said.contains("turns it off"), "{said}");
+
+    let said = owner
+        .types("provisioning workspace notes --own")
+        .bad(2, "not_sure");
+    let says = "Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.";
+    assert!(said.contains(says), "{said}");
+    assert!(
+        said.contains("\"hallkeep provisioning workspace notes --own --closes 0\""),
+        "{said}"
+    );
+    // A key is an agent's, and whose a workspace is, is a person's word.
+    let waits = owner.types("provisioning workspace notes --own --closes 0");
+    person_allows(&mut browser, waits).await;
+    let said = owner.types("provisioning show notes").good();
+    assert!(said.contains("this organization's alone"), "{said}");
+    let said = owner.types("provisioning workspace notes --not-own").good();
+    assert!(said.contains("not said whose"), "{said}");
+
+    // Robin's account has an address that nobody here knows as theirs, so it is asked about.
+    app.has(
+        "robin",
+        "robin@example.com",
+        &["robin@example.com", "office@example.com"],
+    );
+    app.has("else", "sales@example.com", &["sales@example.com"]);
+    owner.types("provisioning lines notes").bad(5, "no_preview");
+    let said = owner.types("provisioning preview notes").good();
+    assert!(said.contains("Asked about, one by one"), "{said}");
+    assert!(said.contains("Of nobody here, and never touched"), "{said}");
+    let preview = owner
+        .types("provisioning preview notes --last --json")
+        .json();
+    let id = preview["last"]["id"].as_str().unwrap().to_owned();
+    owner.types("provisioning lines notes --json").good();
+    let said = owner.types("provisioning lines notes").good();
+    assert!(said.contains("Robin Vega <robin@example.com>"), "{said}");
+    // A key is told nothing that the app says.
+    assert!(said.contains("to no key"), "{said}");
+    assert!(!said.contains("office@example.com"), "{said}");
+    let said = owner
+        .types("provisioning lines notes --kind of_nobody")
+        .good();
+    assert!(said.contains("only counted"), "{said}");
+
+    assert_eq!(owner.types("provisioning agree notes --yes").exit, 2);
+    let said = owner.types("provisioning agree notes").bad(2, "not_sure");
+    assert!(said.contains("It does not cover:"), "{said}");
+    let yes = format!("provisioning agree notes --preview {id} --yes");
+    assert!(said.contains(&format!("\"hallkeep {yes}\"")), "{said}");
+    assert!(
+        !owner
+            .types("provisioning show notes")
+            .good()
+            .contains("Hallkeep looks after")
+    );
+    person_allows(&mut browser, owner.types(&yes)).await;
+    let said = owner.types(&yes).bad(6, "preview_outdated");
+    assert!(
+        said.contains("\"hallkeep provisioning preview notes\""),
+        "{said}"
+    );
+
+    let mut said = String::new();
+    for _ in 0..600 {
+        said = owner.types("provisioning waiting notes").good();
+        if said.contains("Robin Vega") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(said.contains("A yes: The account is theirs"), "{said}");
+    let answer = "provisioning answer notes";
+    owner
+        .types(&format!("{answer} nobody@example.com"))
+        .bad(5, "not_waiting");
+    owner
+        .types(&format!("{answer} robin@example.com --yes"))
+        .bad(2, "not_read");
+    let said = owner
+        .types(&format!("{answer} Robin@example.com"))
+        .bad(2, "not_sure");
+    let (_, yes) = said.split_once("\"hallkeep ").unwrap();
+    let (yes, _) = yes.split_once('"').unwrap();
+    assert!(yes.ends_with(" --yes"), "{yes}");
+    assert!(!said.contains("office@example.com"), "{said}");
+    let waits = "provisioning waiting notes --json";
+    assert_eq!(
+        owner.types(waits).json()["items"].as_array().unwrap().len(),
+        1
+    );
+    // The person who allows it reads what the key was not told.
+    let page = person_allows(&mut browser, owner.types(yes)).await;
+    assert!(page.contains("office@example.com"), "{page}");
+
+    for _ in 0..600 {
+        let is = owner.types("provisioning show notes --json").json();
+        if is["known"] == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let said = owner.types("provisioning remove notes").bad(2, "not_sure");
+    assert!(said.contains("accounts of 1 person in Notes"), "{said}");
+    let said = owner.types("provisioning remove notes --yes").good();
+    assert!(
+        said.contains("does not look after the accounts in Notes"),
+        "{said}"
+    );
+    assert!(said.contains("stay as they are"), "{said}");
+}
+
+/// Says yes to what waits, on the page that the command names.
+async fn person_allows(browser: &mut Browser, waits: Heard) -> String {
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let page = support::link_in(&waits.out).unwrap();
+    let form = browser.get(&page).await;
+    let sent = format!(
+        "form={}&seen={}&answer=yes",
+        form.form_token(),
+        support::field(&form.body, "seen")
+    );
+    assert_eq!(browser.submit(&page, sent).await.status, 303);
+    form.body
 }

@@ -16,6 +16,7 @@ use crate::organization::{ItsVersion, Organization, OrganizationToCreate, Settin
 use crate::people::{Membership, People};
 use crate::place::Place;
 use crate::problem::Problem;
+use crate::provisioning::Provisioning;
 use crate::saml::Saml;
 
 /// How long a key works, as the API has it too.
@@ -91,6 +92,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Saml(Saml),
     #[command(flatten)]
+    Provisioning(Provisioning),
+    #[command(flatten)]
     ConfigFiles(ConfigFiles),
     #[command(flatten)]
     Approvals(Approvals),
@@ -118,6 +121,7 @@ impl<M: Args> Command<M> {
             Self::FrontCheck(command) => command.place(),
             Self::Look(command) => command.place(),
             Self::Saml(command) => command.place(),
+            Self::Provisioning(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
             Self::Asking(command) => command.place(),

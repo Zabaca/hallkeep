@@ -1470,6 +1470,7 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-mcp",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

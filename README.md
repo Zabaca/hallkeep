@@ -117,6 +117,17 @@ A mailbox can be somebody else's later, such as reception@example.com. So whoeve
 
 Apps are told the name that the organization shows of somebody, and the address that it shows once that is known to be theirs. Until then they are told no address, also when the person has shown another one to be theirs, and the page of their apps says so. When an admin changes the address, apps see none until the new one is known to be theirs. Vouch for your own after setup, for apps that let nobody in without an address.
 
+**The accounts that people have in apps.** Where an app has its own account for each person and takes SCIM 2.0, Hallkeep can make, change and close them. Nothing is done in the app until somebody has seen what it would be and said yes to it:
+
+- `hallkeep provisioning connect wiki --address https://wiki.example.com/scim/v2` asks for the token that the app makes for this, without showing it, and tries it at once. `--token-file FILE` reads it from a file, or from standard input with `-`. It is never an argument.
+- `hallkeep provisioning preview wiki` reads the app's list and says in numbers who would be made, changed and closed, and about whom somebody is asked. `hallkeep provisioning lines wiki` names them.
+- `hallkeep provisioning agree wiki` says what a yes to the whole covers, and the command that says it. What would be deleted for good takes a yes of its own.
+- `hallkeep provisioning waiting wiki` lists whose account waits for a person, and `hallkeep provisioning answer wiki robin@example.com` what a yes would mean, with the command that says it.
+- Until somebody says that the workspace at the app is this organization's alone (`hallkeep provisioning workspace wiki --own`, which says first what follows from it), a person is asked about each account whose person loses the app, and none is deleted.
+- `hallkeep provisioning remove wiki` says how many accounts stay as they are, and with `--yes` leaves the app alone.
+
+The command has a key, so these are an agent's requests. A yes to a preview or to an account, and saying whose a workspace is, wait for a person, who is shown a page to allow it on. What the app says of an account is shown to people, and to no key.
+
 **Another organization.** `hallkeep organization create "Southwind" --owner sam@example.com`, on the same machine, makes one and prints a link for its first owner. The link works once and for seven days, also for someone who belongs to another organization here.
 
 Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
