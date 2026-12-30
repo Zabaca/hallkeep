@@ -134,6 +134,8 @@ export const words = {
       "What stays has never signed anything. Nobody may come in by this login until your server uses it.",
     staysOlder:
       "Your server has signed with this one since it last signed with what stays. If it still does, nobody may come in by this login until it uses what stays.",
+    knownOlder:
+      "Take it away all the same. Your server has signed with it since it last signed with what stays, so have your server use what stays: until it does, nobody may come in by this login.",
     onlyOwnerAdds:
       "No certificate would be left, and people are connected to this login, so only an owner can put one back.",
   },

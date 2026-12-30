@@ -208,12 +208,12 @@ describe("what is left when a certificate goes", () => {
     expect(afterTaking(four.login, four.of(3), "key_may_be_known")).toEqual(fine);
   });
 
-  test("one that signed before the one that goes does not count, unless that key may be known", () => {
+  test("one that signed before the one that goes does not count", () => {
     for (const before of ["2026-03-16T12:00:00Z", "2027-01-09T12:00:00Z"]) {
       const two = of([signed, last("BB", before)]);
       expect(afterTaking(two.login, two.of(0), "")).toEqual(older);
       expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(older);
-      expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual(fine);
+      expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual(older);
       // The usual change: the old one goes, and the new one signed after it.
       expect(afterTaking(two.login, two.of(1), "replaced")).toEqual(fine);
     }

@@ -127,8 +127,9 @@ const latest = (all: readonly Certificate[]) => Math.max(...all.map(signedAt));
 /**
  * What is left once this certificate is taken away, by the rule that the API has for the owners' way in. A key that may
  * be known goes with every certificate that has it. `isUnsigned` says that no key that stays has signed, and `isOlder`
- * that a key that goes signed after all that stay last did: the server can still be signing with it. With a key that
- * may be known that is not asked. Whose try a certificate signed the page does not know, so it promises nothing.
+ * that a key that goes signed after all that stay last did: the server can still be signing with it. That is told of a
+ * key that may be known too, though the API takes it away all the same: nobody else is there to say it. Whose try a
+ * certificate signed the page does not know, so it promises nothing.
  */
 export const afterTaking = (
   login: Login,
@@ -149,6 +150,6 @@ export const afterTaking = (
     isEmpty: false,
     // Of a login that is off, to which nothing was ever signed, there is nothing to tell yet.
     isUnsigned: never && (login.enabled || latest(all) !== Number.NEGATIVE_INFINITY),
-    isOlder: !never && !isKnown && gone >= stays,
+    isOlder: !never && gone >= stays,
   };
 };
