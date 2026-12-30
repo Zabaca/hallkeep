@@ -1733,6 +1733,7 @@ fn about_a_person(
             "/apps/{app}/front-check"
             | "/apps/{app}/front-check/proxy-key"
             | "/apps/{app}/offers"
+            | "/apps/{app}/provisioning/again"
             | "/apps/{app}/provisioning/preview"
             | "/apps/{app}/roles"
             | "/apps/{app}/secret"
