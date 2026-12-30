@@ -545,6 +545,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(concat!(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
                 c.puts_right, c.agreed_at, c.stopped, c.own_workspace, k.known, k.waiting, k.being_done,
+                k.only_that > 0 AND NOT (c.own_workspace AND c.said_by_owner) AS owners_may_wait,
                 CASE WHEN c.own_workspace THEN 0 ELSE k.only_that END AS closed_when_said
             FROM provisioning c
             CROSS JOIN (SELECT count(*) FILTER (WHERE account_id IS NOT NULL OR known_as <> '{}') AS known,
@@ -580,11 +581,14 @@ impl Tx<InOrganization> {
                 of_owners: 0,
             })
         };
-        let mut found = row.as_ref().map(read).transpose()?;
-        if let Some(is) = found.as_mut().filter(|is| is.closed_when_said > 0) {
-            is.of_owners = self.owners_who_wait_for_that(app).await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut found = read(&row)?;
+        if row.try_get("owners_may_wait")? {
+            found.of_owners = self.owners_who_wait_for_that(app).await?;
         }
-        Ok(found)
+        Ok(Some(found))
     }
 
     async fn owners_who_wait_for_that(&mut self, app: AppId) -> Result<u32> {

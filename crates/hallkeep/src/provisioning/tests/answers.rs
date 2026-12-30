@@ -980,6 +980,58 @@ async fn an_account_that_went_to_somebody_else_right_before_a_yes_is_not_deleted
                 let is_there = all.iter().any(|one| one["id"] == robins.as_str());
                 let case = format!("{:?} {how:?} {goes:?}", quirks.external_ids);
                 assert_eq!(is_there, goes.is_some(), "{case}");
+                // Whoever left is asked about once more, as it is by now.
+                let is_asked = world
+                    .asked()
+                    .await
+                    .iter()
+                    .any(|one| one.member.name == "member");
+                assert_eq!(is_asked, goes.is_some(), "{case}");
+            }
+        }
+    }
+}
+
+/// Refusal R40. The same when it goes to somebody else after the yes, before any request that carries it out: whatever the app
+/// shows at the last read before it is deleted counts.
+#[tokio::test]
+async fn an_account_that_went_to_somebody_else_after_a_yes_is_not_deleted() {
+    let admins = "admin-a@example.com";
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        for at in 0.. {
+            let (peer, world, robins) = deletes_by_a_yes(&quirks).await;
+            let asked = world.asked_of("member").await;
+            assert_eq!(asked.answer, Some(YesTo::Delete));
+            world.yes_to(&[&asked]).await.unwrap();
+            let own = id_of(&peer, admins).await;
+            let sent = std::sync::Mutex::new(Vec::new());
+            let way = Way::new(&peer, async |n, method: Method| {
+                sent.lock().unwrap().push(method);
+                if n == at {
+                    peer.removes(&own);
+                    let to = json!({ "userName": admins, "emails": [{ "value": admins }] });
+                    peer.alter(&robins, to).await;
+                }
+                None
+            });
+            world.hours(&way).await;
+            let sent = sent.into_inner().unwrap();
+            let deleted = sent.iter().position(|method| *method == Method::Delete);
+            let until = deleted.unwrap_or(sent.len());
+            let is_read = sent[at..until].contains(&Method::Get);
+            let all = peer.all().await;
+            let is_there = all.iter().any(|one| one["id"] == robins.as_str());
+            assert_eq!(is_there, is_read, "{:?} {at} {sent:?}", quirks.external_ids);
+            let is_asked = world
+                .asked()
+                .await
+                .iter()
+                .any(|one| one.member.name == "member");
+            assert_eq!(is_asked, is_read, "{:?} {at}", quirks.external_ids);
+            if deleted.is_some() {
+                // Nobody has read it any more.
+                assert!(at > 1 && at == until);
+                break;
             }
         }
     }

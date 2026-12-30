@@ -8472,6 +8472,11 @@
               }
             ]
           },
+          "said_not_theirs": {
+            "description": "Whether somebody had said, before this was read, that the account in it is not this person's. A yes to it takes that\nback.",
+            "example": false,
+            "type": "boolean"
+          },
           "step": {
             "oneOf": [
               {
@@ -8488,6 +8493,7 @@
           "person",
           "address",
           "kind",
+          "said_not_theirs",
           "others",
           "step"
         ],
@@ -8661,6 +8667,13 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "waiting_for_owner": {
+            "description": "How many accounts of owners wait for an owner. They wait on when anybody else says whose the workspace is.",
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -8672,6 +8685,7 @@
           "being_done",
           "own_workspace",
           "closed_when_said",
+          "waiting_for_owner",
           "deletions_in_a_day",
           "version",
           "notes"
@@ -17920,7 +17934,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18075,7 +18090,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18187,7 +18203,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18594,6 +18611,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "said_not_theirs": false,
                       "step": {
                         "account": {
                           "addresses": [
@@ -19029,7 +19047,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -19342,7 +19361,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"

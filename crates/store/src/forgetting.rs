@@ -129,10 +129,13 @@ impl Tx<InOrganization> {
             FROM apps a
             JOIN memberships m ON m.organization_id = $1 AND m.id = $2
             JOIN LATERAL (
-                SELECT unnest(c.known_as || ARRAY[c.other_id, c.account_id]::text[]) AS called,
+                SELECT unnest(c.known_as || ARRAY[c.other_id, c.account_id]::text[]
+                        || ARRAY(SELECT one ->> 'id' FROM jsonb_array_elements(c.not_theirs) one)) AS called,
                     false AS is_given
                 FROM app_accounts c
                 WHERE c.organization_id = $1 AND c.app_id = a.id AND c.membership_id = $2
+                UNION ALL SELECT account_id, false FROM accounts_once_known
+                    WHERE organization_id = $1 AND app_id = a.id AND membership_id = $2
                 UNION ALL SELECT called, true FROM saml_person_ids
                     WHERE organization_id = $1 AND app_id = a.id AND membership_id = $2
                 UNION ALL SELECT called, false FROM app_person_ids
@@ -413,6 +416,30 @@ mod tests {
             FROM app_accounts WHERE membership_id = '{who}'"
         );
         assert_eq!(fixture.database.value(&left).await, "true");
+
+        // Where the app's own ids are addresses, one of an account that is said not to be theirs, or that was theirs once, is
+        // among what stays, and one that says nothing is not.
+        let ids = format!(
+            "SET session_replication_role = replica; DELETE FROM accounts_once_known;
+            INSERT INTO accounts_once_known (organization_id, app_id, membership_id, account_id)
+                VALUES ('{0}', '{1}', '{who}', '{2}'), ('{0}', '{1}', '{who}', '8');
+            UPDATE app_accounts SET not_theirs = '[{{ \"id\": \"{3}\", \"pointed\": [] }}, {{ \"id\": \"7\", \"pointed\": [] }}]'
+                WHERE membership_id = '{who}'",
+            a.organization, a.app, ADDRESSES[0], ADDRESSES[1]
+        );
+        fixture.database.run(ids).await;
+        let kept = store.name_kept(&by, who).await.unwrap();
+        let names = &kept.apps[0].names;
+        assert!(
+            ADDRESSES
+                .iter()
+                .all(|one| names.iter().any(|name| name == one)),
+            "{names:?}"
+        );
+        assert!(
+            !names.iter().any(|name| ["7", "8"].contains(&name.as_str())),
+            "{names:?}"
+        );
     }
 
     /// Every other row of the organization that still says what they were called, as text.

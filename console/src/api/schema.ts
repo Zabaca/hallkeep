@@ -6646,6 +6646,12 @@ export interface components {
             /** @description Others here whom it has to do with, such as those with the same address. */
             others: components["schemas"]["Who"][];
             person: components["schemas"]["Who"] | null;
+            /**
+             * @description Whether somebody had said, before this was read, that the account in it is not this person's. A yes to it takes that
+             *     back.
+             * @example false
+             */
+            said_not_theirs: boolean;
             step: components["schemas"]["AccountStep"] | null;
         };
         /** @description Part of a list. */
@@ -6753,6 +6759,12 @@ export interface components {
              * @example 6
              */
             waiting: number;
+            /**
+             * Format: int32
+             * @description How many accounts of owners wait for an owner. They wait on when anybody else says whose the workspace is.
+             * @example 0
+             */
+            waiting_for_owner: number;
         };
         /** @description How an app is connected, without its token. */
         ProvisioningConnection: {
@@ -13914,7 +13926,8 @@ export interface operations {
                      *       "own_workspace": false,
                      *       "state": "on",
                      *       "version": 2,
-                     *       "waiting": 6
+                     *       "waiting": 6,
+                     *       "waiting_for_owner": 0
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -13990,7 +14003,8 @@ export interface operations {
                      *       "own_workspace": false,
                      *       "state": "on",
                      *       "version": 2,
-                     *       "waiting": 6
+                     *       "waiting": 6,
+                     *       "waiting_for_owner": 0
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -14146,7 +14160,8 @@ export interface operations {
                      *       "own_workspace": false,
                      *       "state": "on",
                      *       "version": 2,
-                     *       "waiting": 6
+                     *       "waiting": 6,
+                     *       "waiting_for_owner": 0
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -14465,6 +14480,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "said_not_theirs": false,
                      *           "step": {
                      *             "account": {
                      *               "addresses": [
@@ -14835,7 +14851,8 @@ export interface operations {
                      *       "own_workspace": false,
                      *       "state": "on",
                      *       "version": 2,
-                     *       "waiting": 6
+                     *       "waiting": 6,
+                     *       "waiting_for_owner": 0
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -15104,7 +15121,8 @@ export interface operations {
                      *       "own_workspace": false,
                      *       "state": "on",
                      *       "version": 2,
-                     *       "waiting": 6
+                     *       "waiting": 6,
+                     *       "waiting_for_owner": 0
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];

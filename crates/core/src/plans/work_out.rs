@@ -1178,12 +1178,12 @@ impl Work<'_> {
     /// What a file says of how Hallkeep looks after the accounts in an app. Connecting it and moving it take a token,
     /// which is tried first, so whoever has that does both by themselves.
     fn provisioning(&mut self, id: AppId, wanted: &WantedProvisioning, at: &str) {
-        let Some(there) = self.is.apps.get_mut(&id) else {
+        let Some(there) = self.is.apps.get(&id) else {
             return;
         };
         let called = there.row.name.clone();
-        let own = there.own.as_mut();
-        let Some(was) = own.and_then(|own| own.provisioning.as_mut()) else {
+        let own = there.own.as_ref();
+        let Some(was) = own.and_then(|own| own.provisioning.as_ref()) else {
             self.fault(wanted.spot, at, Misfit::NotProvisioned);
             return;
         };
@@ -1196,13 +1196,12 @@ impl Work<'_> {
         }
         let change = wanted.change(was);
         // Without an address and a token there is nothing in it that could be refused.
-        let Ok((becomes, changes)) = change.apply(Some(was)) else {
+        let Ok((_, changes)) = change.apply(Some(was)) else {
             return;
         };
         if changes.is_empty() {
             return;
         }
-        *was = becomes;
         let entry = PlanEntry {
             changes,
             ..entry(

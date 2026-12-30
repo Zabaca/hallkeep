@@ -492,7 +492,8 @@ pub struct ProvisionedApp {
     pub own_workspace: bool,
     /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them.
     pub closed_when_said: u32,
-    /// How many of those are of owners. For them only an owner's word counts.
+    /// How many accounts of owners wait for that. For them only an owner's word counts, so they wait on after anybody
+    /// else's.
     pub of_owners: u32,
 }
 

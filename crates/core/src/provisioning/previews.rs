@@ -192,6 +192,8 @@ pub struct ShownLine {
     pub others: Vec<Named<MembershipId>>,
     /// As in [`Line::used`].
     pub used: StillUsed,
+    /// Whether somebody had said of an account in it that it is not theirs. A yes takes that back.
+    pub is_denied: bool,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
 }

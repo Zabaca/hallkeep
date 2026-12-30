@@ -218,8 +218,25 @@ async fn a_preview_from_before_covers_no_account_that_is_not_theirs() {
     let kept = "SELECT count(*) FROM app_accounts WHERE not_theirs #>> '{0,id}' = '7'";
     assert_eq!(setup.value(kept).await, "2");
 
-    // One that is read after it knows it.
+    // One that is read after it knows it, and says so of whoever has that account in their line.
     let id = setup.keep(&kinds).await;
+    let step = |of: &crate::testing::Member, id: &str| {
+        format!(
+            r#"UPDATE provisioning_steps SET step = step || '{{ "step": {{ "matched": {{ "account": {{ "id": "{id}" }} }} }} }}'
+            WHERE membership_id = '{}';"#,
+            of.membership
+        )
+    };
+    let steps = [step(admin, "7"), step(robin, "8"), step(shared, "7")];
+    setup.fixture.database.run(steps.concat()).await;
+    let store = &setup.fixture.store;
+    let lines = store.preview_lines(&setup.by, &setup.app, id, None, 0, 100);
+    let lines = lines.await.unwrap();
+    let denied = lines.iter().filter(|line| line.is_denied);
+    let denied: Vec<_> = denied
+        .map(|line| line.member.as_ref().unwrap().id)
+        .collect();
+    assert_eq!(denied, [admin.membership]);
     setup.agree(id, Part::Usual).await.unwrap();
     setup.agree(id, Part::Deletions).await.unwrap();
 }
