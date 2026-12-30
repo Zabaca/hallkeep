@@ -74,6 +74,16 @@ impl Place {
         (page.to_owned(), self.owner.get(page).await)
     }
 
+    /// What a person reads whom an agent asks, who says yes to it then.
+    async fn says_yes(&mut self, asked: &Page) -> String {
+        let (page, shown) = self.page_of(asked).await;
+        let seen = field(&shown.body, "seen");
+        let yes = [("seen", seen.as_str()), ("answer", "yes")];
+        let done = self.owner.send_in(&page, &shown.form_token(), &yes).await;
+        assert_eq!(done.status, 303, "{}", read(&done));
+        read(&shown)
+    }
+
     /// Adds a role to the app, and gives the codes of the notes with it.
     async fn adds_role(&mut self, name: &str, title: &str) -> Vec<serde_json::Value> {
         let at = format!("{HERE}/apps/notes/roles");
@@ -827,6 +837,37 @@ async fn whoever_turns_it_on_reads_which_roles_are_for_the_taking() {
     );
 }
 
+/// Refusal: a role that the page only counts, beyond the ten that it names, and that is another one by the time of the
+/// yes. Whoever says yes would hear of it from nobody.
+#[tokio::test]
+async fn a_role_beyond_those_that_are_named_is_no_other_by_the_time_of_the_yes() {
+    let mut place = Place::new().await;
+    let at = format!("{HERE}/apps/notes/sign-up");
+    place.owner.post(&at, &json!({ "owner": KIM })).await;
+    for number in 1..=12 {
+        let (name, title) = (format!("r{number}"), format!("Role {number}"));
+        assert!(place.adds_role(&name, &title).await.is_empty());
+    }
+    let mut agent = place.agent().await;
+    let sent = json!({ "own": true, "keeps_apart": true });
+    let asked = agent.post(&at, &sent).await;
+    let last = format!("{HERE}/apps/notes/roles/r12");
+    for change in [json!({ "title": STAFF }), json!({ "name": "staff" })] {
+        let (page, shown) = place.page_of(&asked).await;
+        assert!(read(&shown).contains("and 2 more."), "{}", shown.body);
+        let changed = place.owner.patch(&last, &change).await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        let seen = field(&shown.body, "seen");
+        let yes = [("seen", seen.as_str()), ("answer", "yes")];
+        let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
+        let over = "Something has changed since you were shown this";
+        assert!(done.body.contains(over), "{change}: {}", done.status);
+        assert_eq!(place.value(IS_ON).await, "2 t f f {}");
+    }
+    place.says_yes(&asked).await;
+    assert_eq!(place.value(IS_ON).await, "2 t t f {}");
+}
+
 /// Refusal: a role that is added while each makes their own, and is taken for one that only the maker's people have.
 #[tokio::test]
 async fn a_role_that_is_added_later_is_said_to_be_for_the_taking() {
@@ -857,8 +898,10 @@ async fn a_role_that_is_added_later_is_said_to_be_for_the_taking() {
     let id = plan.json()["id"].as_str().unwrap().to_owned();
     let apply = format!("{HERE}/plans/{id}/apply");
     let asked = agent.post(&apply, &json!({})).await;
-    let (_, shown) = place.page_of(&asked).await;
-    let text = read(&shown);
+    // Said yes to, it is done: a role that the file makes is no other one each time that it is looked at.
+    let text = place.says_yes(&asked).await;
+    let has = "SELECT string_agg(key, ' ' ORDER BY key) FROM roles WHERE app_id IS NOT NULL";
+    assert_eq!(place.value(has).await, "editor staff");
     let said = format!(
         "Add the role \"staff\" to the app \"Notes\" (notes). Whoever signs up to this app owns their organization, and can give themselves this role too. {NO_ROLE_OF_OTHERS}"
     );
