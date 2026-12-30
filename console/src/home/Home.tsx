@@ -1,7 +1,7 @@
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
-import { addressIn, areas } from "../app/areas.ts";
+import { addressIn, areas, thingId } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
 import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
 import { type Login, type Owed, owedOf } from "../apps/saml/certificate/keys.ts";
@@ -153,6 +153,13 @@ const Shown = ({
           {ending.map(({ id, title, ends }) => (
             <div key={id} className="home-owed">
               <p>{words.theirCertificate(title, theDate(ends), Date.parse(ends) <= Date.now())}</p>
+              <p>
+                <a
+                  href={`${addressIn(organization.name, "settings")}?open=${thingId("outside", id)}`}
+                >
+                  {words.seeCertificates}
+                </a>
+              </p>
             </div>
           ))}
           {unverified && (

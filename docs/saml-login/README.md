@@ -2,7 +2,7 @@
 
 Northwind Dental's people sign in at Northwind's own server already: Entra ID, Okta, Google, Keycloak. This page connects that server to Northwind's organization in Hallkeep, so that they come in with what they have.
 
-**Not finished.** In this version such a login can be set up and tried, and not turned on, so nobody signs in by it yet. It is set up over the API alone. It is new, and nobody from outside has looked at how it reads SAML. If the server speaks OpenID Connect too, that will be the better way.
+**Not finished.** In this version such a login can be set up and tried, and not turned on, so nobody signs in by it yet. It is set up in the console, by command or over the API. It is new, and nobody from outside has looked at how it reads SAML. If the server speaks OpenID Connect too, that will be the better way.
 
 | Server | How far this page is tried |
 |---|---|
@@ -11,9 +11,24 @@ Northwind Dental's people sign in at Northwind's own server already: Entra ID, O
 
 Any other server that signs with RSA or ECDSA and SHA-256 can work. Go by [the steps](#the-steps) and by what the try says.
 
+## In the console, or by command
+
+**In the console:** Settings, **Outside logins**, More, **Your company's own server, by SAML**. Give what stands on the button. The page then shows what to put into your server, takes its metadata and says what is in it before anything is saved, and holds the try and the certificates. Steps 2 to 6 below say what to look out for, which is the same.
+
+**By command,** with `theirs.xml` as their metadata:
+
+```sh
+hallkeep outside-login add saml --title Northwind           # shows our ID and where answers go
+hallkeep outside-login read --file theirs.xml               # saves nothing: is that your server?
+hallkeep outside-login set ID --metadata-file theirs.xml
+hallkeep outside-login show ID                              # and the page on which to try it
+hallkeep outside-login add-certificate ID new.pem
+hallkeep outside-login remove-certificate ID FINGERPRINT --because replaced
+```
+
 ## The steps
 
-They need an admin's key, and [`jq`](https://jqlang.org). The key stays out of the list of running programs this way:
+Over the API, they need an admin's key, and [`jq`](https://jqlang.org). The key stays out of the list of running programs this way:
 
 ```sh
 read -rs HALLKEEP_KEY      # paste the key, and press Enter
