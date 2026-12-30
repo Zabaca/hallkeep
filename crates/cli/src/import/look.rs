@@ -359,7 +359,7 @@ fn apps(seen: &Seen) -> String {
 }
 
 /// The template of the product that the app is by its name, if it asks its login server by OpenID Connect.
-fn template_of<'a>(
+pub fn template_of<'a>(
     templates: &[&'a Template],
     id: &TheirApp,
     app: &App,
@@ -392,6 +392,7 @@ fn in_the_app(template: &Template, oidc: &Oidc) -> Value {
         "cannot": oidc.cannot(),
         "where": oidc.place(),
         "without_pkce": oidc.is_without_pkce(),
+        "more_than_settings": oidc.moving(),
         "settings": settings.collect::<Vec<_>>(),
     })
 }
@@ -439,8 +440,12 @@ fn three_settings(moving: &Moving) -> Option<String> {
             ),
             _ => String::new(),
         };
+        let more = oidc
+            .moving()
+            .map(|more| format!("\n    These three are not all. {more} docs/moving says how, under \"What each app needs\"."));
+        let more = more.unwrap_or_default();
         lines.push(format!(
-            "{begins}{checked}\n    Where a new connection is made: {}\n    issuer: {}\n    client id: {}\n    secret: {secret}{pkce}",
+            "{begins}{checked}\n    Where a new connection is made: {}\n    issuer: {}\n    client id: {}\n    secret: {secret}{pkce}{more}",
             oidc.place(),
             at(Which::Issuer),
             at(Which::ClientId),

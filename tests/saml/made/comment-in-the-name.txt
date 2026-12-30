@@ -1,0 +1,14 @@
+assertion
+
+
+robin@example.com.evil.example
+urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress
+
+
+robin@example.com.evil.example
+
+
+
+
+
+robin@ex|robin@ex<!-- a -->

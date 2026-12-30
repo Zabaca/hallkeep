@@ -67,15 +67,7 @@ pub fn mail_address(value: &Value) -> Read<String> {
 
 /// What stands after the @ of an address. Not a whole ending, under which everybody buys theirs.
 pub fn domain(value: &Value) -> Read<String> {
-    hallkeep_sign_up::domain(text(value)?).map_or_else(
-        || {
-            wrong(
-                "This is no domain that somebody has, such as northwind.example. A whole ending like com is none.",
-                "Give what stands after the @ in their addresses, without the @.",
-            )
-        },
-        Ok,
-    )
+    held(value, values::domain)
 }
 
 /// What another system calls something. It is compared exactly and shown to people.

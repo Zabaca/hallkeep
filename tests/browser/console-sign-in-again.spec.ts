@@ -153,6 +153,27 @@ test("a port that is emptied is the usual one", async ({ hallkeep, device: _, pa
   await expect(mail.port(page)).toHaveValue("465");
 });
 
+test("an emptied port is the usual one of the security that somebody else chose meanwhile", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // Without a login no password has to be typed again, so nothing else holds this up.
+  const theirs = (change: object) => ask(page, hallkeep, "PATCH", "/mail", change);
+  await theirs({ host: "smtp.example.com", sender: "login@example.com", port: 2525 });
+  await page.goto(`${home}/settings?open=setting.mail`);
+  await page.getByText("Advanced").click();
+  await expect(mail.security(page)).toHaveValue("tls");
+  await mail.port(page).fill("");
+  await theirs({ security: "starttls" });
+  await save(page);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(mail.port(page)).toHaveValue("587");
+  const is = await ask<{ server: object }>(page, hallkeep, "GET", "/mail");
+  expect(is.server).toMatchObject({ port: 587, security: "starttls" });
+});
+
 test("two admins at the mail form lose nothing, and a password goes to no other server", async ({
   hallkeep,
   device: _,

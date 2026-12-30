@@ -57,13 +57,14 @@ const joined = (all: string[]): string =>
 /** Each thing that a sentence can name, when the entry has it. */
 const namedIn = (details: Details, by: string | null): Record<string, ReactNode> => {
   const { app, for_app, group, organization, member, owner, agent, to, from, role } = details;
-  const { changes, reason } = details;
+  const { changes, reason, domain } = details;
   const why = reason === undefined ? undefined : words.reasons[reason];
   const changed = changes?.map(({ field }) => settings[field] ?? field);
   return {
     app: app && <Handle kind="app" id={app.id} name={app.title} />,
     group: group && <Group of={group} />,
     organization: organization?.title,
+    domain,
     for_app: for_app ? (
       <>
         {words.forApp}
@@ -127,6 +128,7 @@ export const Sentence = ({ entry }: { entry: AuditEntry }) => {
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a sentence never move
         <Fragment key={at}>{part}</Fragment>
       ))}
+      {entry.details.by_app !== undefined && words.byKey(entry.details.by_app.title)}
       <Allowed entry={entry} />
     </>
   );

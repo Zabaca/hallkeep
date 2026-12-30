@@ -10,7 +10,7 @@ export const words = {
     `Then a passkey, a password or a code by mail alone lets nobody in any more: people come in by ${login}.`,
   owners: (login: string) => `Owners who get in without ${login}`,
   away: (login: string) =>
-    `When ${login} does not answer, or lets you in no more, only these owners get in, with a passkey. Everybody else waits.`,
+    `When ${login} does not answer, or lets you in no more, only these owners get in, with a passkey. Everybody else waits. While it stands, the last of them who can get in so stays an owner.`,
   ask: "Each of them needs a passkey. Hallkeep does not tell you who has one, so ask them.",
   you: (name: string) => `${name} (you)`,
   does: "What it does",

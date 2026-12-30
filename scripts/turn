@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Waits until it is this one's turn, so that the hours for some fuzz targets alone are never beside the mutants: both
+# take as many machines as one of them may. Needs gh.
+#
+#   scripts/turn fuzz     before each round of those hours: until no run of the mutants is under way
+#   scripts/turn mutants  before the mutants are judged: until the round that is under way is over
+#
+# The mutants go first, since a round waits for a run of theirs from its first minute, and they only for a round. So
+# neither waits for the other while that waits for it.
+set -euo pipefail
+
+every="${EVERY:-120}"
+# A machine of GitHub's ends after six hours, and what this waits for has an end long before.
+tries="${TRIES:-160}"
+
+unfinished() {
+  gh run list --workflow "$1" --limit 30 --json databaseId,status,displayTitle --jq "
+    .[] | select(.status != \"completed\" and .databaseId != ${GITHUB_RUN_ID:-0} and (.displayTitle | $2)) | .databaseId"
+}
+
+under_way() {
+  local run runs
+  case "$1" in
+    fuzz) unfinished mutants.yml true ;;
+    mutants)
+      runs="$(unfinished fuzz.yml 'startswith("Alone: ")')" || return
+      for run in $runs; do
+        gh run view "$run" --json jobs --jq '
+          .jobs[] | select(.status != "completed" and (.name | startswith("try"))) | .name' || return
+      done
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+case "${1:-}" in
+  fuzz | mutants) ;;
+  *)
+    sed -n '2,6s/^# \{0,1\}//p' "$0" >&2
+    exit 1
+    ;;
+esac
+while [ "$tries" -gt 0 ]; do
+  # No answer from GitHub is not a yes.
+  if found="$(under_way "$1")" && [ -z "$found" ]; then
+    echo "It is the turn of $1."
+    exit 0
+  fi
+  echo "$(date -u +%H:%M) UTC: $1 waits for ${found:-GitHub}" | tr '\n' ' '
+  echo
+  tries=$((tries - 1))
+  sleep "$every"
+done
+echo "scripts/turn: the turn of $1 did not come." >&2
+exit 1

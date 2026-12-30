@@ -8,7 +8,9 @@ use hallkeep_core::one_line;
 use time::{Duration, OffsetDateTime};
 
 use crate::library::{Name, Read, TRANSIENT, is_address_format};
-use crate::outside::{Begun, Claimed, Claims, Fault, LONGEST_CLAIM, Login, Outsider, Said, look};
+use crate::outside::{
+    Begun, Claimed, Claims, Fault, LONGEST_CLAIM, LONGEST_SUBJECT, Login, Outsider, Said, look,
+};
 use crate::request::is_id;
 use crate::{CLOCKS_APART, COUNTS_FOR, Certificate, text};
 
@@ -65,6 +67,17 @@ impl Returned {
             Err(Fault::AnotherRequest)
         }
     }
+}
+
+/// The request that an answer says it is to, also one that was refused. **Anybody can have written it,** so it is good
+/// for nothing but to find whom the refusal is told to.
+pub fn seems_to_answer(posted: &str) -> Option<String> {
+    let document = decoded(posted).ok()?;
+    let mut named = document.split("InResponseTo=").skip(1);
+    named.find_map(|rest| {
+        let id = rest.strip_prefix(['"', '\''])?.split(['"', '\'']).next()?;
+        is_id(id).then(|| id.to_owned())
+    })
 }
 
 impl fmt::Debug for Returned {
@@ -148,7 +161,7 @@ struct Plain {
 
 fn name(name: Option<Name>, login: &Login) -> Result<Plain, Fault> {
     let name = name.ok_or(Fault::NoName)?;
-    if !text::is_name(&name.value) {
+    if !text::is_name(&name.value) || name.value.len() > LONGEST_SUBJECT {
         return Err(Fault::NoName);
     }
     let format = name.format.as_deref().map(str::trim);

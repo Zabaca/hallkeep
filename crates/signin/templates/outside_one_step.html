@@ -1,0 +1,12 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}One more step{% endblock %}
+{% block question %}One more step{% endblock %}
+{% block note %}Nobody was signed in, and nothing was changed.{% endblock %}
+{% block answer %}
+<p class="big">What {{ login }} sent answers no sign-in that waits here. That is so when you came from a page of {{ login }}'s own, or when it took longer than ten minutes. {{ place }} signs in only whoever begins here. If you are still signed in at {{ login }}, this takes a moment.</p>
+<div class="stack">
+<a class="b yes" href="{{ on }}">Go on with {{ login }}</a>
+<a class="b" href="{{ another_way }}">Sign in another way</a>
+</div>
+{% endblock %}

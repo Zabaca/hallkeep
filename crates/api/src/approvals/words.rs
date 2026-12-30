@@ -198,7 +198,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
-        Event::AppSecretMade { app } => format!("Give {} another secret", short(&app.title)),
+        Event::AppSecretMade { app, .. } => format!("Give {} another secret", short(&app.title)),
         Event::AppRemoved { app, .. } => format!("Remove {} for good", short(&app.title)),
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
@@ -477,6 +477,14 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
         says.push("It needs a first and a last name of each person.".to_owned());
     }
     says.join(" ")
+}
+
+/// Said of a key that is for an app which lets its own key make customers (ticket 42).
+pub fn makes_unasked(app: &str) -> String {
+    format!(
+        "With this key, the server of {} makes new organizations and invites whoever it names as their owner, without asking anybody: that is turned on at the app.",
+        quoted(app)
+    )
 }
 
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
@@ -1358,9 +1366,14 @@ fn will(event: &Event, known: &[Known]) -> String {
                 first_of(&beside)
             )
         }
-        Event::AppSecretMade { app } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
-            of(app)
+        Event::AppSecretMade { app, without_ids } => format!(
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            of(app),
+            if *without_ids {
+                " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
+            } else {
+                ""
+            }
         ),
         Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
@@ -1411,6 +1424,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             address,
             role,
             groups,
+            app,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1419,8 +1433,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             } else {
                 format!(" They join the groups {}.", listed(&groups))
             };
+            let opens = app.as_ref().map_or_else(String::new, |app| {
+                format!(" They can open the app {} once they join.", of(app))
+            });
             format!(
-                "Invite {} as {}, who can {}.{into}",
+                "Invite {} as {}, who can {}.{into}{opens}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -2398,7 +2415,10 @@ mod tests {
                 to: "45".to_owned(),
             }],
         };
-        let secret = || Event::AppSecretMade { app: app("Wiki") };
+        let secret = || Event::AppSecretMade {
+            app: app("Wiki"),
+            without_ids: false,
+        };
         assert_eq!(title(&asked(vec![rules()])), "Change how everyone signs in");
         let two = asked(vec![secret(), rules()]);
         assert_eq!(
@@ -3173,6 +3193,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,

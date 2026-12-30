@@ -7,6 +7,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* What says an app's or an organization's title in a sentence of its own. */
+.named {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 .choices {
   display: grid;

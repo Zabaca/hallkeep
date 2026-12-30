@@ -1,0 +1,9 @@
+assertion
+
+
+robin
+urn:oasis:names:tc:SAML:2.0:nameid-format:persistent
+https://sso.example.com/metadata
+https://login.example.com/outside/7/metadata
+robin@example.com
+Robin & Hood

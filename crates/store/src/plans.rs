@@ -683,7 +683,7 @@ impl<'a> Work<'a> {
                 tx.end_front_check(taking, by, &Ref::Id(id), None).await?;
             }
             Step::NewSecret(id, hash) => {
-                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash)
+                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash, None)
                     .await?;
             }
             Step::NewProxyKey(id, hash) => {
@@ -701,6 +701,7 @@ impl<'a> Work<'a> {
                 tx.change_front_check(Some(taking), by, &Ref::Id(id), None, &change)
                     .await?;
             }
+            Step::StopSignUp(app) => tx.stop_sign_up(by, &self.app(app)?).await?,
             Step::RemoveAppRole(app, role) => {
                 let app = self.app(app)?;
                 let role = tx.app_role(app.id, &Ref::Id(role)).await?;
@@ -734,6 +735,10 @@ impl<'a> Work<'a> {
                 // Apart, or what it holds would be on the stack of every step.
                 let app = app.map(Ref::Id);
                 Box::pin(tx.change_look(by, app.as_ref(), None, &change)).await?;
+            }
+            Step::ChangeSignUp(app, change, opens) => {
+                let app = self.app(app)?;
+                Box::pin(tx.sign_up_by_file(by, app, &change, opens, now)).await?;
             }
             // Each of these is changed or removed further on, and the log says it there.
             Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,
@@ -781,6 +786,7 @@ impl<'a> Work<'a> {
             | Step::ShortenLog(_)
             | Step::RemoveApp(_)
             | Step::EndFrontCheck(_)
+            | Step::StopSignUp(_)
             | Step::NewSecret(..)
             | Step::NewProxyKey(..)
             | Step::TakeAccess(..)

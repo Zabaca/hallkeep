@@ -20,12 +20,12 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
-use hallkeep_core::provisioning::{AppSetup, Previews, Provisioning};
+use hallkeep_core::provisioning::{AppSetup, AsksPeople, Previews, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, DrawsPreview,
-    Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks, Mailing,
-    Management, Means, Organizations, OutsideLogins, Plans, Postbox, SamlApps, SamlLogins,
-    SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Domains,
+    DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks,
+    Mailing, Management, Means, Organizations, OutsideLogins, Plans, Postbox, ReadsRecords,
+    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -39,6 +39,7 @@ mod caller;
 mod customers;
 mod departures;
 mod description;
+mod domains;
 mod explain;
 mod fields;
 mod front_check;
@@ -94,6 +95,7 @@ pub trait Storage:
     + Organizations
     + SignUps
     + Customers
+    + Domains
     + FrontChecks
     + Looks
     + Plans
@@ -106,6 +108,7 @@ pub trait Storage:
     + OutsideLogins
     + Provisioning
     + Previews
+    + AsksPeople
     + Clone
     + 'static
 {
@@ -127,6 +130,7 @@ impl<S> Storage for S where
         + Organizations
         + SignUps
         + Customers
+        + Domains
         + FrontChecks
         + Looks
         + Plans
@@ -139,6 +143,7 @@ impl<S> Storage for S where
         + OutsideLogins
         + Provisioning
         + Previews
+        + AsksPeople
         + Clone
         + 'static
 {
@@ -155,6 +160,8 @@ struct App<S> {
     draws: Arc<dyn DrawsPreview>,
     /// What knows SCIM, and reaches apps.
     provisioning: Arc<dyn AppSetup>,
+    /// What asks DNS about an organization's domain.
+    records: Arc<dyn ReadsRecords>,
     tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
@@ -213,6 +220,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         outside_logins::routes(),
         outside_accounts::routes(),
         provisioning::routes(),
+        domains::routes(),
     ]
     .into_iter()
     .flatten()
@@ -238,6 +246,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         outside_logins::NAMES,
         outside_accounts::NAMES,
         provisioning::NAMES,
+        domains::NAMES,
     ]
     .into_iter()
     .flatten()
@@ -257,6 +266,7 @@ impl<S: Storage> Api<S> {
         saml: Arc<dyn SamlSetup>,
         draws: Arc<dyn DrawsPreview>,
         provisioning: Arc<dyn AppSetup>,
+        records: Arc<dyn ReadsRecords>,
     ) -> Self {
         Self {
             app: Arc::new(App {
@@ -266,6 +276,7 @@ impl<S: Storage> Api<S> {
                 saml,
                 draws,
                 provisioning,
+                records,
                 tests: Arc::default(),
                 issuer: OnceLock::new(),
                 callers: limits::Callers::default(),

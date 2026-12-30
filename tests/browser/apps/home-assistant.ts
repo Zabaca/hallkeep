@@ -47,9 +47,30 @@ export function putsIn(configuration: string) {
   compose("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "app", "-c", prepare, "sh", configuration);
 }
 
+/** Asked as its own pages ask: over a socket, with the token that the page has or with this one. */
+export const asks = (page: Page, message: Record<string, unknown>, token?: string) =>
+  page.evaluate(async ([message, token]) => {
+    const access_token = token ?? JSON.parse(localStorage.getItem("hassTokens") ?? "{}").access_token;
+    const socket = new WebSocket(`wss://${location.host}/api/websocket`);
+    return new Promise<Record<string, unknown> | null>((done, failed) => {
+      socket.onerror = () => failed(new Error("the socket failed"));
+      socket.onmessage = ({ data }) => {
+        const said = JSON.parse(data);
+        if (said.type === "auth_required") socket.send(JSON.stringify({ type: "auth", access_token }));
+        if (said.type === "auth_invalid") failed(new Error(said.message));
+        if (said.type === "auth_ok") socket.send(JSON.stringify({ id: 1, ...message }));
+        if (said.type === "result") {
+          socket.close();
+          if (said.success) done(said.result);
+          else failed(new Error(said.error.message));
+        }
+      };
+    });
+  }, [message, token] as const);
+
 /** An owner of Home Assistant's own, made as its first screen makes one, and the rest of the set-up. */
 export async function setsItUp(page: Page) {
-  const made = await page.evaluate(
+  const { statuses, token } = await page.evaluate(
     async ([origin, password]) => {
       const post = async (path: string, body: unknown, token?: string, form?: boolean) => {
         const headers: Record<string, string> = form ? {} : { "content-type": "application/json" };
@@ -65,9 +86,11 @@ export async function setsItUp(page: Page) {
         await post("/api/onboarding/analytics", {}, token),
         await post("/api/onboarding/integration", { client_id: client, redirect_uri: `${client}?auth_callback=1` }, token),
       ];
-      return [user.status, ...steps.map((one) => one.status)];
+      return { statuses: [user.status, ...steps.map((one) => one.status)], token };
     },
     [appUrl, password] as const,
   );
-  expect(made).toEqual([200, 200, 200, 200]);
+  expect(statuses).toEqual([200, 200, 200, 200]);
+  // It takes its settings for the proxy back five minutes after the first start, unless an admin confirms them.
+  await asks(page, { type: "http/config/promote" }, token);
 }

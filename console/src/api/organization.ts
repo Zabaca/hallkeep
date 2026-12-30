@@ -13,6 +13,8 @@ export interface Organization {
   unverified: boolean;
   /** The reader has one passkey and nothing else to sign in with. */
   onePasskey: boolean;
+  /** The app that it is a customer of. Its admin has three places, and no more in the menu. */
+  customerOf?: MyOrganization["customer_of"];
   role: NonNullable<MyOrganization["role"]>;
   may: (permission: Permission) => boolean;
 }
@@ -27,7 +29,8 @@ export const organizationOf = (
   const caller = { id: caller_id, name: caller_name ?? "" };
   const unverified = mine.address_is_verified === false;
   const may = (one: Permission) => permissions.includes(one);
-  return { id, name, title, caller, unverified, onePasskey, role, may };
+  const customerOf = mine.customer_of;
+  return { id, name, title, caller, unverified, onePasskey, customerOf, role, may };
 };
 
 export const OrganizationContext = createContext<Organization | undefined>(undefined);

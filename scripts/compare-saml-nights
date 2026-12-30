@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Of the answers that the fuzz targets took and kept, did xmlsec1 hash the very bytes that Hallkeep read (ADR 0010)? By
+# hand, after some hours of saml_answer and saml_signed. It takes the folder with what they left, as it is once the
+# key has opened it:
+#
+#   scripts/fuzz-night open state.age && scripts/compare-saml-nights target/fuzz-night/state
+#
+# What it finds is as little for strangers as a find of the night. Needs Docker.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ $# -eq 1 ] && [ -d "$1" ] || {
+  sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
+  exit 1
+}
+kept="$(cd "$1" && pwd)"
+image="hallkeep-saml-nights-$$"
+documents="$(mktemp -d)"
+finish() {
+  rm -rf "$documents"
+  docker image rm "$image" >/dev/null 2>&1 || true
+}
+trap finish EXIT
+
+docker build --quiet --tag "$image" tests/saml/xmlsec1 >/dev/null
+HALLKEEP_FUZZ_KEPT="$kept" HALLKEEP_SAML_DOCUMENTS="$documents" \
+  cargo test --quiet --locked --package hallkeep-saml --lib what_the_nights_took -- --ignored >"$documents/said" 2>&1 || {
+  cat "$documents/said" >&2
+  exit 1
+}
+taken="$(wc -l <"$documents/taken" | tr -d ' ')"
+[ "$taken" -ge "${LEAST:-300}" ] || {
+  echo "scripts/compare-saml-nights: only $taken of what was kept are taken, which says too little." >&2
+  exit 1
+}
+chmod -R a+rX "$documents"
+docker run --rm --name "$image" --network none --read-only --tmpfs /tmp --env "WANTED=$taken" \
+  --volume "$documents:/documents:ro" "$image" /compare

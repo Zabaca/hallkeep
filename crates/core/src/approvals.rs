@@ -73,7 +73,8 @@ pub enum Risk {
     /// Whoever opens an app is sent, signed in, to a host that it did not have before.
     SendsElsewhere,
     /// An app that uses SAML is told of other names for people, or of something else by which it can give
-    /// rights. Everybody there becomes somebody else, or somebody can do more.
+    /// rights, or one is connected without the ids that another login server had for people. Everybody there becomes
+    /// somebody else, or somebody can do more.
     ChangesWhoIsWho,
     /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
     /// and not closed, put right with nobody looking, or told apart by something else. Or somebody says yes to what
@@ -159,6 +160,8 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
 pub const SIGN_UP_OWN: &str = "sign_up.own";
+/// Whether anybody can at all, as a plan says it. The log has entries of their own for that.
+pub const SIGN_UP_OPEN: &str = "sign_up.open";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.
@@ -429,6 +432,11 @@ impl Event {
             | Self::Recovered
             // The program's own, when a date has come.
             | Self::LeaveDateHeld { .. }
+            // 42g. A domain of their own opens nothing by itself.
+            | Self::DomainAdded { .. }
+            | Self::DomainProven { .. }
+            | Self::DomainLost { .. }
+            | Self::DomainRemoved { .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
@@ -498,7 +506,14 @@ impl Event {
     /// Whether somebody is another one at the app after this, or can do something else there.
     pub fn changes_who_is_who(&self) -> bool {
         let Self::AppChanged { changes, .. } = self else {
-            return matches!(self, Self::SamlPersonIdChanged { .. });
+            return matches!(
+                self,
+                Self::SamlPersonIdChanged { .. }
+                    | Self::AppSecretMade {
+                        without_ids: true,
+                        ..
+                    }
+            );
         };
         changes.iter().any(|change| {
             saml::NAMES.contains(&change.field.as_str())
@@ -541,6 +556,8 @@ impl Event {
                 .iter()
                 .any(|one| one.field == "methods" && one.from == Method::OutsideLogin.as_str()),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
+            // After that nobody is asked about whoever loses the app.
+            Self::AppChanged { changes, .. } => provisioning::says_whose_workspace(changes),
             _ => false,
         }
     }
@@ -756,7 +773,12 @@ impl Event {
             Self::AppRoleAdded { app, role }
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
-            Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::InvitationMade {
+                groups, app: opens, ..
+            } => {
+                names.extend(groups.iter().map(group));
+                names.extend(opens.iter().map(app));
+            }
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
@@ -842,7 +864,7 @@ impl Event {
         match self {
             Self::AppChanged { app, .. }
             | Self::AppRemoved { app, .. }
-            | Self::AppSecretMade { app }
+            | Self::AppSecretMade { app, .. }
             | Self::AccessGiven { app, .. }
             | Self::AccessTaken { app, .. }
             | Self::AppRoleAdded { app, .. }
@@ -1859,6 +1881,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -2041,6 +2064,7 @@ mod tests {
                 address,
                 role,
                 groups,
+                app: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2259,7 +2283,10 @@ mod tests {
     #[test]
     fn who_has_an_app_decides_what_waits_for_it() {
         let app = at(AppId::new());
-        let secret = Event::AppSecretMade { app: app.clone() };
+        let secret = Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         let guard = Event::FrontCheckAdded {
             app: app.clone(),
             host: "evil.example.com".to_owned(),
@@ -2290,6 +2317,13 @@ mod tests {
         ] {
             assert_eq!(reach.risk_of(&guard), sends, "{reach:?}");
             assert_eq!(reach.risk_of(&secret), stops, "{reach:?}");
+            // Whoever has it becomes somebody new there, however few they are.
+            let without_ids = Event::AppSecretMade {
+                app: app.clone(),
+                without_ids: true,
+            };
+            let risk = Some(Risk::ChangesWhoIsWho);
+            assert_eq!(reach.risk_of(&without_ids), risk, "{reach:?}");
             // One that is made with it is nobody's yet, and another that is made is another.
             let with = |app: &Mention<AppId>| Did {
                 events: vec![Event::AppAdded { app: app.clone() }, guard.clone()],
@@ -2538,6 +2572,8 @@ mod tests {
             ("provisioning.closing", "delete", "deactivate", None),
             ("provisioning.puts_right", "false", "true", waits),
             ("provisioning.puts_right", "true", "false", None),
+            ("provisioning.own_workspace", "false", "true", waits),
+            ("provisioning.own_workspace", "true", "false", None),
             ("provisioning.external_ids", "kept", "not_kept", waits),
             ("provisioning.token", "", "given", None),
             ("provisioning.known", "3", "0", waits),
@@ -2708,7 +2744,10 @@ mod tests {
     fn a_key_for_named_apps_writes_of_nothing_else() {
         let (mine, other) = (at(AppId::new()), at(AppId::new()));
         let apps = BTreeSet::from([mine.id]);
-        let secret = |app: &Mention<AppId>| Event::AppSecretMade { app: app.clone() };
+        let secret = |app: &Mention<AppId>| Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         assert!(secret(&mine).is_within(&apps));
         assert!(!secret(&other).is_within(&apps));
         assert!(!secret(&mine).is_within(&BTreeSet::new()));
@@ -2760,6 +2799,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                app: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,

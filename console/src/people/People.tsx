@@ -13,6 +13,7 @@ import { dayName } from "../lib/time.ts";
 import { words as time } from "../lib/time.words.ts";
 import { useSettled } from "../lib/use-settled.ts";
 import { More } from "../log/Happened.tsx";
+import { type Customer, CustomerPeople } from "./Customers.tsx";
 import { words } from "./People.words.ts";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
@@ -70,6 +71,11 @@ const invitedRow = (one: Invitation): Row => ({
 const openPerson = (open: string | undefined) => /^(?:person|leaving)\.(.+)$/.exec(open ?? "")?.[1];
 
 export default function People() {
+  const { customerOf } = useOrganization();
+  return customerOf ? <CustomerPeople app={customerOf} list={List} /> : <List />;
+}
+
+const List = ({ said, invite, alone: theyAdd = words.alone }: Customer) => {
   const organization = useOrganization();
   const { open, show } = useOpen();
   const [typed, setTyped] = useState("");
@@ -117,6 +123,7 @@ export default function People() {
         .join(", "),
       meta: [
         address(person),
+        said?.(person.id),
         ...person.groups.map((group) => group.title),
         ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
       ]
@@ -140,7 +147,7 @@ export default function People() {
   const brought = notCome.load.state === "ready" ? notCome.load.value.people : 0;
   const alone = search === "" && !withLeft && total === 1 && invitations.length === 0;
   // What the list holds now, in words. While it is being read, and when nobody fits, its name.
-  const said = () => {
+  const heading = () => {
     if (total === undefined || total === 0) return words.title;
     if (search !== "") return words.found(total);
     return withLeft ? words.countWithLeft(total) : words.count(total);
@@ -165,15 +172,16 @@ export default function People() {
   return (
     <Page title={words.title}>
       <div className="stack-tight">
-        <PageHead title={said()}>
-          {organization.may("manage_people") && (
+        <PageHead title={heading()}>
+          {invite === undefined && organization.may("manage_people") && (
             <Button tone="main" onClick={() => show("new-person")}>
               {words.add}
             </Button>
           )}
         </PageHead>
         {!came.current && <span data-coming hidden />}
-        {alone && organization.may("manage_people") && <p>{words.alone}</p>}
+        {organization.may("manage_people") && invite}
+        {alone && organization.may("manage_people") && <p>{theyAdd}</p>}
         {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
         {brought > 0 && search === "" && (
           <p>
@@ -225,7 +233,7 @@ export default function People() {
       </div>
     </Page>
   );
-}
+};
 
 /**
  * Whoever is open beside the list stays in it, also when the search or their leaving would drop

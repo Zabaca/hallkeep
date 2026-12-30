@@ -86,6 +86,10 @@ export const kinds: Record<string, Kind> = {
     "dates of leaving that were taken back",
   ),
   leave_date_held: told("A membership did not end on its date", "only owner"),
+  domain_added: told("A domain was added"),
+  domain_proven: told("A domain was proven", "DNS record"),
+  domain_lost: told("A domain is not proven any more", "DNS record"),
+  domain_removed: told("A domain was removed"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",

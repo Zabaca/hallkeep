@@ -113,11 +113,13 @@ impl fmt::Debug for UnknownAccount {
     }
 }
 
-/// Who somebody is at another server. Both are compared letter for letter.
+/// Who somebody is at another server. All of it is compared letter for letter.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OutsideAccount {
     pub issuer: String,
     pub subject: String,
+    /// A server that speaks both ways can call two people the same, one in each.
+    pub by_saml: bool,
 }
 
 impl fmt::Debug for OutsideAccount {
@@ -167,10 +169,13 @@ impl ConnectedAccount {
     }
 }
 
+/// What stands before the name of a fault by SAML, since the two crates call some of theirs the same.
+pub const FAULT_BY_SAML: &str = "saml_";
+
 /// Why nobody came in by an outside login, for its admins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NobodyCame {
-    /// The name of the fault in the crate for outside logins.
+    /// The name of the fault in the crate for outside logins. One of the crate for SAML has [`FAULT_BY_SAML`] before it.
     pub fault: String,
     /// The browser says so, and not the other server to us.
     pub brought_by_browser: bool,

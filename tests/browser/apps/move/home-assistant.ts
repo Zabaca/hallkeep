@@ -2,32 +2,11 @@
 // a second account without a word, so the move forbids it new ones first, and changes its file of accounts.
 
 import { readFileSync } from "node:fs";
-import { type Browser, expect, type Page } from "@playwright/test";
+import { type Browser, expect } from "@playwright/test";
 import { answers, appUrl, browserSettings, compose, inside, root } from "../common.ts";
-import { configuration, password, putsIn, setsItUp } from "../home-assistant.ts";
+import { asks, configuration, password, putsIn, setsItUp } from "../home-assistant.ts";
 import { idsOfAll } from "./authentik.ts";
 import { type Connection, filled, type Moved } from "./moved.ts";
-
-/** Asked as its own pages ask: over a socket, with the token that the page has. */
-const asks = (page: Page, message: Record<string, unknown>) =>
-  page.evaluate(async (message) => {
-    const { access_token } = JSON.parse(localStorage.getItem("hassTokens") ?? "{}");
-    const socket = new WebSocket(`wss://${location.host}/api/websocket`);
-    return new Promise<Record<string, unknown> | null>((done, failed) => {
-      socket.onerror = () => failed(new Error("the socket failed"));
-      socket.onmessage = ({ data }) => {
-        const said = JSON.parse(data);
-        if (said.type === "auth_required") socket.send(JSON.stringify({ type: "auth", access_token }));
-        if (said.type === "auth_invalid") failed(new Error(said.message));
-        if (said.type === "auth_ok") socket.send(JSON.stringify({ id: 1, ...message }));
-        if (said.type === "result") {
-          socket.close();
-          if (said.success) done(said.result);
-          else failed(new Error(said.error.message));
-        }
-      };
-    });
-  }, message);
 
 /** As docs/moving says it. */
 async function changes(from: Connection, to: Connection) {

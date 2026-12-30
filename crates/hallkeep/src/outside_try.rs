@@ -290,6 +290,9 @@ impl All {
             Arc::new(saml),
             Arc::new(crate::pages::Drawn),
             Arc::new(apps),
+            Arc::new(crate::records::Records::new(
+                hallkeep_sign_up::Domains::default(),
+            )),
         );
         let others = hallkeep_signin::Others {
             domains: hallkeep_sign_up::Domains {

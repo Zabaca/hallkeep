@@ -1001,9 +1001,9 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             &["You are signed in as", "Sign in as someone else"],
         );
         let body = page_at(&mut through_outside, from).await;
-        // With no app on the way, the page asks for something of their own.
+        // An app may take the outside login, which the console never does.
         let says = if from == GO {
-            "That does not count for this: sign in by something of your own."
+            "by an outside login. That does not count for this: sign in by something of your own."
         } else {
             ONCE_MORE
         };

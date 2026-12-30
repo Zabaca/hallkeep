@@ -30,6 +30,7 @@ accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
+agreements        | si   |      |      |      |
 app_access_taken  | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
@@ -50,6 +51,7 @@ customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
 departure_ticks   | sid  |      |      |      |
 departures        | si   |      |      |      |
+domains           | siud |      |      |      | jobs s
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid
 front_checks      | siud |      |      |      | find_app s

@@ -54,6 +54,10 @@ pub enum Membership {
         /// A group they come into: its short name or id. Repeat it for more
         #[arg(long = "group", value_name = "GROUP")]
         groups: Vec<String>,
+        /// An app they can open once they join: its short name or id. Only in a customer of an app, and only that
+        /// app
+        #[arg(long)]
+        app: Option<String>,
         /// Send no letter. A person passes the link on
         #[arg(long)]
         by_hand: bool,
@@ -232,6 +236,7 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             name,
             role,
             groups,
+            app,
             by_hand,
             hand_me_the_link,
             once,
@@ -241,6 +246,7 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                 ("name", given(name)),
                 ("role", given(role)),
                 ("groups", (!groups.is_empty()).then(|| json!(groups))),
+                ("app", given(app)),
                 ("send", by_hand.then_some(json!(false))),
                 ("hand_me_the_link", hand_me_the_link.then_some(json!(true))),
             ];
@@ -528,8 +534,14 @@ fn invited(made: &Value) -> String {
     } else {
         format!("\n\n  {link}")
     };
+    let app = text(made, "/app/title");
+    let app = if app.is_empty() {
+        app
+    } else {
+        format!(" They can open {app} once they join.")
+    };
     format!(
-        "{} is invited as {}, until {}.{link}{}",
+        "{} is invited as {}, until {}.{app}{link}{}",
         text(made, "/address"),
         text(made, "/role"),
         time(made, "/expires_at"),

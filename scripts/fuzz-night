@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # What .github/workflows/fuzz.yml does each night with the targets in fuzz/. Everything is in target/fuzz-night.
 #
-#   scripts/fuzz-night plan <most>    finds the targets, for so many machines at most
-#   scripts/fuzz-night share <i> <n>  the i-th of n parts of them, which all share $MINUTES between them
+#   scripts/fuzz-night plan <most> [<target>...]  finds the targets, for so many machines at most. With names it is
+#                                     those alone, in four rounds that go on from each other
+#   scripts/fuzz-night share <i> <n> [<round>]  the i-th of n parts of them, which all share $MINUTES between them
 #   scripts/fuzz-night end            puts the parts together, and fails for a find or a target that did not run
 #   scripts/fuzz-night key            fails unless $FUZZ_FINDS_KEY opens what `seal` closes
 #   scripts/fuzz-night seal <file> <name>...  puts these of target/fuzz-night in one file that only the key opens
@@ -18,6 +19,9 @@
 # target/fuzz-night/state is what one night leaves to the next, with a folder for each target: `inputs` are those
 # that reach something new, and `finds` those that it failed for. A find is tried again each night until it does no
 # harm, so that no night is green while what was found is still so. Then it is in `mended`.
+#
+# A target that `counts` in fuzz/Cargo.toml prints how many inputs it took. One that took none of what the fuzzer made
+# looked at refusals alone, and the night is red.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -27,6 +31,10 @@ state="$night/state"
 nightly="${NIGHTLY:-nightly}"
 # A night with fewer inputs for a target has tried nothing. The slowest gets through as many in a few seconds.
 least=1000
+# How often the targets go on from what they left, when a run is for some of them alone. A machine ends after 150
+# minutes, and what a run of eight hours shows is in docs/tickets/45-customers-saml-login.md, section 7.
+rounds_alone=4
+minutes_alone=120
 # Who can open what is sealed. The other half is the secret FUZZ_FINDS_KEY of the repository.
 public=age1ddg64ztp69ypl5acgdwp9kp82ps8etl5hls6l846dvtveqa60vxs50pa37
 
@@ -88,8 +96,28 @@ plan() {
     echo "scripts/fuzz-night: there is no target in fuzz/Cargo.toml." >&2
     exit 1
   }
-  machines=$((count < $1 ? count : $1))
+  local most="$1" minutes=180 name
+  shift
+  echo 1 >"$night/rounds"
+  if [ $# -gt 0 ]; then
+    [ $# -le "$most" ] || {
+      echo "scripts/fuzz-night: $# targets, and each has a machine of its own. There are $most at most." >&2
+      exit 1
+    }
+    for name in "$@"; do
+      grep -qxF -- "$name" "$night/targets" || {
+        echo "scripts/fuzz-night: there is no target of the name $name in fuzz/Cargo.toml." >&2
+        exit 1
+      }
+    done
+    printf '%s\n' "$@" | sort -u >"$night/targets"
+    echo "$rounds_alone" >"$night/rounds"
+    count="$(wc -l <"$night/targets" | tr -d ' ')"
+    minutes=$((minutes_alone * count))
+  fi
+  machines=$((count < most ? count : most))
   echo "machines=[$(seq -s, 0 $((machines - 1)) | sed 's/,$//')]"
+  echo "minutes=$minutes"
 }
 
 # is_harmless <target> <file>
@@ -102,7 +130,9 @@ is_harmless() {
 
 one() {
   local target="$1" seconds="$2" own="$night/found/$1" log="$night/log/$1.txt"
+  [ "$round" -eq 1 ] || log="$night/log/$1.$round.txt"
   local inputs="$own/inputs" finds="$own/finds" mended="$own/mended" find runs code=0 word=quiet folders=() options=()
+  local taken=-
   mkdir -p "$inputs" "$finds" "$mended" "$night/log"
   : >"$log"
   cp -R "$state/$target/." "$own/" 2>/dev/null || true
@@ -120,10 +150,17 @@ one() {
   # That it was slow for one of them is no fault.
   rm -f "$finds"/slow-unit-*
   runs="$(sed -n 's/^stat::number_of_executed_units: *//p' "$log" | tail -1)"
+  if [ -n "$(about "$target" counts)" ]; then
+    # Until it says INITED, the fuzzer goes through what it was given, and good ones are among that.
+    taken="$(awk '/^#[0-9]+\tINITED / { made = 1 } /^taken: / { if (made) last = $2; else given = $2 }
+      END { print last ? last - given : 0 }' "$log")"
+  fi
   if [ -n "$(ls "$finds")" ]; then
     word="find"
   elif [ "$code" -ne 0 ] || [ "${runs:-0}" -lt "$least" ]; then
     word=broken
+  elif [ "$taken" = 0 ]; then
+    word=refusals
   fi
   if [ "$word" != find ]; then
     rm -f "$own/since"
@@ -140,45 +177,75 @@ one() {
     rm -rf "$inputs"
     mv "$fewer" "$inputs"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$target" "$word" "${runs:-0}" "$seconds" \
-    "$(find "$inputs" -type f | wc -l | tr -d ' ')" >>"$night/results.$share"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$target" "$word" "${runs:-0}" "$seconds" \
+    "$(find "$inputs" -type f | wc -l | tr -d ' ')" "$taken" "$round" >>"$night/results.$share"
   if [ "$word" = quiet ]; then
     echo "   nothing, after $runs inputs"
   else
-    echo "   something is wrong with $target. Everybody can read this, so the reason is only in target/fuzz-night/log/$target.txt."
+    echo "   something is wrong with $target. Everybody can read this, so the reason is only in ${log#"$PWD/"}."
   fi
 }
 
 share() {
   share="$1"
+  round="${3:-1}"
+  local target
+  if [ "$round" -gt 1 ]; then
+    # It goes on from what the round before found, and a round that is done again counts once.
+    for target in "$night"/found/*; do
+      [ -d "$target" ] || continue
+      rm -rf "${state:?}/${target##*/}"
+      cp -R "$target" "$state/"
+    done
+    awk -F'\t' -v round="$round" '$7 < round' "$night/results.$share" >"$night/before"
+    mv "$night/before" "$night/results.$share"
+  else
+    rm -rf "$night/log" "$night/results.$share"
+  fi
   host="$(rustc "+$nightly" -vV | sed -n 's/^host: //p')"
-  rm -rf "$night/found" "$night/log" "$night/results.$share"
+  rm -rf "$night/found"
   mkdir -p "$night/found"
   # What does not compile is no find.
   cargo "+$nightly" fuzz build --target "$host"
-  local seconds=$((MINUTES * 60 / $(wc -l <"$night/targets"))) target
+  local seconds=$((MINUTES * 60 / $(wc -l <"$night/targets")))
   while read -r target <&3; do
     one "$target" "$seconds"
   done 3< <(awk -v i="$1" -v n="$2" '(NR - 1) % n == i' "$night/targets")
 }
 
 end() {
-  local target word runs seconds kept red="" options run="${GITHUB_RUN_ID:-}"
+  local target word runs seconds kept taken red="" options run="${GITHUB_RUN_ID:-}" rounds
+  rounds="$(cat "$night/rounds")"
   rm -rf "$night/finds"
   mkdir -p "$state"
-  { cat "$night"/results.* 2>/dev/null || true; } | sort >"$night/results"
+  # The rounds of a target are one line, with the worst that came of any.
+  { cat "$night"/results.* 2>/dev/null || true; } | sort -t '	' -k 1,1 -k 7,7n |
+    awk -F'\t' -v OFS='\t' -v rounds="$rounds" '
+      BEGIN { bad["refusals"] = 1; bad["broken"] = 2; bad["find"] = 3 }
+      {
+        if (!($1 in word) || bad[$2] > bad[word[$1]]) word[$1] = $2
+        runs[$1] += $3; seconds[$1] += $4; kept[$1] = $5; done[$1]++
+        taken[$1] = $6 == "-" ? "-" : taken[$1] + $6
+      }
+      END {
+        for (one in word) {
+          if (done[one] < rounds && word[one] != "find") word[one] = "none"
+          printf "%s\t%s\t%d\t%d\t%d\t%s\n", one, word[one], runs[one], seconds[one], kept[one], taken[one]
+        }
+      }' | sort >"$night/results"
   {
-    echo "| Target | What came of it | Inputs tried | Seconds | Inputs kept |"
-    echo "|---|---|---|---|---|"
+    echo "| Target | What came of it | Inputs tried | Of those taken | Seconds | Inputs kept |"
+    echo "|---|---|---|---|---|---|"
     while read -r target; do
-      IFS=$'\t' read -r _ word runs seconds kept < <(grep "^$target	" "$night/results") || word=none
+      IFS=$'\t' read -r _ word runs seconds kept taken < <(grep "^$target	" "$night/results") || word=none
       case "$word" in
         quiet) word="nothing" ;;
-        find) word="**it failed**" runs=- kept=- red=yes ;;
-        broken) word="**it did not run as it should**" runs=- kept=- red=yes ;;
-        *) word="**it did not run**" runs=- seconds=0 kept=- red=yes ;;
+        find) word="**it failed**" runs=- kept=- taken=- red=yes ;;
+        broken) word="**it did not run as it should**" runs=- kept=- taken=- red=yes ;;
+        refusals) word="**it took nothing, so it looked at refusals alone**" red=yes ;;
+        *) word="**it did not run**$([ "$rounds" -eq 1 ] || echo " in each round")" runs=- seconds=0 kept=- taken=- red=yes ;;
       esac
-      echo "| $target | $word | $runs | $seconds | $kept |"
+      echo "| $target | $word | $runs | $taken | $seconds | $kept |"
     done <"$night/targets"
 
     while read -r target; do
@@ -188,9 +255,9 @@ end() {
         cp -R "$night/found/$target" "$state/$target"
       fi
       word="$(sed -n "s/^$target	\([a-z]*\)	.*/\1/p" "$night/results")"
-      if [ "$word" = find ] || [ "$word" = broken ]; then
+      if [ -n "$word" ] && [ "$word" != quiet ]; then
         mkdir -p "$night/finds"
-        cp "$night/log/$target.txt" "$night/finds/"
+        cp "$night/log/$target".*txt "$night/finds/"
       fi
       [ -n "$(ls "$state/$target/finds" 2>/dev/null)" ] || continue
       mkdir -p "$night/finds/$target"
@@ -205,6 +272,8 @@ end() {
     if [ -n "$red" ]; then echo "## The fuzz targets: something is wrong"; else echo "## The fuzz targets found nothing"; fi
     echo
     [ -z "${GITHUB_SHA:-}" ] || printf 'Tried at %s.\n\n' "$GITHUB_SHA"
+    [ "$rounds" -eq 1 ] || printf 'It counts for as long as `git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock HEAD:Cargo.toml HEAD:Cargo.lock` says:\n\n```\n%s\n```\n\n' \
+      "$(git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock HEAD:Cargo.toml HEAD:Cargo.lock)"
     cat "$night/table"
     # Everybody reads this, and a hole is told to nobody before it is mended.
     if [ -n "$run" ] && [ -d "$night/finds" ]; then
@@ -218,14 +287,14 @@ end() {
 }
 
 case "${1:-}" in
-  plan) plan "$2" ;;
-  share) share "$2" "$3" ;;
+  plan) plan "${@:2}" ;;
+  share) share "${@:2}" ;;
   end) end ;;
   key) key ;;
   seal) seal "${@:2}" ;;
   open) open "$2" ;;
   *)
-    sed -n '2,9s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
     exit 1
     ;;
 esac

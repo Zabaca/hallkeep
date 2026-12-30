@@ -350,6 +350,21 @@ pub enum Event {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
+    /// A domain that the organization means to show is its own.
+    DomainAdded {
+        domain: String,
+    },
+    /// Its record was seen, the first time or again after it had stopped counting.
+    DomainProven {
+        domain: String,
+    },
+    /// Its record has not been seen for so long that it counts no more.
+    DomainLost {
+        domain: String,
+    },
+    DomainRemoved {
+        domain: String,
+    },
     /// The name and the address of somebody who had left were taken out of what the organization keeps.
     NameRemoved {
         member: Named<MembershipId>,
@@ -400,6 +415,9 @@ pub enum Event {
     /// The one before stopped working.
     AppSecretMade {
         app: Mention<AppId>,
+        /// Whoever asked said that it is right without the ids of another login server, of which none was kept.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_ids: bool,
     },
     AccessGiven {
         app: Mention<AppId>,
@@ -542,6 +560,9 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
+        /// The app that they can open once they join, when the invitation itself gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Mention<AppId>>,
         /// No letter brings the link. A person who invites has it, to pass it on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
@@ -943,7 +964,7 @@ pub enum Event {
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
     OutsideLoginFailed {
         login: Named<OutsideLoginId>,
-        /// The name of the fault in the crate for outside logins.
+        /// As [`NobodyCame::fault`](crate::NobodyCame) has it.
         why: String,
         /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1164,7 +1185,9 @@ impl Event {
             // 41
             | Self::SignUpTurnedOff { .. }
             // 42e
-            | Self::CustomerMakingTurnedOff { .. } => true,
+            | Self::CustomerMakingTurnedOff { .. }
+            // 42g
+            | Self::DomainRemoved { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
@@ -1200,6 +1223,10 @@ impl Event {
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
             | Self::SigningKeyRemoved { .. }
+            // 42g
+            | Self::DomainAdded { .. }
+            | Self::DomainProven { .. }
+            | Self::DomainLost { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }
@@ -1281,6 +1308,10 @@ impl Event {
         "leave_date_set",
         "leave_date_taken_back",
         "leave_date_held",
+        "domain_added",
+        "domain_proven",
+        "domain_lost",
+        "domain_removed",
         "name_removed",
         "departure_ticked",
         "departure_unticked",
@@ -1745,6 +1776,30 @@ mod tests {
                 json!({ "kind": "leave_date_held", "member": robin, "at": "1970-01-01T00:00:00Z" }),
             ),
             (
+                Event::DomainAdded {
+                    domain: "northwind.example".to_owned(),
+                },
+                json!({ "kind": "domain_added", "domain": "northwind.example" }),
+            ),
+            (
+                Event::DomainProven {
+                    domain: "northwind.example".to_owned(),
+                },
+                json!({ "kind": "domain_proven", "domain": "northwind.example" }),
+            ),
+            (
+                Event::DomainLost {
+                    domain: "northwind.example".to_owned(),
+                },
+                json!({ "kind": "domain_lost", "domain": "northwind.example" }),
+            ),
+            (
+                Event::DomainRemoved {
+                    domain: "northwind.example".to_owned(),
+                },
+                json!({ "kind": "domain_removed", "domain": "northwind.example" }),
+            ),
+            (
                 Event::NameRemoved {
                     member: member.clone(),
                     stays: true,
@@ -1826,8 +1881,18 @@ mod tests {
                 json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3, "accounts_known": true } }),
             ),
             (
-                Event::AppSecretMade { app: app.clone() },
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: false,
+                },
                 json!({ "kind": "app_secret_made", "app": wiki }),
+            ),
+            (
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: true,
+                },
+                json!({ "kind": "app_secret_made", "app": wiki, "without_ids": true }),
             ),
             (
                 Event::AccessGiven {
@@ -1988,6 +2053,7 @@ mod tests {
                     address: "robin@example.com".to_owned(),
                     role: Role::Member,
                     groups: vec![group.clone()],
+                    app: None,
                     by_hand: true,
                     handed: true,
                     by_app: None,
@@ -2728,6 +2794,7 @@ mod tests {
         let app = json!({ "app": mention });
         for (kind, told) in [
             ("session_ended", json!({})),
+            ("domain_removed", json!({ "domain": "example.com" })),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
             (
