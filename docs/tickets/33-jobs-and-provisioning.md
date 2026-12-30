@@ -625,6 +625,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - When our id newly appears in such an account, the reason says that nothing but an address leads to it.
 - An app that gives the id out again for an account with the same address of theirs is not asked about.
 - Of more than 50 such accounts of one person, the first are asked about again.
+- An account that goes to somebody else in the app after the last read, right as it is deleted, is still deleted.
 
 ## Result of 33e-3
 
