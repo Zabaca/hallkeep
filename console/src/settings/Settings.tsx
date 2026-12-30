@@ -1,3 +1,4 @@
+import { useOrganization } from "../api/organization.ts";
 import { useRead } from "../api/read.ts";
 import { Page, PageHead } from "../app/Page.tsx";
 import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
@@ -7,6 +8,8 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
 import { words as lookWords } from "../look/Look.words.ts";
 import { summary } from "../look/look.ts";
+import { words as outsideWords } from "../outside/area.words.ts";
+import { summary as outsideNow } from "../outside/outside.ts";
 import { lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
@@ -26,10 +29,14 @@ interface Line {
 
 export default function Settings() {
   const { open, show } = useOpen();
+  // A customer's admin has how people sign in here, and nothing else of the settings.
+  const customer = Boolean(useOrganization().customerOf);
+  const title = customer ? words.signIn : words.title;
   const settings = useRead("", {});
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
   const look = useRead("/look", {});
+  const outside = useRead("/outside-logins", {});
   const saml = useRead("/saml", {});
   // The others are shown without it where it does not come.
   const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
@@ -39,6 +46,7 @@ export default function Settings() {
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
+    outside.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
           (() => {
@@ -59,6 +67,13 @@ export default function Settings() {
                 now: signInNow(rules.load.value),
                 unusual: counts.signIn > 0,
                 setBy: byRules,
+              },
+              {
+                id: "outside-logins",
+                title: outsideWords.all,
+                now: outsideNow(outside.load.value.logins),
+                unusual: false,
+                setBy: null,
               },
               {
                 id: "setting.lasting",
@@ -120,8 +135,14 @@ export default function Settings() {
                 setBy: bySettings,
               },
             ];
-            const count = Object.values(counts).reduce((sum, one) => sum + one, 0);
-            return { lines, count };
+            if (!customer) {
+              return { lines, count: Object.values(counts).reduce((sum, one) => sum + one, 0) };
+            }
+            const theirs = ["setting.signin", "setting.lasting"];
+            return {
+              lines: lines.filter((line) => theirs.includes(line.id)),
+              count: counts.signIn + counts.lasting,
+            };
           })(),
         )
       : settings.load.state === "failed"
@@ -132,12 +153,14 @@ export default function Settings() {
             ? mail.load
             : look.load.state === "failed"
               ? look.load
-              : { state: "loading" };
+              : outside.load.state === "failed"
+                ? outside.load
+                : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 
   return (
-    <Page title={words.title}>
+    <Page title={title}>
       <div className="stack-tight">
         <PageHead
           title={
@@ -145,7 +168,7 @@ export default function Settings() {
               ? all.value.count === 0
                 ? words.usual
                 : words.unusual(all.value.count)
-              : words.title
+              : title
           }
         />
         {notes.map((note) => (
@@ -155,9 +178,9 @@ export default function Settings() {
             </p>
           </div>
         ))}
-        <Loaded of={all} what={words.title} rows={5}>
+        <Loaded of={all} what={title} rows={5}>
           {({ lines }) => (
-            <ul className="ruled settings-list" aria-label={words.title}>
+            <ul className="ruled settings-list" aria-label={title}>
               {lines.map((line) => (
                 <li key={line.id}>
                   <button

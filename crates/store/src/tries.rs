@@ -23,9 +23,9 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, FEW_LETTERS_OF_OWN_CUSTOMER, Failure,
-    Growing, LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref,
-    Storage, TRIES_OF_APPS, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing,
+    LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref, Storage,
+    TRIES_OF_APPS, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -451,13 +451,13 @@ fn after(wait: Duration) -> MayTry {
 }
 
 impl<S> Tx<S> {
-    /// Counts one more letter of an organization that somebody made by signing up to this app and that has sent
-    /// `sent` within a day. When there is none left it says from when on there is. It is counted with the change that
+    /// Counts one more letter of an organization that came of somebody who signed up to this app, with those that all of
+    /// them have sent. `is_one_of_few` when it goes out also where all together have none left. When there is none left it says from when on there is. It is counted with the change that
     /// sends it: whatever undoes that gives it back.
     pub(crate) async fn counts_with_all_own(
         self,
         app: Uuid,
-        sent: i64,
+        is_one_of_few: bool,
         now: OffsetDateTime,
     ) -> Result<(Tx<Anywhere>, Option<OffsetDateTime>)> {
         let mut tx = self.enter(System::Tries).await?;
@@ -465,7 +465,7 @@ impl<S> Tx<S> {
         sqlx::query("SET LOCAL synchronous_commit TO DEFAULT")
             .execute(tx.connection())
             .await?;
-        let leaves = match sent < FEW_LETTERS_OF_OWN_CUSTOMER {
+        let leaves = match is_one_of_few {
             true => -i32::try_from(LETTERS_OF_OWN.at_once).unwrap_or(i32::MAX),
             false => 0,
         };
@@ -1023,6 +1023,30 @@ impl Store {
                 let line = Line::Trying(Caller::Network(whose));
                 let of = Of::new(count, TRIES_OF_APPS);
                 let took = self.take(of, 0, line, now).await?;
+                took.is_held.then_some(took.next)
+            }
+        };
+        Ok(held.map_or(MayTry::Now, |until| after(until - now)))
+    }
+
+    /// Counts one look at a domain that this organization asked for (ticket 42g). Each is a question to a name
+    /// server, about a name that they chose.
+    pub(crate) async fn may_look_at_a_domain(
+        &self,
+        organization: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<MayTry> {
+        let whose = hashed("organization", &[organization.as_uuid().as_bytes()]);
+        let count = ("domain_looked", whose);
+        let held = match self.memory.held([count].into_iter(), now) {
+            Some(until) => Some(until),
+            None => {
+                let line = Line::Trying(Caller::Network(whose));
+                let rate = Rate {
+                    at_once: 30,
+                    every: time::Duration::minutes(2),
+                };
+                let took = self.take(Of::new(count, rate), 0, line, now).await?;
                 took.is_held.then_some(took.next)
             }
         };

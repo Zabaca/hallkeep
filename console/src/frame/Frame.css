@@ -49,6 +49,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.where {
+  display: none;
+}
+.brand-under {
+  display: block;
+  overflow: hidden;
+  font-size: var(--text-small);
+  font-weight: 400;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+}
+.menu-item .soft {
+  margin-inline-start: var(--space-3);
+  font-weight: 400;
+}
 .logo {
   width: 1.875rem;
   height: 1.5rem;
@@ -159,6 +174,13 @@ html:has(.offline-banner:not(:empty)) {
   }
   .brand span {
     display: none;
+  }
+  .where {
+    display: block;
+    padding: 0 var(--pad) var(--space-3);
+    color: var(--ink-soft);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
   }
   .nav {
     justify-content: flex-end;

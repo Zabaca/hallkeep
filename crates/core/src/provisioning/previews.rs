@@ -112,6 +112,8 @@ pub struct ToRead {
     pub name_there: Option<String>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
     pub waits: Option<String>,
+    /// As [`ToSettle`](super::ToSettle) has it.
+    pub only_off: bool,
 }
 
 /// One line of a preview.

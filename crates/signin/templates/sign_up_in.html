@@ -7,4 +7,6 @@
 <div class="stack">
 <a class="b yes" href="{{ to }}">Open {{ takes.app.title }}</a>
 </div>
+{% if let Some(another) = another %}<p class="other"><a href="{{ another }}">Make another organization of my own</a></p>
+{% endif %}
 {% endblock %}

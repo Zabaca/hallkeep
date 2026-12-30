@@ -14,6 +14,7 @@
 {% block answer %}
 {% match trouble %}
 {% when Some(Trouble::SignInAgain) %}<div class="trouble" role="alert"><b>Sign in again first</b>To let a program change things, you have to have signed in just now, so that it is surely you. <a href="{{ frame.issuer }}/sign-in?request={{ request }}">Sign in again</a>, and you come back to this page.</div>
+{% when Some(Trouble::SignInByOwnMeans) %}<div class="trouble" role="alert"><b>Sign in by something of your own first</b>To let a program change things, you have to have signed in just now by something of your own, such as a passkey. Your outside login does not count for this. <a href="{{ frame.issuer }}/sign-in?request={{ request }}">Sign in again</a>, and you come back to this page.</div>
 {% when Some(Trouble::Changed) %}<div class="trouble" role="alert"><b>The program says something else now</b>Nobody was let in. Read again what it says of itself.</div>
 {% when None %}
 {% endmatch %}

@@ -217,7 +217,7 @@ impl Tx<InOrganization> {
     }
 
     /// The invitations that wait and bring the app are told on the first page. There are never more than may
-    /// be open.
+    /// be open. Whom an admin there invited, or an agent there, is not the key's to know of.
     pub(crate) async fn people_of_app(
         self,
         by: &ActingForApp,
@@ -249,6 +249,7 @@ impl Tx<InOrganization> {
             LEFT JOIN roles r ON r.app_id = i.gives_app AND r.id = i.gives_role
             WHERE i.organization_id = $1 AND i.gives_app = $2 AND i.used_at IS NULL
                 AND i.revoked_at IS NULL AND i.expires_at > $3
+                AND i.made_by_membership IS NULL AND i.made_by_agent IS NULL
                 AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
             ORDER BY i.id",
         )
@@ -266,6 +267,23 @@ impl Tx<InOrganization> {
                 })
             })
             .collect()
+    }
+
+    /// Whether an invitation to this address was ended here, is still kept, and nobody here has invited the address
+    /// again since. The key ends none, so somebody here did. One that ran out by itself does not count.
+    async fn had_one_ended(&mut self, address: &str) -> Result<bool> {
+        let ended = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM invitations e WHERE e.organization_id = $1
+                AND e.address_key = lower($2 COLLATE \"C\") AND e.revoked_at IS NOT NULL
+                AND NOT EXISTS (SELECT FROM invitations n WHERE n.organization_id = $1
+                    AND n.address_key = e.address_key AND n.created_at > e.created_at
+                    AND (n.made_by_membership IS NOT NULL OR n.made_by_agent IS NOT NULL)))",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(ended)
     }
 
     /// Whether the key may not let them in: the organization took the app from them, or said no to their asking for
@@ -359,6 +377,10 @@ impl Tx<InOrganization> {
         let waits = tx.waiting_for_app(app.id, Some(&new.address), now).await?;
         if let Some(waits) = waits.into_iter().next() {
             return Ok((tx, waits));
+        }
+
+        if tx.had_one_ended(&new.address).await? {
+            return Err(Failure::TheirAdminDecides.into());
         }
 
         let customer = hallkeep_core::OrganizationId::from_uuid(tx.organization());
@@ -1015,7 +1037,7 @@ mod tests {
             .await;
         invited.unwrap();
         let was_there = store.in_organization(there.id, |tx| async move {
-            let (tx, brought) = tx.brought_by(ADDRESS, now()).await?;
+            let (tx, brought) = tx.brought_by(ADDRESS, None, now()).await?;
             Ok((tx, matches!(brought, ByAddress::WasThere)))
         });
         assert!(was_there.await.unwrap());
@@ -1067,14 +1089,18 @@ mod tests {
         assert_eq!(answered.map(drop), Err(refused));
     }
 
-    /// Refusal R58: whoever was ended and belongs nowhere any more is not taken in by the key's invitation as
-    /// somebody new, at an address that they have shown to be theirs.
+    /// Refusal R58: whoever was ended is not taken in by the key's invitation as somebody new, at an address that they
+    /// have shown to be theirs. Nor where they belong to another organization still, and the customer's own mail server
+    /// sent the letter, which shows nothing.
     #[tokio::test]
     async fn an_invitation_of_the_key_takes_in_no_ended_person_as_somebody_new() {
-        for (renamed, written, admins) in [
-            (false, "robin.home@example.com", false),
-            (true, ADDRESS, false),
-            (false, "robin.home@example.com", true),
+        for (renamed, written, admins, stays_elsewhere, by_mail) in [
+            (false, "robin.home@example.com", false, false, true),
+            (true, ADDRESS, false, false, true),
+            (false, "robin.home@example.com", true, false, true),
+            (false, "robin.home@example.com", false, true, true),
+            (false, "robin.home@example.com", false, true, false),
+            (true, ADDRESS, false, true, false),
         ] {
             let there = there().await;
             let store = &there.fixture.store;
@@ -1096,7 +1122,9 @@ mod tests {
             let everywhere = format!(
                 "UPDATE memberships SET ended_at = now() WHERE person_id = '{person}' AND ended_at IS NULL"
             );
-            there.fixture.database.run(everywhere).await;
+            if !stays_elsewhere {
+                there.fixture.database.run(everywhere).await;
+            }
             let letter = |hash: u8| {
                 let id = JobId::new();
                 let job = NewJob {
@@ -1110,7 +1138,7 @@ mod tests {
                 let through = MailRoute::Installation;
                 NewLink {
                     hash: [hash; 32],
-                    letter: Some(Letter { job, through }),
+                    letter: by_mail.then_some(Letter { job, through }),
                     handed: false,
                 }
             };
@@ -1150,7 +1178,15 @@ mod tests {
             } else {
                 Accepted::LinkOver
             };
-            assert_eq!(joined, Ok(expected), "{written} {admins}");
+            let case = format!("{written} {admins} {stays_elsewhere} {by_mail}");
+            assert_eq!(joined, Ok(expected), "{case}");
+            if !admins {
+                // Nor somebody else who is signed in and has the link.
+                let other = &there.fixture.b.admin;
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, link, &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{case}");
+            }
         }
     }
 

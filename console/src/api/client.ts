@@ -185,7 +185,11 @@ export const apiOf = (organization: string) => ({
     params: Params<P>,
     body: Body<"post", P>,
     extra?: Extra,
-  ) => request<Answer<"post", P>>("post", address(organization, path, params), body, extra),
+    query?: QueryOf<"post", P>,
+  ) => {
+    const at = address(organization, path, params, query);
+    return request<Answer<"post", P>>("post", at, body, extra);
+  },
   put: <P extends Path<"put">>(path: P, params: Params<P>, body: Body<"put", P>, extra?: Extra) =>
     request<Answer<"put", P>>("put", address(organization, path, params), body, extra),
   patch: <P extends Path<"patch">>(

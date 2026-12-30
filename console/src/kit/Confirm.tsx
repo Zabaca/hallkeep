@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -7,6 +7,7 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
+import { type Problem, ProblemError } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
@@ -19,6 +20,7 @@ import "./Confirm.css";
  */
 export const Confirm = ({
   trigger,
+  triggerSaid,
   tone = "danger",
   title,
   lost,
@@ -26,33 +28,63 @@ export const Confirm = ({
   yes,
   no,
   waits = false,
+  unless,
+  unread,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
-  note?: string | undefined;
+  note?: ReactNode;
   trigger: string;
+  /** What a screen reader calls the button, where the same words stand on several. It holds them. */
+  triggerSaid?: string | undefined;
   tone?: Tone;
   /** "Remove Grafana?" */
   title: string;
   /** Each thing that goes, in a sentence of its own. */
   lost: string[];
-  yes: Act;
+  yes: Omit<Act, "action"> & { action: (isKnown: boolean) => unknown };
   /** The way out, saying what stays: "Keep Grafana". */
   no: string;
   /** While what goes is still being read: the yes waits for it, or it would be given blind. */
   waits?: boolean;
+  /**
+   * The code of a refusal of something that whoever is asked can know better than Hallkeep. Once it came, the yes waits
+   * for a tick by what they know, and is told of it.
+   */
+  unless?: { code: string; label: string; note: string };
+  /** Why what goes could not be read, so that a yes that waits for it says why, with another try. */
+  unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
 }) => {
   const [open, setOpen] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [known, setKnown] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const turn = (next: boolean) => {
+    clear();
+    setRefused(false);
+    setKnown(false);
+    setOpen(next);
+  };
+  const act = async () => {
+    try {
+      await yes.action(known);
+    } catch (thrown) {
+      if (thrown instanceof ProblemError && thrown.problem.code === unless?.code) setRefused(true);
+      throw thrown;
+    }
+  };
   return (
     <DialogTrigger
       isOpen={open}
       onOpenChange={(next) => {
-        if (busy) return;
-        clear();
-        setOpen(next);
+        if (!busy) turn(next);
       }}
     >
-      <AriaButton className={buttonClass(tone)}>{trigger}</AriaButton>
+      <AriaButton
+        className={buttonClass(tone)}
+        {...(triggerSaid === undefined ? {} : { "aria-label": triggerSaid })}
+      >
+        {trigger}
+      </AriaButton>
       <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <Modal className="modal">
           <Dialog role="alertdialog" className="dialog">
@@ -64,28 +96,35 @@ export const Confirm = ({
               ))}
             </ul>
             {note !== undefined && <p>{note}</p>}
+            {unread !== undefined && (
+              <ProblemView problem={unread.problem} onRetry={unread.retry} />
+            )}
             {problem !== undefined && <ProblemView problem={problem} />}
+            {refused && unless !== undefined && (
+              <label className="check under">
+                <input
+                  type="checkbox"
+                  checked={known}
+                  disabled={busy}
+                  onChange={(event) => setKnown(event.target.checked)}
+                />
+                <b>{unless.label}</b>
+                <span className="soft">{unless.note}</span>
+              </label>
+            )}
             <div className="buttons">
               <Button
                 tone="danger"
                 busy={busy}
-                aria-disabled={waits}
+                aria-disabled={waits || (refused && !known)}
                 busyLabel={yes.busyLabel}
                 onClick={async () => {
-                  if (await run(yes.action)) setOpen(false);
+                  if (await run(act)) turn(false);
                 }}
               >
                 {yes.label}
               </Button>
-              <Button
-                tone="main"
-                autoFocus
-                aria-disabled={busy}
-                onClick={() => {
-                  clear();
-                  setOpen(false);
-                }}
-              >
+              <Button tone="main" autoFocus aria-disabled={busy} onClick={() => turn(false)}>
                 {no}
               </Button>
             </div>

@@ -13,6 +13,7 @@ use crate::front_check::FrontCheck;
 use crate::import::{Import, PeopleToBring, Source};
 use crate::look::Look;
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
+use crate::outside::Outside;
 use crate::people::{Membership, People};
 use crate::place::Place;
 use crate::problem::Problem;
@@ -92,6 +93,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Saml(Saml),
     #[command(flatten)]
+    Outside(Outside),
+    #[command(flatten)]
     Provisioning(Provisioning),
     #[command(flatten)]
     ConfigFiles(ConfigFiles),
@@ -121,6 +124,7 @@ impl<M: Args> Command<M> {
             Self::FrontCheck(command) => command.place(),
             Self::Look(command) => command.place(),
             Self::Saml(command) => command.place(),
+            Self::Outside(command) => command.place(),
             Self::Provisioning(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
@@ -295,9 +299,16 @@ pub enum AppCommand {
     /// Change what is given of an app, and leave the rest as it is.
     Change(AppToChange),
     /// Make a new secret for an app. The one before stops working at once.
+    ///
+    /// For an app that nobody has opened from here yet Hallkeep looks first whether people who came from authentik can
+    /// open it. When no id is kept by which the app knows them, it says so and makes none. When some have one and
+    /// others not, it makes the secret, and says of how many.
     NewSecret {
         /// Its short name or its id
         app: String,
+        /// The app was never at authentik, or is to take everybody for somebody new
+        #[arg(long)]
+        without_ids: bool,
         #[command(flatten)]
         version: Version,
     },

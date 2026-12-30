@@ -5,7 +5,10 @@ import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { HappenedTo } from "../log/Happened.tsx";
+import { Accounts } from "./Accounts.tsx";
 import { Belongs } from "./Belongs.tsx";
+import { CustomerAccess } from "./CustomerAccess.tsx";
+import { words as customer } from "./Customers.words.ts";
 import { Details } from "./Details.tsx";
 import { Left } from "./Left.tsx";
 import { words as left } from "./Left.words.ts";
@@ -46,13 +49,18 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
   const self = organization.caller.id === it.id;
   const reach = inReach(organization.role, it.roles);
   const may = organization.may("manage_people") && reach;
+  const app = organization.customerOf ?? undefined;
+  const gives = app !== undefined && organization.may("manage_access");
   return (
     <>
       {!reach && organization.may("manage_people") && <p>{words.above}</p>}
       {it.leaving !== null && <Leaves it={it} date={it.leaving} may={may} read={read} />}
-      <Opens id={it.id} />
+      <Opens id={it.id} noneHelp={gives ? customer.noneHelp(app.title) : undefined}>
+        {gives && <CustomerAccess person={it.id} app={app} />}
+      </Opens>
       <Belongs person={it} />
       <Signing person={it} />
+      {organization.may("change_organization") && <Accounts person={it} />}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <HappenedTo id={it.id} />

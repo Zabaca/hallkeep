@@ -9,6 +9,15 @@ export default async (browser: Browser): Promise<Moved> => {
   const theirs = { timezone: "Pacific/Auckland", theme: "light" };
   return {
     known: "hashed_user_id",
+    leads: {
+      group: "Grafana Admins",
+      does: async (page) => (await api(page, "GET", "/api/user/orgs")).body[0].role === "Admin",
+    },
+    atHand: [
+      "Its settings are the variables that begin with GF_ under `app` in the compose file.",
+      "Without any login server: local-admin, seven-green-boats-4711.",
+      "Kim has a light theme there and the time zone Pacific/Auckland, under Profile. Kim is an admin in it, by the group Grafana Admins at authentik. Lee is a viewer.",
+    ],
     back: `${appUrl}/login/generic_oauth`,
     connect: async (connection) => {
       const settings = Object.entries(filled("grafana", connection));
@@ -16,7 +25,11 @@ export default async (browser: Browser): Promise<Moved> => {
         field === "root_url" ? "GF_SERVER_ROOT_URL" : `GF_AUTH_GENERIC_OAUTH_${field.toUpperCase()}`,
         value,
       ]);
-      startWith({ ...Object.fromEntries(variables), GF_AUTH_GENERIC_OAUTH_NAME: "the company login" });
+      startWith({
+        ...Object.fromEntries(variables),
+        GF_AUTH_GENERIC_OAUTH_NAME: "the company login",
+        GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: `contains(groups[*], '${connection.leads}') && 'Admin' || 'Viewer'`,
+      });
       await answers(admin, "/api/health");
     },
     signIn: async (page) => {

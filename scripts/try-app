@@ -11,6 +11,11 @@
 #
 #   scripts/try-app --move grafana
 #
+# With --stop as well it ends once two people are in the app by authentik, for whoever goes on by hand with docs/moving.
+# It says where everything is, who can sign in, and the one command that takes all of it down.
+#
+#   scripts/try-app --move --stop grafana
+#
 # By hand, not in CI. Needs bun, Docker, jq and openssl. Everything it starts is named hk35-<app>, or
 # hk36-<app> with --move, and it removes what it made: the containers, the volumes, the network and the images that were not there
 # before. HK35_KEEP_HALLKEEP=1 keeps the image of Hallkeep, which takes long to build. HK35_STAY=1
@@ -18,18 +23,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-moves=
-if [ "${1:-}" = --move ]; then
-  moves=1
-  shift
-fi
+moves= stops=
+words=()
+for word in "$@"; do
+  case "$word" in
+  --move) moves=1 ;;
+  --stop) stops=1 ;;
+  *) words+=("$word") ;;
+  esac
+done
+set -- ${words[@]+"${words[@]}"}
 app="${1:?Say which app: scripts/try-app gitea}"
 shift
+[ -z "$stops" ] || [ -n "$moves" ] || { echo "try-app: --stop goes with --move" >&2; exit 1; }
 spec="apps/$app.spec.ts" needs="$app.spec.ts" project="hk35-$app"
 [ -z "$moves" ] || spec=apps/move/move.spec.ts needs="move/$app.ts" project="hk36-$app"
 [ -f "tests/browser/apps/$needs" ] || { echo "try-app: there is no tests/browser/apps/$needs" >&2; exit 1; }
 
-export CONTAINERS=1 COMPOSE_PROJECT_NAME="$project" COMPOSE_PROGRESS=quiet APP="$app"
+export STOPS="$stops" CONTAINERS=1 COMPOSE_PROJECT_NAME="$project" COMPOSE_PROGRESS=quiet APP="$app"
 made="$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
 made="$made$(docker volume ls --quiet --filter "name=^${COMPOSE_PROJECT_NAME}_")"
 if [ -n "$made" ]; then
@@ -54,20 +65,39 @@ export FILES
 files=()
 for file in $FILES; do files+=(-f "$file"); done
 
-# Only what was not here before this run is removed after it.
+# Only what was not here before this run is removed after it. The image of Hallkeep is ours whoever built it: it can be
+# here from a trial before that nobody took down.
 new=()
+[ -n "${HK35_KEEP_HALLKEEP:-}" ] || new+=(hk35-hallkeep)
 while read -r image; do
-  docker image inspect "$image" >/dev/null 2>&1 || new+=("$image")
+  [ "$image" = hk35-hallkeep ] || docker image inspect "$image" >/dev/null 2>&1 || new+=("$image")
 done < <(docker compose "${files[@]}" config --images | sort -u)
 
+# All that stands, each by its name, in one command.
+take_down() {
+  local mine="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
+  echo "docker rm --force --volumes $(docker ps --all --filter "$mine" --format '{{.Names}}' | sort | xargs) &&"
+  echo "  docker volume rm $(docker volume ls --quiet --filter "$mine" | sort | xargs) &&"
+  echo "  docker network rm $(docker network ls --filter "$mine" --format '{{.Name}}' | sort | xargs) &&"
+  echo "  rm -rf $TRIES"
+  [ ${#new[@]} = 0 ] || echo "docker image rm ${new[*]}"
+}
+
 finish() {
+  local ended=$?
+  if [ -n "$stops" ] && [ "$ended" = 0 ]; then
+    { printf '\nTo take all of it down. An image that another trial still uses stays, and goes with that one:\n'; take_down | sed 's/^/  /'; } >>"$TRIES/at-hand.txt"
+    printf '\n'
+    cat "$TRIES/at-hand.txt"
+    printf '\nThis stands in %s too.\n' "$TRIES/at-hand.txt"
+    return
+  fi
   if [ -n "${HK35_STAY:-}" ]; then
     echo "try-app: left running, with its files in $TRIES, at port $PROXY_PORT." >&2
     return
   fi
   docker compose "${files[@]}" down --volumes --remove-orphans || true
   for image in ${new[@]+"${new[@]}"}; do
-    [ "$image" = hk35-hallkeep ] && [ -n "${HK35_KEEP_HALLKEEP:-}" ] && continue
     docker image rm "$image" >/dev/null || true
   done
   rm -rf "$TRIES"

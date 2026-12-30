@@ -7,6 +7,7 @@ use hallkeep_core::{
     AccessId, AgentId, AppId, AppRole, AppThere, ForGood, FrontCheck, FrontCheckThere, GrantThere,
     Group, GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
     OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid, Settings, Setup,
+    SignUpThere,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,6 +21,7 @@ use crate::error::Result;
 use crate::looks::look_of;
 use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
+use crate::sign_ups::there_in;
 
 /// The people whose membership has not ended.
 const PEOPLE: &str = "SELECT id, name::text, given_name::text, family_name::text, address::text,
@@ -107,6 +109,7 @@ pub(super) struct Rows {
     keys: Vec<PgRow>,
     own_mail: Vec<PgRow>,
     looks: Vec<PgRow>,
+    sign_ups: Vec<PgRow>,
 }
 
 impl Tx<InOrganization> {
@@ -136,6 +139,7 @@ impl Tx<InOrganization> {
             keys: self.rows(KEYS).await?,
             own_mail: self.rows(OWN_MAIL).await?,
             looks: self.every_look().await?,
+            sign_ups: self.every_sign_up().await?,
         })
     }
 
@@ -156,6 +160,12 @@ impl Rows {
         for (id, there) in &mut apps {
             if let Some(own) = &mut there.own {
                 *own.look = looks.remove(&Some(*id)).unwrap_or_default();
+            }
+        }
+        for row in &self.sign_ups {
+            let there = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?));
+            if let Some(own) = there.and_then(|there| there.own.as_mut()) {
+                own.sign_up = there_in(row)?;
             }
         }
         Ok(Setup {
@@ -227,6 +237,7 @@ impl Rows {
                         },
                         open_to: Vec::new(),
                         look: Box::default(),
+                        sign_up: SignUpThere::default(),
                     }),
                     None => None,
                 },

@@ -91,6 +91,15 @@ pub struct RulesChange {
 }
 
 impl Rules {
+    /// The change that has them take an outside login, or none where they do already.
+    pub fn with_outside(&self) -> Option<RulesChange> {
+        let mut methods = self.methods.clone();
+        methods.insert(Method::OutsideLogin).then(|| RulesChange {
+            methods: Some(methods),
+            ..RulesChange::default()
+        })
+    }
+
     /// The change that takes an outside login out of them, or none where they do not name one. Where they take
     /// nothing else, the usual ways come in its place with their second step.
     pub fn without_outside(&self) -> Option<RulesChange> {
@@ -535,6 +544,8 @@ pub enum OrganizationFailure {
     NoLeaveDate,
     /// The time that a date names has come already.
     LeaveDatePassed,
+    /// Whoever ends several is among them, and leaves by themselves instead.
+    OwnAmongOthers,
     /// Somebody else decided the date on which they leave, so they do not take it back or move it.
     LeaveDateDecided,
     /// Shortening the log removes what is older, and only an owner may.
@@ -546,6 +557,10 @@ pub enum OrganizationFailure {
     RulesShutOutMaker(Missing),
     /// No owner has the means to get in by them.
     RulesShutOutOwners,
+    /// They ask for a second step while an outside login is on, by which nobody is asked for one.
+    SecondStepWithOutside,
+    /// They take no outside login any more while one is on, so that its button would lead nowhere.
+    OutsideStillOn,
     /// The database takes no change of an organization whose rules nobody can meet, until those are
     /// mended.
     RulesFirst,

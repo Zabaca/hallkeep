@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
-    Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
-    Permission, PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
-    Undelivered, decide_for_customer,
+    ASKS, Acting, Asking, Customers, DomainName, DrawsPreview, Event, ForCustomer, GroupId, KeyId,
+    Mail, Management, MayTry, NewCustomer, NewKey, NewLink, NotAnswered, OrganizationId,
+    Organizations, OwnMailServer, Permission, PersonId, Postbox, Preview, ReadsRecords, Ref, Role,
+    SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -62,6 +62,22 @@ impl Postbox for Post {
             Ok(())
         };
         Box::pin(async { sent })
+    }
+}
+
+/// DNS in which no domain has a record, and in which anybody can have an address at one domain.
+struct Dns;
+
+impl ReadsRecords for Dns {
+    fn texts<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, NotAnswered>> + Send + 'a>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn is_for_anybody(&self, domain: &DomainName) -> bool {
+        domain.as_str() == "mail.example"
     }
 }
 
@@ -197,10 +213,20 @@ impl DrawsPreview for Draws {
 }
 
 /// What a request is made of.
+fn asked_of(path: &str, body: Value) -> Asked {
+    Asked {
+        path: path.to_owned(),
+        body: Some(body),
+        version: None,
+    }
+}
+
 #[derive(Clone, Default)]
 struct Asked {
     path: String,
     body: Option<Value>,
+    /// Where it does nothing without one.
+    version: Option<String>,
 }
 
 impl Api {
@@ -238,6 +264,7 @@ impl Api {
             Arc::new(saml),
             Arc::new(Draws),
             Arc::new(apps),
+            Arc::new(Dns),
         );
         let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -273,6 +300,25 @@ impl Api {
 
     async fn admin(&self, of: &Side) -> As {
         self.key(of.organization, Role::Admin).await.1
+    }
+
+    /// It was tried, the rules want no second step, and the admin is an owner. Says its version.
+    async fn can_be_turned_on(&self, login: &str) -> i64 {
+        let a = &self.fixture.a;
+        let ready = format!(
+            "UPDATE outside_logins SET disabled_at = now(), client_id = 'hallkeep' WHERE NOT by_saml;
+            INSERT INTO outside_secrets (organization_id, login_id, sealed)
+                SELECT organization_id, id, 'sealed' FROM outside_logins WHERE NOT by_saml
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE NOT by_saml;
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING",
+            a.organization, a.admin.membership, a.roles.owner
+        );
+        self.fixture.database.run(ready).await;
+        let version = format!("SELECT version::text FROM outside_logins WHERE id = '{login}'");
+        self.fixture.database.value(version).await.parse().unwrap()
     }
 
     async fn console(&self, person: PersonId) -> As {
@@ -320,6 +366,9 @@ impl Api {
         let mut request = self.request(method, &asked.path, by);
         if let Some(body) = &asked.body {
             request = request.json(body);
+        }
+        if let Some(version) = &asked.version {
+            request = request.header("if-match", version);
         }
         self.send(request).await
     }
@@ -385,17 +434,28 @@ impl Api {
             if route.method == Method::GET && route.id != "whoami" {
                 let asked = asked(&route, &ids, &ids["organization"]);
                 let mut said = self.ask(&Method::GET, &asked, by).await.good();
-                // Reading is a use of the key, and is written down again after five minutes.
-                let items = said.get_mut("items").and_then(Value::as_array_mut);
-                for key in items.into_iter().flatten() {
-                    if let Some(used) = key.get_mut("last_used_at") {
-                        *used = Value::Null;
-                    }
-                }
+                forget_last_used(&mut said);
                 all.push(said);
             }
         }
         all
+    }
+}
+
+/// Reading is a use of the key, which is written down again after five minutes: in a list, and where one key is read.
+fn forget_last_used(said: &mut Value) {
+    match said {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if name == "last_used_at" {
+                    *value = Value::Null;
+                } else {
+                    forget_last_used(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(forget_last_used),
+        _ => {}
     }
 }
 
@@ -432,6 +492,10 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
             if let Some(person) = one.get_mut("person") {
                 *person = json!(ids["person"]);
             }
+            // Or the list is of the ids of those who are ended.
+            if one.is_string() && route.id != "write_to_not_come" {
+                *one = json!(ids["person"]);
+            }
         }
         // Taken by the fixture itself.
         if route.id == "add_group" {
@@ -446,6 +510,7 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
     Asked {
         path,
         body: Some(body).filter(Value::is_object),
+        version: route.needs_version.then(|| etag(1)),
     }
 }
 
@@ -679,7 +744,7 @@ async fn no_route_reaches_another_organization() {
         }
     }
     let others: usize = PARTS.iter().map(|part| part.held).sum();
-    assert_eq!(held, 2 * (16 + others));
+    assert_eq!(held, 2 * (18 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -887,7 +952,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
         // whoever may turn off a login may read what of people is counted by it.
         let is_read = route.method == Method::GET
             && route.needs() != Some(Permission::ManageApps)
-            && route.id != "get_outside_login_let_in";
+            && route.id != "get_outside_login_let_in"
+            && route.id != "list_outside_accounts";
         if is_read || route.id == "make_plan" {
             said.good();
         } else {
@@ -955,12 +1021,19 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
         .filter(|route| route.for_customer().is_none())
         .collect();
     // Their own place goes last, and the session with it.
-    good.sort_by_key(|route| (route.id == "end_membership", route.method == Method::DELETE));
+    good.sort_by_key(|route| {
+        let their_own = route.id == "end_membership";
+        let others = route.id == "end_memberships";
+        (their_own, others, route.method == Method::DELETE)
+    });
     let mut ended = BTreeSet::new();
     for route in good {
-        let said = api
-            .ask(&route.method, &asked(&route, &ids, "org-a"), &ours)
-            .await;
+        let mut right = asked(&route, &ids, "org-a");
+        // Somebody else, or the session would end before the last.
+        if let ("end_memberships", Some(body)) = (route.id, &mut right.body) {
+            body["people"] = json!([a.member.membership.to_string()]);
+        }
+        let said = api.ask(&route.method, &right, &ours).await;
         if said.status >= 400 {
             ended.insert(said.problem());
         }
@@ -1329,6 +1402,44 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
     assert_eq!(taken, expected);
 }
 
+/// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
+/// asks a person for nothing before it has said so either.
+#[tokio::test]
+async fn one_is_turned_on_only_at_the_version_that_was_read() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let login = a.outside.id.to_string();
+    let version = api.can_be_turned_on(&login).await;
+    let path = format!("/api/v1/organizations/org-a/outside-logins/{login}/turn-on");
+    let owner = api.console(a.admin.person).await;
+    let turn_on = async |by: &As, version: Option<&str>| {
+        let asked = Asked {
+            path: path.clone(),
+            body: None,
+            version: version.map(str::to_owned),
+        };
+        api.ask(&Method::POST, &asked, by).await
+    };
+    for by in [&owner, &api.admin(a).await] {
+        for none in [None, Some("*")] {
+            let said = turn_on(by, none).await;
+            assert_eq!(said.status, 422, "{}", said.text);
+            let said = said.json();
+            assert_eq!(said["field"], "If-Match", "{said}");
+            assert_eq!(said["faults"][0]["code"], "field_missing", "{said}");
+        }
+        let old = turn_on(by, Some(&etag(version - 1))).await;
+        assert_eq!(
+            (old.status, old.problem().as_str()),
+            (412, "version_old"),
+            "{}",
+            old.text
+        );
+    }
+    let on = turn_on(&owner, Some(&etag(version))).await.good();
+    assert_eq!(on["enabled"], true, "{on}");
+}
+
 /// The console saves by the version, so that nobody undoes what another did meanwhile without
 /// knowing.
 #[test]
@@ -1559,7 +1670,7 @@ async fn the_description_is_true() {
     routes.sort_by_key(|route| {
         let first = ["remove_access", "remove_group_member", "remove_group"];
         let of_parts = PARTS.iter().flat_map(|part| part.last.iter().copied());
-        let holds = ["remove_app", "end_membership"];
+        let holds = ["remove_app", "end_memberships", "end_membership"];
         let mut last = first.into_iter().chain(of_parts).chain(holds);
         last.position(|id| id == route.id).map_or(0, |at| at + 1)
     });
@@ -1610,8 +1721,12 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // Another than the one whom the route for one ends after it.
+        if let ("end_memberships", Some(body)) = (route.id, &mut right.body) {
+            body["people"] = json!([a.shared.membership.to_string()]);
+        }
         // The example's day comes, and a date has to be still to come.
-        if let ("set_leave_date", Some(body)) = (route.id, &mut right.body) {
+        if let ("set_leave_date" | "set_leave_dates", Some(body)) = (route.id, &mut right.body) {
             let at = OffsetDateTime::now_utc() + Duration::days(30);
             body["at"] = at.format(&Rfc3339).unwrap().into();
         }
@@ -1621,14 +1736,38 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        if route.id == "turn_on_outside_login" {
+            let version = api.can_be_turned_on(&ids["outside_login"]).await;
+            right.version = Some(etag(version));
+        }
         if route.id == "turn_off_outside_login" {
-            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            // The admin is one again, whom others may end.
+            let on = format!(
+                "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml;
+                DELETE FROM membership_roles WHERE membership_id = '{}' AND role_id = '{}'",
+                a.admin.membership, a.roles.owner
+            );
             api.fixture.database.run(on).await;
         }
-        // While somebody is connected to it, it stays.
-        if route.id == "remove_outside_login" {
-            let none = "DELETE FROM outside_people";
-            api.fixture.database.run(none).await;
+        // Somebody else's, of a person who belongs here still: your own is on your own page.
+        if route.id == "remove_outside_account" {
+            let insert = format!(
+                "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, connected_at)
+                SELECT gen_random_uuid(), organization_id, person_id, 'https://accounts.google.com',
+                    'removed here', now()
+                FROM memberships WHERE organization_id = '{}' AND ended_at IS NULL AND id <> '{}'
+                ORDER BY id LIMIT 1",
+                ids["organization"], ids["person"]
+            );
+            api.fixture.database.run(insert).await;
+            let theirs = "SELECT o.id::text || ' ' || m.id::text FROM outside_people o
+                JOIN memberships m USING (organization_id, person_id) WHERE o.subject = 'removed here'";
+            let theirs = api.fixture.database.value(theirs).await;
+            let (account, whose) = theirs.split_once(' ').unwrap();
+            right.path = right
+                .path
+                .replace(&ids["outside_account"], account)
+                .replace(&ids["person"], whose);
         }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
@@ -1660,11 +1799,15 @@ async fn the_description_is_true() {
             | "let_app_make_customers"
             | "write_to_not_come"
             | "set_leave_date"
+            | "set_leave_dates"
             | "take_back_leave_date"
+            | "turn_on_outside_login"
             | "turn_off_outside_login"
             | "say_whose_workspace"
             | "agree_to_preview"
-            | "agree_to_accounts" => &api.console(a.admin.person).await,
+            | "agree_to_accounts"
+            | "remove_outside_login"
+            | "remove_outside_account" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -4898,6 +5041,76 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
 }
 
+/// All of a list or none of it, and each that is refused is named at its place.
+#[tokio::test]
+async fn several_leave_at_once_or_none_does() {
+    use hallkeep_core::MembershipId;
+
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (departures, leaving) = (format!("{HERE}/departures"), format!("{HERE}/leaving"));
+    let [admin, member, shared] =
+        [a.admin.membership, a.member.membership, a.shared.membership].map(|one| one.to_string());
+    let nobody = MembershipId::new().to_string();
+
+    let none = api.post(&departures, json!({ "people": [] }), &agent).await;
+    assert_eq!(none.problem(), "request_wrong");
+    let many: Vec<_> = (0..51).map(|_| MembershipId::new().to_string()).collect();
+    let many = api
+        .post(&departures, json!({ "people": many }), &agent)
+        .await;
+    assert_eq!(many.problem(), "request_wrong");
+    let one = json!({ "people": [member] });
+    let refused = api.post(&departures, one, &auditor).await;
+    assert_eq!(refused.problem(), "not_permitted");
+
+    // Who is not here is not found, and nobody of the others ends.
+    let people = json!({ "people": [member, nobody] });
+    let refused = api.post(&departures, people, &agent).await;
+    assert_eq!(refused.problem(), "person_not_found");
+    assert_eq!(refused.json()["faults"][0]["field"], "people[1]");
+    api.make_owner(a, &a.admin.membership).await;
+    let people = json!({ "people": [member, admin] });
+    let refused = api.post(&departures, people.clone(), &agent).await;
+    assert_eq!(refused.problem(), "some_refused");
+    let fault = &refused.json()["faults"][0];
+    assert_eq!(
+        (&fault["field"], &fault["code"]),
+        (&json!("people[1]"), &json!("role_above_own"))
+    );
+    let here = api.get(&format!("{HERE}/people/{member}"), &agent).await;
+    assert_eq!(here.good()["ended_at"], Value::Null);
+
+    // A date for a list is the same.
+    let in_a_week = (OffsetDateTime::now_utc() + Duration::days(7))
+        .format(&Rfc3339)
+        .unwrap();
+    let dated = json!({ "people": [member, nobody], "at": in_a_week });
+    let person = api.console(a.admin.person).await;
+    let dated = asked_of(&leaving, dated);
+    let refused = api.ask(&Method::PUT, &dated, &person).await;
+    assert_eq!(refused.problem(), "person_not_found");
+    let dated = json!({ "people": [member, shared], "at": in_a_week });
+    let dated = asked_of(&leaving, dated);
+    let set = api.ask(&Method::PUT, &dated, &person).await.good();
+    let of: Vec<_> = set["items"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        (&of[0]["person"]["id"], &of[1]["person"]["id"]),
+        (&json!(member), &json!(shared))
+    );
+    assert_eq!(of[0]["date"]["held"], false);
+
+    let people = json!({ "people": [member, shared] });
+    let left = api.post(&departures, people, &agent).await.good();
+    let of: Vec<_> = left["departures"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        (&of[0]["person"]["id"], &of[1]["person"]["id"]),
+        (&json!(member), &json!(shared))
+    );
+}
+
 /// Whoever may read the log reads the report. What would end is for those who can end it.
 #[tokio::test]
 async fn somebody_who_leaves_is_reported_on_before_and_after() {
@@ -5011,6 +5224,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(tick.clone()),
+                version: None,
             },
             &auditor,
         )
@@ -5023,6 +5237,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(none),
+                version: None,
             },
             &agent,
         )
@@ -5035,6 +5250,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(wrong),
+                version: None,
             },
             &agent,
         )
@@ -5046,6 +5262,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(tick.clone()),
+                version: None,
             },
             &agent,
         )
@@ -5654,7 +5871,7 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
     assert!(
         waits
             .text
-            .contains("1 account that waits for that is closed by it."),
+            .contains("1 account that waits for that is turned off or deleted by it."),
         "{}",
         waits.text
     );

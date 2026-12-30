@@ -55,7 +55,7 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
-                k.waits::text AS waits, coalesce(h.ids, '{}') AS had, m.address::text AS shown
+                k.waits::text AS waits, k.only_off IS TRUE AS only_off, coalesce(h.ids, '{}') AS had, m.address::text AS shown
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
@@ -89,6 +89,7 @@ impl Tx<InOrganization> {
                 address: row.try_get("address")?,
                 name_there: row.try_get("name_there")?,
                 waits: row.try_get("waits")?,
+                only_off: row.try_get("only_off")?,
             })
         };
         rows.iter().map(read).collect()

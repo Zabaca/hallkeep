@@ -798,7 +798,7 @@ fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
         many => format!(" {many} accounts wait for that."),
     };
     let stay = if deletes {
-        " One that is turned off by a yes until then stays in the app turned off, also after that."
+        " One that is turned off by a yes until then stays in the app turned off, also after that. One that the app did not turn off is deleted only if somebody says yes to that too."
     } else {
         ""
     };

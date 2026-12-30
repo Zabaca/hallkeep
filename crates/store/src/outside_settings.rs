@@ -3,10 +3,10 @@
 
 use hallkeep_core::{
     Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, SealedOutsideSecret, TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy,
-    could_bring_in_another,
+    Made, Maker, MemberAccount, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
+    OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
+    OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
+    WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -104,7 +104,7 @@ impl OutsideLogins for Store {
         version: Option<i64>,
         change: &OutsideLoginChange,
     ) -> Result<OutsideLoginSettings> {
-        self.change(by, NEEDS, |mut tx, _| async move {
+        self.change(by, NEEDS, |mut tx, own| async move {
             // Whoever turns it on at this moment turns it on as it is before this or after it, and knows which.
             sqlx::query(
                 "SELECT FROM outside_logins WHERE organization_id = $1 AND id = $2 FOR UPDATE",
@@ -122,6 +122,9 @@ impl OutsideLogins for Store {
             }
             let was = named(&is);
             let changes = is.apply(change)?;
+            if is.on && change.secret.is_some() {
+                tx.takes_an_owner(by, own.role())?;
+            }
             if changes.is_empty() {
                 return Ok((tx, is));
             }
@@ -157,14 +160,17 @@ impl OutsideLogins for Store {
             if was.on {
                 return Err(OutsideLoginFailure::IsOn.into());
             }
-            // With it would go by what they are found again (part 4 removes one that was used).
-            let let_in = tx
-                .who_came_by(login, OffsetDateTime::now_utc())
-                .await?
-                .counts;
-            if let_in.people > 0 || let_in.agents > 0 {
-                return Err(OutsideLoginFailure::WasUsed.into());
-            }
+            // What is connected by it stays written down without its login, so that whoever was ended is known
+            // again. What it let in cannot be found by it any more: whoever says yes to an agent reads of it.
+            let let_in = if tx.is_of_an_agent() {
+                Some(
+                    tx.who_came_by(login, OffsetDateTime::now_utc())
+                        .await?
+                        .counts,
+                )
+            } else {
+                None
+            };
             sqlx::query("DELETE FROM outside_logins WHERE organization_id = $1 AND id = $2")
                 .bind(tx.organization())
                 .bind(login.as_uuid())
@@ -173,12 +179,40 @@ impl OutsideLogins for Store {
             let event = Event::OutsideLoginRemoved {
                 login: named(&was),
                 set_up: (&was).into(),
+                let_in,
             };
             tx.record(by.actor(), &event).await?;
-            // Nobody comes in by it.
+            // It is off, so nobody comes in by it.
             Ok((tx, (), Ended::no_access()))
         })
         .await
+    }
+
+    async fn outside_accounts_of(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+    ) -> Result<Vec<MemberAccount>> {
+        self.accounts_of(by, member).await
+    }
+
+    async fn remove_outside_account(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        account: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<MemberAccount> {
+        self.remove_account(by, member, account, now).await
+    }
+
+    async fn turn_on_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        version: i64,
+    ) -> Result<OutsideLoginSettings> {
+        self.turn_on(by, login, version).await
     }
 
     async fn turn_off_outside_login(
@@ -189,6 +223,14 @@ impl OutsideLogins for Store {
         now: OffsetDateTime,
     ) -> Result<OutsideLoginSettings> {
         self.turn_off(by, login, end, now).await
+    }
+
+    async fn who_set_up_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+    ) -> Result<(Option<Maker>, Option<Maker>)> {
+        self.who_set_up(by, login).await
     }
 
     async fn who_came_by(
@@ -554,10 +596,38 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let there = walk.side.outside.id;
     let done = store.turn_off_outside_login(by, there, &[], now).await;
     walk.did("turn_off", done).await;
+    // It takes an owner, and what they turn on was tried.
+    let ready = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{1}', '{2}')
+            ON CONFLICT DO NOTHING;
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}' WHERE id = '{0}';
+        UPDATE outside_logins SET client_id = 'hallkeep' WHERE id = '{there}';
+        INSERT INTO outside_secrets (organization_id, login_id, sealed) VALUES ('{0}', '{there}', 'sealed')
+            ON CONFLICT DO NOTHING;
+        UPDATE outside_logins SET tried_at = now() WHERE id = '{there}'",
+        walk.side.organization, walk.side.admin.membership, walk.side.roles.owner
+    );
+    walk.prepare(ready).await;
+    let is = format!("SELECT version::text FROM outside_logins WHERE id = '{there}'");
+    let is = walk.fixture.database.value(is).await.parse().unwrap();
+    let done = store.turn_on_outside_login(by, there, is).await;
+    walk.did("turn_on", done).await;
+    let off = "UPDATE outside_logins SET disabled_at = now()";
+    walk.prepare(off.to_owned()).await;
     walk.fixture
         .database
         .run("DELETE FROM outside_people")
         .await;
+    let (member, id) = (walk.side.member.membership, Uuid::now_v7());
+    let account = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+        VALUES ('{id}', '{}', '{}', '{there}', 'https://accounts.google.com', '{id}', now())",
+        walk.side.organization,
+        walk.side.member.person.as_uuid()
+    );
+    walk.fixture.database.run(account).await;
+    let done = store.remove_outside_account(by, member, id, now).await;
+    walk.did("remove_account", done).await;
     let done = store.remove_outside_login(by, there, None).await;
     walk.did("remove_outside_login", done).await;
 }

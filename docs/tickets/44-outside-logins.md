@@ -11,7 +11,7 @@
 - **An outside login belongs to one organization,** or to an app for its sign-ups. Google and GitHub ready made; any other by its address, its document read by the client of 31 and checked (issuer, addresses, algorithms).
 - **Matched on their issuer and subject alone.** An address, even one they say is verified, links nothing by itself: someone who is here already proves that they are, once, and then it is linked. An organization's own login may bring in people of a domain that it has proven (42), as members of that organization only.
 - **State, nonce, PKCE, `iss`, audience, the browser that began it:** each is checked, each has a test that swaps it. Finishing in another browser is refused. Their tokens are used once and not kept.
-- **Whoever was ended there is not brought back by it.** Joining by a login asks what signing up asks (`takes_in` in `customers.rs`), and looks beside the address at the subject as well: another address at the same login is the same person. Test: ended, their address changed at the other server, and back.
+- **Whoever was ended there is not brought back by it** (but with an invitation that is for them, `44-back`). Joining by a login asks what signing up asks (`takes_in` in `customers.rs`), and looks beside the address at the subject as well: another address at the same login is the same person. Test: ended, their address changed at the other server, and back.
 - **What it proves** counts for that organization alone, and never for changing the person's own ways in. A second step they did counts only if the organization says that it trusts this login for it.
 - **Their server is away, or says no:** a page that says whose fault it is and offers another way.
 - Trying it before it is switched on: what came, how it would be read, who it would be.
@@ -66,7 +66,7 @@ Whoever knows an organization's id thereby learns that it uses Google. The id is
 |---|---|---|
 | **Connected, belongs there** | nothing: they are in, or where they were going | a session with the proof, its login and edition |
 | **Unknown account** | "Northwind Dental does not know this Google account yet: **robin@example.com**." Button **I sign in here already**. Below: "I have an invitation", "Use another Google account", and from part 3 on "I am new here", where the login lets in new people | the account, sealed, for this browser, for an hour |
-| **Connected, ended at Northwind** | "You do not belong to Northwind Dental any more. If that is wrong, ask an admin there to invite you." By subject, so another address there changes nothing | a refusal in the log (`not_a_member`) |
+| **Connected, ended at Northwind** | "You do not belong to Northwind Dental any more. If that is wrong, ask an admin there to invite you", and with what the link of that invitation is opened. By subject, so another address there changes nothing | a refusal in the log (`not_a_member`) |
 | **Disabled by the operator** | the page of today | as today |
 | **They said no there** | "Nothing was sent from Google. You said no there, or closed the page." **Try again**, and the other ways | nothing |
 | **Their server is away, or something is set up wrong** | "Google did not answer. Your account is fine." or "Something is set up wrong between Google and Northwind Dental. An admin can mend it, with the number ...", by the crate's `Fault::whose`. Both offer the other ways | the fault, for the admins |
@@ -389,7 +389,12 @@ Built 2026-12-29, with migration 0081, on parts 6 and 3 of ticket 41. Nobody can
 - **Without the installation's mail server a link that was passed on by hand joins without digits,** and the address is kept as one that was not shown, as it is with a passkey.
 - **An account that was somebody's there says "You do not belong to Northwind any more". An address that was somebody's says less:** "Somebody belonged there with it before, or still does", as signing up does, since a member may have an address that they never showed.
 - **Whoever holds an invitation and is known already signs in once** and is led back to the invitation, to join as who they are, or to the page that connects, if they belong there.
-- **Whoever was ended and is invited again joins as before,** by means of their own. The account alone does not bring them back, and the page says what does: a code to their address, where somebody here takes codes, and then they are who they were; else a passkey by "I am new here, or cannot sign in that way any more", and then no app knows them from before. `44-back` lets the account do it.
+- **Whoever was ended and is invited again comes back by the account, if it is all they have** (`44-back`). They open that invitation with it, by "Join with ..." on its page or by the way there that a sign-in begins, and are the person they were in the place they had, with what the invitation says and nothing of what they had. Without an invitation the account opens nothing, as before.
+  - *For them, and made since they left.* The address of the invitation has to be one of theirs, and not somebody else's by now. This is stricter than for a passkey, which takes any open link: whoever runs the login says whose the account is, and the address is what the admin meant.
+  - *Nothing else, and nowhere else.* With a passkey, a password, a second address or another account, and as somebody who belongs to another organization, they sign in with that first. Else whoever runs one organization's login could say in their name that a passkey is not theirs, and take away what opens another organization. The page says what brings them back: an invitation to the address that they had there, and with it a passkey or what else they had, or a code to their address where somebody here takes codes. It says too that they can join as somebody new, whom no app knows from before and whom this account does not sign in.
+  - Whoever else was signed in as them is out, as when somebody joins with a passkey.
+  - *Not by an invitation of an app's key.* What an admin took away is not an app's to give back, by an account as by any other way. Nor does such an invitation take in as somebody new whoever was ended there, wherever else they belong and whoever sent the letter. One function says so for each way to join by a link (`takes_in_new`).
+  - *Borne:* whoever runs the login and holds an invitation to somebody's address can come with that person's account, and learns by the yes or no that they have something else to sign in with or belong elsewhere, never which. It follows from the rule.
 - **Whoever has an address that is known here, but perhaps elsewhere,** reads both at once: they sign in, and connect the account if they belong there, or need an invitation if not. Which of the two it is, is not said.
 - **Whoever comes uninvited is marked as a stranger,** by the same function as whoever signs up, and gets no app by coming. So until a person has let them into one, an agent that would open one to them waits for a yes. This holds in every organization, also where no app that signs people up into it has them wait: of several apps the strictest counts. Nothing is asked for in their name: they press the button on the app's page.
 - **The domains of an app that signs people up into the organization hold here too,** of several apps all of them, and also while its signing up is off: its rules stay as they were set, and turning it off lets nobody in by another way.
@@ -429,6 +434,31 @@ Built 2026-12-29, on 2b-1. Nothing of it turns a login on: that is 2b-3 (0083).
 - The table of letters that read the same is short, and grows by hand.
 - Titles from before are not looked at again. 2b-3 does that when one is turned on.
 
+## Result of part 2b-3, turning on
+
+Built 2026-12-29, on 2b-2, with 0083. From here on an organization can use an outside login, by the API.
+
+- `POST /outside-logins/{outside_login}/turn-on` is **an owner's word alone**, with a sign-in by something of their own from the last 15 minutes. An admin's, the operator's and an agent's is not enough. An agent's request waits, also where agents need no yes, and only an owner can say yes to it.
+- **Only as it was read.** `If-Match` has to be there. Whoever is second of two who change it and turn it on at one moment is refused.
+- **Only one that was tried since it was last changed.** The database holds that too (0083), in place of the trigger that let the program turn none on. Its title is looked at again, so one from before that is called Google or GitHub and is not has to get another first. A login by SAML can be tried and not turned on yet (ticket 45).
+- The rules take an outside login from then on, with what they took before.
+- **Not beside a second step.** Where the rules ask for one, no login is turned on, and while one is on the rules ask for none and go on taking it. Each refusal says what to do. Part 5 brings the two together.
+- **The page of the yes says** where the login leads, that whoever runs that server can come in as anybody who is connected, owners too, who set it up as it is and who tried it, and when. Of owners who were connected before it says how many, how many have nothing else, and how many are left out of that because they joined lately or have not said that their address is theirs. The log has none of these counts.
+- **And who joins.** The page of the yes and the API's answer say whom `lets_in` brings in: somebody new only with an invitation, or anybody whose account there is taken, narrowed as it is set. Whoever joins so is a plain member with no role, group or app: there is no setting that gives them more. The page after a try says whether the login is on, and what is next.
+- **Another secret for one that is on** is an owner's word too, and signs nobody out. An agent's waits with the new secret sealed, and nobody is shown it.
+- **"Sign in again" leads somewhere for everybody.** Whoever came by an outside login alone is told, wherever a sign-in from just now is asked for, that it does not count for this, and is led to a page that says how to get a passkey: by a link to their address, or from whoever runs Hallkeep where no mail is sent.
+- Whoever has nothing else that gets them in reads that on their own page of ways in, with the way to add a passkey.
+
+**Other than on paper**
+
+- Since 40-1 an owner who came by an outside login could have the rules take nothing else, and the paper refuses that until part 5. It is refused now, to everybody. No outside login counts for an owner any more when the rules change, however they came.
+
+**Not there yet**
+
+- The console has no button to turn one on or off: part 4. Its page of sign-in rules says that an owner does it by the API.
+- `/ways-in` itself asks for something of one's own, so somebody who has only an outside login does not get to it, and reads the way to a passkey on the page to sign in.
+- An account that went on to a colleague of somebody who was ended cannot be freed by an admin: part 4.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.
@@ -447,3 +477,69 @@ From the last reading of 40-1 (hk-r16-1, the same day):
 
 - **What was let in is listed by agent, each with all its keys,** as soon as any key it has or had names the login, ended ones too. A key that another admin renews, or makes for that agent, names no login: a list that goes by keys would show the old one, somebody would end it, and the agent would go on with the new one.
 - The page says that this is not all that was done meanwhile: whoever came by the login can have invited somebody, or made them an admin, and those sign in with means of their own. It leads to the log for that time.
+
+## Part 4a, the console and the command: the pages, written before the code
+
+Cut in two. **4a:** the command; in the console the list, one login, setting up, trying, off and removing. It turns none on: that comes once part 2b-3 is in. **4b:** one's own ways in, an account that is somebody else's taken off by an admin, removing a login that has people.
+
+| Page | What it says first |
+|---|---|
+| A line in Settings, "Outside logins" | "None", "Google is on", or how many are set up and off |
+| The list, beside | The state: "Nobody comes in by another login" or "People can come in with Google". Then each by name with On, Off or Not set up, then Add Google, Add GitHub, and under More "Any OpenID Connect" |
+| Adding one | What that server learns, whose accounts could come, and that whoever runs it can come in as anybody who uses it. Google asks here for the company's domain or "everybody"; OpenID Connect for its address. Button: "Add it and get the return address" |
+| One that has no client yet | The return address, to copy, with where it goes there. Then two fields: client ID and secret |
+| One that was not tried since its last change | "Try it", in a tab of its own, with an account of yours |
+| One that is off | That nobody can sign in with it, in the server's words, for as long as that is so |
+| One that is on | "Turn off", which works at once. Beside it who is connected, who has nothing else, and the agents that it let in, each with a tick to end it |
+| One by SAML | Its name, and that nothing here sets it up yet. Nothing to press (45i) |
+
+On every one of OpenID Connect and the two made ready: what it is called and the claim that everybody must have are under Advanced, and a value that was set over the API is shown there and sent only when somebody changes it. Another client ID says before it is saved that nobody new comes in unless "everybody who comes" is said again.
+
+**The command:** `hallkeep outside-login` `list`, `show`, `add`, `set`, `turn-off`, `let-in`, `remove`. The secret is read from a file or from standard input, never from the command line.
+
+**What another admin saved meanwhile** (after the first reading): the claim and what it has to say are one field, and so are the domain at Google and "everybody", so that a change to either is shown as theirs beside mine. "Keep letting in everybody" goes along only while what is there still says so. The shared way of saving hands its `send` what the changes are held against, for whatever goes beside them.
+
+## Part 4b, an account that was somebody else's, and removing a login with people: before the code
+
+**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off.
+
+**An account that was somebody else's.** The person's page gets "Accounts at outside logins", for whoever may change the organization: each by the login's name, since when, and whether the person has taken it off. Those taken off are shown too, since that is where a wrong one can hide: the row stays, and nobody else can connect the account.
+
+- **"It was not theirs"** removes the row. The account belongs to nobody, and whoever it is connects it, signed in by their own means. What the login proved in their sessions ends, so whoever is signed in by it alone is asked to sign in again. Keys and agents that were made then go on; the page says so and leads to the log.
+- **An owner's account is taken off by an owner.** Nobody does it to their own here: that is `/ways-in`.
+- **Only somebody who belongs here.** Of whoever has ended the row stays, or they would come back as somebody new.
+- An agent waits for a yes: it takes away a way in.
+
+**Removing a login that has people.** It is off first, as now. It may then be removed with people connected: each account stays written down without its login (the table does that already), so whoever was ended is known again. The page says before the yes how many lose this way in, how many have no other, and how many agents it let in go on and can no longer be found by it, with the ticks to end those first.
+
+## Result of part 4b
+
+Built as written above, with these points.
+
+- **The account is removed at `DELETE /people/{person}/outside-accounts/{account}`**, listed beside it with `GET`, and on the command line as `hallkeep outside-login accounts` and `remove-account`. The rows go by a policy of their own (0089), which holds only while the organization asks in that person's scope, so no sign-in and nobody's own page can delete one.
+- **Whoever had signed in by it as that person is signed out:** their sessions that hold a proof by that login are ended, not only the proof.
+- **A login that goes with people on it** waits for a yes when an agent asks, and the question says how many lose this way in. The log says it as before, without counts.
+- **A login that is off offers its agents with ticks**, so they can be ended before it is removed (`turn-off` with `end_agents`, which an off one takes already).
+
+Left as rows: nobody can look up which person holds an account at another server, so an admin looks on the person's page; keys and agents made in a session that came by a wrong account go on, and only the log shows them.
+
+**After the first reading:**
+
+- **Removing an account** also holds the person while it goes, so that whoever is halfway in by it stays out, and ends every sign-in of the person to an app, also one that would outlast signing out (ADR 0007): whoever came in by the account may be in them. Turning a login off needs none of this: a sign-in that only that login proved is refused from then on.
+  - Of turning off, one limit: the app is told nothing at that moment. It hears at its next refresh or check, and an access token lives out its five minutes.
+  - And the other: a sign-in that a passkey or a password proved as well goes on by that.
+- **The log** names the login and the person, and keeps nothing of the account.
+- **Either removal** is said in words where a person says yes to an agent, with the counts for a login, and waits for that yes also where agents need none.
+- **Why an account has no login** is written down (0089): removed with its login, or taken off by the person. The page offers no removal of the first kind, since that row knows an ended person again.
+
+## Part 4c, turning on: the pages, written before the code
+
+| Page | What it says first |
+|---|---|
+| A login that is off and was tried | "Turn it on": which accounts count; who joins by it, in the server's words; that whoever runs that server can come in as anybody who is connected, owners too, and that nobody is asked for a second step who comes by it; how many are connected from before; what the sign-in rules become. Under that the button "Turn on Google" |
+| The same while the rules ask for a second step | That it stays off until they ask for none, with the way there. No button |
+| The same for an admin | All of it, and "Only an owner turns it on." |
+| A login that is on | What can change: its name, and by an owner its secret |
+
+The button is the yes: there is no second dialog over the same sentences. A sign-in that is not fresh is said by the server, with the way to sign in again. The page sends the version that it showed. **The command** `hallkeep outside-login turn-on ID --if-version N`: by a key it waits for an owner, as every agent's does.
+

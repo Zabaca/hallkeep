@@ -27,6 +27,9 @@ export const words = {
     ownerNoWait:
       "It changes everything, also who is an owner. Nothing waits for a person: that is turned off in Settings.",
   },
+  /** Of an app that lets its own key make customers, wherever a key for it is chosen or shown. */
+  unasked: (app: string) =>
+    `With a key for ${app}, its server makes customers without asking anybody: that is turned on at the app.`,
   apps: "Only these apps",
   appsHelp: "It then changes these apps and nothing else. With none ticked it is not narrowed.",
   days: "How long the key works",

@@ -15,6 +15,7 @@ mod import;
 mod look;
 mod mcp;
 mod organization;
+mod outside;
 mod people;
 mod place;
 mod problem;

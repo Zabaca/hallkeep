@@ -11,6 +11,7 @@ import { NotShown, SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
 import { useSaving } from "../save/use-saving.ts";
 import { AddressList } from "./AddressList.tsx";
+import { Making, useMaking } from "./Making.tsx";
 import { type OidcApp, usesOidc } from "./oidc.ts";
 import { words } from "./Settings.words.ts";
 import { Tick } from "./Tick.tsx";
@@ -133,8 +134,9 @@ export const Settings = ({
   const count =
     Object.keys(fieldsOf(app)).length + (check ? Object.keys(words.frontLabels).length : 0);
   const open = useWasKept(`app.${app.id}`, `front.${app.id}`);
+  const making = useMaking(app.id);
   return (
-    <Advanced count={count} unusual={unusualOf(app, check)} open={open}>
+    <Advanced count={count + 1} unusual={unusualOf(app, check) + Number(making.on)} open={open}>
       {may ? (
         <AppSettings read={read} app={app} />
       ) : (
@@ -148,6 +150,7 @@ export const Settings = ({
         ) : (
           <Shown labels={words.frontLabels} values={checkFieldsOf(check)} />
         ))}
+      <Making of={making} title={app.title} />
       <Elsewhere app={app.id} />
       {end}
     </Advanced>
@@ -200,10 +203,11 @@ export const GeneralSettings = ({
   const { title, name, launch_address, needs_full_name } = words.labels;
   const labels = { title, name, launch_address, needs_full_name };
   const values = generalOf(app);
+  const making = useMaking(app.id);
   return (
     <Advanced
-      count={Object.keys(labels).length + more.count}
-      unusual={(app.needs_full_name ? 1 : 0) + more.unusual}
+      count={Object.keys(labels).length + 1 + more.count}
+      unusual={(app.needs_full_name ? 1 : 0) + Number(making.on) + more.unusual}
       open={open}
     >
       {may ? (
@@ -212,6 +216,7 @@ export const GeneralSettings = ({
         <Shown labels={labels} values={values} />
       )}
       {children}
+      <Making of={making} title={app.title} />
       <Elsewhere app={app.id} />
       {end}
     </Advanced>

@@ -20,7 +20,7 @@ use crate::{
     NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
     RoleId, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
-    Storage,
+    SignUpRulesChange, SignUpThere, Storage,
 };
 
 mod effort;
@@ -227,6 +227,8 @@ pub struct WantedApp {
     /// How its sign-in pages look.
     #[serde(default)]
     pub look: Option<Box<WantedLook>>,
+    #[serde(default)]
+    pub sign_up: Option<WantedSignUp>,
     /// It uses SAML, and nothing of OpenID Connect is said beside this.
     #[serde(default)]
     pub saml: Option<Box<WantedSaml>>,
@@ -236,6 +238,15 @@ pub struct WantedApp {
     pub of_template: Option<Box<WantedApp>>,
     /// The name of the template, in what a template says of an app.
     pub template: Option<String>,
+}
+
+/// What a file says of who can sign up to an app by themselves. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedSignUp {
+    pub open: Option<At<bool>>,
+    /// None in it means every one.
+    pub domains: Option<BTreeSet<String>>,
+    pub waits: Option<At<bool>>,
 }
 
 impl WantedApp {
@@ -474,6 +485,7 @@ pub struct OwnApp {
     pub front_check: Option<FrontCheckThere>,
     /// What is set for its own sign-in pages.
     pub look: Box<Look>,
+    pub sign_up: SignUpThere,
     pub said: SamlSaid,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
@@ -563,6 +575,9 @@ pub enum Step {
     ChangeSettings(SettingsChange),
     /// The organization's look where there is no app.
     ChangeLook(Option<AppId>, Box<LookChange>),
+    /// Who can sign up to an app, and whether anybody can from then on who could not. Only what differs.
+    ChangeSignUp(AppId, SignUpRulesChange, bool),
+    StopSignUp(AppId),
     /// Keeps the audit log for fewer days, so that what is older goes for good.
     ShortenLog(u16),
     /// Takes the outside ids of these groups away, which another group is about to get.
@@ -617,6 +632,8 @@ impl Step {
             | Self::AddSamlApp(..)
             | Self::ChangeApp(..)
             | Self::ChangeLook(Some(_), _)
+            | Self::ChangeSignUp(..)
+            | Self::StopSignUp(_)
             | Self::ChangeSaml(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
@@ -644,6 +661,7 @@ impl Step {
             Self::ShortenLog(_)
             | Self::RemoveApp(_)
             | Self::EndFrontCheck(_)
+            | Self::StopSignUp(_)
             | Self::NewSecret(..)
             | Self::NewProxyKey(..)
             | Self::TakeAccess(..)
@@ -654,6 +672,7 @@ impl Step {
             | Self::ChangeRules(_) => true,
             Self::ChangeSettings(_)
             | Self::ChangeLook(..)
+            | Self::ChangeSignUp(..)
             | Self::FreeOutsideIds(_)
             | Self::AddGroup(..)
             | Self::ChangeGroup(..)
@@ -696,25 +715,27 @@ impl Step {
             Self::ChangeApp(..) => 8,
             // Once the app that it may be of is there.
             Self::ChangeLook(..) => 9,
-            Self::ChangeSaml(..) => 10,
-            Self::NewSecret(..) => 11,
-            Self::AddAppRole(..) => 12,
-            Self::ChangeAppRole(..) => 13,
-            Self::ChangeFrontCheck(..) => 14,
-            Self::AddFrontCheck(..) => 15,
-            Self::NewProxyKey(..) => 16,
-            Self::AddMembers(..) => 17,
-            Self::GiveAccess(..) => 18,
-            Self::GiveRole(..) => 19,
+            Self::ChangeSignUp(..) => 10,
+            Self::ChangeSaml(..) => 11,
+            Self::NewSecret(..) => 12,
+            Self::AddAppRole(..) => 13,
+            Self::ChangeAppRole(..) => 14,
+            Self::ChangeFrontCheck(..) => 15,
+            Self::AddFrontCheck(..) => 16,
+            Self::NewProxyKey(..) => 17,
+            Self::AddMembers(..) => 18,
+            Self::GiveAccess(..) => 19,
+            Self::GiveRole(..) => 20,
+            Self::StopSignUp(_) => 21,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 20,
-            Self::RemoveAppRole(..) => 21,
-            Self::RemoveGroup(_) => 22,
-            Self::TakeMembers(..) => 23,
-            Self::ChangeRules(_) => 24,
-            Self::TakeRole(..) => 25,
-            Self::ChangePerson(..) => 26,
+            Self::TakeAccess(..) => 22,
+            Self::RemoveAppRole(..) => 23,
+            Self::RemoveGroup(_) => 24,
+            Self::TakeMembers(..) => 25,
+            Self::ChangeRules(_) => 26,
+            Self::TakeRole(..) => 27,
+            Self::ChangePerson(..) => 28,
         }
     }
 }
@@ -1123,6 +1144,12 @@ pub enum Misfit {
     NoOpenedApp,
     /// A new front check needs a host.
     NoHost,
+    /// Somebody turns on by hand that people sign up: it makes an organization for them and invites its owner.
+    SignUpBegunByHand(String),
+    /// The same where each of them makes one of their own, which takes somebody's word on the app each time.
+    SignUpOwnByHand,
+    /// Each of them makes an organization of their own, so nobody is there to say yes to them.
+    NobodySaysYes,
 }
 
 /// What is of another organization or over is not found, and the two are not told apart.

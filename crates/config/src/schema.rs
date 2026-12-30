@@ -1,6 +1,6 @@
 //! The JSON Schema of a file, with which an editor completes names and says what each is for.
 
-use hallkeep_core::{LONGEST_SAML_URI, MOST_SAML_ATTRIBUTES};
+use hallkeep_core::{LONGEST_SAML_URI, MOST_SAML_ATTRIBUTES, MOST_SIGN_UP_DOMAINS};
 use serde_json::{Map, Value, json};
 
 use crate::shape::{SECTIONS, SOURCES, Section, Takes, WAYS};
@@ -91,6 +91,13 @@ fn takes(takes: Takes, at: &str) -> Value {
             let mut some = list(json!({ "type": "string", "maxLength": 2000 }));
             if let Some(some) = some.as_object_mut() {
                 some.insert("maxItems".to_owned(), json!(MOST_ADDRESSES));
+            }
+            some
+        }
+        Takes::Domains => {
+            let mut some = list(json!({ "type": "string", "maxLength": 253 }));
+            if let Some(some) = some.as_object_mut() {
+                some.insert("maxItems".to_owned(), json!(MOST_SIGN_UP_DOMAINS));
             }
             some
         }

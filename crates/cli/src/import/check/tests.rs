@@ -1,5 +1,5 @@
 use hallkeep_authentik::{
-    About, App, Condition, Connection, Group, KnownAs, Left, Person, TheirGroup,
+    About, App, Condition, Connection, Group, KnownAs, Left, Oidc as TheirOidc, Person, TheirGroup,
 };
 
 use super::*;
@@ -58,7 +58,7 @@ fn app(title: &str) -> App {
 /// 1 to 4 come, and 5 is disabled. 1 and 2 are in the clinic, which has the wiki.
 fn there() -> (Moving, TheySay) {
     let clinic = Group {
-        title: "Clinic".to_owned(),
+        title: "clinic".to_owned(),
         members: set([TheirPerson(1), TheirPerson(2)]),
     };
     let moving = Moving {
@@ -100,6 +100,19 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
     }
 }
 
+fn by_oidc() -> Connection {
+    Connection::Oidc(TheirOidc {
+        number: 1,
+        client_id: "wiki".to_owned(),
+        public: false,
+        redirect_addresses: Vec::new(),
+        logout_addresses: Vec::new(),
+        tell_sign_out_address: None,
+        offline_access: false,
+        told_in_id_token: true,
+    })
+}
+
 /// The app is a mere link there, so nobody is asked whom it knows.
 fn a_link() -> Again {
     BTreeMap::from([(wiki(), Err(None))])
@@ -137,7 +150,7 @@ fn known(who: &[(i64, &str)]) -> Again {
 
 fn asked(there: &(Moving, TheySay), here: &Here, again: &Again) -> (Value, String) {
     let (moving, said) = there;
-    let answer = compared(moving, &moving.app_names(), said, here, again, true);
+    let answer = compared(moving, &moving.app_names(), said, here, again, &[], true);
     let words = words(&answer);
     println!("{words}\n");
     (answer, words)
@@ -188,8 +201,14 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         (
             "told_already",
             "/told_already",
-            "cannot be put right here",
-            "in the app by hand",
+            "stays for as long as the app does",
+            "hallkeep app remove wiki --for-good",
+        ),
+        (
+            "told_another_name",
+            "/told_another_name",
+            "to add the app anew does not change it",
+            "Give them that name again there",
         ),
     ] {
         let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, is)]));
@@ -206,6 +225,8 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         for untrue in ["can be switched", "No difference", "There is no difference"] {
             assert!(!said.contains(untrue), "{untrue}: {said}");
         }
+        // Nobody is sent to add an app anew for a name, which stays all the same.
+        assert_eq!(said.contains("--for-good"), is == "told_already", "{said}");
         // Only of whom an id can still be kept it is said how.
         assert_eq!(lacks_ids(&answer), is == "none_kept");
     }
@@ -220,6 +241,182 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
     // What this command does not know is no yes either.
     let (answer, _) = asked(&there, &ours, &known(&[(1, "same"), (2, "perhaps")]));
     assert_eq!(answer["apps"][0]["switch"], "no");
+}
+
+/// Refusal: ids that are the same are no plain yes for an app that needs more than three settings. It is named, and the
+/// yes comes once somebody has noted it.
+#[test]
+fn what_an_app_needs_beside_its_settings_is_noted_before_the_yes() {
+    let (mut there, ours) = (there(), here(&[1, 2, 3, 4], &[1, 2]));
+    let same = known(&[(1, "same"), (2, "same")]);
+    let mut is = |app: &str, group: &str, noted: &[Noted]| {
+        let theirs = there.0.apps.get_mut(&wiki()).unwrap();
+        theirs.title = app.to_owned();
+        theirs.connection = by_oidc();
+        there.0.groups.values_mut().next().unwrap().title = group.to_owned();
+        let (moving, said) = &there;
+        let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
+        let answer = compared(moving, &named, said, &ours, &same, noted, true);
+        let words = words(&answer);
+        println!("{words}\n");
+        assert_eq!(
+            answer["same"] == true,
+            words.contains("There is no difference.")
+        );
+        (text(&answer, "/apps/0/switch"), words)
+    };
+    let (groups, both) = ([Noted::Groups], [Noted::Groups, Noted::Accounts]);
+    for (app, group, noted, switch, says) in [
+        ("Wiki", "clinic", &[][..], "yes", "There is no difference."),
+        (
+            "Wiki",
+            "Clinic Admins",
+            &[],
+            "needs_more",
+            "Clinic Admins (here clinic)",
+        ),
+        (
+            "Grafana",
+            "Clinic Admins",
+            &[],
+            "needs_more",
+            "In Grafana: An expression in role_attribute_path",
+        ),
+        (
+            "Grafana",
+            "Clinic Admins",
+            &groups,
+            "yes",
+            "You noted this for the day of the switch",
+        ),
+        // It reads no groups.
+        ("Immich", "Clinic Admins", &[], "yes", "can be switched"),
+        (
+            "Home Assistant",
+            "clinic",
+            &[],
+            "needs_more",
+            "its own file of accounts",
+        ),
+        (
+            "Home Assistant",
+            "Clinic Admins",
+            &groups,
+            "needs_more",
+            "check again with --noted groups --noted accounts",
+        ),
+        (
+            "Home Assistant",
+            "Clinic Admins",
+            &both,
+            "yes",
+            "You noted this for the day of the switch",
+        ),
+        (
+            "Vaultwarden",
+            "Clinic Admins",
+            &[],
+            "needs_more",
+            "its own link to the login before",
+        ),
+    ] {
+        let (is, said) = is(app, group, noted);
+        assert_eq!(is, switch, "{app}, {group}: {said}");
+        assert!(said.contains(says), "{says}: {said}");
+        assert_eq!(
+            said.contains("Do not switch this app"),
+            switch != "yes",
+            "{said}"
+        );
+    }
+}
+
+/// Refusal: whoever would lose or gain rights in an app by a group is named before the yes, also when one app is asked
+/// about, and noting another thing does not lead past them.
+#[test]
+fn whoever_is_in_a_group_on_one_side_alone_holds_up_the_yes() {
+    let (one, two, three) = (&[1][..], &[1, 2][..], &[1, 2, 3][..]);
+    let same = known(&[(1, "same"), (2, "same")]);
+    // Who is in it there and here, what is said, and by which command it is put right.
+    for (theirs, ours, said_of, fix) in [
+        (
+            two,
+            one,
+            "in Clinic there, and not in clinic here: person2@example.com",
+            "group add-member clinic --person person2@example.com",
+        ),
+        (
+            one,
+            two,
+            "in clinic here, and not in Clinic there: person2@example.com",
+            "group remove-member clinic --person person2@example.com",
+        ),
+        // They cannot open the app.
+        (two, three, "", ""),
+        (two, two, "", ""),
+    ] {
+        for (title, all, noted) in [
+            ("Wiki", false, &[Noted::Groups][..]),
+            ("Wiki", true, &[Noted::Groups]),
+            ("Wiki", false, &[Noted::Groups, Noted::Members]),
+            // It reads no groups.
+            ("Immich", false, &[]),
+        ] {
+            let (mut there, mut here) = (there(), here(&[1, 2, 3, 4], two));
+            there.0.apps.get_mut(&wiki()).unwrap().title = title.to_owned();
+            there.0.apps.get_mut(&wiki()).unwrap().connection = by_oidc();
+            let clinic = there.0.groups.values_mut().next().unwrap();
+            clinic.title = "Clinic".to_owned();
+            clinic.members = theirs.iter().map(|one| TheirPerson(*one)).collect();
+            here.groups[0].members = addresses(ours);
+            let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
+            let answer = compared(&there.0, &named, &there.1, &here, &same, noted, all);
+            let said = words(&answer);
+            println!("{said}\n");
+            let differs = !fix.is_empty() && title == "Wiki";
+            let is_yes = !differs || noted.contains(&Noted::Members);
+            let switch = if is_yes { "yes" } else { "needs_more" };
+            assert_eq!(text(&answer, "/apps/0/switch"), switch, "{said}");
+            assert_eq!(
+                said.contains("There is no difference."),
+                title == "Immich",
+                "{said}"
+            );
+            if differs {
+                for part in [
+                    said_of,
+                    fix,
+                    "Only if it is meant to be so, give --noted members",
+                ] {
+                    assert!(said.contains(part), "{part}: {said}");
+                }
+            }
+            assert_eq!(said.contains("Do not switch this app"), !is_yes, "{said}");
+            // Nobody is told to type what leads past them.
+            assert!(!said.contains("check again with --noted groups --noted members"));
+        }
+    }
+}
+
+/// An app that somebody gave a name of its own there is known by no template, and may need more all the same.
+#[test]
+fn an_app_with_a_name_of_its_own_is_not_said_to_need_nothing_more() {
+    let same = known(&[(1, "same"), (2, "same")]);
+    for (title, is_known) in [("Home", false), ("Grafana", true)] {
+        for noted in [&[][..], &[Noted::Groups]] {
+            let mut there = there();
+            let theirs = there.0.apps.get_mut(&wiki()).unwrap();
+            (theirs.title, theirs.connection) = (title.to_owned(), by_oidc());
+            there.0.groups.values_mut().next().unwrap().title = "Admins".to_owned();
+            let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
+            let ours = here(&[1, 2, 3, 4], &[1, 2]);
+            let said = words(&compared(
+                &there.0, &named, &there.1, &ours, &same, noted, false,
+            ));
+            let leads = said.contains("What each app needs");
+            assert_eq!(leads, !is_known, "{said}");
+        }
+    }
 }
 
 /// Until when no id is kept is said beside those who lack one, and nowhere else.
@@ -508,7 +705,7 @@ fn groups_are_held_against_each_other_by_their_external_id() {
     assert!(said.contains("hallkeep group remove-member surgery --person person3@example.com"));
     ours.groups[0].external_id.clear();
     let answer = answer(&there, &ours);
-    assert!(words(&answer).contains("Groups that are not here: Clinic."));
+    assert!(words(&answer).contains("Groups that are not here: clinic."));
 }
 
 #[test]
@@ -539,7 +736,15 @@ fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {
     assert!(said.contains("No difference was found, but not all could be compared"));
     // The same when one app was asked for.
     let (moving, says) = &nobody;
-    let one = compared(moving, &moving.app_names(), says, &ours, &a_link(), false);
+    let one = compared(
+        moving,
+        &moving.app_names(),
+        says,
+        &ours,
+        &a_link(),
+        &[],
+        false,
+    );
     assert_eq!(one["same"], false);
     assert!(!words(&one).contains("There is no difference."));
     // With a real difference beside it, it is not said that there is none.

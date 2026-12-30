@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    OutsideLetIn, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -37,6 +37,8 @@ pub const MOST_WAIT: u32 = 100;
 pub enum Risk {
     /// Someone becomes an owner.
     MakesOwner,
+    /// People come in by an outside login from then on, and whoever runs its server as any of them, an owner too.
+    BelievesOthers,
     /// Someone becomes an admin.
     MakesAdmin,
     /// An owner or an admin is one no more. Who can say no to agents is theirs to say.
@@ -70,7 +72,8 @@ pub enum Risk {
     /// Whoever opens an app is sent, signed in, to a host that it did not have before.
     SendsElsewhere,
     /// An app that uses SAML is told of other names for people, or of something else by which it can give
-    /// rights. Everybody there becomes somebody else, or somebody can do more.
+    /// rights, or one is connected without the ids that another login server had for people. Everybody there becomes
+    /// somebody else, or somebody can do more.
     ChangesWhoIsWho,
     /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
     /// and not closed, put right with nobody looking, or told apart by something else. Or somebody says yes to what
@@ -96,6 +99,7 @@ impl Risk {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MakesOwner => "makes_owner",
+            Self::BelievesOthers => "believes_others",
             Self::MakesAdmin => "makes_admin",
             Self::TakesHighRole => "takes_high_role",
             Self::HandsLink => "hands_link",
@@ -155,6 +159,8 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
 pub const SIGN_UP_OWN: &str = "sign_up.own";
+/// Whether anybody can at all, as a plan says it. The log has entries of their own for that.
+pub const SIGN_UP_OPEN: &str = "sign_up.open";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.
@@ -324,6 +330,17 @@ impl Event {
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
             Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
+            // Somebody's way in goes, and the account is free for another to connect.
+            Self::OutsideAccountRemoved { .. } => Some(Risk::ChangesWhoIsWho),
+            // What was let in by it can no longer be found, and whoever was connected has one way in fewer.
+            Self::OutsideLoginRemoved { let_in, .. } if was_used(let_in.as_ref()) => {
+                Some(Risk::ChangesSignInRules)
+            }
+            Self::OutsideLoginTurnedOn { .. } => Some(Risk::BelievesOthers),
+            // The other server may not know the new secret.
+            Self::OutsideLoginChanged { .. } => {
+                self.changes_login_in_use().then_some(Risk::StopsSignIn)
+            }
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -414,6 +431,11 @@ impl Event {
             | Self::Recovered
             // The program's own, when a date has come.
             | Self::LeaveDateHeld { .. }
+            // 42g. A domain of their own opens nothing by itself.
+            | Self::DomainAdded { .. }
+            | Self::DomainProven { .. }
+            | Self::DomainLost { .. }
+            | Self::DomainRemoved { .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.
@@ -445,7 +467,6 @@ impl Event {
             // One that is off believes nobody and lets nobody in, and of one that is on only the title changes.
             // Whoever makes it possible to turn one on says here that it waits: see the ticket (44, section 4).
             | Self::OutsideLoginAdded { .. }
-            | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
@@ -484,7 +505,14 @@ impl Event {
     /// Whether somebody is another one at the app after this, or can do something else there.
     pub fn changes_who_is_who(&self) -> bool {
         let Self::AppChanged { changes, .. } = self else {
-            return matches!(self, Self::SamlPersonIdChanged { .. });
+            return matches!(
+                self,
+                Self::SamlPersonIdChanged { .. }
+                    | Self::AppSecretMade {
+                        without_ids: true,
+                        ..
+                    }
+            );
         };
         changes.iter().any(|change| {
             saml::NAMES.contains(&change.field.as_str())
@@ -516,13 +544,23 @@ impl Event {
             | Self::CustomerMakingTurnedOn { .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
-            // Everybody who comes by it is out at that moment.
-            | Self::OutsideLoginTurnedOff { .. } => true,
+            // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
+            | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideLoginTurnedOn { .. }
+            | Self::OutsideAccountRemoved { .. } => true,
+            Self::OutsideLoginRemoved { let_in, .. } => was_used(let_in.as_ref()),
+            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             // After that nobody is asked about whoever loses the app.
             Self::AppChanged { changes, .. } => provisioning::says_whose_workspace(changes),
             _ => false,
         }
+    }
+
+    /// Whether an outside login by which people come in gets another secret.
+    fn changes_login_in_use(&self) -> bool {
+        matches!(self, Self::OutsideLoginChanged { changes, set_up, .. }
+            if set_up.on && changes.iter().any(|change| change.field != "title"))
     }
 
     /// Whether somebody may be able to open an app by it who could open none before.
@@ -552,13 +590,25 @@ impl Event {
             if roles.iter().any(|role| *role >= Role::Admin))
     }
 
-    /// The same as the log has it: whom an outside login let in is counted for whoever says yes, and for nobody who
-    /// reads the log.
+    /// The same as the log has it: what is told of an outside login to whoever says yes is for nobody who reads the
+    /// log.
     pub fn as_logged(&self) -> Cow<'_, Self> {
         match self {
             Self::OutsideLoginTurnedOff {
                 let_in: Some(_), ..
+            }
+            | Self::OutsideLoginRemoved {
+                let_in: Some(_), ..
             } => Cow::Owned(self.without_counts()),
+            Self::OutsideLoginTurnedOn {
+                login,
+                set_up,
+                before: Some(_),
+            } => Cow::Owned(Self::OutsideLoginTurnedOn {
+                login: login.clone(),
+                set_up: set_up.clone(),
+                before: None,
+            }),
             _ => Cow::Borrowed(self),
         }
     }
@@ -578,7 +628,12 @@ impl Event {
                 given: Some(given), ..
             } => given.more = 0,
             // Whoever turns one off means it, however many come by it until then.
-            Self::OutsideLoginTurnedOff { let_in, .. } => *let_in = None,
+            Self::OutsideLoginTurnedOff { let_in, .. }
+            | Self::OutsideLoginRemoved { let_in, .. } => *let_in = None,
+            Self::OutsideLoginTurnedOn {
+                before: Some(before),
+                ..
+            } => before.owners = None,
             _ => {}
         }
         if let Self::AppChanged { changes, .. } = &mut same {
@@ -658,6 +713,7 @@ impl Event {
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
             | Self::JoinedByOutsideLogin { member, .. }
+            | Self::OutsideAccountRemoved { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -712,7 +768,12 @@ impl Event {
             Self::AppRoleAdded { app, role }
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
-            Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::InvitationMade {
+                groups, app: opens, ..
+            } => {
+                names.extend(groups.iter().map(group));
+                names.extend(opens.iter().map(app));
+            }
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
@@ -746,7 +807,8 @@ impl Event {
             | Self::LeaveDateSet { roles, .. }
             | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
-            Self::OrganizationEnded { .. } => true,
+            Self::OrganizationEnded { .. } | Self::OutsideLoginTurnedOn { .. } => true,
+            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }
@@ -759,6 +821,7 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MemberChanged { member, .. }
+            | Self::OutsideAccountRemoved { member, .. }
             | Self::RecoveryStarted { member } => vec![member.id],
             Self::SamlPersonIdChanged { member, was, .. } => {
                 let was = was.iter().map(|was| was.id);
@@ -796,7 +859,7 @@ impl Event {
         match self {
             Self::AppChanged { app, .. }
             | Self::AppRemoved { app, .. }
-            | Self::AppSecretMade { app }
+            | Self::AppSecretMade { app, .. }
             | Self::AccessGiven { app, .. }
             | Self::AccessTaken { app, .. }
             | Self::AppRoleAdded { app, .. }
@@ -1121,6 +1184,11 @@ pub struct Asked {
     pub seen: String,
 }
 
+/// Whether anybody is connected by it, or anything that it let in goes on.
+fn was_used(let_in: Option<&OutsideLetIn>) -> bool {
+    let_in.is_some_and(|it| it.people > 0 || it.agents > 0)
+}
+
 /// The people that a change does something to by name: their place here, a role of theirs, their address or a
 /// recovery, access that they lose or a group that they are taken out of. Whoever loses something with a crowd,
 /// as when an app is turned off, is not named.
@@ -1133,6 +1201,7 @@ pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
         | Event::LeaveDateTakenBack { member: who, .. }
         | Event::MemberChanged { member: who, .. }
         | Event::RecoveryStarted { member: who }
+        | Event::OutsideAccountRemoved { member: who, .. }
         | Event::GroupMemberRemoved { member: who, .. }
         | Event::AccessTaken {
             from: Holder::Person(who),
@@ -1218,8 +1287,11 @@ impl Asked {
         let all = if self.plan.is_some() {
             self.all
         } else {
-            let risky = self.events.iter();
-            risky.filter(|event| self.risk_of(event).is_some()).count()
+            // Each one who leaves is a thing to tell, also where that is not risky by itself.
+            let leaves = |event: &&Event| matches!(event, Event::MembershipEnded { .. });
+            let told = self.events.iter();
+            told.filter(|event| leaves(event) || self.risk_of(event).is_some())
+                .count()
         };
         (Some(event), all.saturating_sub(1))
     }
@@ -1263,7 +1335,11 @@ impl Asked {
             Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
                 about.saml_key = Some(*key);
             }
-            Some(Event::OutsideLoginTurnedOff { login, .. }) => {
+            Some(
+                Event::OutsideLoginTurnedOff { login, .. }
+                | Event::OutsideLoginTurnedOn { login, .. }
+                | Event::OutsideLoginChanged { login, .. },
+            ) => {
                 about.outside_login = Some(login.clone());
             }
             _ => {}
@@ -1414,6 +1490,8 @@ pub enum CanAnswer {
     Yes,
     /// Once they have signed in again. They can say no as they are.
     SignInAgain,
+    /// The same, by something of their own: they came by an outside login alone, which does not count for this.
+    SignInByOwnMeans,
     /// The agent works for them, and their role does not reach so far. They can only say no.
     OnlyRefuse,
     /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are, and can
@@ -1433,7 +1511,7 @@ impl CanAnswer {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Yes => "yes",
-            Self::SignInAgain => "sign_in_again",
+            Self::SignInAgain | Self::SignInByOwnMeans => "sign_in_again",
             Self::OnlyRefuse | Self::OwnRecovery | Self::Unreadable => "only_no",
             Self::IsAboutThem => "about_you",
             Self::Look | Self::Nothing => "no",
@@ -1728,6 +1806,8 @@ pub enum ApprovalFailure {
     DoneAlready,
     /// The person signed in too long ago for this.
     SignInAgain,
+    /// They came by an outside login alone, which does not count for this however short ago.
+    SignInByOwnMeans,
     /// It is about whoever would answer it, so somebody else does.
     AboutThemselves,
     /// Whether agents need approval, and what is allowed, is for people.
@@ -1736,20 +1816,26 @@ pub enum ApprovalFailure {
     OtherApps,
 }
 
-/// Whether somebody has shown all that an organization asks for by themselves, a few minutes ago at most. Coming
-/// back from an outside login proves only that a browser was open.
+/// Whether somebody has shown all that an organization asks for by themselves, a few minutes ago at most, or what they
+/// are to do first. Coming back from an outside login proves only that a browser was open.
 pub fn signed_in_lately(
     session: &SessionRow,
     organization: OrganizationId,
     rules: &Rules,
     now: OffsetDateTime,
-) -> bool {
+) -> Result<(), ApprovalFailure> {
     let mut session = session.clone();
     session.proofs.retain(|proof| proof.proven.is_own());
+    if !session.has_sign_in() {
+        return Err(ApprovalFailure::SignInByOwnMeans);
+    }
     // Where nothing of their own opens anything, it says all the same that they are there.
     let usual = rules.take_only_outside().then(Rules::default);
     let counted = session.proofs_for(organization, usual.as_ref().unwrap_or(rules), now);
-    counted.is_ok_and(|counted| now - counted.since < SIGNED_IN_LATELY)
+    match counted {
+        Ok(counted) if now - counted.since < SIGNED_IN_LATELY => Ok(()),
+        _ => Err(ApprovalFailure::SignInAgain),
+    }
 }
 
 #[cfg(test)]
@@ -1790,6 +1876,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -1972,6 +2059,7 @@ mod tests {
                 address,
                 role,
                 groups,
+                app: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2025,6 +2113,14 @@ mod tests {
             id: crate::OutsideLoginId::new(),
             name: "Google".to_owned(),
         };
+        let in_use = |on: bool, field: &str| Event::OutsideLoginChanged {
+            login: google(),
+            changes: vec![change(field, "", "given")],
+            set_up: crate::OutsideLoginNoted { on, ..at_google() },
+        };
+        assert!(in_use(true, "client_secret").always_waits());
+        assert!(!in_use(true, "title").always_waits());
+        assert!(!in_use(false, "client_secret").always_waits());
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -2113,8 +2209,21 @@ mod tests {
                 Event::OutsideLoginRemoved {
                     login: google(),
                     set_up: at_google(),
+                    let_in: None,
                 },
                 None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                    let_in: Some(OutsideLetIn {
+                        people: 1,
+                        ..OutsideLetIn::default()
+                    }),
+                },
+                Some(Risk::ChangesSignInRules),
                 admin,
             ),
             (
@@ -2126,6 +2235,23 @@ mod tests {
                 Some(Risk::ChangesSignInRules),
                 admin,
             ),
+            (
+                Event::OutsideLoginTurnedOn {
+                    login: google(),
+                    set_up: at_google(),
+                    before: None,
+                },
+                Some(Risk::BelievesOthers),
+                owner,
+            ),
+            // The secret of one by which people come in is an owner's, its title is not.
+            (
+                in_use(true, "client_secret"),
+                Some(Risk::StopsSignIn),
+                owner,
+            ),
+            (in_use(true, "title"), None, admin),
+            (in_use(false, "client_secret"), None, admin),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2147,7 +2273,10 @@ mod tests {
     #[test]
     fn who_has_an_app_decides_what_waits_for_it() {
         let app = at(AppId::new());
-        let secret = Event::AppSecretMade { app: app.clone() };
+        let secret = Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         let guard = Event::FrontCheckAdded {
             app: app.clone(),
             host: "evil.example.com".to_owned(),
@@ -2178,6 +2307,13 @@ mod tests {
         ] {
             assert_eq!(reach.risk_of(&guard), sends, "{reach:?}");
             assert_eq!(reach.risk_of(&secret), stops, "{reach:?}");
+            // Whoever has it becomes somebody new there, however few they are.
+            let without_ids = Event::AppSecretMade {
+                app: app.clone(),
+                without_ids: true,
+            };
+            let risk = Some(Risk::ChangesWhoIsWho);
+            assert_eq!(reach.risk_of(&without_ids), risk, "{reach:?}");
             // One that is made with it is nobody's yet, and another that is made is another.
             let with = |app: &Mention<AppId>| Did {
                 events: vec![Event::AppAdded { app: app.clone() }, guard.clone()],
@@ -2598,7 +2734,10 @@ mod tests {
     fn a_key_for_named_apps_writes_of_nothing_else() {
         let (mine, other) = (at(AppId::new()), at(AppId::new()));
         let apps = BTreeSet::from([mine.id]);
-        let secret = |app: &Mention<AppId>| Event::AppSecretMade { app: app.clone() };
+        let secret = |app: &Mention<AppId>| Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         assert!(secret(&mine).is_within(&apps));
         assert!(!secret(&other).is_within(&apps));
         assert!(!secret(&mine).is_within(&BTreeSet::new()));
@@ -2650,6 +2789,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                app: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,
@@ -2770,6 +2910,33 @@ mod tests {
         assert_eq!(did.risks(), [Risk::LetsInStranger].into());
     }
 
+    /// An agent that asks to end an admin and others is not asked about the admin alone.
+    #[test]
+    fn each_who_leaves_is_a_thing_to_tell() {
+        let ends = |roles: &[Role]| Event::MembershipEnded {
+            member: Named {
+                id: MembershipId::new(),
+                name: "Kim Lind".to_owned(),
+            },
+            roles: roles.iter().copied().collect(),
+            on_date: None,
+        };
+        let mut events: Vec<_> = (0..12).map(|_| ends(&[Role::Member])).collect();
+        events.push(ends(&[Role::Admin]));
+        let did = Did {
+            events,
+            ..Did::default()
+        };
+        let asked = Asked {
+            risks: did.risks(),
+            events: did.events,
+            ..Asked::unreadable()
+        };
+        let admin = asked.events.last();
+        assert_eq!(asked.gravest(), (admin, 12));
+        assert_eq!(asked.asked_for().more, Some(12));
+    }
+
     #[test]
     fn a_sign_in_is_fresh_for_less_than_fifteen_minutes() {
         let now = OffsetDateTime::UNIX_EPOCH + Duration::days(365);
@@ -2798,16 +2965,19 @@ mod tests {
         };
         let shown = |proofs: &[_]| shown_to(&rules, proofs);
         let ago = |ago| shown(&[(SignedInBy::Passkey, ago)]);
-        assert!(ago(Duration::ZERO));
-        assert!(ago(Duration::minutes(15) - Duration::SECOND));
-        assert!(!ago(Duration::minutes(15)));
-        assert!(!ago(Duration::HOUR));
-        // Refusal R60: by an outside login never, however short ago, nor does it make an old passkey younger.
+        let again = Err(ApprovalFailure::SignInAgain);
+        assert_eq!(ago(Duration::ZERO), Ok(()));
+        assert_eq!(ago(Duration::minutes(15) - Duration::SECOND), Ok(()));
+        assert_eq!(ago(Duration::minutes(15)), again);
+        assert_eq!(ago(Duration::HOUR), again);
+        // Refusal R60: by an outside login never, however short ago, nor does it make an old passkey younger. Whoever
+        // came by that alone is told so, or they would sign in again by it for ever.
         let outside = SignedInBy::OutsideLogin(crate::OutsideLogin::only(here));
-        assert!(!shown(&[(outside, Duration::ZERO)]));
+        let own = Err(ApprovalFailure::SignInByOwnMeans);
+        assert_eq!(shown(&[(outside, Duration::ZERO)]), own);
         let both = |ago| shown(&[(SignedInBy::Passkey, ago), (outside, Duration::ZERO)]);
-        assert!(!both(Duration::HOUR));
-        assert!(both(Duration::MINUTE));
+        assert_eq!(both(Duration::HOUR), again);
+        assert_eq!(both(Duration::MINUTE), Ok(()));
         // Nor for an app that asks for a sign-in from just now.
         let at = |ago: Duration| now - ago;
         let session = crate::Session {
@@ -2820,10 +2990,8 @@ mod tests {
         };
         assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
         assert_eq!(session.last_shown(false), Some(now));
-        assert!(!shown_to(&only_outside, &[(outside, Duration::ZERO)]));
-        assert!(shown_to(
-            &only_outside,
-            &[(SignedInBy::Passkey, Duration::ZERO)]
-        ));
+        assert_eq!(shown_to(&only_outside, &[(outside, Duration::ZERO)]), own);
+        let by_passkey = [(SignedInBy::Passkey, Duration::ZERO)];
+        assert_eq!(shown_to(&only_outside, &by_passkey), Ok(()));
     }
 }

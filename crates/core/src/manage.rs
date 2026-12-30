@@ -11,11 +11,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, InvitationFailure, KeyId,
-    LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
-    OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
-    SamlKeyFailure, Session, SignUpFailure, Storage, provisioning::ProvisioningFailure,
+    AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, DomainFailure, Entry,
+    EntryFilter, EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, IdsMissing,
+    InvitationFailure, KeyId, LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup,
+    NotAllowed, OrganizationFailure, OrganizationId, OutsideLoginFailure, PlanFailure, Role,
+    RoleId, SamlConnection, SamlFailure, SamlKeyFailure, Session, SignUpFailure, Storage,
+    provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -555,6 +556,10 @@ pub enum Thing {
     // 42
     /// A customer of an app.
     Customer,
+
+    // 42g
+    /// A domain that the organization shows to be its own.
+    Domain,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -563,9 +568,20 @@ pub const MOST_KEYS: u32 = 200;
 /// How many keys of one agent work at once. It needs two while it changes from one to the next.
 pub const MOST_KEYS_OF_AGENT: u32 = 10;
 
+/// One of a list that is refused, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedOne {
+    pub id: MembershipId,
+    /// None where nobody here has this id.
+    pub name: Option<String>,
+    pub why: Failure,
+}
+
 /// Why something was not done, or not answered. Unless it says so, nothing was changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
+    /// Some of a list are refused, so nothing was done with any.
+    NotAll(Vec<RefusedOne>),
     /// Not there, or another organization's. The two are not told apart.
     NotFound(Thing),
     NotAllowed(NotAllowed),
@@ -594,6 +610,9 @@ pub enum Failure {
     /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
     /// it knew of.
     GoesForGood(ForGood),
+    /// Nobody opened the app from here yet, so many who came from another login server can, and it would know none of
+    /// them again.
+    IdsNotKept(usize),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
@@ -642,6 +661,7 @@ pub enum Failure {
     Provisioning(ProvisioningFailure),
     OutsideLogin(OutsideLoginFailure),
     SignUp(SignUpFailure),
+    Domain(DomainFailure),
 }
 
 /// What the API needs of the database.
@@ -795,14 +815,18 @@ pub trait Management: Storage<Error: Into<Failure>> {
         known: Option<&ForGood>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
-    /// Puts another secret in the place of the app's, which stops working.
+    /// Puts another secret in the place of the app's, which stops working. With it an app that comes from another login
+    /// server is switched, so where it would know nobody again it is [`Failure::IdsNotKept`], unless whoever asks says
+    /// that it is right `without_ids`.
     fn new_app_secret(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         version: Option<i64>,
         secret: [u8; 32],
-    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+        without_ids: bool,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(App, Option<IdsMissing>), Self::Error>> + Send;
 
     fn grants(
         &self,

@@ -8,7 +8,7 @@ mod look;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use hallkeep_authentik::{
     Authentik, Database, Files, NoFile, NotOpened, NotRead, Reading, Secret, Why, seen,
 };
@@ -68,12 +68,16 @@ Examples:
     /// An app can be switched when Hallkeep would tell it the same id and sign-in name of each person as authentik
     /// does today. Whoever was not looked at is counted and named: a yes is not about them. It ends with 0 when
     /// every app can be switched, and otherwise with 11. An app that is not here yet counts only when it is named.
+    /// That is about ids and sign-in names alone. Some apps need more, such as the new name of a group that makes
+    /// admins there, and whoever can open the app has to be in the same groups. It names that, and says yes once you
+    /// have noted it with --noted.
     ///
     /// It takes the token in AUTHENTIK_TOKEN, and a key for Hallkeep that may manage apps. Do it right before you
     /// move an app.
     #[command(after_help = "\
 Examples:
   hallkeep import authentik check https://authentik.example.com wiki
+  hallkeep import authentik check https://authentik.example.com wiki --noted groups
   hallkeep import authentik check https://authentik.example.com")]
     Check {
         #[command(flatten)]
@@ -83,6 +87,10 @@ Examples:
         /// Only these apps, by their short name here or there. Without one, all of them
         #[arg(value_name = "APP")]
         apps: Vec<String>,
+        /// What you have noted for the day of the switch, since nothing here can see whether it was done. Repeat it
+        /// for more
+        #[arg(long, value_enum, value_name = "WHAT", requires = "apps")]
+        noted: Vec<Noted>,
     },
     /// Bring the people of an authentik, with their passwords, once an owner has said yes to it.
     ///
@@ -105,6 +113,27 @@ Examples:
         #[command(flatten)]
         people: PeopleToBring<M>,
     },
+}
+
+/// What an app can need beside the three settings.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Noted {
+    /// The groups that it is told have other names here, and it gives rights by one of them
+    Groups,
+    /// Its own accounts have to be led to the new login
+    Accounts,
+    /// Somebody who can open it is in a group in one of the two alone, and that is meant
+    Members,
+}
+
+impl Noted {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Groups => "groups",
+            Self::Accounts => "accounts",
+            Self::Members => "members",
+        }
+    }
 }
 
 #[derive(Args)]
@@ -275,10 +304,11 @@ pub async fn run<M: Args>(
             place,
             address,
             apps,
+            noted,
         } => {
             let authentik = authentik(address, place, variable)?;
             let server = Server::meet(&place.find(variable, profiles)?).await?;
-            check::check(&authentik, &server, apps).await
+            check::check(&authentik, &server, apps, noted).await
         }
         // The program does it, since nothing here opens a database of ours.
         FromAuthentik::People { .. } => Err(Problem::usage(
@@ -391,6 +421,9 @@ pub fn write_the_rest(folder: &Path, files: &Files) -> Result<Vec<String>, Probl
 pub fn no_file(why: &NoFile) -> Problem {
     Problem::new(Exit::Refused, why.code(), why.to_string(), why.fix())
 }
+
+/// Of so many people the server says at once whether an app would know them again.
+pub const AT_ONCE: usize = 100;
 
 /// What whoever moves an app now has to know before.
 const IDS: (&str, &str) = (

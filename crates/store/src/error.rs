@@ -166,6 +166,7 @@ impl Error {
 }
 
 impl From<sqlx::Error> for Error {
+    #[track_caller]
     fn from(error: sqlx::Error) -> Self {
         use sqlx::Error as E;
         let kind = match &error {
@@ -178,14 +179,23 @@ impl From<sqlx::Error> for Error {
             E::Decode(_) | E::ColumnDecode { .. } => "decode",
             _ => "other",
         };
-        // The error's own text can hold a value from the row, so only its kind is told.
-        tracing::error!(kind, "the store could not make sense of an answer");
+        // The error's own text can hold a value from the row, so only its kind is told, and which column it was.
+        let (column, is_null) = match &error {
+            E::ColumnDecode { index, source } => (
+                index.as_str(),
+                source.is::<sqlx::error::UnexpectedNullError>(),
+            ),
+            _ => ("", false),
+        };
+        let at = std::panic::Location::caller();
+        tracing::error!(kind, column, is_null, %at, "the store could not make sense of an answer");
         Self::Refused {
             state: kind.to_owned(),
         }
     }
 }
 
+#[track_caller]
 fn from_database(error: &dyn DatabaseError) -> Error {
     let state = error.code().unwrap_or_default().into_owned();
     if is_lost(&state) {
@@ -218,7 +228,8 @@ fn from_database(error: &dyn DatabaseError) -> Error {
         _ => {}
     }
     let table = error.table().unwrap_or_default();
-    tracing::error!(state, constraint, table, "the database refused a statement");
+    let at = std::panic::Location::caller();
+    tracing::error!(state, constraint, table, %at, "the database refused a statement");
     Error::Refused { state }
 }
 

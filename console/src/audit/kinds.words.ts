@@ -86,6 +86,10 @@ export const kinds: Record<string, Kind> = {
     "dates of leaving that were taken back",
   ),
   leave_date_held: told("A membership did not end on its date", "only owner"),
+  domain_added: told("A domain was added"),
+  domain_proven: told("A domain was proven", "DNS record"),
+  domain_lost: told("A domain is not proven any more", "DNS record"),
+  domain_removed: told("A domain was removed"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",
@@ -252,6 +256,8 @@ export const kinds: Record<string, Kind> = {
   outside_login_changed: told("An outside login was changed", "google github openid"),
   outside_login_tried: told("An outside login was tried", "google github openid"),
   outside_login_removed: told("An outside login was removed", "google github openid"),
+  outside_account_removed: told("Someone’s account elsewhere was removed", "google github openid"),
+  outside_login_turned_on: told("An outside login was turned on", "google github openid"),
   outside_login_turned_off: told("An outside login was turned off", "google github openid"),
   outside_login_connected: told(
     "Someone connected an account elsewhere",

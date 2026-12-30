@@ -208,7 +208,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
     read,
     value: settings,
     fields: fieldsOf,
-    send: async (changes, version) => {
+    send: async (changes, version, there) => {
       const { password_typed = "", ...rest } = changes;
       saves.current += 1;
       // What was typed since they pressed is not what they pressed for.
@@ -216,9 +216,8 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
         setPassword((now) => (now === password ? noPassword(gone) : now));
       // Only what was changed, so that nothing set through the API is written over.
       const body: Record<string, unknown> = { ...rest };
-      const all = { ...fieldsOf(settings), ...changes };
+      const all = { ...fieldsOf(there), ...changes };
       if (password_typed !== "") {
-        // The version too: after a try that was too late, `settings` is not what is there.
         const title =
           password.value === ""
             ? whyEmpty(password.gone)
@@ -233,7 +232,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
         }
         body["password"] = password.value;
       }
-      if (settings.server === null) {
+      if (there.server === null) {
         body["host"] = all.host;
         body["sender"] = all.sender;
       }
