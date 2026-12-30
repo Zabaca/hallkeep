@@ -350,3 +350,42 @@ async fn where_each_makes_their_own_a_domain_holds_back_whom_it_does_elsewhere()
     let came = open.comes_by_domain(lakeside, "noa@lakeside.example").await;
     assert_eq!(came, SignedUp::NotOpen);
 }
+
+/// Refusals R58 and R73: an address that they had there before counts as the one that they had last, also with
+/// something behind a `+`.
+#[tokio::test]
+async fn whoever_was_ended_stays_out_with_a_plus_behind_an_address_from_before() {
+    for by_domain in [true, false] {
+        let open = open().await;
+        let there = if by_domain {
+            open.lets_in(5).await
+        } else {
+            open.set(&only(&[AT])).await;
+            open.into
+        };
+        let to = match by_domain {
+            true => SignsUpTo::ByDomain(there),
+            false => open.to(),
+        };
+        let (store, app) = (&open.fixture.store, open.fixture.a.app);
+        let came = stranger(store, app, &to, ROBIN_AT).await;
+        assert_eq!(came, SignedUp::Joined(there));
+        let changed =
+            format!("UPDATE memberships SET address = 'rv@{AT}' WHERE address = '{ROBIN_AT}'");
+        open.run(&changed).await;
+        let id = format!("SELECT id::text FROM memberships WHERE address = 'rv@{AT}'");
+        let id = MembershipId::from_uuid(open.value(&id).await.parse().unwrap());
+        store
+            .end_membership(&operator(there), id, now())
+            .await
+            .unwrap();
+        for address in [
+            ROBIN_AT,
+            "robin+2@lakeside.example",
+            "rv+2@lakeside.example",
+        ] {
+            let came = stranger(store, app, &to, address).await;
+            assert_eq!(came, SignedUp::HasLeft, "{address} {by_domain}");
+        }
+    }
+}

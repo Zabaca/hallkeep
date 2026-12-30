@@ -1381,12 +1381,15 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// Whether somebody was ended here, or left, whose address leads to the mailbox that this one does. Where the
-    /// domain is what lets somebody in, nobody is asked, so what stands behind a `+` makes nobody else of them.
+    /// Whether somebody was ended here, or left, with an address, the last one or one from before (R58), that leads
+    /// to the mailbox that this one does. Where the domain is what lets somebody in, nobody is asked, so what stands
+    /// behind a `+` makes nobody else of them.
     pub(crate) async fn ended_with_the_mailbox(&mut self, address: &str) -> Result<bool> {
         let there: Vec<String> = sqlx::query_scalar(
-            "SELECT address::text FROM memberships WHERE organization_id = $1 AND ended_at IS NOT NULL
-                AND split_part(address_key, '@', 2) = lower(split_part($2, '@', 2) COLLATE \"C\")",
+            "SELECT had.address FROM memberships m
+            CROSS JOIN LATERAL unnest(m.earlier_addresses || m.address_key) AS had (address)
+            WHERE m.organization_id = $1 AND m.ended_at IS NOT NULL
+                AND split_part(had.address, '@', 2) = lower(split_part($2, '@', 2) COLLATE \"C\")",
         )
         .bind(self.organization())
         .bind(address)
