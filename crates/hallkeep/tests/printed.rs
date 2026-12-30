@@ -201,6 +201,9 @@ crates/mcp/src/requests.rs: hallkeep outside-login set {login}
 crates/mcp/src/requests.rs: hallkeep outside-login show {login}
 crates/mcp/src/requests.rs: hallkeep outside-login turn-off {login}
 crates/mcp/src/requests.rs: hallkeep outside-login turn-on {login}
+crates/mcp/src/requests.rs: hallkeep provisioning connect {app}
+crates/mcp/src/requests.rs: hallkeep provisioning show {app}
+crates/mcp/src/requests.rs: hallkeep provisioning workspace {app}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
