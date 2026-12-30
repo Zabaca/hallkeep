@@ -42,6 +42,7 @@ mod pages;
 mod provisioning;
 mod proxies;
 mod ready;
+mod records;
 mod serve;
 mod server;
 mod sign_ups;

@@ -97,6 +97,13 @@ codes! {
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
     OwnAmongOthers "own_among_others" CONFLICT "You are among them",
     SomeRefused "some_refused" CONFLICT "Some of them are refused",
+    // 42g
+    DomainNotFound "domain_not_found" NOT_FOUND "There is no such domain here",
+    DomainForAnybody "domain_for_anybody" UNPROCESSABLE_ENTITY "Nobody has this domain to themselves",
+    DomainAddedBefore "domain_added_before" CONFLICT "The organization has this domain already",
+    TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
+    DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
+    DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -528,9 +535,12 @@ impl Problem {
                 "customer of the app",
                 "apps/{app}/customers",
             ),
+            // 42g
+            Thing::Domain => (Code::DomainNotFound, "domain", "domains"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
+            Thing::Domain => "name",
             Thing::Person
             | Thing::Access
             | Thing::Key
@@ -974,6 +984,7 @@ impl From<Failure> for Problem {
             Failure::Provisioning(why) => why.into(),
             Failure::OutsideLogin(why) => why.into(),
             Failure::SignUp(why) => why.into(),
+            Failure::Domain(why) => why.into(),
         }
     }
 }

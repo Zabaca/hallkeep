@@ -239,6 +239,9 @@ pub struct Details {
     /// Of which domains an address has to be to sign up. Not there when each could.
     #[schema(nullable = false, example = json!(["northwind.example"]))]
     domains: Option<Vec<String>>,
+    /// The domain that the organization added, proved or removed (42g).
+    #[schema(nullable = false, example = "northwind.example")]
+    domain: Option<String>,
     /// Whether whoever signs up waits for a yes. Not there when they did not.
     #[schema(nullable = false)]
     waits: Option<bool>,
@@ -1249,6 +1252,14 @@ pub fn did(event: &Event) -> String {
             ticked(line),
             member.name
         ),
+        Event::DomainAdded { domain } => format!("added the domain {domain}"),
+        Event::DomainProven { domain } => {
+            format!("found the record of the domain {domain}, which is proven by it")
+        }
+        Event::DomainLost { domain } => format!(
+            "found that the record of the domain {domain} has not been there for three days, so it is not proven any more"
+        ),
+        Event::DomainRemoved { domain } => format!("removed the domain {domain}"),
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {
                 ", and what apps call them stays"

@@ -4,6 +4,7 @@
 mod approvals;
 mod asking;
 mod customers;
+mod domains;
 mod explain;
 mod front_check;
 mod look;
@@ -72,4 +73,5 @@ pub const PARTS: &[Part] = &[
     saml_keys::PART,
     outside_logins::PART,
     provisioning::PART,
+    domains::PART,
 ];

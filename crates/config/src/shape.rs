@@ -914,4 +914,13 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It says what a change would do and sets nothing.",
     ),
     ("apply_plan", "It is how a file is used."),
+    (
+        "add_domain.domain",
+        "A domain counts once a record is set in its DNS, with a value that Hallkeep gives when it is added, so a file cannot set one up by itself.",
+    ),
+    (
+        "check_domain",
+        "It looks for that record, and sets nothing up.",
+    ),
+    ("remove_domain", "As for adding one."),
 ];

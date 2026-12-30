@@ -30,6 +30,7 @@ hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
 hallkeep-visits.workspace = true
 hyper-util.workspace = true
+hickory-resolver.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 ipnet.workspace = true

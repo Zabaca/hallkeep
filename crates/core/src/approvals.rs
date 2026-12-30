@@ -431,6 +431,11 @@ impl Event {
             | Self::Recovered
             // The program's own, when a date has come.
             | Self::LeaveDateHeld { .. }
+            // 42g. A domain of their own opens nothing by itself.
+            | Self::DomainAdded { .. }
+            | Self::DomainProven { .. }
+            | Self::DomainLost { .. }
+            | Self::DomainRemoved { .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.

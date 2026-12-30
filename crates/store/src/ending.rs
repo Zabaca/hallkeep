@@ -57,6 +57,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("departure_ticks", ITS_OWN),
     ("departure_apps", ITS_OWN),
     ("departures", ITS_OWN),
+    ("domains", ITS_OWN),
     ("group_members", ITS_OWN),
     ("invitation_groups", ITS_OWN),
     ("invitations", ITS_OWN),
