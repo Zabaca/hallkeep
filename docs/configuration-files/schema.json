@@ -406,8 +406,16 @@
                   "type": "array",
                   "uniqueItems": true
                 },
+                "keeps_apart": {
+                  "description": "Your word that the app keeps its customers apart by \"organization\". If it does not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. Whoever signs up owns their organization, and can give themselves every role that the app has. So no role may open anything of another customer, or of yours. Your own people are those of your organization's id. It has to stand here each time that this is turned on.",
+                  "type": "boolean"
+                },
                 "open": {
                   "description": "Whether people whom nobody invited can. The first time it is false here, and the file is applied, so that the other two hold from the start. Then it is turned on once by hand, with \"hallkeep app sign-up NAME --owner ADDRESS\": that makes the organization that they go into and invites its owner, which no file does. From then on true fits.",
+                  "type": "boolean"
+                },
+                "own": {
+                  "description": "Whether each who signs up makes an organization of their own, as its owner, with the app open to it. Nobody waits then, and nobody has to turn it on by hand first. It takes keeps_apart = true.",
                   "type": "boolean"
                 },
                 "waits": {

@@ -1301,7 +1301,9 @@ impl Work<'_> {
             let was = self.was.apps.get(id).filter(|was| own(was));
             let named = |role: &AppRole| {
                 let before = was.and_then(|was| was.roles.get(&role.id));
-                before.is_some_and(|before| before.name == role.name)
+                before.is_some_and(|before| {
+                    (&before.name, &before.title) == (&role.name, &role.title)
+                })
             };
             let new = is.roles.values().filter(|role| !named(role));
             let roles = RolesToTake::of(new.map(mention_of).collect()).told();

@@ -1053,13 +1053,9 @@ fn to_take(event: &Event, asked: &Asked) -> Option<String> {
             let each = changes.iter().any(own);
             each.then(|| all(app))
         }
-        Event::AppRoleAdded { app, .. } => {
+        // Called something else it may be meant for somebody else, whatever the app is told of it.
+        Event::AppRoleAdded { app, .. } | Event::AppRoleChanged { app, .. } => {
             of(app).map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
-        }
-        Event::AppRoleChanged { app, changes, .. } => {
-            let is_another = changes.iter().any(|one| one.field == "name");
-            let of = of(app).filter(|_| is_another);
-            of.map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
         }
         _ => None,
     }
@@ -2296,8 +2292,8 @@ mod tests {
         }
     }
 
-    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Only one that is new
-    /// to the app, by its name, and only where whoever signs up can take it.
+    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Also one
+    /// that is only called something else, and only where whoever signs up can take it.
     #[test]
     fn a_role_that_whoever_signs_up_can_take_is_told_as_one() {
         let wiki = app("Wiki");
@@ -2314,7 +2310,7 @@ mod tests {
             app: wiki.clone(),
             role: "staff".to_owned(),
         };
-        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), false)] {
+        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), true)] {
             let mut asked = asked(vec![event]);
             asked.risks = [Risk::SendsElsewhere].into();
             let says_so = |asked: &Asked| says(asked, &ops()).concat().contains(TAKES_THIS_ROLE);

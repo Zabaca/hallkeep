@@ -2065,6 +2065,12 @@ fn a_plan_names_the_roles_that_whoever_signs_up_can_take() {
         taken(&on, more),
         [(wiki, false, vec!["Staff".to_owned()], 0)]
     );
+    // Called something else it may be meant for somebody else.
+    let other = "[apps.wiki.roles]\nadmin = \"Our staff\"\nreader = \"Reader\"\n";
+    assert_eq!(
+        taken(&on, other),
+        [("Wiki".to_owned(), false, vec!["Our staff".to_owned()], 0)]
+    );
     assert_eq!(
         taken(&on, "[apps.wiki.sign_up]\ndomains = [\"a.example\"]"),
         []
