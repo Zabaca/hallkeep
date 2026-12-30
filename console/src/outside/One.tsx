@@ -14,17 +14,12 @@ import { LetIn } from "./LetIn.tsx";
 import { words } from "./Outside.words.ts";
 import { commandOf, type Login, notCounted, stageOf, whatIsSet } from "./outside.ts";
 import { Settings } from "./Settings.tsx";
+import { TurnOn } from "./TurnOn.tsx";
 
 const under = (login: Login) => {
   const stage = stageOf(login);
-  if (stage === "saml") return words.one.under.saml;
-  const is =
-    stage === "ready"
-      ? words.one.under.ready(theDate(login.tried_at ?? ""))
-      : words.one.under[stage];
-  // The server says why nobody can sign in with one that is off, for as long as that is so.
-  const why = login.notes.find((note) => note.code === "only_to_try")?.detail;
-  return why === undefined ? is : `${is} ${why}`;
+  if (stage !== "ready") return words.one.under[stage];
+  return words.one.under.ready(theDate(login.tried_at ?? ""));
 };
 
 /** One outside login: what is to be done with it next, and then what is set. */
@@ -90,6 +85,7 @@ const Whole = ({
           <p className="soft">{words.one.tryNote}</p>
         </Section>
       )}
+      {may && stage === "ready" && <TurnOn login={login} read={read} />}
       {may && <LetIn login={login} />}
       <Section title={words.one.settings}>
         {may ? <Settings login={login} read={read} /> : <p>{words.one.cannot}</p>}

@@ -63,13 +63,15 @@ export const words = {
     tryIt: "Try it with an account of yours",
     tryAgain: "Try it again",
     tryNote:
-      "It opens in a tab of its own. Nobody is signed in and nothing is connected by it. When you are back here, this page says that it was tried.",
+      "It opens in a tab of its own. Nobody is signed in and nothing is connected by it. When you are back here, this page says that it was tried, and an owner can turn it on.",
     settings: "Settings",
     set: "What is set",
     save: "Save",
     busy: "Saving…",
     form: (name: string) => `Settings of ${name}`,
-    whileOn: "While it is on, only what it is called changes. Turn it off for the rest.",
+    whileOn:
+      "While it is on, only what it is called and its secret change. Turn it off for the rest.",
+    ownerSecret: "Another secret for one that is on takes an owner.",
     domain: "Your company's domain at Google",
     everybody: "Everybody with a Google account",
     letsIn: "Who may come in",
@@ -99,6 +101,25 @@ export const words = {
         : `${count} agents that it let in go on, and can no longer be found by it.`,
     keep: (name: string) => `Keep ${name}`,
     removed: (name: string) => `${name} is removed`,
+  },
+  on: {
+    title: "Turn it on",
+    invited:
+      "While it is on, somebody new joins by it only with an invitation, and gets what that says.",
+    believed:
+      "Whoever runs that server can come in as anybody who is connected to it, owners too, and do all that they can. Nobody who comes by it is asked for a second step.",
+    before: (count: number) =>
+      count === 1
+        ? "1 person is connected to it from before, and it signs them in at once."
+        : `${count} people are connected to it from before, and it signs them in at once.`,
+    rulesTake: "The sign-in rules take an outside login from then on.",
+    second:
+      "It stays off while the sign-in rules ask for a second step: nobody is asked for one who comes by an outside login.",
+    rules: "The sign-in rules",
+    owner: "Only an owner turns it on.",
+    turnOn: (name: string) => `Turn on ${name}`,
+    turning: "Turning on…",
+    turned: (name: string) => `${name} is on`,
   },
   off: {
     title: "Turn it off",
