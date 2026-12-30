@@ -1705,6 +1705,8 @@ fn about_a_person(
         ("delete", "/people/{person}/name") => Vec::new(),
         // A report is only on who has left, and they are here.
         ("put" | "delete", "/people/{person}/departure/ticks") => Vec::new(),
+        // It takes the id of an account that they have connected, which is no address.
+        ("delete", "/people/{person}/outside-accounts/{outside_account}") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")

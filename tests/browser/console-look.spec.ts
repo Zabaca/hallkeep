@@ -41,7 +41,7 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(view).toHaveAccessibleDescription(
     "What apps without a look of their own show: the sign-in page as Hallkeep draws it. " +
       "A colour shows here before you save it, a picture as soon as you choose it, " +
-      "and everything else once it is saved. Nothing in it can be pressed.",
+      "and everything else once it is saved. It shows the passkey alone: the other ways to sign in that your organization takes stand on the page too. Nothing in it can be pressed.",
   );
 
   // A file that the server would not even read is told of here.
