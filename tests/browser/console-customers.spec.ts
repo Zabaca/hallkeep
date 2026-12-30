@@ -65,7 +65,7 @@ test("the admin of a customer has three places, and sees who can open the app", 
 
   await nav.getByRole("link", { name: "Sign-in" }).click();
   await expect(sam).toHaveTitle("Sign-in · Lakeside Bakery in Wiki");
-  await expect(sam.getByRole("list", { name: "Sign-in" }).getByRole("button")).toHaveCount(2);
+  await expect(sam.getByRole("list", { name: "Sign-in" }).getByRole("button")).toHaveCount(3);
   await held(sam, "customer-sign-in", "1440");
 
   await nav.getByRole("link", { name: "Organization" }).click();
