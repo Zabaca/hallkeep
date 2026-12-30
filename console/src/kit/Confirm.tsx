@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -30,6 +30,7 @@ export const Confirm = ({
   waits = false,
   unless,
   unread,
+  onGone,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
   note?: ReactNode;
@@ -53,6 +54,8 @@ export const Confirm = ({
   unless?: { code: string; label: string; note: string };
   /** Why what goes could not be read, so that a yes that waits for it says why, with another try. */
   unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
+  /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
+  onGone?: () => void;
 }) => {
   const [open, setOpen] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -72,6 +75,9 @@ export const Confirm = ({
       throw thrown;
     }
   };
+  const gone = useRef<() => void>(undefined);
+  gone.current = open && !busy ? onGone : undefined;
+  useEffect(() => () => gone.current?.(), []);
   return (
     <DialogTrigger
       isOpen={open}

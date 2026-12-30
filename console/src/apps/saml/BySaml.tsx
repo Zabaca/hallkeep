@@ -13,6 +13,7 @@ import { Ends } from "../Ends.tsx";
 import { heldTo } from "../held-to.ts";
 import { Lately } from "../Lately.tsx";
 import { fresh } from "../made.ts";
+import { Accounts } from "../provisioning/Accounts.tsx";
 import { GeneralSettings } from "../Settings.tsx";
 import { SignUpLine } from "../SignUp.tsx";
 import { words as top } from "../Top.words.ts";
@@ -84,6 +85,7 @@ export const BySaml = ({
       />
       <CalledBefore app={app} />
       <SignUpLine app={app.id} />
+      {may && <Accounts app={app} />}
       {may && <AppLookLine app={app.id} />}
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>
