@@ -4,6 +4,7 @@ import { moveFocus } from "../lib/focus.ts";
 import { hold } from "../lib/holding.ts";
 import { Button } from "./Button.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { MeantButton } from "./MeantButton.tsx";
 import { words } from "./SecretOnce.words.ts";
 import "./Confirm.css";
 import "./SecretOnce.css";
@@ -36,6 +37,8 @@ export const SecretOnce = ({
   const [keptValue, setKeptValue] = useState<string>();
   const kept = keptValue === value;
   const after = useRef<HTMLParagraphElement>(null);
+  const shown = useRef<HTMLElement>(null);
+  const asked = useRef<HTMLElement>(null);
   /** Where they were going when they were asked. */
   const [going, setGoing] = useState<{ go: () => void }>();
   const release = useRef(() => {});
@@ -63,7 +66,7 @@ export const SecretOnce = ({
     );
   }
   return (
-    <section className="waiting secret" aria-labelledby={id}>
+    <section ref={shown} className="waiting secret" aria-labelledby={id}>
       <h2 id={id}>{words.title(label)}</h2>
       <p>{words.once}</p>
       {inside ? null : first === undefined ? (
@@ -82,7 +85,8 @@ export const SecretOnce = ({
       )}
       {children}
       <div className="buttons">
-        <Button
+        <MeantButton
+          seen={shown}
           tone="main"
           onClick={() => {
             release.current();
@@ -91,7 +95,7 @@ export const SecretOnce = ({
           }}
         >
           {words.keep}
-        </Button>
+        </MeantButton>
       </div>
       <ModalOverlay
         className="overlay"
@@ -99,11 +103,12 @@ export const SecretOnce = ({
         onOpenChange={(open) => !open && setGoing(undefined)}
       >
         <Modal className="modal">
-          <Dialog role="alertdialog" className="dialog">
+          <Dialog ref={asked} role="alertdialog" className="dialog">
             <Heading slot="title">{words.leaving.title(label)}</Heading>
             <p>{words.leaving.detail}</p>
             <div className="buttons">
-              <Button
+              <MeantButton
+                seen={asked}
                 tone="danger"
                 onClick={() => {
                   release.current();
@@ -112,7 +117,7 @@ export const SecretOnce = ({
                 }}
               >
                 {words.leaving.go}
-              </Button>
+              </MeantButton>
               <Button tone="main" autoFocus onClick={() => setGoing(undefined)}>
                 {words.leaving.stay(label)}
               </Button>

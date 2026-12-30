@@ -9,6 +9,7 @@ import { Checks } from "../../kit/Form.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { ProblemError } from "../../lib/problem.ts";
+import { usePressedAnew } from "../../lib/use-pressed-anew.ts";
 import { moment } from "../../people/moment.ts";
 import { Changed } from "./Changed.tsx";
 import { isUndone, type Provisioning, WAITING_PAGE, type Waiting } from "./looked.ts";
@@ -27,7 +28,6 @@ import {
   yesOf,
   yesToAll,
 } from "./questions.ts";
-import { usePressedAnew } from "./use-pressed-anew.ts";
 
 /**
  * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
@@ -191,11 +191,13 @@ const Question = ({
   const { show } = useOpen();
   const anew = usePressedAnew(isInPlace, title);
   /** The dialog of the other answer was open when this was not what is asked any more. */
-  const [isGone, setGone] = useState(false);
-  const gone = useRef<HTMLParagraphElement>(null);
+  const [gone, setGone] = useState<string>();
+  const goneLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (isGone) moveFocus(gone.current);
-  }, [isGone]);
+    if (gone !== undefined) moveFocus(goneLine.current);
+  }, [gone]);
+  const { gone: undone, unsure } = words.notTheirsToo;
+  const onGone = (isUnsure: boolean) => setGone(isUnsure ? unsure(one.person.name) : undone);
   const app = is.app.title;
   const asked = askedOf(one);
   const yes = yesOf(one);
@@ -221,8 +223,8 @@ const Question = ({
       <p className="soft">{words.since(moment(one.since))}</p>
       {isOver ? (
         <>
-          <p ref={gone} tabIndex={-1} role="status">
-            {words.meanwhile} {isGone && words.notTheirsToo.gone}
+          <p ref={goneLine} tabIndex={-1} role="status">
+            {words.meanwhile} {gone}
           </p>
           <div className="buttons">
             <Button onClick={goOn}>{words.goOn}</Button>
@@ -249,7 +251,7 @@ const Question = ({
             </ActionButton>
           )}
           {one.may_say_not_theirs && (
-            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={() => setGone(true)} />
+            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={onGone} />
           )}
           {next !== undefined && (
             <>
@@ -274,7 +276,7 @@ const NotTheirs = ({
   one: Waiting;
   app: string;
   say: () => Promise<void>;
-  onGone: () => void;
+  onGone: (isUnsure: boolean) => void;
 }) => {
   const its = words.notTheirsToo;
   const { name } = one.person;

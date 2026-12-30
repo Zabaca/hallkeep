@@ -2,11 +2,15 @@ import { expect, test } from "bun:test";
 import {
   areFew,
   changesShown,
+  differing,
   isAsked,
   kindsIn,
   type Preview,
+  settingsOf,
   takesYes,
+  takesYesesBack,
   troublesIn,
+  unusualIn,
   yesTo,
 } from "./looked.ts";
 
@@ -101,4 +105,20 @@ test("what the app refused is counted by its reason, and is nobody's question", 
 test("a line says that a yes takes something back only where a yes is asked for", () => {
   const all = Object.keys(none) as (keyof typeof none)[];
   expect(all.filter(takesYes)).toEqual(["asks", "delete", "make", "match", "change", "turn_off"]);
+});
+
+test("what a night found leaves out what waits above and what is only to be known", () => {
+  const counts = { ...none, asks: 2, match: 1, turn_off: 3, not_told: 4, fits: 9 };
+  expect(differing(counts)).toEqual(["match", "turn_off"]);
+  expect(differing({ ...none, asks: 1, address_taken: 1 })).toEqual([]);
+});
+
+test("which settings are unusual, and which take back what was agreed to", () => {
+  const usual = settingsOf({ connection: null });
+  expect(unusualIn(usual)).toBe(0);
+  const nights = { ...usual, puts_right: true };
+  expect(unusualIn(nights)).toBe(1);
+  expect(takesYesesBack(usual, nights)).toBe(false);
+  expect(takesYesesBack(usual, { ...nights, closing: "delete" })).toBe(true);
+  expect(takesYesesBack(usual, { ...usual, "ways.changes": "put" })).toBe(true);
 });
