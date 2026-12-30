@@ -1534,7 +1534,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             let at = at.map_or_else(String::new, |login| format!(" at {}", quoted(&login.name)));
             let who = person(member);
             format!(
-                "Remove an account{at} from {who}, as it was not theirs. Whoever had signed in by it as them is signed out of Hallkeep, their sign-ins to apps end, and the account is free for another to connect."
+                "Remove an account{at} from {who}, as it was not theirs. Whoever had signed in by it as them is signed out of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free for another to connect."
             )
         }
         Event::OutsideLoginTurnedOn {

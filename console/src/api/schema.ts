@@ -1961,7 +1961,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an account from a person, because it was never theirs.
-         * @description The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out of Hallkeep, and every sign-in of this person to an app ends, also one that would outlast signing out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.
+         * @description The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out of Hallkeep, and every sign-in of this person to an app ends, also one that would outlast signing out. An app may keep somebody signed in until they sign out there too. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.
          */
         delete: operations["remove_outside_account"];
         options?: never;
