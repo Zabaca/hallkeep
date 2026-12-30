@@ -447,6 +447,9 @@ pub struct Why {
 pub enum FaultOf {
     OpenId(Fault),
     Saml(FaultBySaml),
+    /// By SAML a new sign-in was asked for, and the answer is from one before. The crate for SAML keeps no time of a
+    /// request, so it cannot say so: whoever asked holds its time against when they signed in there.
+    SamlNotAnew,
 }
 
 impl FaultOf {
@@ -454,6 +457,7 @@ impl FaultOf {
         match self {
             Self::OpenId(fault) => fault.whose(),
             Self::Saml(fault) => outside_saml::whose(fault),
+            Self::SamlNotAnew => Whose::Person,
         }
     }
 
@@ -462,6 +466,7 @@ impl FaultOf {
         match self {
             Self::OpenId(fault) => fault.name(),
             Self::Saml(fault) => format!("{FAULT_BY_SAML}{}", fault.name()),
+            Self::SamlNotAnew => format!("{FAULT_BY_SAML}not_as_asked"),
         }
     }
 
@@ -479,6 +484,9 @@ impl fmt::Display for FaultOf {
         match self {
             Self::OpenId(fault) => fault.fmt(f),
             Self::Saml(fault) => fault.fmt(f),
+            Self::SamlNotAnew => f.write_str(
+                "The other server did not sign you in anew, as it was asked to. Sign out there and try again, or sign in here another way.",
+            ),
         }
     }
 }
@@ -1219,4 +1227,20 @@ async fn connect<S: Storage>(
     let there = there.as_ref().unwrap_or(&is.here);
     let onward = app.goes_to(there, &going.asked).await?;
     onward.answer(&app, there).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It is theirs to mend, and the page says how. So it gets no number, and no admin reads of it.
+    #[test]
+    fn an_answer_by_saml_from_an_old_sign_in_is_for_whoever_came_to_mend() {
+        let fault = FaultOf::SamlNotAnew;
+        assert!(fault.whose() == Whose::Person && !fault.is_turned_away());
+        assert_eq!(
+            fault.to_string(),
+            "The other server did not sign you in anew, as it was asked to. Sign out there and try again, or sign in here another way."
+        );
+    }
 }
