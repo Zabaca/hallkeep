@@ -627,6 +627,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who joins by a link that works"),
     ),
     (
+        "invitations::takes_in_new",
+        Not("someone who joins by a link that works"),
+    ),
+    (
         "invitations::take_back",
         Not("someone who joins by a link that works, and the machine itself"),
     ),
