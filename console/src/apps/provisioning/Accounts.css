@@ -1,0 +1,41 @@
+.looked {
+  border-block-start: 1px solid var(--rule);
+}
+.looked-kind {
+  border-block-end: 1px solid var(--rule);
+}
+.looked-kind > summary {
+  padding-block: var(--space-4);
+  cursor: pointer;
+  font-weight: 700;
+}
+.looked-kind > summary.waiting {
+  padding-inline: var(--space-4);
+}
+.looked-kind > div {
+  padding-block: var(--space-2) var(--space-4);
+}
+.looked-kind .lines > li:last-child {
+  border-block-end: 0;
+}
+.looked-line {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-1);
+}
+.looked-changes {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+}
+.looked-changes > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+.looked-changes dt {
+  color: var(--ink-soft);
+}
+.looked-changes dd {
+  overflow-wrap: anywhere;
+}
