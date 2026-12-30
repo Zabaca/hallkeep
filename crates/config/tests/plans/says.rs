@@ -2292,4 +2292,20 @@ fn a_plan_outlasts_a_sign_in_by_an_outside_login() {
         is.lets_in = LetsIn::Everybody;
     }));
     assert!(changed(&|is| is.on = true));
+    // By SAML each sign-in is written down beside the certificate that it was taken by.
+    let file = "[outside_logins.S]\nkind = \"saml\"\nsaml.certificates = [\"-----BEGIN CERTIFICATE-----\\nAQID\\n-----END CERTIFICATE-----\"]\n";
+    let was = applied(&nothing(), file);
+    let id = login(&was, "S");
+    let seen = |change: &dyn Fn(&mut TheirCertificate)| {
+        let mut is = was.clone();
+        let login = is.outside_logins.get_mut(&id).unwrap();
+        let OutsideKind::Saml(server) = &mut login.kind else {
+            panic!("it speaks SAML")
+        };
+        change(&mut server.certificates[0]);
+        plan(&is, &crate::model::wanted(file)).seen
+    };
+    let before = seen(&|_| {});
+    assert_eq!(seen(&|one| one.last_signed_at = Some(NOW)), before);
+    assert_ne!(seen(&|one| one.key = [7; 32]), before);
 }
