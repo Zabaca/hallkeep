@@ -21,6 +21,7 @@ import {
   byName,
   hasTheirAddress,
   isAboveTheirRole,
+  isNotTold,
   placeOf,
   questionOf,
   rowOf,
@@ -211,7 +212,7 @@ const Question = ({
           {questionOf(one, app)}
         </h4>
       </div>
-      <Sides one={one} app={app} />
+      {!isNotTold(one) && <Sides one={one} app={app} />}
       <Lost one={one} app={app} />
       {why != null && (
         <p>

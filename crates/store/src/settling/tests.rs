@@ -1960,3 +1960,77 @@ async fn of_many_who_leave_at_once_each_has_their_own_answer() {
     connected(second, HERE).await;
     assert_eq!(have().await, [kim.membership].into());
 }
+
+/// Refusals R40 and R43. A preview is read without the address of whoever has not shown that it is theirs, and whether it
+/// is shown changes nothing for who never said so. Who may not be told of yet is not being done, and is taken up again by
+/// each look, so that nothing has to tell of it when they have shown it.
+#[tokio::test]
+async fn whoever_has_not_shown_their_address_is_read_without_it_and_taken_up_again() {
+    let setup = Setup::new().await;
+    let (a, app) = (setup.a(), Ref::Id(setup.a().app));
+    let member = a.member.membership;
+    let set = async |sql: &str| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let shown = async |at: &str| {
+        let person = a.member.person.as_uuid();
+        set(&format!(
+            "UPDATE person_emails SET verified_at = {at} WHERE person_id = '{person}'"
+        ))
+        .await;
+    };
+    let said = async |is: bool| {
+        set(&format!(
+            "UPDATE memberships SET address_said = {is} WHERE id = '{member}'"
+        ))
+        .await;
+    };
+    let read = async || {
+        let all = setup.store().who_is_to_read(a.organization, a.app);
+        let all = all.await.unwrap();
+        let own = all.into_iter().find(|one| one.known.member == member);
+        own.unwrap().address
+    };
+    assert!(read().await.is_some());
+    said(false).await;
+    assert_eq!(read().await, None);
+    said(true).await;
+    shown("NULL").await;
+    assert_eq!(read().await, None);
+
+    setup.settle_all().await;
+    set(&format!(
+        "UPDATE app_accounts SET wanted = wanted + 1, waits_since = now(),
+            waits = '{{\"agreed\": {{\"step\": {{}}, \"until\": 1}}}}' WHERE membership_id = '{member}'"
+    ))
+    .await;
+    let is = async || {
+        let read = setup.store().provisioning(&setup.by, &app).await;
+        let read = read.unwrap().unwrap();
+        (read.waiting, read.being_done)
+    };
+    assert_eq!(is().await, (0, 1));
+    setup.begin().await;
+    assert_eq!(setup.found().await, ["settle member"]);
+    let job = setup.take_one("settle_account").await.unwrap();
+    let was = setup.read(member).await;
+    let ShouldBe::Have(profile) = &was.should else {
+        panic!("{:?}", was.should)
+    };
+    assert_eq!(profile.address, None);
+    let not_told = Settled {
+        side: was.should.side(),
+        account: None,
+        waits: Some(r#"{"not_told": {"step": null}}"#.to_owned()),
+    };
+    let of = (a.organization, a.app);
+    let now = OffsetDateTime::now_utc();
+    let ended = setup
+        .store()
+        .end_settling(&job, of, &was, Some(&not_told), now);
+    assert!(ended.await.unwrap());
+    assert_eq!(is().await, (1, 0));
+    setup.begin().await;
+    assert_eq!(setup.found().await, ["settle member"]);
+}

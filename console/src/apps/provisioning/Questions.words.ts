@@ -26,6 +26,7 @@ export const words = {
     turn_off: (name: string, app: string) => `Turn off ${whose(name)} account in ${app}?`,
     delete: (name: string, app: string) => `Delete ${whose(name)} account in ${app} for good?`,
     none: (name: string, app: string) => `${whose(name)} account in ${app} has to be put right`,
+    not_told: (name: string, app: string) => `${app} is not told of ${name} yet`,
   },
   yes: {
     theirs: (name: string) => `Yes, it is ${whose(name)}`,

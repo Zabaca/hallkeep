@@ -6,6 +6,7 @@ import {
   byName,
   hasTheirAddress,
   isAboveTheirRole,
+  isNotTold,
   placeOf,
   questionOf,
   rowOf,
@@ -153,4 +154,15 @@ test("in an account that changes hands an address is not said to be unknown, onl
   expect(strangeIn(kim, "desk@example.org", robin)).toBe("not Kim's address here");
   // Of any other the API says itself what is not theirs, and an address of before is theirs.
   expect(strangeIn(one("Kim"), "kim.before@example.com")).toBeUndefined();
+});
+
+test("whoever has not shown their address is no question, and no account of theirs is drawn", () => {
+  const step = { ...one("Kim").step, why: why("not_told") } as Waiting["step"];
+  const kim = one("Kim", { answer: null, step });
+  expect([questionOf(kim, "Notion"), yesOf(kim)]).toEqual([
+    "Notion is not told of Kim yet",
+    undefined,
+  ]);
+  expect(isNotTold(kim)).toBe(true);
+  expect(isNotTold(one("Kim"))).toBe(false);
 });

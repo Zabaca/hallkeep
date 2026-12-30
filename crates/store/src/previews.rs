@@ -3,7 +3,7 @@
 //! A yes does nothing in the app. It writes beside each person what was agreed for them and has everybody looked at.
 //! Whoever settles an account does by it what would wait for a person otherwise.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use hallkeep_core::provisioning::{
     AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, Previews,
@@ -26,7 +26,7 @@ use crate::error::{Error, Result};
 use crate::jobs::attempts;
 use crate::manage::each;
 use crate::provisioning::names_there;
-use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
+use crate::scope::{InOrganization, ROWS_AT_ONCE, System, Tx};
 use crate::settling::known_account;
 
 fn number(count: i64) -> u32 {
@@ -46,9 +46,8 @@ macro_rules! denied_since {
 
 impl Tx<InOrganization> {
     /// Everybody who can open the app, and whoever is known to have an account there or to have had one when the app was
-    /// connected before, all at once. Whether an address
-    /// is still theirs is not in reach of the organization alone. Before somebody's account is made that is read as
-    /// they see it.
+    /// connected before, all at once. The address is the one that they said is theirs, and whether they have shown
+    /// that is not looked at here ([`Self::only_shown`]).
     async fn whom_to_read(&mut self, app: AppId) -> Result<Vec<ToRead>> {
         let rows = sqlx::query(concat!(
             "WITH ",
@@ -105,6 +104,42 @@ impl Tx<InOrganization> {
             })
         };
         rows.iter().map(read).collect()
+    }
+
+    /// Without the address of whoever has not shown that it is theirs, as [`Tx::profile`] leaves it out: else the page
+    /// offers an account that the job then does not make. It is looked at only for those who said to this
+    /// organization that it is theirs. Of anybody else the answer must not hang on it (refusal R43).
+    async fn only_shown(self, mut all: Vec<ToRead>) -> Result<(Self, Vec<ToRead>)> {
+        let organization = OrganizationId::from_uuid(self.organization());
+        let said = all.iter().filter(|one| one.address.is_some());
+        let members: Vec<Uuid> = said.map(|one| one.known.member.as_uuid()).collect();
+        let mut own = self;
+        let whose: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT id, person_id, address::text FROM memberships
+            WHERE organization_id = $1 AND id = ANY ($2) AND address_said",
+        )
+        .bind(own.organization())
+        .bind(&members)
+        .fetch_all(own.connection())
+        .await?;
+        let mut finding = own.enter(System::FindPerson).await?;
+        let shown: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT one.member FROM unnest($1::uuid[], $2::uuid[], $3::text[]) one (member, person, address)
+            WHERE EXISTS (SELECT FROM person_emails e WHERE e.person_id = one.person AND e.verified_at IS NOT NULL
+                AND e.address_key = lower(one.address COLLATE \"C\"))",
+        )
+        .bind(each(&whose, |(member, ..)| *member))
+        .bind(each(&whose, |(_, person, _)| *person))
+        .bind(whose.iter().map(|(.., address)| address.as_str()).collect::<Vec<_>>())
+        .fetch_all(finding.connection())
+        .await?;
+        let shown: HashSet<Uuid> = shown.into_iter().collect();
+        for one in &mut all {
+            if !shown.contains(&one.known.member.as_uuid()) {
+                one.address = None;
+            }
+        }
+        Ok((finding.in_organization(organization).await?, all))
     }
 
     /// Whatever was read of an app, and every yes to it, is of the connection as it was then. With another one there is
@@ -574,7 +609,7 @@ impl Store {
     pub async fn who_is_to_read(&self, owner: OrganizationId, app: AppId) -> Result<Vec<ToRead>> {
         self.in_organization(owner, |mut tx| async move {
             let found = tx.whom_to_read(app).await?;
-            Ok((tx, found))
+            tx.only_shown(found).await
         })
         .await
     }

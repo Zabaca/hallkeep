@@ -1042,6 +1042,10 @@ fn one_waiting(one: &Value) -> String {
         Some(meaning) => format!("A yes: {meaning}"),
         None => "Nobody can say yes to this here.".to_owned(),
     });
+    let why = text(one, "/step/why/detail");
+    if !why.is_empty() {
+        more.push(format!("{why} {}", text(one, "/step/why/fix")));
+    }
     if meaning(one).is_some() && !flag(one, "/may_answer") {
         more.push(format!(
             "A yes takes the role {}.",
@@ -1236,6 +1240,23 @@ mod tests {
             line(true)
         );
         assert!(!line(false).contains("not theirs"), "{}", line(false));
+    }
+
+    /// Where nobody can say yes, what there is to do is in the reason.
+    #[test]
+    fn whoever_waits_for_no_yes_is_listed_with_why() {
+        let line = json!({ "person": { "name": "Robin Vega" }, "address": "robin@example.com",
+            "since": "2027-01-10T09:30:00Z", "others": [],
+            "step": { "why": { "detail": "They have not shown it.", "fix": "They can." } } });
+        let listed = who_waits(&json!({ "items": [line] }), "notes");
+        assert!(
+            listed.contains("Nobody can say yes to this here."),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("They have not shown it. They can."),
+            "{listed}"
+        );
     }
 
     #[test]

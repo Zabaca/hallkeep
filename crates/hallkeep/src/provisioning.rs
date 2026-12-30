@@ -287,6 +287,17 @@ fn later(fault: Fault) -> Option<NotDone> {
     }
 }
 
+/// Of whoever can open the app and may not be told of yet: nothing is asked of it, and their line says why.
+fn not_told(to: &ToSettle) -> Result<Settled, NotDone> {
+    let before = waits_of(to.waits.as_deref());
+    let step = before.as_ref().and_then(Waits::step).cloned();
+    Ok(Settled {
+        side: Side::Have,
+        account: None,
+        waits: Some(kept(&Waits::NotTold { step })?),
+    })
+}
+
 /// None for somebody whose address may not be told.
 fn should(is: &ShouldBe) -> Option<Should> {
     let CoreProfile {
@@ -565,14 +576,17 @@ impl<S: Sends> Accounts<'_, S> {
         self.readings.lists.get(key, since, read).await
     }
 
-    /// Looks once, and does what is to be done. None when there is nothing to say of them now: the app is not
-    /// asked, or may not be told who they are.
+    /// Looks once, and does what is to be done. None when there is nothing to say of them now, since the app is not
+    /// asked.
     ///
     /// Each step is on the heap. Beside each other they would be on the stack under whatever one of them asks, and each
     /// new one would add to that. In a debug build that was a quarter of what a thread has.
     async fn once(&self, to: &ToSettle, how: How) -> Result<Option<Settled>, Stop> {
-        let Some(should) = should(&to.should).filter(|_| to.with.state == State::On) else {
+        if to.with.state != State::On {
             return Ok(None);
+        }
+        let Some(should) = should(&to.should) else {
+            return Ok(Some(not_told(to)?));
         };
         let mut person = person(&to.known, should);
         let mut app = self.reached(&to.with)?;
