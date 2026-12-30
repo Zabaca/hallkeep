@@ -27,6 +27,7 @@ header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; b
 header p { margin: 0; flex: 1 1 14rem; }
 header form { margin: 0; }
 h1 { font-size: 1.6rem; line-height: 1.25; margin: 1.5rem 0 .5rem; }
+h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
 small, .soft { color: var(--soft); font-size: .9rem; }
 textarea { min-height: 5rem; }
 textarea, input { display: block; width: 100%; margin: .25rem 0 .5rem; padding: .5rem; font: inherit; color: inherit; background: transparent; border: 1px solid var(--soft); border-radius: .4rem; }
@@ -71,13 +72,14 @@ interface Shown {
   notes: readonly Note[];
   /** How many there are, by Notes' own API. */
   counted: number;
-  paths: { notes: string; search: string; change: string; signOut: string };
-  /** What was wrong with the note that was sent, and what was typed. */
+  paths: { notes: string; search: string; colleagues: string; admins: string; change: string; signOut: string };
+  /** What was wrong with the form that was sent, and what was typed into it: a note, or an address. */
   wrong?: string | undefined;
   typed?: string;
+  address?: string;
 }
 
-export function board({ session, notes, counted, paths, wrong, typed = "" }: Shown): Html {
+export function board({ session, notes, counted, paths, wrong, typed = "", address = "" }: Shown): Html {
   const { person, organization } = session;
   const mayWrite = session.hasRole("editor");
   const one = (note: Note) => html`<li>${
@@ -88,10 +90,12 @@ export function board({ session, notes, counted, paths, wrong, typed = "" }: Sho
 <form method="post" action="${paths.change}"><button>Change organization</button></form>
 <form method="post" action="${paths.signOut}"><button>Sign out</button></form></header>
 <main><h1>Notes of ${organization.title}</h1>
-${wrong && html`<p role="alert">${wrong} Nothing was kept.</p>`}
+${wrong && html`<p role="alert">${wrong}</p>`}
 ${mayWrite && html`<form method="post" action="${paths.notes}"><label for="text">A new note</label><textarea id="text" name="text" required maxlength="1000">${typed}</textarea><button class="go">Keep it</button></form>`}
 ${notes.length === 0 ? html`<p class="soft">There are no notes here yet.</p>` : html`<ul>${notes.map(one)}</ul>`}
-<p class="soft">Notes has an API too, and it counts ${counted} here. <a href="${paths.search}">Search them</a></p></main>`;
+<p class="soft">Notes has an API too, and it counts ${counted} here. <a href="${paths.search}">Search them</a></p>
+${mayWrite && html`<h2>A colleague</h2><form method="post" action="${paths.colleagues}"><label for="address">The email address of somebody who is to read the notes here</label><input id="address" name="address" type="email" required maxlength="254" autocomplete="off" value="${address}"><button>Invite them</button></form>`}
+<p class="soft">For admins of ${organization.title}: <a href="${paths.admins}">who belongs to it, and who writes</a></p></main>`;
 }
 
 /** What `search.tsx` is given. */

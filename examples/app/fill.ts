@@ -2,16 +2,31 @@
 // would: through its pages and its API. What only whoever runs Hallkeep can do is done with its program,
 // which needs HALLKEEP_DATABASE_URL.
 //
-//   bun fill.ts http://localhost:8480 ../../target/debug/hallkeep http://127.0.0.1:4480 notes.env
+//   bun fill.ts http://localhost:8480 ../../target/debug/hallkeep http://127.0.0.1:4480 notes.env 4481
 //
-// Writes the settings of Notes into that file, and prints the links with which people get in.
+// Writes the settings of Notes into that file, and prints the links with which people get in. The last is the
+// port on which Hallkeep's letters are taken meanwhile, and is left out where it has no mail server.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { Browser, type Json } from "../../scripts/demo-browser.ts";
+import { takeLetters } from "./mail.ts";
 
-const [, , issuer = "", program = "", url = "", file = ""] = process.argv;
+const [, , issuer = "", program = "", url = "", file = "", mailPort] = process.argv;
+
+const letters = new Map<string, string>();
+const mail = mailPort ? await takeLetters(Number(mailPort), ({ to, link }) => link && letters.set(to, link)) : undefined;
+
+/** The link that a letter brings to an address. */
+async function letterTo(address: string): Promise<string> {
+  for (let tries = 0; tries < 300; tries++) {
+    const link = letters.get(address);
+    if (link) return link;
+    await new Promise((later) => setTimeout(later, 100));
+  }
+  throw new Error(`no letter came for ${address}`);
+}
 
 const hallkeep = (...command: string[]) =>
   execFileSync(program, command, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -67,17 +82,16 @@ await robin.change("/apps/notes/roles", { name: "editor", title: "Editor" });
 const addressOf = (person: string) => `${person.split(" ")[0]?.toLowerCase()}@example.com`;
 
 /** Makes a customer whose owner writes notes, and invites Ana Duarte into some of its groups. */
-async function customer(name: string, title: string, runs: string, groupsOfAna: ("staff" | "editors")[]) {
-  const made = hallkeep("organization", "create", title, "--name", name, "--owner", addressOf(runs));
-  const owner = await new Owner(name).comeInBy(linkIn(made), { name: runs });
+async function customer(title: string, runs: string, groupsOfAna: ("staff" | "editors")[]) {
+  // The organization is made for Notes, which is open to it from the start and may invite people there.
+  const made = await robin.change("/apps/notes/customers", { title, owner: addressOf(runs) });
+  const name = made.name as string;
+  const link = (made.link as string | null) ?? (await letterTo(addressOf(runs)));
+  // Whoever owns it has the app by coming in.
+  const owner = await new Owner(name).comeInBy(link, { name: runs });
 
-  // Notes is offered to them, and they take it.
-  const { id } = await owner.look("");
-  const offer = await robin.change("/apps/notes/offers", { to: id });
-  await owner.change(`/offers/${offer.id}/accept`, {});
-
-  // Who opens it, and who writes in it, is theirs to say. They do it by groups, so that later it is enough
-  // to put somebody into one or take them out.
+  // Who else opens it, and who writes in it, is theirs to say. They do it by groups, so that later it is
+  // enough to put somebody into one or take them out.
   await owner.change("/groups", { name: "staff", title: "Staff" });
   await owner.change("/groups", { name: "editors", title: "Editors" });
   await owner.change("/access", { app: app.id, group: "staff" });
@@ -85,13 +99,19 @@ async function customer(name: string, title: string, runs: string, groupsOfAna: 
   const { items } = (await owner.look("/people")) as { items: { id: string }[] };
   for (const group of ["staff", "editors"]) await owner.change(`/groups/${group}/members`, { person: items[0]?.id });
   const ana = { name: "Ana Duarte", address: addressOf("Ana Duarte"), groups: groupsOfAna, send: false };
-  const { link } = await owner.change("/invitations", ana);
+  const invited = await owner.change("/invitations", ana);
   const does = groupsOfAna.includes("editors") ? "writes notes" : "reads notes";
-  return `${title}\n  Ana Duarte, who ${does}\n    ${link}\n  ${runs}, who runs it and writes notes\n    ${recovery(name)}\n`;
+  return `${title}\n  Ana Duarte, who ${does}\n    ${invited.link}\n  ${runs}, who runs it and writes notes\n    ${recovery(name)}\n`;
 }
 
-const lakeside = await customer("lakeside-bakery", "Lakeside Bakery", "June Abara", ["staff", "editors"]);
-const harbor = await customer("harbor-books", "Harbor Books", "Theo Lind", ["staff"]);
+const lakeside = await customer("Lakeside Bakery", "June Abara", ["staff", "editors"]);
+const harbor = await customer("Harbor Books", "Theo Lind", ["staff"]);
+
+mail?.close();
+
+// Notes' own key. `admin` is the least role that invites people and gives them an app. Because it names Notes, it
+// changes nothing but what is of Notes. It still reads what an admin of Northwind Dental reads.
+const { secret: key } = await robin.change("/keys", { agent: "notes", role: "admin", apps: ["notes"] });
 
 const { client_id, client_secret } = app.settings as { client_id: string; client_secret: string };
 const settings = {
@@ -100,6 +120,8 @@ const settings = {
   NOTES_CLIENT_ID: client_id,
   NOTES_CLIENT_SECRET: client_secret,
   NOTES_SECRET: randomBytes(32).toString("base64"),
+  NOTES_AT_HALLKEEP: `${issuer}/api/v1/organizations/northwind-dental/apps/notes`,
+  NOTES_KEY: key as string,
 };
 const lines = Object.entries(settings).map(([name, value]) => `${name}=${value}\n`);
 writeFileSync(file, lines.join(""), { mode: 0o600 });

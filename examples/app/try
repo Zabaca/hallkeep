@@ -4,7 +4,7 @@
 #   examples/app/try       starts scripts/demo when it does not run, fills it, and starts Notes
 #   scripts/demo end       ends Hallkeep, with all that is in it
 #
-# HALLKEEP_PORT and NOTES_PORT set other ports than 8480 and 4480.
+# HALLKEEP_PORT, NOTES_PORT and MAIL_PORT set other ports than 8480, 4480 and 4481.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,6 +20,9 @@ demo="${demo%/}/hallkeep-demo"
 issuer="http://localhost:${HALLKEEP_PORT:-8480}"
 # Not localhost: a browser gives both the cookies of the other when only their ports differ.
 notes="http://127.0.0.1:${NOTES_PORT:-4480}"
+mail="${MAIL_PORT:-4481}"
+# Which letters go where is said to Hallkeep when it starts.
+if [ -e "$demo" ]; then mail="$(cat "$demo/mail-port" 2>/dev/null || true)"; fi
 if [ -f "$demo/notes.said" ]; then
   # Hallkeep knows Notes by the address that it had the first time, whatever is asked for now.
   issuer="$(sed -n 's/^HALLKEEP_ISSUER=//p' "$demo/notes.env")"
@@ -30,21 +33,28 @@ fi
 if (exec 3<>"/dev/tcp/127.0.0.1/${notes##*:}") 2>/dev/null; then
   fail "Notes runs already, or something else listens on port ${notes##*:}. NOTES_PORT sets another, after scripts/demo end."
 fi
+if [ -z "$mail" ]; then
+  echo "scripts/demo was started by itself, without a mail server, so Notes can invite nobody. After scripts/demo end it can." >&2
+elif (exec 3<>"/dev/tcp/127.0.0.1/$mail") 2>/dev/null; then
+  fail "something else listens on port $mail, where letters are taken. MAIL_PORT sets another, after scripts/demo end."
+fi
 
 (cd ../../packages/js && bun install --frozen-lockfile --silent && bun run --silent build)
 bun install --frozen-lockfile --silent
 echo "Hallkeep starts. The first time it is built, which takes minutes."
-../../scripts/demo >/dev/null
+DEMO_MAIL_PORT="$mail" ../../scripts/demo >/dev/null
 
 # What Notes was given is beside the rest of the demo, so that it ends with it.
 if [ ! -f "$demo/notes.said" ]; then
   echo "Notes gets its two customers."
   touch "$demo/notes.begun"
   HALLKEEP_DATABASE_URL="postgres://postgres@127.0.0.1:$(cat "$demo/postgres-port")/hallkeep" \
-    bun fill.ts "$issuer" ../../target/debug/hallkeep "$notes" "$demo/notes.env" >"$demo/notes.part"
+    bun fill.ts "$issuer" ../../target/debug/hallkeep "$notes" "$demo/notes.env" ${mail:+"$mail"} >"$demo/notes.part"
   mv "$demo/notes.part" "$demo/notes.said"
 fi
 
+invites="Nobody can be invited from Notes: this demo has no mail server."
+if [ -n "$mail" ]; then invites="Whoever writes notes can invite a colleague there. The letter's link is printed here."; fi
 cat <<SAID
 
 Northwind Dental makes Notes, and two organizations use it. Each link lets one person in, once.
@@ -56,7 +66,13 @@ The links of June and Theo work for an hour. Whoever is in the group Editors wri
 they change that at $issuer/console.
 
 Then open Notes at $notes, in Chrome or Firefox. Safari keeps no sign-in without https.
+$invites
 Ctrl-C ends Notes, and scripts/demo end ends the rest.
 
 SAID
-exec bun --env-file="$demo/notes.env" app.ts
+if [ -n "$mail" ]; then
+  bun mail.ts "$mail" &
+  letters=$!
+  trap 'kill "$letters" 2>/dev/null || true' EXIT
+fi
+bun --env-file="$demo/notes.env" app.ts

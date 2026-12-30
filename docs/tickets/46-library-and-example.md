@@ -239,4 +239,14 @@ Two readers: one tried to mix customers up, with an app written by the README al
 
 **Left out:** Home does not name an offer that waits, and nobody is told of one by mail.
 
+**Result of 46b-5b, second piece: Notes has real customers, and invites**
+
+- **Both customers are made for Notes** by Robin, with the route of `hallkeep app customers add`. Their owners come in by the letter. At an organization that took the app by an offer, the app's key may do nothing.
+- **An editor invites by an address, and gives no role.** Whoever comes reads. Notes asks Hallkeep first whether they are still an editor, and says the same whether the address is known there or not.
+- **The key is for Notes alone** and on its server. It still reads what an admin of Northwind Dental reads, which the README, the page for agents and `invite.ts` say. `let_app_make_customers` is off, since nothing here makes a customer with the key.
+- **Letters are taken by `examples/app/mail.ts`,** on 127.0.0.1, which prints whom each is for and its link, and sends none. `scripts/demo` got one variable for its port, `DEMO_MAIL_PORT`; by itself it has no mail server, as before. When it was started by itself first, Notes runs and says that nobody can be invited.
+- **The link into their own pages** stands on every page of notes, with whom it is for.
+
+**Left out:** signing up as a customer of one's own, which waits for 41's 4b-2.
+
 **Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.
