@@ -54,6 +54,8 @@ export const words = {
     `${many(n, "account has", "accounts have")} a yes and ${verb(n, "is", "are")} still to be done.`,
   waiting: (n: number) =>
     `${many(n, "account waits", "accounts wait")} for somebody's word. Nothing is done with ${verb(n, "it", "them")} until then.`,
+  notTold: (app: string, n: number, isAll: boolean) =>
+    `${app} is not told of ${isAll ? "" : "at least "}${many(n, "person", "people")} yet: they have not shown here that their address is theirs. Once they have, on the page of their apps, Hallkeep goes on by itself.`,
   /** Where not all of them were read, so that nobody knows how many need which. */
   goNoFurther: (app: string, n: number) =>
     `${many(n, "account goes", "accounts go")} no further by ${n === 1 ? "itself" : "themselves"}: somebody's word is missing, or ${app} did not take what it was sent.`,

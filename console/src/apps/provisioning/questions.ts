@@ -2,7 +2,7 @@ import type { Problem } from "../../lib/problem.ts";
 import { WAITING_PAGE, type Waiting } from "./looked.ts";
 import { words } from "./Questions.words.ts";
 
-type Asked = Exclude<keyof typeof words.ask, "none" | "not_told">;
+type Asked = Exclude<keyof typeof words.ask, "none">;
 
 /** Which question it is: what a yes means, and whose the account was. Undefined where nobody can say yes here. */
 export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_by" | "step">) => {
@@ -16,16 +16,12 @@ export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_
   return answer satisfies Asked;
 };
 
-/** Nothing is done for them until they have shown that their address is theirs. So there is no account to draw. */
+/** They have yet to show that their address is theirs. It is no question to anybody, and the API does not count it. */
 export const isNotTold = ({ step }: Pick<Waiting, "step">): boolean =>
   step?.why?.code === "not_told";
 
 export const questionOf = (one: Waiting, app: string): string =>
-  words.ask[isNotTold(one) ? "not_told" : (askedOf(one) ?? "none")](
-    one.person.name,
-    app,
-    one.had_by?.name ?? "",
-  );
+  words.ask[askedOf(one) ?? "none"](one.person.name, app, one.had_by?.name ?? "");
 
 export const yesOf = (one: Waiting): string | undefined => {
   const asked = askedOf(one);

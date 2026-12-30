@@ -2030,7 +2030,7 @@ async fn whoever_has_not_shown_their_address_is_read_without_it_and_taken_up_aga
         .store()
         .end_settling(&job, of, &was, Some(&not_told), now);
     assert!(ended.await.unwrap());
-    assert_eq!(is().await, (1, 0));
+    assert_eq!(is().await, (0, 0));
     setup.begin().await;
     assert_eq!(setup.found().await, ["settle member"]);
 }

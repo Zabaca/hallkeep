@@ -156,13 +156,8 @@ test("in an account that changes hands an address is not said to be unknown, onl
   expect(strangeIn(one("Kim"), "kim.before@example.com")).toBeUndefined();
 });
 
-test("whoever has not shown their address is no question, and no account of theirs is drawn", () => {
+test("whoever has yet to show their address is told apart from whoever is asked about", () => {
   const step = { ...one("Kim").step, why: why("not_told") } as Waiting["step"];
-  const kim = one("Kim", { answer: null, step });
-  expect([questionOf(kim, "Notion"), yesOf(kim)]).toEqual([
-    "Notion is not told of Kim yet",
-    undefined,
-  ]);
-  expect(isNotTold(kim)).toBe(true);
+  expect(isNotTold(one("Kim", { answer: null, step }))).toBe(true);
   expect(isNotTold(one("Kim"))).toBe(false);
 });

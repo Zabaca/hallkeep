@@ -132,7 +132,7 @@ impl Provisioning for Store {
         self.read(by, |mut tx| async move {
             let rows = sqlx::query(
                 "SELECT a.id, a.name::text AS name, a.title::text AS title, c.stopped,
-                    count(k.waits) FILTER (WHERE NOT k.waits ? 'agreed'
+                    count(k.waits) FILTER (WHERE NOT k.waits ?| ARRAY['agreed', 'not_told']
                         AND k.seen ->> 'should' IS DISTINCT FROM 'stays') AS waiting,
                     count(k.waits) FILTER (WHERE k.waits ?| ARRAY['refused', 'given_up']
                         AND k.seen ->> 'should' IS DISTINCT FROM 'stays') AS not_done
@@ -141,7 +141,7 @@ impl Provisioning for Store {
                 LEFT JOIN app_accounts k ON k.organization_id = $1 AND k.app_id = c.app_id
                 WHERE c.organization_id = $1
                 GROUP BY a.id, c.stopped
-                HAVING c.stopped IS NOT NULL OR count(k.waits) FILTER (WHERE NOT k.waits ? 'agreed'
+                HAVING c.stopped IS NOT NULL OR count(k.waits) FILTER (WHERE NOT k.waits ?| ARRAY['agreed', 'not_told']
                     AND k.seen ->> 'should' IS DISTINCT FROM 'stays') > 0
                 ORDER BY a.title, a.id",
             )
@@ -608,7 +608,7 @@ impl Tx<InOrganization> {
                 k.known, k.waiting, k.being_done, k.only_that
             FROM provisioning c
             CROSS JOIN (SELECT count(*) FILTER (WHERE account_id IS NOT NULL OR known_as <> '{}') AS known,
-                    count(*) FILTER (WHERE waits IS NOT NULL AND NOT waits ? 'agreed'
+                    count(*) FILTER (WHERE waits IS NOT NULL AND NOT waits ?| ARRAY['agreed', 'not_told']
                         AND seen ->> 'should' IS DISTINCT FROM 'stays') AS waiting,
                     count(*) FILTER (WHERE waits ? 'agreed') AS being_done,
                     count(*) FILTER (WHERE ",
