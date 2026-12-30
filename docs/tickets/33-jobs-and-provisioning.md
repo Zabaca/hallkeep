@@ -728,7 +728,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A token that was typed for one address is not sent for another.** When somebody else saved an address meanwhile, the token is typed again.
 - **Up to ten people and accounts stand there by name from the start.** Of more, each number is closed and is read when it is opened, 50 at once.
 - **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
-- **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
+- **A look that nobody asked for is no question** once the accounts are looked after. The page shows it as what Hallkeep found by itself (33g-3).
 - **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
 - **That no account is closed yet is said** before "Set it up" and for as long as nobody has said that the workspace is this organization's alone.
 - **Another address says first what it forgets.** While another address stands in the form and accounts are known, the page says that those stay in the app and that nothing here closes them any more. The API says it once, in the answer to the change. The page keeps that sentence, also when it is loaded again, until "I have read this" is pressed. It is kept in the browser where it was changed, so nobody else sees it.
@@ -814,6 +814,30 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - What the app has refused is none of the questions, so "It is not theirs" is not offered there, though the API takes it.
 - The page has no way back from "It is not theirs". A later yes takes it back only when the question comes again.
+
+## Result of 33g-3
+
+**There is:** what the look of each night found, with the lines that open and no yes; "Advanced" at the end of the section, with the address and a new token, what closing is, "Put right each night what differs", and how the app differs from most; "Stop looking after the accounts", which says before what stays open; and a sentence on the accounts in the question before the app is turned off.
+
+**Decided here**
+
+- **What a night found takes no yes.** It is hours old by day. "See what differs now" reads the accounts again, and that takes one. What waits for somebody's word is not counted again there, since it stands above.
+- **A warning stands at "Delete it for good" as soon as it is chosen,** with how many go in a day, and not in a question after "Save": nothing is deleted by saving.
+- **Before it is saved, the page says when a change takes back each yes that is not done yet.** That is so for all of them but what nights do.
+- **`ways.groups` is not shown,** since nothing uses it yet.
+- **Ending it is said from what the page sees,** and not from the answer: so also when somebody else ended it, or the answer to the yes was lost. It stays until somebody has read it.
+- **Turning the app off changes nothing for the accounts,** and the question before it says so. What goes with removing the app stood there already.
+- **A dialog that goes away after its yes got no answer** does not say that nothing was done, but that nobody knows (`onGone` of `Confirm`).
+- **The yes of a question takes only a press that began after the question was in view for half a second** (first round), and shows until then that it takes none. On a narrow screen it lies where the button was that opened it, so a double click said yes to "Stop looking after the accounts" and to deleting three accounts. That is in `Confirm`, for every question of the console, and in `SecretOnce`, where a second press took away a secret that nobody had saved.
+
+**Left out,** since 33f has it: what waits, on Home, and the report on somebody who leaves.
+
+**Known**
+
+- "Close them first" is a sentence and no button: the API has nothing that closes all accounts of an app.
+- What the templates know of an app (`needs`, `habits`) is not shown, since `/templates` does not give it.
+- When the app stops while somebody types a new token under "Advanced", the form moves to the top, and the token has to be typed again. The page says so.
+- The page cannot tell a look at night from one that whoever runs the machine asked for there. It says "by itself" of both.
 
 ## Result of 33e-3
 

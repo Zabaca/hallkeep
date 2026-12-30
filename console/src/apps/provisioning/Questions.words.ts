@@ -56,6 +56,8 @@ export const words = {
     busy: "Saying so…",
     said: (name: string) => `It is kept that this is not ${whose(name)} account.`,
     gone: "So your question about it was closed, and nothing was said of the account.",
+    unsure: (name: string) =>
+      `Hallkeep did not answer when you said that it is not ${whose(name)} account, so that may be kept or not. "What happened lately", on this page, says whether it is.`,
   },
   forGood: "Whatever is in it goes with it, and nothing brings it back.",
   lost: (name: string, app: string, at: string, group: string | null) =>
@@ -136,6 +138,8 @@ export const words = {
         : "Whatever is in them goes with them, and nothing brings it back.",
     unread: "Whose they are could not be read. Close this and try it again.",
     gone: "What would be deleted has changed, so the question about it was closed. Nothing was deleted by it.",
+    unsure:
+      'What would be deleted has changed, so the question about it was closed. Hallkeep did not answer when you said yes, so that may have been taken or not. "What happened lately", on this page, says what was done.',
     yes: "Yes, delete for good",
     no: "Delete nothing",
     said: (n: number, at: string) =>
