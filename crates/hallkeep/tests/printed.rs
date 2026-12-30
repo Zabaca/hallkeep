@@ -24,7 +24,9 @@ crates/cli/src/config_files.rs: hallkeep plan {word}
 crates/cli/src/import/check.rs: hallkeep access who {}
 crates/cli/src/import/check.rs: hallkeep explain --person {} --app {}
 crates/cli/src/import/check.rs: hallkeep group add-member {} --person {}
+crates/cli/src/import/check.rs: hallkeep group add-member {group} --person {person}
 crates/cli/src/import/check.rs: hallkeep group remove-member {} --person {}
+crates/cli/src/import/check.rs: hallkeep group remove-member {group} --person {person}
 crates/cli/src/import/check.rs: hallkeep person end {}
 crates/cli/src/import/check.rs: hallkeep person invite {}
 crates/cli/src/import/look.rs: hallkeep plan {}
@@ -42,6 +44,9 @@ crates/hallkeep/src/moving.rs: --authentik-database {}
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
 crates/hallkeep/src/hosts.rs: hallkeep front-check add APP --host {host}
+
+# One of two words of ours.
+crates/cli/src/import/check.rs: --noted {code}
 
 # A flow of an authentik: letters, digits, hyphens and underscores (`is_slug`).
 crates/cli/src/import/look.rs: --let-past {}

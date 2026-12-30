@@ -1032,7 +1032,7 @@ pub async fn warning<S: Storage>(
             })
             .collect();
         format!(
-            "The configuration file {file} sets this. Change it there as well: the next plan of that file changes back whatever it says otherwise, and lists what is more than it says."
+            "The configuration file {file} sets this. If it says anything of what was changed, change it there as well: the next plan of that file changes that back, leaves what it says nothing of, and lists what is more than it says."
         )
     });
     Ok(warns.and_then(|text| HeaderValue::from_str(&text).ok()))

@@ -12,10 +12,11 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
-    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, InvitationFailure, KeyId,
-    LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure,
-    OrganizationId, OutsideLoginFailure, PlanFailure, Role, RoleId, SamlConnection, SamlFailure,
-    SamlKeyFailure, Session, SignUpFailure, Storage, provisioning::ProvisioningFailure,
+    EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, IdsMissing,
+    InvitationFailure, KeyId, LeaveDate, MailFailure, MembershipId, Method, Named, NewGroup,
+    NotAllowed, OrganizationFailure, OrganizationId, OutsideLoginFailure, PlanFailure, Role,
+    RoleId, SamlConnection, SamlFailure, SamlKeyFailure, Session, SignUpFailure, Storage,
+    provisioning::ProvisioningFailure,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -605,6 +606,9 @@ pub enum Failure {
     /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
     /// it knew of.
     GoesForGood(ForGood),
+    /// Nobody opened the app from here yet, so many who came from another login server can, and it would know none of
+    /// them again.
+    IdsNotKept(usize),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
@@ -806,14 +810,18 @@ pub trait Management: Storage<Error: Into<Failure>> {
         known: Option<&ForGood>,
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 
-    /// Puts another secret in the place of the app's, which stops working.
+    /// Puts another secret in the place of the app's, which stops working. With it an app that comes from another login
+    /// server is switched, so where it would know nobody again it is [`Failure::IdsNotKept`], unless whoever asks says
+    /// that it is right `without_ids`.
     fn new_app_secret(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         version: Option<i64>,
         secret: [u8; 32],
-    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+        without_ids: bool,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(App, Option<IdsMissing>), Self::Error>> + Send;
 
     fn grants(
         &self,

@@ -172,10 +172,15 @@ test("they come to Hallkeep by the guide, with their ids", async ({ browser }) =
     const plan = JSON.parse(hk("plan", `/tmp/from-authentik/${file}`, "--json"));
     hk("apply", plan.id);
   }
+  // Until the ids are kept the app would take everybody for somebody new.
+  if (!moved.isPublic) expect(() => hk("app", "new-secret", app)).toThrow("ids_not_kept");
   const kept = bring(...move);
   console.log(`the ids: ${JSON.stringify(kept.apps)}`);
+  // An app that needs more than its settings gets no plain yes. It is told what, to note it.
+  const noted = [...(moved.leads ? ["groups"] : []), ...(moved.besides ? ["accounts"] : [])];
+  if (noted.length > 0) expect(() => command("check", authentik, app)).toThrow("with the three settings alone");
   // It ends with 0 only when the app can be switched.
-  const checked = command("check", authentik, app);
+  const checked = command("check", authentik, app, ...noted.flatMap((what) => ["--noted", what]));
   console.log(checked);
   expect(checked).toContain("it can be switched");
 });

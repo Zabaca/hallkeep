@@ -294,8 +294,13 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let ask = ask.if_version(change.version.if_version);
             Ok(Said::new(server.ask(ask).await?, app_shown))
         }
-        AppCommand::NewSecret { app, version } => {
+        AppCommand::NewSecret {
+            app,
+            without_ids,
+            version,
+        } => {
             let ask = Ask::post(&["apps", named(app)?, "secret"], json!({}));
+            let ask = ask.with("without_ids", without_ids.then_some("true"));
             let ask = ask.if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, |app| {
                 let begins = format!(

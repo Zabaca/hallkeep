@@ -72,7 +72,8 @@ pub enum Risk {
     /// Whoever opens an app is sent, signed in, to a host that it did not have before.
     SendsElsewhere,
     /// An app that uses SAML is told of other names for people, or of something else by which it can give
-    /// rights. Everybody there becomes somebody else, or somebody can do more.
+    /// rights, or one is connected without the ids that another login server had for people. Everybody there becomes
+    /// somebody else, or somebody can do more.
     ChangesWhoIsWho,
     /// What becomes of people's accounts in an app is said anew: they are looked after at another host, deleted
     /// and not closed, put right with nobody looking, or told apart by something else. Or somebody says yes to what
@@ -493,7 +494,14 @@ impl Event {
     /// Whether somebody is another one at the app after this, or can do something else there.
     pub fn changes_who_is_who(&self) -> bool {
         let Self::AppChanged { changes, .. } = self else {
-            return matches!(self, Self::SamlPersonIdChanged { .. });
+            return matches!(
+                self,
+                Self::SamlPersonIdChanged { .. }
+                    | Self::AppSecretMade {
+                        without_ids: true,
+                        ..
+                    }
+            );
         };
         changes.iter().any(|change| {
             saml::NAMES.contains(&change.field.as_str())
@@ -830,7 +838,7 @@ impl Event {
         match self {
             Self::AppChanged { app, .. }
             | Self::AppRemoved { app, .. }
-            | Self::AppSecretMade { app }
+            | Self::AppSecretMade { app, .. }
             | Self::AccessGiven { app, .. }
             | Self::AccessTaken { app, .. }
             | Self::AppRoleAdded { app, .. }
@@ -2225,7 +2233,10 @@ mod tests {
     #[test]
     fn who_has_an_app_decides_what_waits_for_it() {
         let app = at(AppId::new());
-        let secret = Event::AppSecretMade { app: app.clone() };
+        let secret = Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         let guard = Event::FrontCheckAdded {
             app: app.clone(),
             host: "evil.example.com".to_owned(),
@@ -2256,6 +2267,13 @@ mod tests {
         ] {
             assert_eq!(reach.risk_of(&guard), sends, "{reach:?}");
             assert_eq!(reach.risk_of(&secret), stops, "{reach:?}");
+            // Whoever has it becomes somebody new there, however few they are.
+            let without_ids = Event::AppSecretMade {
+                app: app.clone(),
+                without_ids: true,
+            };
+            let risk = Some(Risk::ChangesWhoIsWho);
+            assert_eq!(reach.risk_of(&without_ids), risk, "{reach:?}");
             // One that is made with it is nobody's yet, and another that is made is another.
             let with = |app: &Mention<AppId>| Did {
                 events: vec![Event::AppAdded { app: app.clone() }, guard.clone()],
@@ -2674,7 +2692,10 @@ mod tests {
     fn a_key_for_named_apps_writes_of_nothing_else() {
         let (mine, other) = (at(AppId::new()), at(AppId::new()));
         let apps = BTreeSet::from([mine.id]);
-        let secret = |app: &Mention<AppId>| Event::AppSecretMade { app: app.clone() };
+        let secret = |app: &Mention<AppId>| Event::AppSecretMade {
+            app: app.clone(),
+            without_ids: false,
+        };
         assert!(secret(&mine).is_within(&apps));
         assert!(!secret(&other).is_within(&apps));
         assert!(!secret(&mine).is_within(&BTreeSet::new()));

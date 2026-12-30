@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use hallkeep_core::{
     Acting, Actor, AllKnownAgain, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
     AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp,
-    IdsLookedAt, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId, Mention, Move,
-    MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed, OrganizationId, OwnerWaits,
-    Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays, WhyStays, can_be_called,
-    who_waits_in_vain,
+    IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId,
+    Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
+    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays,
+    WhyStays, can_be_called, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -71,6 +71,8 @@ struct Found {
     address: Option<String>,
     is_here: Option<bool>,
     address_said: Option<bool>,
+    /// The member with that address.
+    person: Option<Uuid>,
     came: Option<bool>,
     /// Somebody else who is asked about signs in as the same there.
     twice: bool,
@@ -186,7 +188,7 @@ impl Store {
             .iter()
             .map(|one| (one.id_there.as_str(), one.login.as_str(), one.writes_login));
         let asked: &Vec<_> = &asked.collect();
-        self.in_organization(to, |mut tx| async move {
+        let looked = self.in_organization(to, |mut tx| async move {
             tx.only_by_index().await?;
             let names = tx.names_by_now(asked).await?;
             // Who came before is that person, whatever their address and their name are there by now.
@@ -197,7 +199,8 @@ impl Store {
                     SELECT id, saml_fold(login) AS folded, lower(address COLLATE \"C\") AS address
                     FROM unnest($2::text[], $3::text[], $4::text[]) AS one (id, login, address))
                 SELECT asked.id, k.waits, k.has_left,
-                    coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.came,
+                    coalesce(k.address, m.address) AS address, m.is_here, m.address_said, m.person_id AS person,
+                    m.came,
                     count(*) OVER (PARTITION BY asked.folded) > 1 AS twice,
                     (SELECT o.id_there FROM known_elsewhere o WHERE o.organization_id = $1
                         AND o.folded = asked.folded) AS holder
@@ -210,7 +213,7 @@ impl Store {
                     WHERE e.organization_id = $1 AND e.place = 'authentik' AND e.id_there = asked.id
                     OFFSET 0) k ON true
                 LEFT JOIN LATERAL (
-                    SELECT h.ended_at IS NULL AS is_here, h.address_said, h.address::text AS address,
+                    SELECT h.ended_at IS NULL AS is_here, h.address_said, h.person_id, h.address::text AS address,
                         EXISTS (SELECT FROM known_elsewhere e
                             WHERE e.organization_id = $1 AND e.membership_id = h.id) AS came
                     FROM (SELECT * FROM memberships WHERE address_key = asked.address OFFSET 0) h
@@ -223,8 +226,46 @@ impl Store {
             .bind(addresses)
             .fetch_all(tx.connection())
             .await?;
-            let met = rows.into_iter().filter_map(|one| one.meets(&names)).collect();
-            Ok((tx, met))
+            Ok((tx, (names, rows)))
+        });
+        let (names, mut rows) = looked.await?;
+        // What somebody typed of themselves is not shown by that. Only whom the answer hangs on is asked about.
+        let said = rows
+            .iter()
+            .filter(|one| one.waits.is_none() && one.address_said == Some(true));
+        let said = said.filter_map(|one| Some((one.person?, one.address.clone()?)));
+        let shown = self.who_has_shown_theirs(said.unzip()).await?;
+        for one in &mut rows {
+            let is_shown = one.person.is_some_and(|person| shown.contains(&person));
+            one.address_said = one.address_said.map(|said| said && is_shown);
+        }
+        Ok(rows
+            .into_iter()
+            .filter_map(|one| one.meets(&names))
+            .collect())
+    }
+
+    /// Those of these people who have shown the address beside them to be theirs. Whoever is at the machine may know.
+    async fn who_has_shown_theirs(
+        &self,
+        (people, addresses): (Vec<Uuid>, Vec<String>),
+    ) -> Result<HashSet<Uuid>> {
+        if people.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let (people, addresses) = (&people, &addresses);
+        self.system(System::Operator, |mut tx| async move {
+            let shown: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT e.person_id FROM unnest($1::uuid[], $2::text[]) AS one (person, address)
+                JOIN person_emails e ON e.person_id = one.person
+                    AND e.address_key = lower(one.address COLLATE \"C\")
+                WHERE e.verified_at IS NOT NULL",
+            )
+            .bind(people)
+            .bind(addresses)
+            .fetch_all(tx.connection())
+            .await?;
+            Ok((tx, shown.into_iter().collect()))
         })
         .await
     }
@@ -284,7 +325,7 @@ impl Store {
         .await
     }
 
-    /// Every id that is kept here, at every app.
+    /// Every id that is kept here, at every app that is here.
     pub async fn ids_kept(&self, of: OrganizationId) -> Result<Vec<KeptId>> {
         self.in_organization(of, |mut tx| async move {
             let organization = tx.organization();
@@ -309,7 +350,8 @@ impl Store {
             let members: HashMap<Uuid, _> = members
                 .map(|(person, name, address, is_here)| (person, (name, address, is_here)))
                 .collect();
-            let kept: Vec<(String, Uuid, String, bool)> = sqlx::query_as(
+            // An app that was removed has no name any more, and its ids are there for some time yet.
+            let kept: Vec<(Option<String>, Uuid, String, bool)> = sqlx::query_as(
                 "SELECT (SELECT a.name::text FROM apps a WHERE a.organization_id = $1 AND a.id = i.app_id),
                     i.person_id, i.called, i.told_at IS NOT NULL
                 FROM app_person_ids i WHERE i.organization_id = $1",
@@ -317,18 +359,18 @@ impl Store {
             .bind(organization)
             .fetch_all(tx.connection())
             .await?;
-            let kept = kept.into_iter().map(|(app, person, called, told)| {
+            let kept = kept.into_iter().filter_map(|(app, person, called, told)| {
                 let member = members.get(&person).cloned();
                 let (name, address, is_here) = member.unwrap_or_default();
-                KeptId {
-                    app,
+                Some(KeptId {
+                    app: app?,
                     id_there: there.get(&person).cloned(),
                     name,
                     address,
                     called,
                     is_here,
                     told,
-                }
+                })
             });
             let kept = kept.collect();
             Ok((tx, kept))
@@ -1185,14 +1227,21 @@ impl Tx<InOrganization> {
         app: AppId,
         asked: &[AskedAgain],
     ) -> Result<(Self, AllKnownAgain)> {
-        /// Whose membership it is, and the id that is kept for the app. Then who they were there, and what they signed
-        /// in as, if the app is told that.
-        type Kept = (Uuid, Option<String>, Option<String>, Option<String>);
+        /// Whose membership it is, and the id that is kept for the app. Then who they were there, what they signed in
+        /// as if the app is told that, and the same where it is only the id as well.
+        type Kept = (
+            Uuid,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
         self.only_by_index().await?;
         let members: Vec<Uuid> = asked.iter().map(|one| one.person.as_uuid()).collect();
         let rows: Vec<Kept> = sqlx::query_as(
             "SELECT m.id, i.called, k.id_there,
-                CASE WHEN i.tells_name THEN k.name_there END
+                CASE WHEN i.tells_name THEN k.name_there END,
+                CASE WHEN tells_the_name(i, k.folded) THEN k.name_there END
             FROM memberships m
             LEFT JOIN app_person_ids i
                 ON i.organization_id = $1 AND i.app_id = $2 AND i.person_id = m.person_id
@@ -1209,7 +1258,8 @@ impl Tx<InOrganization> {
         let kept: HashMap<Uuid, Kept> = rows.into_iter().map(|one| (one.0, one)).collect();
         let judge = |one: &AskedAgain| {
             let of = kept.get(&one.person.as_uuid());
-            let (member, called, came_as, name) = of.ok_or_else(|| missing(Thing::Person))?;
+            let (member, called, came_as, name, told_name) =
+                of.ok_or_else(|| missing(Thing::Person))?;
             let Some(there) = &one.there else {
                 return Ok(match came_as {
                     Some(_) => KnownAgain::FromThere,
@@ -1226,7 +1276,10 @@ impl Tx<InOrganization> {
                 Some(called) if *called == there.id && is_named => KnownAgain::Same,
                 // As far as this organization itself has seen. That it was told of them through another one is not
                 // looked at, by `told_at` neither: it would say who of the members here belongs to that one.
-                _ if here.contains(member) => KnownAgain::ToldAlready,
+                _ if here.contains(member) => match (told_name, &there.sign_in_name) {
+                    (Some(told), Some(name)) if told != name => KnownAgain::ToldAnotherName,
+                    _ => KnownAgain::ToldAlready,
+                },
                 Some(_) => KnownAgain::Another,
                 None => KnownAgain::NoneKept,
             })
@@ -1238,6 +1291,40 @@ impl Tx<InOrganization> {
         };
         let known = AllKnownAgain { each, no_ids_until };
         Ok((self, known))
+    }
+
+    /// How many of those who came from there and can open the app would be new to it, and none once somebody opened it
+    /// from here: then it is in use. Nor for one that is open to other organizations, for which no ids are kept.
+    pub(crate) async fn ids_missing(
+        &mut self,
+        app: AppId,
+        now: OffsetDateTime,
+    ) -> Result<Option<IdsMissing>> {
+        self.only_by_index().await?;
+        let came: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT m.id, EXISTS (SELECT FROM app_person_ids i
+                    WHERE i.organization_id = $1 AND i.app_id = $2 AND i.person_id = m.person_id)
+            FROM known_elsewhere k
+            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = k.membership_id
+            WHERE k.organization_id = $1 AND k.place = 'authentik' AND m.ended_at IS NULL
+                AND NOT EXISTS (SELECT FROM app_sessions WHERE organization_id = $1 AND app_id = $2)
+                AND NOT EXISTS (SELECT FROM last_opened WHERE organization_id = $1 AND app_id = $2)
+                AND NOT EXISTS (SELECT FROM app_organizations
+                    WHERE organization_id = $1 AND app_id = $2 AND served_organization_id <> $1)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        if came.is_empty() {
+            return Ok(None);
+        }
+        let ids: Vec<Uuid> = came.iter().map(|(id, _)| *id).collect();
+        let can_open = self.who_opens(app, &ids, now).await?;
+        let kept = came.iter().filter(|(id, _)| can_open.contains(id));
+        let missing = kept.filter(|(_, is_kept)| !is_kept).count();
+        let of = can_open.len();
+        Ok((of > 0).then_some(IdsMissing { missing, of }))
     }
 
     /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
@@ -1328,16 +1415,17 @@ impl Tx<InOrganization> {
             if first != person || holder.is_some_and(|(_, is_kept)| !is_kept) {
                 return Err(MoveRefused::IdTaken);
             }
-            if has.is_some_and(|(_, is_told)| *is_told) {
-                return Err(MoveRefused::HasAnother);
-            }
-            // The app is told the one that is kept, whatever is given here.
+            // The app is told the one that is kept, whatever is given here. It comes first: to add the app anew does
+            // not change that one.
             if at_app
                 .login
                 .as_ref()
                 .is_some_and(|login| *login != one.login)
             {
                 return Err(MoveRefused::OtherLogin);
+            }
+            if has.is_some_and(|(_, is_told)| *is_told) {
+                return Err(MoveRefused::HasAnother);
             }
             if has.is_none() && opened.contains(&one.membership.as_uuid()) {
                 return Err(MoveRefused::OpenedAlready);
@@ -1528,9 +1616,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        Acting, FIRST_LINK_LASTS, JobId, JustShown, LINK_LASTS, Management, Means, NewKey,
-        NewMeans, OfferId, OpeningFilter, Organizations, Page, RecoverWith, Sessions, SignedInBy,
-        StartedBy, ToldThere, UNUSED_PASSWORD_LASTS, decide_key,
+        Acting, FIRST_LINK_LASTS, Failure, Holder, JobId, JustShown, LINK_LASTS, Management, Means,
+        NewKey, NewMeans, OfferId, OpeningFilter, Organizations, Page, RecoverWith, Sessions,
+        SignedInBy, StartedBy, ToldThere, UNUSED_PASSWORD_LASTS, decide_key,
     };
     use sqlx::Executor;
     use time::Duration;
@@ -2429,10 +2517,11 @@ pub(crate) mod tests {
         assert_eq!(ask(one, "x", None).await, Ok(KnownAgain::ToldAlready));
         let known = store.known_again(&by, &Ref::Id(a.app), &by_now).await;
         assert_eq!(known.unwrap().each, [KnownAgain::SomebodyElse]);
-        assert_eq!(
-            ask(one, "kim", Some("another")).await,
-            Ok(KnownAgain::ToldAlready)
-        );
+        // A name stays also when the app is added anew, so it is told apart, whatever the id is.
+        for id in ["kim", "x"] {
+            let known = ask(one, id, Some("another")).await;
+            assert_eq!(known, Ok(KnownAgain::ToldAnotherName), "{id}");
+        }
         // Without an id that is kept the app was told ours.
         let forgotten = "SET session_replication_role = replica; DELETE FROM app_person_ids";
         database.run(forgotten).await;
@@ -2455,6 +2544,99 @@ pub(crate) mod tests {
         let of_b = Acting::operator(b.organization);
         let known = store.known_again(&of_b, &Ref::Id(a.app), &[]).await;
         assert_eq!(known, Err(missing(Thing::App)));
+    }
+
+    /// Refusal: an app that would know nobody again who came gets no secret, whoever asks, until somebody says that it is
+    /// right. Nobody meets that who moved nothing, whose app is in use, or whose people cannot open it.
+    #[tokio::test]
+    async fn an_app_that_knows_nobody_again_gets_no_secret() {
+        let moving = Moving::begin().await;
+        let (a, b) = (&moving.fixture.a, &moving.fixture.b);
+        let (store, database) = (&moving.fixture.store, &moving.fixture.database);
+        let (person, app) = (inside(store, a, &a.admin).await, Ref::Id(a.app));
+        let key = NewKey {
+            agent: "ops".to_owned(),
+            role: Some(Role::Admin),
+            read_only: false,
+            apps: None,
+            expires_at: now() + Duration::DAY,
+            hash: [1; 32],
+            may_end_sooner: true,
+        };
+        store.add_key(&person, &key, None, now()).await.unwrap();
+        let agent = decide_key(store, [1; 32], now()).await.unwrap().unwrap();
+        let secret = async |by: &Acting, without_ids: bool| {
+            let made = store.new_app_secret(by, &app, None, [9; 32], without_ids, now());
+            made.await.map(|(_, ids)| ids)
+        };
+        moving.nobody_opened_it().await;
+        let access = "SET session_replication_role = replica; DELETE FROM access WHERE app_id";
+        database
+            .run(format!("{access} = '{}'", a.app.as_uuid()))
+            .await;
+        assert_eq!(secret(&person, false).await, Ok(None), "nobody came");
+        for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
+            moving.came(member, id).await;
+        }
+        assert_eq!(secret(&person, false).await, Ok(None), "nobody can open it");
+        for one in [&a.member, &a.shared] {
+            let to = Holder::Person(one.membership);
+            store
+                .grant(&person, &app, &to, None, None, now())
+                .await
+                .unwrap();
+        }
+        let refused = |of| Err(Failure::IdsNotKept(of).into());
+        let before = "SELECT client_secret_hash::text || version FROM oidc_connections JOIN apps ON id = app_id
+            WHERE app_id";
+        let before = format!("{before} = '{}'", a.app.as_uuid());
+        let was = database.value(&before).await;
+        for by in [&person, &agent, &Acting::operator(a.organization)] {
+            assert_eq!(secret(by, false).await, refused(2));
+        }
+        // An agent asks for a yes to that as well, and whoever says it reads so.
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) =
+            secret(&agent, true).await
+        else {
+            panic!("an agent does not say it alone");
+        };
+        assert!(matches!(
+            asked.events[..],
+            [Event::AppSecretMade {
+                without_ids: true,
+                ..
+            }]
+        ));
+        assert_eq!(database.value(&before).await, was);
+        assert_eq!(asked.risks, [hallkeep_core::Risk::ChangesWhoIsWho].into());
+        // Whoever knows better says so, and the log has it.
+        assert_eq!(secret(&person, true).await, Ok(None));
+        let logged = "SELECT string_agg(coalesce(details->>'without_ids', 'no'), ' ' ORDER BY id) FROM audit_log
+            WHERE kind = 'app_secret_made' AND organization_id";
+        let logged = format!("{logged} = '{}'", a.organization.as_uuid());
+        assert_eq!(database.value(&logged).await, "no no true");
+        // An app that is open to others keeps no ids, and may be in use there.
+        moving
+            .fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        assert_eq!(secret(&person, false).await, Ok(None), "open to others");
+        let closed = "SET session_replication_role = replica; DELETE FROM app_organizations WHERE served_organization_id";
+        database
+            .run(format!("{closed} = '{}'", b.organization.as_uuid()))
+            .await;
+        assert_eq!(secret(&person, false).await, refused(2));
+        // Of some alone, it is said of how many.
+        assert_eq!(moving.keep(&[("1", "kim")], false).await, Ok(()));
+        let one_of_two = Some(IdsMissing { missing: 1, of: 2 });
+        assert_eq!(secret(&person, false).await, Ok(one_of_two));
+        assert_eq!(secret(&person, true).await, Ok(None));
+        let forgotten = "SET session_replication_role = replica; DELETE FROM app_person_ids";
+        database.run(forgotten).await;
+        assert_eq!(secret(&person, false).await, refused(2));
+        let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
+        assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+        assert_eq!(secret(&person, false).await, Ok(None), "it is in use");
     }
 
     /// Refusal: an organization does not learn who of its members belongs to another one as well. Whoever opened its app
@@ -2552,6 +2734,19 @@ pub(crate) mod tests {
         says(false).await;
         refuses(&comes("2", "shared@example.com"), MoveRefused::NotSaid).await;
         says(true).await;
+        // As an owner has it who typed theirs when they set Hallkeep up.
+        let of = "FROM person_emails WHERE address = 'shared@example.com'";
+        let at = database.value(&format!("SELECT verified_at {of}")).await;
+        let shown = async |at: &str| {
+            let shown = format!(
+                "SET session_replication_role = replica;
+                UPDATE person_emails SET verified_at = {at} WHERE address = 'shared@example.com'"
+            );
+            database.run(shown).await;
+        };
+        shown("NULL").await;
+        refuses(&comes("2", "shared@example.com"), MoveRefused::NotSaid).await;
+        shown(&format!("'{at}'")).await;
         // They came as somebody else already, or belong to another organization alone.
         refuses(
             &comes("2", "member-a@example.com"),

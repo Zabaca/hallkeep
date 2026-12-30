@@ -190,7 +190,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
-        Event::AppSecretMade { app } => format!("Give {} another secret", short(&app.title)),
+        Event::AppSecretMade { app, .. } => format!("Give {} another secret", short(&app.title)),
         Event::AppRemoved { app, .. } => format!("Remove {} for good", short(&app.title)),
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
@@ -1357,9 +1357,14 @@ fn will(event: &Event, known: &[Known]) -> String {
                 first_of(&beside)
             )
         }
-        Event::AppSecretMade { app } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
-            of(app)
+        Event::AppSecretMade { app, without_ids } => format!(
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            of(app),
+            if *without_ids {
+                " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
+            } else {
+                ""
+            }
         ),
         Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
@@ -2369,7 +2374,10 @@ mod tests {
                 to: "45".to_owned(),
             }],
         };
-        let secret = || Event::AppSecretMade { app: app("Wiki") };
+        let secret = || Event::AppSecretMade {
+            app: app("Wiki"),
+            without_ids: false,
+        };
         assert_eq!(title(&asked(vec![rules()])), "Change how everyone signs in");
         let two = asked(vec![secret(), rules()]);
         assert_eq!(
