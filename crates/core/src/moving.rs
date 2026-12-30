@@ -8,7 +8,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Acting, Management, MembershipId, MoveId, Named, PersonId, Rules};
+use crate::{Acting, ApprovalFailure, Management, MembershipId, MoveId, Named, PersonId, Rules};
 
 /// How long what would be brought is kept. In that time an owner says yes to it and it is brought.
 pub const MOVE_LASTS: Duration = Duration::days(1);
@@ -43,8 +43,8 @@ pub struct Move {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveShown {
     pub of: Move,
-    /// Whether they signed in lately enough to say yes.
-    pub lately: bool,
+    /// Whether they signed in lately enough to say yes, or what they are to do first.
+    pub lately: Result<(), ApprovalFailure>,
     /// By which everybody who comes signs in here.
     pub rules: Rules,
 }

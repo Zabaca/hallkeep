@@ -894,8 +894,10 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         agent,
         address,
         role,
+        outside_login,
         ..
     } = about;
+    let outside = outside_login.as_ref().map(|one| &one.name);
     let member = member.as_ref().map(|one| one.name.as_str());
     let app = app.as_ref().map(|one| format!("the app {}", one.title));
     let asked = match (what, member, address, app) {
@@ -911,6 +913,12 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(role) => format!("make {member} no longer {}", words::a(*role)),
             None => format!("end the membership of {member}"),
         }),
+        ("believes_others", ..) => {
+            outside.map(|name| format!("let people in by the outside login {name}"))
+        }
+        ("stops_sign_in", ..) if outside.is_some() => {
+            outside.map(|name| format!("give the outside login {name} another secret"))
+        }
         ("hands_link", _, Some(address), _) => {
             Some(format!("be handed a link to join as {address}"))
         }
@@ -1361,6 +1369,9 @@ pub fn did(event: &Event) -> String {
         }
         Event::OutsideLoginRemoved { login, set_up } => {
             format!("removed the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginTurnedOn { login, set_up, .. } => {
+            format!("turned on the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))

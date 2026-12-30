@@ -8,10 +8,11 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount, SamlAppBefore,
-    SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time, host_in,
-    saml_place,
+    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
+    host_in, saml_place,
 };
+use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
@@ -135,6 +136,15 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::SignInRulesChanged { .. } => "Change how everyone signs in".to_owned(),
         Event::OutsideLoginTurnedOff { login, .. } => {
             format!("Turn off the outside login {}", short(&login.name))
+        }
+        Event::OutsideLoginTurnedOn { login, .. } => {
+            format!("Let people in by the outside login {}", short(&login.name))
+        }
+        Event::OutsideLoginChanged { login, .. } => {
+            format!(
+                "Give the outside login {} another secret",
+                short(&login.name)
+            )
         }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
@@ -464,25 +474,68 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
-    let has_counts = |event: &Event| {
-        matches!(
-            event,
-            Event::OutsideLoginTurnedOff {
-                let_in: Some(_),
-                ..
-            }
-        )
-    };
-    if by.may(Permission::ChangeOrganization) || !asked.events.iter().any(has_counts) {
+    if by.may(Permission::ChangeOrganization) {
         return Cow::Borrowed(asked);
     }
     let mut asked = asked.clone();
     for event in &mut asked.events {
-        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
-            *let_in = None;
+        match event {
+            Event::OutsideLoginTurnedOff { let_in, .. } => *let_in = None,
+            Event::OutsideLoginTurnedOn {
+                before: Some(before),
+                ..
+            } => before.owners = None,
+            _ => {}
         }
     }
     Cow::Owned(asked)
+}
+
+/// Who set an outside login up and tried it, and which owners it lets in at once, in counts.
+fn what_was_before(before: &OutsideBefore) -> String {
+    let by = |who: &Option<Maker>| match who {
+        Some(Maker::Person(one)) => quoted(&one.name),
+        Some(Maker::Agent(one)) => format!("the agent {}", quoted(&one.name)),
+        Some(Maker::Operator) => "somebody at the machine".to_owned(),
+        None => "somebody whom the audit log does not have any more".to_owned(),
+    };
+    let mut says = vec![format!(
+        "It was set up as it is by {}, and tried by {} on {}.",
+        by(&before.set_up_by),
+        by(&before.tried_by),
+        day_and_time(before.tried_at)
+    )];
+    let Some(owners) = before.owners else {
+        says.push("How many owners come in by it is told to an admin.".to_owned());
+        return says.join(" ");
+    };
+    let count = |count: u64, one: &str, many: &str| {
+        (count > 0).then(|| match count {
+            1 => format!("1 {one}"),
+            _ => format!("{count} {many}"),
+        })
+    };
+    says.extend(count(
+        owners.people,
+        "owner is connected to it from before, and it signs them in at once.",
+        "owners are connected to it from before, and it signs them in at once.",
+    ));
+    says.extend(count(
+        owners.no_way,
+        "owner can come in only by this login.",
+        "owners can come in only by this login.",
+    ));
+    says.extend(count(
+        owners.joined_lately,
+        "of them joined lately and is not counted.",
+        "of them joined lately and are not counted.",
+    ));
+    says.extend(count(
+        owners.address_not_said,
+        "of them has not said yet that their address is theirs, and is not counted.",
+        "of them have not said yet that their addresses are theirs, and are not counted.",
+    ));
+    says.join(" ")
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -1437,6 +1490,39 @@ fn will(event: &Event, known: &[Known]) -> String {
                 it_let_in,
             );
             [vec![whole], let_in].concat().join(" ")
+        }
+        Event::OutsideLoginTurnedOn {
+            login,
+            set_up,
+            before,
+        } => {
+            let leads_to = quoted(log::where_to(set_up));
+            let mut says = vec![format!(
+                "Let people in by the outside login {}, which leads to {leads_to}. From then on, whoever connects their account there signs in by it, and is asked for no second step. Whoever runs that server can come in as anybody who is connected, owners too, and do all that they can.",
+                quoted(&login.name)
+            )];
+            if let Some(only) = &set_up.only {
+                says.push(format!("Only accounts with {} are believed.", quoted(only)));
+            }
+            let only = set_up.only.as_deref().map(quoted);
+            says.push(who_joins(&set_up.lets_in, only.as_deref()));
+            says.extend(before.iter().map(|before| what_was_before(before)));
+            says.join(" ")
+        }
+        Event::OutsideLoginChanged {
+            login,
+            set_up,
+            changes,
+        } if set_up.on => {
+            let titled = changes.iter().find(|change| change.field == "title");
+            let titled = titled.map_or_else(String::new, |title| {
+                format!(" It is called {} then.", quoted(&title.to))
+            });
+            format!(
+                "Give the outside login {}, by which people sign in at {}, another secret. If that server does not know the new one, nobody comes in by it until it is put right.{titled}",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            )
         }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
@@ -2841,6 +2927,62 @@ mod tests {
         assert_eq!(
             title(&asked),
             "Turn off the outside login \"Work\", and 1 more thing"
+        );
+    }
+
+    /// Refusal R60: whoever says yes to one reads where it leads, what that server can do from then on, who had to do
+    /// with it, and of the owners only how many.
+    #[test]
+    fn turning_on_an_outside_login_says_who_is_believed_from_then_on() {
+        let on = |set_up_by, owners| Event::OutsideLoginTurnedOn {
+            login: Named {
+                id: hallkeep_core::OutsideLoginId::new(),
+                name: "Work".to_owned(),
+            },
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "google", "only": "hd: northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            before: Some(Box::new(OutsideBefore {
+                set_up_by,
+                tried_by: Some(Maker::Operator),
+                tried_at: time::macros::datetime!(2026-12-29 10:05 UTC),
+                owners,
+            })),
+        };
+        let says = will(&on(None, Some(OutsideLetIn::default())), &[]);
+        for told in [
+            "Let people in by the outside login \"Work\", which leads to \"",
+            "can come in as anybody who is connected, owners too, and do all that they can.",
+            "Only accounts with \"hd: northwind.example\" are believed.",
+            "set up as it is by somebody whom the audit log does not have any more, and tried by somebody at the machine on ",
+        ] {
+            assert!(says.contains(told), "{told}: {says}");
+        }
+        assert!(!says.contains("connected to it from before"), "{says}");
+        let agent = Maker::Agent(Named {
+            id: AgentId::new(),
+            name: "watcher".to_owned(),
+        });
+        // Nobody else is asked about strangers once it is on.
+        let joins = "While it is on, anybody with an account there of which that server says \"hd: northwind.example\" joins by it without an invitation, as a plain member: with no role, no group and no app.";
+        assert!(says.contains(joins), "{says}");
+        let some = OutsideLetIn {
+            people: 5,
+            joined_lately: 2,
+            address_not_said: 1,
+            no_way: 1,
+            ..OutsideLetIn::default()
+        };
+        let says = will(&on(Some(agent), Some(some)), &[]);
+        assert!(says.contains("by the agent \"watcher\""), "{says}");
+        let counted = "5 owners are connected to it from before, and it signs them in at once. 1 owner can come in only by this login. 2 of them joined lately and are not counted. 1 of them has not said yet that their address is theirs, and is not counted.";
+        assert!(says.ends_with(counted), "{says}");
+        // Whoever only reads the list of requests is told no counts.
+        let says = will(&on(None, None), &[]);
+        assert!(
+            says.ends_with("How many owners come in by it is told to an admin."),
+            "{says}"
         );
     }
 

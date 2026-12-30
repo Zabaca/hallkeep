@@ -1,7 +1,7 @@
 //! An organization's outside logins as an admin sets them up, tries them (ticket 44, part 1) and turns them off
-//! (part 2b).
+//! or on (part 2b).
 //!
-//! Nothing here turns one on. Whoever tries one is signed in already, and coming back by it makes no session,
+//! Whoever tries one is signed in already, and coming back by it makes no session,
 //! connects nobody and lets nobody join: [`BegunTry`] names who tried, and there is no way from it to a sign-in.
 
 use std::fmt;
@@ -14,7 +14,7 @@ use crate::looks_like::reads_as;
 use crate::manage::Setter;
 use crate::saml_keys::shown_fingerprint;
 use crate::{
-    Acting, Agent, AgentId, Change, Made, MembershipId, Named, Once, OrganizationId,
+    Acting, Agent, AgentId, Change, Made, Maker, MembershipId, Named, Once, OrganizationId,
     OutsideLoginId, PersonId, Storage,
 };
 
@@ -285,7 +285,7 @@ pub struct OnlyIf {
 }
 
 impl OnlyIf {
-    fn in_a_line(&self) -> String {
+    pub fn in_a_line(&self) -> String {
         format!("{}: {}", self.claim, self.is)
     }
 }
@@ -438,8 +438,9 @@ impl OutsideLoginSettings {
         set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
             who.as_str().to_owned()
         });
-        // What else there is says who is believed and who may come, and what they proved would end with it.
-        if self.on && (change.secret.is_some() || changes.iter().any(|one| one.field != "title")) {
+        // What else there is says who is believed and who may come, and what they proved would end with it. By another
+        // secret the same server knows us, so it ends nothing.
+        if self.on && changes.iter().any(|one| one.field != "title") {
             return Err(OutsideLoginFailure::IsOn);
         }
         if change.secret.is_some() {
@@ -463,6 +464,17 @@ impl OutsideLoginSettings {
             return Err(OutsideLoginFailure::OpenToTheWorld);
         }
         Ok(changes)
+    }
+
+    /// Why it cannot be turned on as it is, whoever wants it. Its title may be from before there was a rule for it.
+    pub fn keeps_off(&self) -> Option<OutsideLoginFailure> {
+        if !self.kind.may_be_called(&self.title) {
+            Some(OutsideLoginFailure::NameOfAnother)
+        } else if self.client_id.is_none() || !self.has_secret || self.tried_at.is_none() {
+            Some(OutsideLoginFailure::NotTried)
+        } else {
+            None
+        }
     }
 
     /// Whether only the people of somebody in particular can come by it. Anybody can have an account at Google or
@@ -493,8 +505,14 @@ pub enum OutsideLoginFailure {
     AnotherServer,
     /// Another login of the organization leads to this server by SAML already.
     SameServer,
-    /// People come in by it, so it is turned off before anything but its title changes.
+    /// People come in by it, so it is turned off before anything but its title or its secret changes.
     IsOn,
+    /// Only an owner turns one on, or gives one that is on another secret.
+    ByOwner,
+    /// Nobody went there and came back with all of it as it is now.
+    NotTried,
+    /// The sign-in rules ask for a second step, which nobody is asked for who comes by it.
+    SecondStep,
     /// Somebody is connected by it, or an agent that it let in goes on.
     WasUsed,
     /// Somebody is connected by it, so whoever could sign for its server could come in as them.
@@ -519,6 +537,22 @@ pub struct OutsideLetIn {
     pub no_way: u64,
     /// The agents of which a key was made by somebody who had come by it, or with such a key, and that go on.
     pub agents: u64,
+}
+
+/// What whoever says yes to an agent reads before a login is on. The log has who did what by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideBefore {
+    /// Who last changed what counts of it. None where the log goes back no further.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_up_by: Option<Maker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_by: Option<Maker>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub tried_at: OffsetDateTime,
+    /// The owners who are connected to it from before, as [`OutsideLetIn`] counts people. None for whoever may not
+    /// read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owners: Option<OutsideLetIn>,
 }
 
 /// The same with whom and which. As many as [`MOST_SHOWN`] of each.
@@ -595,6 +629,15 @@ pub trait OutsideLogins: Storage {
         login: OutsideLoginId,
         version: Option<i64>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Turns one on, and has the sign-in rules take it. It takes an owner, whoever asked for it, who answers for the
+    /// version that they read. One that is on already stays so.
+    fn turn_on_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        version: i64,
+    ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
 
     /// Turns one off, and ends these agents in the same step. What it proved counts for nothing from then on. One
     /// that is off already stays so, and the agents end all the same.
@@ -697,9 +740,9 @@ mod tests {
         }
     }
 
-    /// What changes who is believed waits until the login is off. Its title does not.
+    /// What changes who is believed waits until the login is off. Its title and its secret do not.
     #[test]
-    fn of_one_that_is_on_only_the_title_changes() {
+    fn of_one_that_is_on_only_the_title_and_the_secret_change() {
         let secret = Some(SealedOutsideSecret(b"new".to_vec()));
         let none = OutsideLoginChange::default;
         let is_on = Err(OutsideLoginFailure::IsOn);
@@ -711,7 +754,7 @@ mod tests {
                 },
                 Ok(1),
             ),
-            (OutsideLoginChange { secret, ..none() }, is_on),
+            (OutsideLoginChange { secret, ..none() }, Ok(1)),
             (
                 OutsideLoginChange {
                     client_id: Some("another".to_owned()),
@@ -741,6 +784,37 @@ mod tests {
             let changed = login.apply(&change).map(|changes| changes.len());
             assert_eq!(changed, expected, "{change:?}");
         }
+    }
+
+    /// Refusal R60: nothing is on that nobody came back by, nor under a name from before that is another's.
+    #[test]
+    fn it_stays_off_until_it_was_tried_with_all_that_it_takes() {
+        let whole = OutsideLoginSettings {
+            client_id: Some("hallkeep".to_owned()),
+            has_secret: true,
+            tried_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..login(other())
+        };
+        assert_eq!(whole.keeps_off(), None);
+        let not_tried = Some(OutsideLoginFailure::NotTried);
+        let mut lacks = [whole.clone(), whole.clone(), whole.clone()];
+        lacks[0].client_id = None;
+        lacks[1].has_secret = false;
+        lacks[2].tried_at = None;
+        for one in lacks {
+            assert_eq!(one.keeps_off(), not_tried, "{one:?}");
+        }
+        // Nor is one by SAML, which has no secret and cannot be tried yet (R68).
+        let by_saml = login(OutsideKind::Saml(TheirSaml::default()));
+        assert_eq!(by_saml.keeps_off(), not_tried);
+        let another = OutsideLoginSettings {
+            title: "Google".to_owned(),
+            ..whole
+        };
+        assert_eq!(
+            another.keeps_off(),
+            Some(OutsideLoginFailure::NameOfAnother)
+        );
     }
 
     /// Nobody is led elsewhere by a name that they know, however it is written.

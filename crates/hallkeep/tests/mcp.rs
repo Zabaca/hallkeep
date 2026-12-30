@@ -1656,6 +1656,7 @@ fn about_a_person(
             | "/outside-logins"
             | "/outside-logins/metadata"
             | "/outside-logins/{outside_login}/turn-off"
+            | "/outside-logins/{outside_login}/turn-on"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",

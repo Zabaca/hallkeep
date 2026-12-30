@@ -379,20 +379,38 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::approvals::waits;
-    use crate::manage::tests::key_by;
+    use crate::manage::tests::{inside, key_by};
     use crate::outside_people::tests::{account, came};
     use crate::testing::{Fixture, Side};
 
     /// Turns the login on for everybody who comes by it, and gives it as it is from then on.
     pub(crate) async fn open(fixture: &Fixture, side: &Side) -> OutsideLogin {
         let (of, id) = (side.organization, side.outside.id);
-        let open = format!(
-            "UPDATE outside_logins SET disabled_at = NULL, lets_in = 'everybody', only_claim = 'hd',
-                only_is = 'northwind.example' WHERE id = '{id}';
-            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"]}}'
-                WHERE id = '{of}'"
+        let owns = format!(
+            "organization_id = '{of}' AND membership_id = '{}' AND role_id = '{}'",
+            side.member.membership, side.roles.owner
         );
-        fixture.database.run(open).await;
+        let ready = format!(
+            "UPDATE outside_logins SET disabled_at = now(), client_id = 'hallkeep', lets_in = 'everybody',
+                only_claim = 'hd', only_is = 'northwind.example' WHERE id = '{id}';
+            INSERT INTO outside_secrets (organization_id, login_id, sealed) VALUES ('{of}', '{id}', 'sealed')
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE id = '{id}';
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}'
+                WHERE id = '{of}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{of}', '{}', '{}') ON CONFLICT DO NOTHING",
+            side.member.membership, side.roles.owner
+        );
+        fixture.database.run(ready).await;
+        // By the way that the program has, so that nothing here rests on what it would refuse.
+        let by = inside(&fixture.store, side, &side.member).await;
+        let is = format!("SELECT version::text FROM outside_logins WHERE id = '{id}'");
+        let is = fixture.database.value(is).await.parse().unwrap();
+        let on = fixture.store.turn_on_outside_login(&by, id, is).await;
+        assert!(on.unwrap().on);
+        let no_owner = format!("DELETE FROM membership_roles WHERE {owns}");
+        fixture.database.run(no_owner).await;
         let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
         let edition = fixture.database.value(edition).await;
         OutsideLogin::of(of, id, edition.parse().unwrap())

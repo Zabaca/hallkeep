@@ -845,6 +845,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("read_outside_login_metadata", "It only looks."),
     ("remove_outside_login", "As for adding one."),
     (
+        "turn_on_outside_login",
+        "It takes an owner who reads what it does, and who is there.",
+    ),
+    (
         "turn_off_outside_login",
         "As for adding one. It cannot wait for a file either.",
     ),
