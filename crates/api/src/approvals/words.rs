@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
+    InUse, InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
     OrganizationId, OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role,
     RolesToTake, SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld,
     SamlSetUp, by_others, day_and_time, host_in, saml_place,
@@ -153,11 +153,21 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OutsideLoginTurnedOn { login, .. } => {
             format!("Let people in by the outside login {}", short(&login.name))
         }
-        Event::OutsideLoginChanged { login, .. } => {
-            format!(
-                "Give the outside login {} another secret",
-                short(&login.name)
-            )
+        Event::OutsideLoginChanged { login, changes, .. } => {
+            let login = short(&login.name);
+            let has = |field: &str| changes.iter().any(|change| change.field == field);
+            match risk {
+                Risk::BelievesOthers if has("sign_in_address") => {
+                    format!("Send people to another address to sign in with {login}")
+                }
+                Risk::BelievesOthers => {
+                    format!("Let people in by another certificate of the outside login {login}")
+                }
+                _ if has("certificates") => {
+                    format!("Take a certificate away from the outside login {login}")
+                }
+                _ => format!("Give the outside login {login} another secret"),
+            }
         }
         Event::OutsideLoginOpened { app, .. } => {
             format!("Let customers of {} sign in elsewhere", short(&app.title))
@@ -1538,12 +1548,16 @@ fn will(event: &Event, known: &[Known]) -> String {
             login,
             changes,
             set_up,
-        } if set_up.kind == "saml" => format!(
-            "Change the outside login {}. {} After that: {}",
-            quoted(&login.name),
-            settings::say(changes),
-            by_saml(set_up)
-        ),
+        } if set_up.kind == "saml" => {
+            let mut says = vec![format!(
+                "Change the outside login {}. {} After that: {}",
+                quoted(&login.name),
+                settings::say(changes),
+                by_saml(set_up)
+            )];
+            says.extend(to_one_in_use(changes, set_up).map(str::to_owned));
+            says.join(" ")
+        }
         Event::OutsideLoginTurnedOff {
             login,
             set_up,
@@ -2017,6 +2031,40 @@ fn will(event: &Event, known: &[Known]) -> String {
         // Nobody asks for these, and one that comes later is still told.
         other => format!("It {}.", by_others(&log::did(other))),
     }
+}
+
+/// What whoever says yes to a change of a login by SAML has to know, where people come in by it or could.
+fn to_one_in_use(
+    changes: &[Change],
+    set_up: &OutsideLoginNoted,
+) -> impl Iterator<Item = &'static str> {
+    let does = InUse::of(changes, set_up);
+    let has = |field: &str| changes.iter().any(|change| change.field == field);
+    let believes = does == Some(InUse::BelievesAnother);
+    [
+        (
+            believes && set_up.on,
+            "People sign in by it, so this counts at once, for everybody who is connected, owners too.",
+        ),
+        (
+            believes && !set_up.on,
+            "It is off, and somebody is connected: once it is on, this counts for them, owners too.",
+        ),
+        (
+            believes && has("certificates"),
+            "Nobody can try a new certificate before that server uses it, so compare its fingerprint with the one that the server shows.",
+        ),
+        (
+            set_up.on && has("sign_in_address"),
+            "Whoever is signed in by it alone is asked to sign in again.",
+        ),
+        (
+            does.is_some() && set_up.none_signed,
+            "None of the certificates that stay has ever signed anything here, so it may be that nobody comes in by it from then on.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_so, says)| is_so.then_some(says))
 }
 
 /// Where a login by SAML sends people, and whoever has which keys comes in by it.
@@ -3069,6 +3117,91 @@ mod tests {
                 "Change the outside login \"Northwind\". The certificates that its answers are taken by: \"AB:CD, EF:01\". Before: \"AB:CD\". After that: {leads}"
             )
         );
+        // Refusal R69: where people come in by it, or are connected, it says what that means for them.
+        let of = |field: &str, from: &str, to: &str| Change {
+            field: field.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        let in_use = |changes: &[Change], more: serde_json::Value| {
+            let mut all = serde_json::json!({
+                "sign_in_address": "https://sso.northwind.example/in", "certificates": ["AB:CD"],
+            });
+            let all_of = all.as_object_mut().unwrap();
+            all_of.extend(more.as_object().unwrap().clone());
+            let event = Event::OutsideLoginChanged {
+                login: login(),
+                changes: changes.to_vec(),
+                set_up: set_up(all),
+            };
+            let risk = event.risk().unwrap();
+            (in_short(&event, risk, &[]), will(&event, &[]))
+        };
+        let (on, off) = (
+            serde_json::json!({ "on": true }),
+            serde_json::json!({ "connected": true }),
+        );
+        let more = [of("certificates", "AB:CD", "AB:CD, EF:01")];
+        let address = [of(
+            "sign_in_address",
+            "https://a.example/",
+            "https://b.example/",
+        )];
+        let known = [
+            of("certificates", "AB:CD, EF:01", "AB:CD"),
+            of("taken_because", "", "key_may_be_known"),
+        ];
+        let replaced = [
+            of("certificates", "AB:CD, EF:01", "AB:CD"),
+            of("taken_because", "", "replaced"),
+        ];
+        let none_signed = serde_json::json!({ "on": true, "none_signed": true });
+        for (changes, how, short, says) in [
+            (
+                &more[..],
+                &on,
+                "Let people in by another certificate of",
+                "counts at once, for everybody who is connected, owners too. Nobody can try a new certificate before that server uses it",
+            ),
+            (
+                &more[..],
+                &off,
+                "Let people in by another certificate of",
+                "It is off, and somebody is connected: once it is on, this counts for them",
+            ),
+            (
+                &address[..],
+                &on,
+                "Send people to another address",
+                "owners too. Whoever is signed in by it alone is asked to sign in again.",
+            ),
+            (
+                &known[..],
+                &on,
+                "Take a certificate away from",
+                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again.",
+            ),
+            (
+                &replaced[..],
+                &on,
+                "Take a certificate away from",
+                "Nobody is signed out by it, and nothing that is signed by one that goes counts from then on.",
+            ),
+            (
+                &replaced[..],
+                &none_signed,
+                "Take a certificate away from",
+                "None of the certificates that stay has ever signed anything here",
+            ),
+        ] {
+            let (title, whole) = in_use(changes, how.clone());
+            assert!(title.starts_with(short), "{title}");
+            assert!(whole.contains(says), "{whole}");
+            assert_eq!(
+                whole.contains("None of the certificates"),
+                *how == none_signed
+            );
+        }
         let empty = Event::OutsideLoginAdded {
             login: login(),
             set_up: set_up(serde_json::json!({})),

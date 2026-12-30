@@ -28,7 +28,7 @@
 <h2>What you give away</h2>
 <p>{{ they_learn }}</p>
 <p>{{ whoever_runs_it }}</p>
-{% if missing.is_empty() && trouble.is_none() %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Go on to {{ title }}</button></form>
+{% if missing.is_empty() && trouble.is_none() %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="version" value="{{ version }}"><button class="b yes">Go on to {{ title }}</button></form>
 {% endif %}</section>
 </main>
 </body>

@@ -110,6 +110,7 @@ for (const host of THEIRS) {
 
       // A stranger's page posts one of its own while they wait, in the same browser. It says nothing to them.
       await goes();
+      await expect(owner.getByText("You can mend this")).toBeVisible();
       const other = await owner.context().newPage();
       await other.goto(`https://${STRANGER}/?to=${encodeURIComponent(answers)}`);
       await other.waitForURL(/\/no\b/);

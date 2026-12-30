@@ -7,8 +7,8 @@ use hallkeep_core::{
     AgentId, AppId, GOOGLE_COMPANY, KnownServer, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
     MOST_THEIR_CERTIFICATES, Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn,
     OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission,
-    SamlSetup, SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, Thing,
-    ToCustomers, host_in, outside_returns_to, outside_saml_answers_at, outside_saml_id,
+    SamlSetup, SealedOutsideSecret, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange,
+    Thing, ToCustomers, host_in, outside_returns_to, outside_saml_answers_at, outside_saml_id,
     outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
@@ -96,7 +96,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title and its secret change. Another secret takes an owner then, as turning it on does. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. Another address signs everybody out who came in by the login.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -180,7 +180,7 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
-    /// Any that speaks SAML, by its issuer. This version can only try one, and nobody signs in by it.
+    /// Any that speaks SAML, by its issuer.
     Saml,
 }
 
@@ -480,6 +480,23 @@ struct BySamlToSet {
     /// The one that holds their name. Null for none.
     #[schema(max_length = 256)]
     name_attribute: Option<String>,
+    /// Why some of the certificates that were there are not in the list. Needed while people sign in by the login or
+    /// somebody is connected to it, and nothing is taken for granted.
+    #[schema(nullable = false)]
+    taken_because: Option<TakenBecauseSent>,
+}
+
+/// Why a certificate is taken away.
+#[derive(ToSchema)]
+#[schema(as = OutsideLoginCertificateTaken, rename_all = "snake_case", example = "replaced")]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+enum TakenBecauseSent {
+    /// The other server uses another one now. Nobody is signed out, and nothing that this one signed counts from then
+    /// on.
+    Replaced,
+    /// Somebody else may have its key. Each certificate with that key goes with it, and whoever came in by the login
+    /// has to sign in again.
+    KeyMayBeKnown,
 }
 
 /// What to change of an outside login.
@@ -554,12 +571,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         notes.push(Note::new("who_joins", who, fix));
     }
     if let OutsideKind::Saml(server) = &login.kind {
-        notes.extend(to_do(
-            server,
-            login.tried_at.is_some(),
-            found_at(&login.kind),
-            &at,
-        ));
+        notes.extend(to_do(server, &login, &at, call.now));
     } else if login.client_id.is_none() || !login.has_secret {
         notes.push(Note::new(
             "client_missing",
@@ -653,9 +665,19 @@ fn not_tried() -> Note {
     )
 }
 
-/// What a login by SAML lacks, and which of its certificates count as one.
-fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<Note> {
-    let mut notes = Vec::new();
+/// What a login by SAML lacks, and what is to be known of its certificates.
+fn to_do(
+    server: &TheirSaml,
+    login: &OutsideLoginSettings,
+    at: &str,
+    now: OffsetDateTime,
+) -> Vec<Note> {
+    let (found_at, mut notes) = (found_at(&login.kind), Vec::new());
+    let unused = server.certificates.iter();
+    let unused = unused.filter(|one| login.on && one.last_signed_at.is_none());
+    let unused: Vec<_> = unused
+        .map(|one| shown_fingerprint(&one.fingerprint))
+        .collect();
     let there = [
         (
             server.issuer.is_some(),
@@ -675,7 +697,13 @@ fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<No
     ];
     let missing = there.into_iter().filter(|(is_there, ..)| !is_there);
     let (words, fields): (Vec<_>, Vec<_>) = missing.map(|(_, what, field)| (what, field)).unzip();
-    if words.is_empty() && !is_tried {
+    if !unused.is_empty() {
+        notes.push(Note::new(
+            "certificate_not_used",
+            format!("Nothing was signed yet by {}.", unused.join(" or ")),
+            format!("Nobody can try a new certificate before the other server uses it. Compare it with what that server shows. Once \"last_signed_at\" has a time there, take the one from before away with {at}: \"taken_because\" is \"replaced\"."),
+        ));
+    } else if words.is_empty() && login.tried_at.is_none() {
         notes.push(not_tried());
     }
     if !words.is_empty() {
@@ -692,9 +720,18 @@ fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<No
             notes.push(Note::new(
                 "same_key",
                 format!("The certificates {one} and {other} have one key, so whoever has it comes in by either."),
-                "That is usual when a server makes its certificate anew. When somebody else may have the key, take both out.",
+                "That is usual when a server makes its certificate anew. When somebody else may have the key, take one of them away with \"taken_because\" as \"key_may_be_known\": then both go.",
             ));
         }
+    }
+    if let Some(one) = server.ends_soon(now) {
+        let (day, is) = (one.ends_at.date(), shown_fingerprint(&one.fingerprint));
+        let ends = if one.ends_at > now { "ends" } else { "ended" };
+        notes.push(Note::new(
+            "certificate_ends",
+            format!("The certificate {is} {ends} on {day}, and there is none that ends later. The other server will need a new one, and Hallkeep has to have it before that server uses it. Sign-ins go on after this day."),
+            format!("Get the new one from whoever looks after that server, and give both in \"certificates\" with {at}."),
+        ));
     }
     notes
 }
@@ -822,8 +859,15 @@ fn by_saml(
         }),
         address_in: saml.may_end("address_attribute", plain),
         name_in: saml.may_end("name_attribute", plain),
+        taken_because: saml.may(TAKEN_BECAUSE, |value| {
+            TakenBecause::from_name(text(value)?)
+                .map_or_else(|| wrong("There is no such reason.", WHICH_REASON), Ok)
+        }),
     })
 }
+
+const TAKEN_BECAUSE: &str = "taken_because";
+const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes, and whoever came in by the login signs in again.";
 
 /// Says of each field that only another kind of login has it.
 fn not_of_this_kind(body: &mut Fields, kind: &OutsideKind) {
@@ -1078,7 +1122,8 @@ async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     // Which kind it is never changes, nor what the server calls itself once that was said, so it is the same when the
     // change is made.
-    let OutsideLoginSettings { id, kind, .. } = there(&call).await?;
+    let was = there(&call).await?;
+    let (id, kind) = (was.id, was.kind);
     let mut body = std::mem::take(&mut call.body);
     if body.has("issuer") && kind.saml().is_none() {
         body.fault(
@@ -1096,13 +1141,59 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let returns_to = outside_returns_to(&call.issuer, id);
     refused(judge(&kind, &sent, &returns_to))?;
     refused(judge_saml(&sent.saml, &*call.saml))?;
+    let because = sent.saml.taken_because;
     let change = sealed(&call, id, sent)?;
     let done = call
         .storage
         .change_outside_login(&call.by, id, call.version, &change);
     let login = done.await.map_err(failed)?;
     let version = login.version;
-    Ok(Answer::of(&shown(&call, login)).at_version(version))
+    let after = because.zip(kind.saml().zip(login.kind.saml()));
+    let after = after.map(|(because, (was, is))| after_one_went(because, was, is, login.on));
+    let mut shown = shown(&call, login);
+    shown.notes.extend(after.unwrap_or_default());
+    Ok(Answer::of(&shown).at_version(version))
+}
+
+/// What is left to do once a certificate is gone.
+fn after_one_went(
+    because: TakenBecause,
+    was: &TheirSaml,
+    is: &TheirSaml,
+    is_on: bool,
+) -> Vec<Note> {
+    if because == TakenBecause::KeyMayBeKnown {
+        let signs_in = if is_on {
+            "Whoever came in by the login has to sign in again."
+        } else {
+            "Nobody comes in by the login while it is off."
+        };
+        return vec![Note::new(
+            "key_was_known",
+            format!(
+                "Each certificate with that key is gone. {signs_in} The agents that it let in go on, and apps are told nothing."
+            ),
+            "Look at whom it let in: \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\". Whoever had the key may have come in as any of them.",
+        )];
+    }
+    let is_there = |one: &TheirCertificate| {
+        let mut all = is.certificates.iter();
+        all.any(|other| other.fingerprint == one.fingerprint)
+    };
+    let gone = was.certificates.iter().filter(|one| !is_there(one));
+    let twins = gone.flat_map(|gone| {
+        let stay = is.certificates.iter();
+        let twins = stay.filter(|one| one.key == gone.key);
+        twins.map(move |one| [gone, one].map(|one| shown_fingerprint(&one.fingerprint)))
+    });
+    let twins = twins.map(|[gone, one]| {
+        Note::new(
+            "key_still_there",
+            format!("The certificate {gone} is gone, and {one} has the same key, so whoever has that key comes in by it as before."),
+            "That is usual when a server makes its certificate anew. When somebody else may have the key, take that one away too, with \"key_may_be_known\".",
+        )
+    });
+    twins.collect()
 }
 
 async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1249,7 +1340,7 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::IsOn => Self::new(
                 Code::OutsideLoginIsOn,
-                "People sign in by it, so only its title and its secret can be changed. Nothing was changed.",
+                "People sign in by it, so whom it lets in stays as it is. Nothing was changed.",
                 "Turn it off first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Everybody who is signed in by it alone is out then.",
             ),
             OutsideLoginFailure::NotForCustomers => Self::new(
@@ -1274,7 +1365,7 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::ByOwner => Self::new(
                 Code::OutsideLoginByOwner,
-                "Whoever runs the other server can come in as anybody who is connected, an owner too. So only an owner turns an outside login on, or gives one that is on another secret. Nothing was changed.",
+                "Whoever runs the other server can come in as anybody who is connected, an owner too. So only an owner turns an outside login on, or gives one that is on another secret. With SAML it is the same for another certificate and another address where people sign in, from the moment on at which the login is on or somebody is connected to it. Nothing was changed.",
                 "Ask an owner to do it, signed in. Or have an agent ask for it: then an owner is shown what it does, and says yes or no.",
             ),
             OutsideLoginFailure::NotTried => Self::new(
@@ -1297,11 +1388,34 @@ impl From<OutsideLoginFailure> for Problem {
                 "This account is your own. Nothing was changed.",
                 "Take it off on your own page at /ways-in, signed in.",
             ),
-            OutsideLoginFailure::IsConnected => Self::new(
-                Code::OutsideLoginWasUsed,
-                "Somebody is connected to it, or an agent that it let in goes on. With another certificate or another address, somebody else could come in as them. Nothing was changed.",
-                "Nothing is to be done about that: this version of Hallkeep changes neither once somebody is connected.",
-            ),
+            OutsideLoginFailure::TakenWhy => Fault::new(
+                "saml.taken_because",
+                Code::FieldMissing,
+                "A certificate that is there is not in the list, and people come in by this login or are connected to it. Why it goes decides who is signed out.",
+                format!("{WHICH_REASON} When it is to stay, put its fingerprint into the list."),
+            )
+            .into(),
+            OutsideLoginFailure::NoneTaken => Fault::new(
+                "saml.taken_because",
+                Code::ValueWrong,
+                "It takes no certificate away.",
+                "Leave the one that is to go out of \"certificates\", and name the others there by their fingerprints. Or leave this out.",
+            )
+            .into(),
+            OutsideLoginFailure::KeyComesBack => Fault::new(
+                "saml.certificates",
+                Code::ValueWrong,
+                "A new certificate in the list has the key that somebody else may have.",
+                "Have the other server make another key, and give the certificate of that one.",
+            )
+            .into(),
+            OutsideLoginFailure::LastCertificate => Fault::new(
+                "saml.certificates",
+                Code::ValueWrong,
+                "People sign in by this login, and without a certificate it takes no answers. When the key of the last one may be known, turning it off is quicker.",
+                "Turn it off with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Or give the new certificate in the same request.",
+            )
+            .into(),
             OutsideLoginFailure::AnotherServer => Fault::new(
                 "issuer",
                 Code::ValueWrong,
@@ -1356,6 +1470,7 @@ impl From<OutsideLoginFailure> for Problem {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use time::macros::datetime;
 
     use super::*;
 
@@ -1495,38 +1610,119 @@ mod tests {
         assert_eq!(sent(one), ["saml.certificates[0]", "saml.x"]);
     }
 
-    #[test]
-    fn two_certificates_with_one_key_are_said_to_be_one() {
-        let one = |of: u8, key: u8| TheirCertificate {
+    const NOW: OffsetDateTime = datetime!(2026-12-30 12:00 UTC);
+
+    fn one(of: u8, key: u8) -> TheirCertificate {
+        TheirCertificate {
             der: vec![of],
             fingerprint: [of; 32],
             key: [key; 32],
-            ends_at: OffsetDateTime::UNIX_EPOCH,
+            ends_at: datetime!(2031-02-09 12:00 UTC),
             added_at: None,
+            last_signed_at: Some(NOW),
+            last_tried_by: None,
+        }
+    }
+
+    fn sso(certificates: Vec<TheirCertificate>) -> TheirSaml {
+        TheirSaml {
+            issuer: Some("https://sso.northwind.example".to_owned()),
+            sign_in: Some("https://sso.northwind.example/in".to_owned()),
+            certificates,
+            ..TheirSaml::default()
+        }
+    }
+
+    /// What is to be done about one that was tried.
+    fn told(server: &TheirSaml, on: bool) -> Vec<Value> {
+        let kind = OutsideKind::Saml(server.clone());
+        let login = OutsideLoginSettings {
+            on,
+            tried_at: Some(NOW),
+            ..OutsideLoginSettings::new(OutsideLoginId::new(), kind, NOW)
+        };
+        as_told(to_do(server, &login, "", NOW))
+    }
+
+    fn as_told(notes: Vec<Note>) -> Vec<Value> {
+        let notes = notes.iter().map(|note| serde_json::to_value(note).unwrap());
+        notes.collect()
+    }
+
+    fn codes(notes: &[Value]) -> Vec<&str> {
+        notes
+            .iter()
+            .map(|note| note["code"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn two_certificates_with_one_key_are_said_to_be_one() {
+        let told = |certificates| told(&sso(certificates), false);
+        assert_eq!(codes(&told(vec![one(1, 1), one(2, 2)])), [""; 0]);
+        let twins = told(vec![one(1, 1), one(2, 2), one(3, 1)]);
+        assert_eq!(codes(&twins), ["same_key"]);
+        assert_eq!(codes(&told(Vec::new())), ["server_missing"]);
+    }
+
+    /// Refusal R69: of one that goes for another reason than its key, whoever has the key comes in by the other as before.
+    #[test]
+    fn what_a_certificate_leaves_behind_is_told() {
+        let was = sso(vec![one(1, 1), one(2, 2), one(3, 1)]);
+        let left = sso(vec![one(2, 2), one(3, 1)]);
+        let after =
+            |because, is: &TheirSaml, is_on| as_told(after_one_went(because, &was, is, is_on));
+        let still = after(TakenBecause::Replaced, &left, true);
+        assert_eq!(codes(&still), ["key_still_there"]);
+        let [gone, twin] = [1, 3].map(|of| shown_fingerprint(&[of; 32]));
+        let begins = format!("The certificate {gone} is gone, and {twin} has the same key");
+        let detail = still[0]["detail"].as_str().unwrap();
+        assert!(detail.starts_with(&begins), "{detail}");
+        let all = after(TakenBecause::Replaced, &sso(vec![one(2, 2)]), true);
+        assert_eq!(codes(&all), [""; 0]);
+        for (is_on, says) in [(true, "has to sign in again"), (false, "while it is off")] {
+            let known = after(TakenBecause::KeyMayBeKnown, &sso(vec![one(2, 2)]), is_on);
+            assert_eq!(codes(&known), ["key_was_known"]);
+            assert!(known[0]["detail"].as_str().unwrap().contains(says));
+        }
+    }
+
+    /// Refusal R69: before a certificate ends somebody is told, and of a new one that nobody can try it yet.
+    #[test]
+    fn a_certificate_that_ends_and_one_that_is_new_are_told_of() {
+        let ends = TheirCertificate {
+            ends_at: NOW + time::Duration::days(41),
+            ..one(1, 1)
+        };
+        let soon = told(&sso(vec![ends.clone()]), true);
+        assert_eq!(codes(&soon), ["certificate_ends"]);
+        assert!(
+            soon[0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains(" ends on 2027-02-09,")
+        );
+        let new = TheirCertificate {
             last_signed_at: None,
+            ..one(2, 2)
         };
-        let told = |certificates| {
-            let server = TheirSaml {
-                issuer: Some("https://sso.northwind.example".to_owned()),
-                sign_in: Some("https://sso.northwind.example/in".to_owned()),
-                certificates,
-                ..TheirSaml::default()
-            };
-            let notes = serde_json::to_value(to_do(&server, true, "", "")).unwrap();
-            let codes = notes.as_array().unwrap().iter();
-            codes
-                .map(|note| note["code"].as_str().unwrap().to_owned())
-                .collect::<Vec<_>>()
+        let both = sso(vec![ends.clone(), new]);
+        assert_eq!(codes(&told(&both, true)), ["certificate_not_used"]);
+        assert_eq!(codes(&told(&both, false)), [""; 0]);
+        let over = TheirCertificate {
+            ends_at: NOW,
+            ..ends
         };
-        assert_eq!(told(vec![one(1, 1), one(2, 2)]), [""; 0]);
-        assert_eq!(told(vec![one(1, 1), one(2, 2), one(3, 1)]), ["same_key"]);
-        assert_eq!(told(Vec::new()), ["server_missing"]);
+        let over = told(&sso(vec![over]), true);
+        assert!(over[0]["detail"].as_str().unwrap().contains(" ended on "));
     }
 
     #[test]
     fn a_login_by_saml_says_which_of_three_things_is_missing_and_then_to_try_it() {
         let told = |server: &TheirSaml| {
-            let notes = serde_json::to_value(to_do(server, false, "", "")).unwrap();
+            let kind = OutsideKind::Saml(server.clone());
+            let login = OutsideLoginSettings::new(OutsideLoginId::new(), kind, NOW);
+            let notes = as_told(to_do(server, &login, "", NOW));
             let one = |of: &str| notes[0][of].as_str().unwrap().to_owned();
             (one("code"), one("detail"), one("fix"))
         };
@@ -1535,14 +1731,7 @@ mod tests {
         assert!(detail.contains("itself, the address where people sign in there, a certificate"));
         assert!(fix.contains("\"issuer\", \"sign_in_address\" in \"saml\", \"certificates\""));
         server.issuer = Some("https://sso.northwind.example".to_owned());
-        server.certificates = vec![TheirCertificate {
-            der: Vec::new(),
-            fingerprint: [1; 32],
-            key: [1; 32],
-            ends_at: OffsetDateTime::UNIX_EPOCH,
-            added_at: None,
-            last_signed_at: None,
-        }];
+        server.certificates = vec![one(1, 1)];
         let (code, detail, _) = told(&server);
         assert_eq!(code, "server_missing");
         assert!(

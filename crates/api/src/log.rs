@@ -482,6 +482,9 @@ pub struct Details {
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
     set_up: Option<OutsideLoginSetUp>,
+    /// Of somebody who came by a server that speaks SAML: the fingerprint of the certificate that signed for them.
+    #[schema(nullable = false)]
+    certificate: Option<String>,
 }
 
 /// How an outside login is set up. Its title is whatever somebody called it, and this is where it leads.
@@ -512,6 +515,13 @@ pub struct OutsideLoginSetUp {
     /// True when people came in by it at that time. Absent when nobody could.
     #[schema(nullable = false)]
     on: Option<bool>,
+    /// Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it
+    /// let in.
+    #[schema(nullable = false)]
+    connected: Option<bool>,
+    /// Of a change that took certificates away: true when none of those that stayed had ever signed anything.
+    #[schema(nullable = false)]
+    none_signed: Option<bool>,
 }
 
 /// Apps that somebody has, or ever had.
@@ -848,6 +858,11 @@ fn fields(changes: &[Change]) -> String {
         "sign_in_address" => "the address where people sign in".to_owned(),
         "address_attribute" => "the attribute with the email address".to_owned(),
         "name_attribute" => "the attribute with the name".to_owned(),
+        "taken_because" => match one.to.as_str() {
+            "key_may_be_known" => "since somebody else may have the key",
+            _ => "since that server uses another certificate now",
+        }
+        .to_owned(),
         SIGN_UP_DOMAINS => "of which domains".to_owned(),
         SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
         SIGN_UP_OWN => "whether each makes an organization of their own".to_owned(),
@@ -1416,10 +1431,22 @@ pub fn did(event: &Event) -> String {
             login.name,
             app(one)
         ),
-        Event::OutsideLoginConnected { login, address } => format!(
-            "connected an account of theirs at {}{}",
-            login.name,
-            account(address.as_deref())
+        Event::OutsideLoginConnected {
+            login,
+            address,
+            certificate,
+        } => {
+            let signed = certificate.as_ref().map(|one| format!(", signed by the certificate {one}"));
+            format!(
+                "connected an account of theirs at {}{}{}",
+                login.name,
+                account(address.as_deref()),
+                signed.unwrap_or_default()
+            )
+        }
+        Event::OutsideLoginUsed { login, certificate } => format!(
+            "signed in by the outside login {}, signed by the certificate {certificate}",
+            login.name
         ),
         Event::OutsideLoginDisconnected { login, address } => format!(
             "took off the account that they had at {}{}",

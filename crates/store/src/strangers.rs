@@ -191,6 +191,7 @@ const TAKE_SAML_ANSWER: Ask = |store, _| {
             assertion: made_up(),
             until: now,
             certificate: made_up(),
+            tried_by: None,
         };
         let taken = store.take_saml_answer(made_up(), &counts, now).await;
         assert_eq!(taken, Ok(false));
@@ -235,6 +236,7 @@ const PERSON_OF_ACCOUNT: Ask = |store, known| {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
             by_saml: false,
+            signed_by: None,
         };
         let now = OffsetDateTime::now_utc();
         let found = store.person_of_account(login, &account, now).await;
@@ -248,6 +250,7 @@ const PERSON_AT_APP: Ask = |store, known| {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
             by_saml: false,
+            signed_by: None,
         };
         let at = hallkeep_core::AtApp {
             app: known.app,
@@ -289,6 +292,7 @@ const JOIN_BY_ACCOUNT: Ask = |store, known| {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
             by_saml: false,
+            signed_by: None,
         };
         let code = hallkeep_core::ShownCode {
             id: Uuid::now_v7(),

@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Change, NEED_APPROVAL, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
-    host_in,
+    TakenBecause, host_in,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -330,6 +330,16 @@ fn one(change: &Change) -> (String, Option<String>) {
             return (now, (!from.is_empty()).then(|| quoted(from)));
         }
         "certificates" => "The certificates that its answers are taken by",
+        "taken_because" if to == TakenBecause::KeyMayBeKnown.as_str() => {
+            return alone(
+                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again.",
+            );
+        }
+        "taken_because" => {
+            return alone(
+                "That server uses another certificate now. Nobody is signed out by it, and nothing that is signed by one that goes counts from then on. One that stays with the same key goes on counting.",
+            );
+        }
         "address_attribute" => "The attribute that holds an address",
         "name_attribute" => "The attribute that holds a name",
         "issuer" => "What the other server calls itself",

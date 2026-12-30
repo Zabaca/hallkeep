@@ -2,8 +2,8 @@
 //! that is known here.
 
 use hallkeep_core::{
-    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId,
-    OutsideSaml, SamlAnswer, SamlCounts, SamlReturned, SamlWaits,
+    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, MembershipId, OrganizationId,
+    OutsideLoginId, OutsideSaml, SamlAnswer, SamlCounts, SamlReturned, SamlWaits,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -204,22 +204,34 @@ impl OutsideSaml for Store {
             .bind(counts.until.max(now + BEGUN_LASTS))
             .execute(tx.connection())
             .await?;
-            let is_new = new.rows_affected() == 1;
-            if is_new {
+            // Whoever takes a certificate away holds the login, which the row above needs. So it is gone by now, or it goes
+            // after this.
+            let is_there: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM outside_certificates
+                    WHERE organization_id = $1 AND login_id = $2 AND fingerprint::bytea = $3)",
+            )
+            .bind(tx.organization())
+            .bind(login)
+            .bind(counts.certificate.as_slice())
+            .fetch_one(tx.connection())
+            .await?;
+            let is_taken = is_there && new.rows_affected() == 1;
+            if is_taken {
                 sqlx::query(
-                    "UPDATE outside_certificates SET last_signed_at = $4
+                    "UPDATE outside_certificates SET last_signed_at = $4, last_tried_by = $6
                     WHERE organization_id = $1 AND login_id = $2 AND fingerprint::bytea = $3
-                        AND (last_signed_at IS NULL OR last_signed_at < $5)",
+                        AND ($6 IS NOT NULL OR last_signed_at IS NULL OR last_signed_at < $5)",
                 )
                 .bind(tx.organization())
                 .bind(login)
                 .bind(counts.certificate.as_slice())
                 .bind(now)
                 .bind(now - NOTED_AFTER)
+                .bind(counts.tried_by.map(MembershipId::as_uuid))
                 .execute(tx.connection())
                 .await?;
             }
-            Ok((tx.enter(System::SignIn).await?, is_new))
+            Ok((tx.enter(System::SignIn).await?, is_taken))
         })
         .await
     }
@@ -302,6 +314,7 @@ mod tests {
             assertion: [assertion; 32],
             until: now() + Duration::minutes(6),
             certificate: certificate.as_ref().try_into().unwrap(),
+            tried_by: None,
         }
     }
 
@@ -421,7 +434,8 @@ mod tests {
     }
 
     /// Refusal R68: after a change of the login, or once it is off, nobody waits there any more who set off before. A
-    /// certificate more or less is no such change: an answer is read with those of now.
+    /// certificate more or less is no such change, nor is another attribute for the address: an answer is read with those of
+    /// now.
     #[tokio::test]
     async fn a_sign_in_waits_for_as_long_as_its_login_stays_as_it_was() {
         const CERTIFICATE: &str = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
@@ -437,7 +451,7 @@ mod tests {
                 "UPDATE outside_logins SET sign_in = 'https://another.example/'",
                 false,
             ),
-            ("UPDATE outside_logins SET address_in = 'another'", false),
+            ("UPDATE outside_logins SET address_in = 'another'", true),
             ("UPDATE outside_logins SET disabled_at = now()", false),
         ] {
             on(&fixture, id).await;
@@ -565,6 +579,54 @@ mod tests {
             assert_eq!(taken, Ok(true));
             let after = fixture.database.value(signed(a)).await;
             assert_eq!(after != before, moves, "{minutes}");
+        }
+    }
+
+    /// Refusal R69: what was read with a certificate that is gone by now lets nobody in.
+    #[tokio::test]
+    async fn an_answer_by_a_certificate_that_was_taken_away_counts_for_nothing() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let begun = begins(&fixture, a, 1).await;
+        let kept = answer(begun.login, 1, 2);
+        assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+        let gone = "DELETE FROM outside_certificates";
+        fixture.database.run(gone).await;
+        let taken = store.take_saml_answer(kept.value, &counts(7), now()).await;
+        assert_eq!(taken, Ok(false));
+    }
+
+    /// Refusal R69: an admin who tries the login signs with their own certificate, and the time alone would speak for it.
+    #[tokio::test]
+    async fn a_try_says_whose_it_was_until_somebody_signs_in_an_hour_later() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let of = format!("WHERE organization_id = '{}'", a.organization);
+        let whose =
+            format!("SELECT coalesce(last_tried_by::text, '') FROM outside_certificates {of}");
+        let admin = a.admin.membership;
+        for (request, tried_by, minutes, expected) in [
+            (1, None, 0, String::new()),
+            // Somebody signed in a moment ago, and it is written down all the same.
+            (2, Some(admin), 0, admin.to_string()),
+            (3, None, 59, admin.to_string()),
+            (4, None, 61, String::new()),
+        ] {
+            let ago = format!(
+                "UPDATE outside_certificates SET last_signed_at = now() - interval '{minutes} minutes' {of}"
+            );
+            fixture.database.run(ago).await;
+            let begun = begins(&fixture, a, request).await;
+            let kept = answer(begun.login, request, request + 10);
+            assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+            let counted = SamlCounts {
+                tried_by,
+                ..counts(request)
+            };
+            let taken = store.take_saml_answer(kept.value, &counted, now()).await;
+            assert_eq!(taken, Ok(true));
+            let written = fixture.database.value(&whose).await;
+            assert_eq!(written, expected, "{request}");
         }
     }
 

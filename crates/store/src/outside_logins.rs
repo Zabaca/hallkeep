@@ -312,7 +312,6 @@ async fn a_proof_that_names_no_login_counts_for_nothing() {
 
 /// What of a login counts: a change of it ends what the login proved.
 const COUNTS: &[&str] = &[
-    "address_in",
     "client_id",
     "created_at",
     "disabled_at",
@@ -320,21 +319,25 @@ const COUNTS: &[&str] = &[
     "issuer",
     "kind",
     "lets_in",
-    "name_in",
     "only_claim",
     "only_is",
     "organization_id",
     "sign_in",
 ];
 
-/// What of a login does not, with the reason at `outside_login_harmless` in 0078.
+/// What of a login does not, with the reason at `outside_login_harmless` in 0079.
 const HARMLESS: &[&str] = &[
+    "address_in",
     "by_saml",
+    "name_in",
     "sign_in_set_at",
     "sign_in_set_by_agent",
     "sign_in_set_by_membership",
+    "sign_in_set_on_word_of",
     "title",
     "tried_at",
+    "tried_by",
+    "tried_with",
     "turned_on_at",
     "version",
 ];

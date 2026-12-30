@@ -8,7 +8,7 @@ use hallkeep_core::{
     FullySignedIn, Granted, KnownServer, MeansVersion, MembershipId, Named, NobodyCame,
     OrganizationId, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginFailure,
     OutsideLoginId, OutsidePeople, OutsideWay, PersonId, Place, Proven, SignedInBy, UNKNOWN_LASTS,
-    UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
+    UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins, shown_fingerprint,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -429,7 +429,11 @@ impl OutsidePeople for Store {
             if done == Connected::Done {
                 let login = Named { id: login.id, name };
                 let address = address.map(str::to_owned);
-                let event = Event::OutsideLoginConnected { login, address };
+                let event = Event::OutsideLoginConnected {
+                    login,
+                    address,
+                    certificate: account.signed_by.map(|one| shown_fingerprint(&one)),
+                };
                 tx.record(Some(place), None, &event).await?;
             }
             Ok((tx.enter(System::SignIn).await?, done))
@@ -441,6 +445,25 @@ impl OutsidePeople for Store {
         self.as_person(person, |mut tx| async move {
             let accounts = tx.own_accounts().await?;
             Ok((tx, accounts))
+        })
+        .await
+    }
+
+    async fn outside_login_used(
+        &self,
+        login: OutsideLogin,
+        person: PersonId,
+        certificate: [u8; 32],
+    ) -> Result<()> {
+        self.as_person(person, |mut tx| async move {
+            let place = tx.belongs_at(login.organization()).await?;
+            let (mut tx, called) = tx.called(login.organization(), login.id).await?;
+            if let (Some(place), Some(login)) = (place, called) {
+                let certificate = shown_fingerprint(&certificate);
+                let event = Event::OutsideLoginUsed { login, certificate };
+                tx.record(Some(place), None, &event).await?;
+            }
+            Ok((tx, ()))
         })
         .await
     }
@@ -750,6 +773,7 @@ pub(crate) mod tests {
             issuer: ISSUER.to_owned(),
             subject: subject.to_owned(),
             by_saml: false,
+            signed_by: None,
         }
     }
 

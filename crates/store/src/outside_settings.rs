@@ -2,11 +2,12 @@
 //! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn,
+    Acting, Actor, AgentId, AppId, BEGUN_LASTS, BegunTry, Event, Failure, InUse, KeyId, LetsIn,
     MOST_OUTSIDE_LOGINS, Made, Maker, MemberAccount, MembershipId, Mention, Named, NewOutsideLogin,
     NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId,
-    OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret,
-    TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
+    OutsideLoginNoted, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, Role,
+    SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, WAITING_OF_A_PERSON,
+    WhoCameBy, takes_a_known_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,7 +16,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::Called;
+use crate::called::{Called, name_in};
 use crate::error::{Error, Result};
 use crate::organization::expected;
 use crate::scope::{InOrganization, System, Tx};
@@ -105,46 +106,20 @@ impl OutsideLogins for Store {
         version: Option<i64>,
         change: &OutsideLoginChange,
     ) -> Result<OutsideLoginSettings> {
-        self.change(by, NEEDS, |mut tx, own| async move {
-            // Whoever turns it on at this moment turns it on as it is before this or after it, and knows which.
-            sqlx::query(
-                "SELECT FROM outside_logins WHERE organization_id = $1 AND id = $2 FOR UPDATE",
-            )
-            .bind(tx.organization())
-            .bind(login.as_uuid())
-            .execute(tx.connection())
-            .await?;
-            let mut is = tx.outside_login(login).await?;
-            expected(version, is.version)?;
-            if let (Some(server), Some(all)) = (is.kind.saml(), &change.saml.certificates)
-                && server.lacks(all)
-            {
-                return Err(Failure::VersionOld(is.version).into());
-            }
-            let was = named(&is);
-            let changes = is.apply(change)?;
-            if is.on && change.secret.is_some() {
-                tx.takes_an_owner(by, own.role())?;
-            }
-            if changes.is_empty() {
-                return Ok((tx, is));
-            }
-            if could_bring_in_another(&changes) {
-                let now = OffsetDateTime::now_utc();
-                let let_in = tx.who_came_by(login, now).await?.counts;
-                if let_in.people > 0 || let_in.agents > 0 {
-                    return Err(OutsideLoginFailure::IsConnected.into());
-                }
-            }
-            tx.save_outside_login(by.actor(), &is, change).await?;
-            let event = Event::OutsideLoginChanged {
-                login: was,
-                changes,
-                set_up: (&is).into(),
-            };
-            tx.record(by.actor(), &event).await?;
-            let is = tx.outside_login(login).await?;
-            Ok((tx, is))
+        // What somebody else may sign with goes before every change that waits.
+        if change.saml.taken_because.is_some() {
+            return self
+                .take_away(by, NEEDS, |tx, own| async move {
+                    let changed = tx.change_login(by, own.role(), login, version, change);
+                    let (tx, is) = changed.await?;
+                    // The login has another edition then, against which what it proved is held.
+                    Ok((tx, is, Ended::by_the_database()))
+                })
+                .await;
+        }
+        self.change(by, NEEDS, |tx, own| async move {
+            tx.change_login(by, own.role(), login, version, change)
+                .await
         })
         .await
     }
@@ -271,17 +246,21 @@ impl OutsideLogins for Store {
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
+        signed: Option<[u8; 32]>,
         now: OffsetDateTime,
     ) -> Result<bool> {
         self.change(by, NEEDS, |mut tx, _| async move {
+            let (member, _) = who(by.actor());
             let title: Option<Called> = sqlx::query_scalar(
-                "UPDATE outside_logins SET tried_at = $4
+                "UPDATE outside_logins SET tried_at = $4, tried_by = $5, tried_with = $6
                 WHERE organization_id = $1 AND id = $2 AND version = $3 RETURNING title::text",
             )
             .bind(tx.organization())
             .bind(login.as_uuid())
             .bind(version)
             .bind(now)
+            .bind(member)
+            .bind(signed.map(|signed| signed.to_vec()))
             .fetch_optional(tx.connection())
             .await?;
             let Some(Called(name)) = title else {
@@ -366,6 +345,17 @@ fn who(by: Actor) -> (Option<Uuid>, Option<Uuid>) {
     }
 }
 
+/// A member by the two columns that name one, or None where there is none.
+fn member(row: &PgRow, id: &str, name: &str) -> Result<Option<Named<MembershipId>>> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>(id)? else {
+        return Ok(None);
+    };
+    Ok(Some(Named {
+        id: MembershipId::from_uuid(id),
+        name: name_in(row, name)?,
+    }))
+}
+
 /// Another login that leads to the same server is nothing that a program can know beforehand.
 fn same_server(why: sqlx::Error) -> Error {
     let is_there = why.as_database_error().and_then(|why| why.constraint())
@@ -427,6 +417,91 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
 }
 
 impl Tx<InOrganization> {
+    async fn change_login(
+        mut self,
+        by: &Acting,
+        role: Role,
+        login: OutsideLoginId,
+        version: Option<i64>,
+        change: &OutsideLoginChange,
+    ) -> Result<(Self, OutsideLoginSettings)> {
+        // Whoever turns it on at this moment turns it on as it is before this or after it, and knows which.
+        sqlx::query("SELECT FROM outside_logins WHERE organization_id = $1 AND id = $2 FOR UPDATE")
+            .bind(self.organization())
+            .bind(login.as_uuid())
+            .execute(self.connection())
+            .await?;
+        let mut is = self.outside_login(login).await?;
+        expected(version, is.version)?;
+        if let (Some(server), Some(all)) = (is.kind.saml(), &change.saml.certificates)
+            && server.lacks(all)
+        {
+            return Err(Failure::VersionOld(is.version).into());
+        }
+        let was = named(&is);
+        // One that is on is in use whoever is connected.
+        let is_connected = change.saml != TheirSamlChange::default()
+            && !is.on
+            && self.is_somebody_connected(login).await?;
+        let changes = is.apply_in_use(change, is_connected)?;
+        let set_up = OutsideLoginNoted::after(&is, &changes, is_connected);
+        if InUse::of(&changes, &set_up).is_some_and(InUse::takes_an_owner) {
+            self.takes_an_owner(by, role)?;
+        }
+        if changes.is_empty() {
+            return Ok((self, is));
+        }
+        self.save_outside_login(by.actor(), &is, change).await?;
+        if is.on && takes_a_known_key(&changes) {
+            self.new_edition(login).await?;
+        }
+        let event = Event::OutsideLoginChanged {
+            login: was,
+            changes,
+            set_up,
+        };
+        self.record(by.actor(), &event).await?;
+        let is = self.outside_login(login).await?;
+        Ok((self, is))
+    }
+
+    /// Whether somebody comes in by it once it is on, or goes on who was let in by it.
+    async fn is_somebody_connected(&mut self, login: OutsideLoginId) -> Result<bool> {
+        let came = self.who_came_by(login, OffsetDateTime::now_utc()).await?;
+        Ok(came.counts.people > 0 || came.counts.agents > 0)
+    }
+
+    /// Whoever came in by it does so again, as after a change of the login itself.
+    async fn new_edition(&mut self, login: OutsideLoginId) -> Result<()> {
+        for sql in [
+            "DELETE FROM outside_editions WHERE organization_id = $1 AND login_id = $2",
+            "INSERT INTO outside_editions (organization_id, login_id) VALUES ($1, $2)",
+        ] {
+            let done = sqlx::query(sql).bind(self.organization());
+            let done = done.bind(login.as_uuid());
+            done.execute(self.connection()).await?;
+        }
+        Ok(())
+    }
+
+    /// On whose word an agent does this: whoever said yes to it, or otherwise whoever its key goes back to. The log
+    /// has the same, and lets it go one day.
+    async fn on_word_of(&mut self, by: Actor) -> Result<Option<Uuid>> {
+        match (by, self.watched.allowed_by()) {
+            (Actor::Agent(_), Some(Actor::Person(member))) => Ok(Some(member.as_uuid())),
+            (Actor::Agent(_), None) => {
+                let word = sqlx::query_scalar(
+                    "SELECT coalesce(made_by_membership, goes_back_to) FROM keys
+                    WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(self.organization())
+                .bind(self.word.key.map(KeyId::as_uuid));
+                Ok(word.fetch_optional(self.connection()).await?.flatten())
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) async fn outside_login(
         &mut self,
         login: OutsideLoginId,
@@ -453,9 +528,12 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         let rows = sqlx::query(
-            "SELECT login_id, certificate, fingerprint::bytea, key_hash::bytea, ends_at, added_at, last_signed_at
-            FROM outside_certificates WHERE organization_id = $1 AND login_id = ANY ($2)
-            ORDER BY added_at, fingerprint",
+            "SELECT c.login_id, c.certificate, c.fingerprint::bytea, c.key_hash::bytea, c.ends_at, c.added_at,
+                c.last_signed_at, c.last_tried_by, t.name::text AS tried_name
+            FROM outside_certificates c
+            LEFT JOIN memberships t ON t.organization_id = c.organization_id AND t.id = c.last_tried_by
+            WHERE c.organization_id = $1 AND c.login_id = ANY ($2)
+            ORDER BY c.added_at, c.fingerprint",
         )
         .bind(self.organization())
         .bind(by_saml)
@@ -474,6 +552,7 @@ impl Tx<InOrganization> {
                 ends_at: row.try_get("ends_at")?,
                 added_at: row.try_get("added_at")?,
                 last_signed_at: row.try_get("last_signed_at")?,
+                last_tried_by: member(&row, "last_tried_by", "tried_name")?,
             });
         }
         Ok(())
@@ -496,12 +575,12 @@ impl Tx<InOrganization> {
         .bind(fingerprints)
         .execute(self.connection())
         .await?;
-        let (member, agent) = who(by);
+        let ((member, agent), word) = (who(by), self.on_word_of(by).await?);
         for one in all.iter().filter(|one| one.added_at.is_none()) {
             sqlx::query(
                 "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
-                    added_by_membership, added_by_agent)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                    added_by_membership, added_by_agent, added_on_word_of)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(self.organization())
             .bind(login.as_uuid())
@@ -510,6 +589,7 @@ impl Tx<InOrganization> {
             .bind(one.ends_at)
             .bind(member)
             .bind(agent)
+            .bind(word)
             .execute(self.connection())
             .await?;
         }
@@ -542,13 +622,15 @@ impl Tx<InOrganization> {
     ) -> Result<()> {
         let only = login.only.as_ref();
         let saml = login.kind.saml();
-        let (member, agent) = who(by);
+        let ((member, agent), word) = (who(by), self.on_word_of(by).await?);
         sqlx::query(
             "UPDATE outside_logins SET title = $3, client_id = $4, only_claim = $5, only_is = $6,
                 lets_in = $7, issuer = $8, sign_in = $9, address_in = $10, name_in = $11,
                 sign_in_set_by_membership =
                     CASE WHEN sign_in IS DISTINCT FROM $9 THEN $12 ELSE sign_in_set_by_membership END,
                 sign_in_set_by_agent = CASE WHEN sign_in IS DISTINCT FROM $9 THEN $13 ELSE sign_in_set_by_agent END,
+                sign_in_set_on_word_of =
+                    CASE WHEN sign_in IS DISTINCT FROM $9 THEN $14 ELSE sign_in_set_on_word_of END,
                 version = version + 1
             WHERE organization_id = $1 AND id = $2",
         )
@@ -565,6 +647,7 @@ impl Tx<InOrganization> {
         .bind(saml.and_then(|server| server.name_in.as_ref()))
         .bind(member)
         .bind(agent)
+        .bind(word)
         .execute(self.connection())
         .await
         .map_err(same_server)?;
@@ -601,9 +684,35 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     };
     let done = store.change_outside_login(by, new.id, None, &change).await;
     walk.did("change_outside_login", done).await;
+    // Also there when none could be made.
+    let saml = OutsideLoginId::new();
+    let there = format!(
+        "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in, disabled_at)
+            VALUES ('{saml}', '{0}', 'saml', 'Northwind', 'urn:{saml}', 'https://sso.example.com/in', now());
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+            VALUES ('{0}', '{saml}', 'one', sha256('one'::bytea), now())",
+        walk.side.organization
+    );
+    walk.prepare(there).await;
+    let change = OutsideLoginChange {
+        saml: TheirSamlChange {
+            certificates: Some(Vec::new()),
+            taken_because: Some(hallkeep_core::TakenBecause::KeyMayBeKnown),
+            ..TheirSamlChange::default()
+        },
+        ..OutsideLoginChange::default()
+    };
+    let done = store.change_outside_login(by, saml, None, &change).await;
+    walk.did("change_outside_login takes_a_certificate", done)
+        .await;
     let is = store.outside_logins(by).await;
-    let version = is.map_or(0, |is| is.last().map_or(0, |login| login.version));
-    let done = store.outside_login_tried(by, new.id, version, now).await;
+    let version = is
+        .ok()
+        .and_then(|is| Some(is.iter().find(|one| one.id == new.id)?.version));
+    let version = version.unwrap_or_default();
+    let done = store
+        .outside_login_tried(by, new.id, version, None, now)
+        .await;
     walk.did("outside_login_tried", done).await;
     // One that is there also when none could be made.
     let there = walk.side.outside.id;
@@ -722,7 +831,7 @@ mod tests {
         assert_eq!(changed.lets_in, LetsIn::Everybody);
         assert!(
             store
-                .outside_login_tried(&by, new.id, changed.version, now)
+                .outside_login_tried(&by, new.id, changed.version, None, now)
                 .await
                 .unwrap()
         );
@@ -733,7 +842,7 @@ mod tests {
         assert_eq!(old, Err(Failure::VersionOld(changed.version).into()));
     }
 
-    fn certificate(of: u8) -> TheirCertificate {
+    pub(super) fn certificate(of: u8) -> TheirCertificate {
         TheirCertificate {
             der: vec![of],
             fingerprint: digest(&SHA256, &[of]).as_ref().try_into().unwrap(),
@@ -741,6 +850,7 @@ mod tests {
             ends_at: datetime!(2031-02-09 12:00 UTC),
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         }
     }
 
@@ -757,7 +867,7 @@ mod tests {
             sign_in: Some("https://sso.northwind.example/in".to_owned()),
             certificates: Some(vec![certificate(1), certificate(2)]),
             address_in: Some(Some("mail".to_owned())),
-            name_in: None,
+            ..TheirSamlChange::default()
         }
     }
 
@@ -905,55 +1015,6 @@ mod tests {
         assert!(added.await.is_ok());
     }
 
-    /// Whoever adds a certificate could come in as whoever is connected, so nobody does, on or off.
-    #[tokio::test]
-    async fn what_a_connected_person_is_known_by_stays_as_it_is() {
-        let fixture = Fixture::create().await;
-        let store = &fixture.store;
-        let (of, person) = (fixture.a.organization, fixture.a.member.person.as_uuid());
-        let by = inside(store, &fixture.a, &fixture.a.admin).await;
-        let all = store.outside_logins(&by).await.unwrap();
-        let login = all.iter().find(|login| login.kind.saml().is_some());
-        let id = login.unwrap().id;
-        let connected = format!(
-            "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
-            VALUES (gen_random_uuid(), '{of}', '{person}', '{id}', 'https://sso.example.com/metadata', 'a', now(), true)"
-        );
-        fixture.database.run(connected).await;
-        let change = async |saml| {
-            let changed = store
-                .change_outside_login(&by, id, None, &by_saml(saml))
-                .await;
-            changed.map(|login| login.id)
-        };
-        let certificates = |all: Vec<TheirCertificate>| TheirSamlChange {
-            certificates: Some(all),
-            ..TheirSamlChange::default()
-        };
-        let sign_in = TheirSamlChange {
-            sign_in: Some("https://evil.example.com/in".to_owned()),
-            ..TheirSamlChange::default()
-        };
-        let is_connected = OutsideLoginFailure::IsConnected;
-        for (change_of, saml) in [
-            ("one more", certificates(vec![certificate(1)])),
-            ("none", certificates(Vec::new())),
-            ("the address", sign_in),
-        ] {
-            assert_eq!(change(saml).await, failed(is_connected), "{change_of}");
-        }
-        let name = TheirSamlChange {
-            name_in: Some(Some("cn".to_owned())),
-            ..TheirSamlChange::default()
-        };
-        assert_eq!(change(name).await, Ok(id));
-        fixture
-            .database
-            .run("DELETE FROM outside_people WHERE by_saml")
-            .await;
-        assert_eq!(change(certificates(vec![certificate(1)])).await, Ok(id));
-    }
-
     /// An admin adds a certificate while somebody turns the login on: one of the two is refused, whichever is first,
     /// so that nobody turns on what they did not see.
     #[tokio::test]
@@ -1012,7 +1073,7 @@ mod tests {
         };
         let adds = store.change_outside_login(&by, login.id, None, &two);
         let (added, ()) = tokio::join!(adds, commits);
-        assert_eq!(added, failed(OutsideLoginFailure::IsOn));
+        assert_eq!(added, failed(OutsideLoginFailure::ByOwner));
         let is = store.outside_logins(&by).await.unwrap();
         let is = is.iter().find(|one| one.id == login.id).unwrap();
         assert!(is.on);
@@ -1081,7 +1142,7 @@ mod tests {
                 .version;
             assert!(
                 store
-                    .outside_login_tried(&by, id, version, now)
+                    .outside_login_tried(&by, id, version, None, now)
                     .await
                     .unwrap()
             );
@@ -1091,7 +1152,7 @@ mod tests {
                 .unwrap();
             assert_eq!(is.tried_at.is_some(), still, "{change:?}");
             // Whoever set off before the change and comes back after it tried another login.
-            let late = store.outside_login_tried(&by, id, version, now).await;
+            let late = store.outside_login_tried(&by, id, version, None, now).await;
             assert_eq!(late, Ok(false), "{change:?}");
         }
         // The switch by which part 2 turns it on leaves the word standing.
@@ -1103,7 +1164,7 @@ mod tests {
             .unwrap()
             .version;
         store
-            .outside_login_tried(&by, id, version, now)
+            .outside_login_tried(&by, id, version, None, now)
             .await
             .unwrap();
         let switch = format!("UPDATE outside_logins SET disabled_at = NULL WHERE id = '{id}'");
@@ -1188,7 +1249,9 @@ mod tests {
         let refused = NotAllowed::Permission;
         let found = store.outside_login_to_try(&member, new.id).await;
         assert_eq!(found, Err(refused.into()));
-        let tried = store.outside_login_tried(&member, new.id, 0, now).await;
+        let tried = store
+            .outside_login_tried(&member, new.id, 0, None, now)
+            .await;
         assert_eq!(tried, Err(refused.into()));
         let added = store.add_outside_login(&member, &google(), None, now).await;
         assert_eq!(added, Err(refused.into()));

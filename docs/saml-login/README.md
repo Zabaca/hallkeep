@@ -49,10 +49,10 @@ jq '{issuer, sign_in_host, certificates: [.certificates[] | {fingerprint, ends_a
 This saves nothing yet. Look at it: is `sign_in_host` where your people type their password? Then save it, with the `id` from step 1:
 
 ```sh
-jq '{issuer, saml: {sign_in_address, certificates: [.certificates[].pem]}}' theirs.json | api -X PATCH "$logins/ID" -d @- | jq .notes
+jq '{issuer, saml: {sign_in_address, certificates: [.certificates[].pem]}}' theirs.json | api -X PATCH "$logins/ID" -d @- | jq '.notes // .'
 ```
 
-`notes` says what is still to be done. What the server calls itself (`issuer`) is set once. If it was wrong, add another login and remove this one.
+`notes` says what is still to be done. An answer without them says why nothing was saved. What the server calls itself (`issuer`) is set once. If it was wrong, add another login and remove this one.
 
 **5. Try it.** `try_address`, which `api "$logins/ID"` shows, is a page for an owner or an admin. They go to the other server and back with an account of their own. A try signs nobody in. It says who came, by which id, and which certificate signed, or what does not fit and who can mend it.
 
@@ -71,7 +71,36 @@ What is changed has to be tried again.
 - **The assertion or the whole answer has to be signed,** with SHA-256 or better. Either is enough. SHA-1 is refused.
 - **People begin at Hallkeep.** Whoever clicks a tile on the other server's own page reads "One more step", goes on from there, and is in without typing anything again. An answer that nobody asked for signs nobody in, since anybody could have sent it.
 - **How long somebody stays signed in is for Hallkeep's rules to say.** What the other server says of it (`SessionNotOnOrAfter`) is passed over.
-- **A new certificate** has to be here before the server signs with it. Both can be set at the same time.
+- **A new certificate** has to be here before the server signs with it, beside the old one: see below.
+
+## When the server gets a new certificate
+
+Sixty days before the last certificate ends, Home says so. Sign-ins go on after that day: what counts is whether you still trust the certificate.
+
+**1. Give Hallkeep the new one beside the old one.** Read their metadata into `theirs.json` as in step 4. **What you save is the whole list:** the metadata can name the new certificate alone, and the server signs with the old one until it changes over. So send both, those that are here by their fingerprints:
+
+```sh
+api "$logins/ID" > login.json
+jq --slurpfile login login.json '{saml: {certificates: ([$login[0].saml.certificates[].fingerprint] + [.certificates[].pem])}}' theirs.json | api -X PATCH "$logins/ID" -d @- | jq '.notes // .'
+```
+
+Nobody is signed out by it. While people sign in by the login, or somebody is connected to it, this is an owner's word. With a key the answer is `waits_for_approval`, and an owner says yes on Home. Nobody can try the new certificate before the server uses it, so compare its fingerprint with the one that the server shows.
+
+**2. Have the server sign with the new one,** and sign in once. `last_signed_at` of the new one then has a time.
+
+**3. Take the old one away,** and say why:
+
+```sh
+api "$logins/ID" > login.json
+jq '{saml: {certificates: [.saml.certificates[].fingerprint | select(. != "THE OLD FINGERPRINT")], taken_because: "replaced"}}' login.json | api -X PATCH "$logins/ID" -d @- | jq '.notes // .'
+```
+
+| `taken_because` | What it does |
+|---|---|
+| `replaced` | The server uses another one now. Nobody is signed out. Nothing that the old one signs counts from then on |
+| `key_may_be_known` | Somebody else may have its key. Every certificate with that key goes, and everybody who came in by the login signs in again. Then look at `api "$logins/ID/let-in"`: whom it let in, and which agents go on |
+
+**If the server itself may have been broken into,** turn the login off first (`api -X POST "$logins/ID/turn-off" -d '{}'`), and look into it then.
 
 ## Entra ID
 
