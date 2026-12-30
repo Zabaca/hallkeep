@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
+use crate::outside_logins::WITHOUT_A_SECOND_STEP;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, an_id, page, search};
@@ -1533,8 +1534,18 @@ impl From<OrganizationFailure> for Problem {
                 Code::RulesShutOutOwners,
                 "No owner who counts here has what these rules want. One who joined or came back within the last seven days does not count yet, unless they send this themselves, signed in, or are the first owner of an organization that is as new. Nothing was changed.",
                 format!(
-                    "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. {AN_OWNER_CAN_SAY_SO} Then send this again."
+                    "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count: it is not theirs, and with its server away nobody would come in, so leave another method beside it. {AN_OWNER_CAN_SAY_SO} Then send this again."
                 ),
+            ),
+            OrganizationFailure::SecondStepWithOutside => Self::new(
+                Code::OutsideLoginSecondStep,
+                "People sign in by an outside login, and nobody is asked for a second step who comes by it. So these rules would promise what does not hold. Nothing was changed.",
+                format!("{WITHOUT_A_SECOND_STEP} Or turn the login off first."),
+            ),
+            OrganizationFailure::OutsideStillOn => Self::new(
+                Code::OutsideLoginIsOn,
+                "An outside login is on, and its button would lead to a page that lets nobody in. Nothing was changed.",
+                "Leave \"outside_login\" among the methods. To have nobody come by it any more, turn it off with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\": the rules follow by themselves.",
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
                 Code::LogShortenedByOwner,

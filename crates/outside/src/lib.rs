@@ -80,4 +80,4 @@ pub use said::{
     Said, TheirAddress,
 };
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Secret, Sends};
-pub use words::{WHOEVER_RUNS_IT, found_at, they_learn, who_could_come};
+pub use words::{WHOEVER_RUNS_IT, found_at, they_learn, who_could_come, who_joins};

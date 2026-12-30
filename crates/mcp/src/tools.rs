@@ -609,7 +609,9 @@ fn rules(rules: &Value) -> Value {
         ways.push_str(" A code by email reaches nobody without a mail server.");
     }
     if has("outside_login") {
-        ways.push_str(" Nobody can sign in with an outside login yet: there is no page for it.");
+        ways.push_str(
+            " By an outside login comes in whoever has connected an account to one that is on.",
+        );
     }
     json!({
         "ways_to_sign_in": shown(rules, "/methods", |method| own(text(method, ""))),

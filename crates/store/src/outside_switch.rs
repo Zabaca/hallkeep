@@ -1,13 +1,13 @@
-//! Turning an organization's outside login off, and what it let in (ticket 44, part 2b, refusals R51 and R60). Nothing
-//! here turns one on.
+//! Turning an organization's outside login off and on, and what it let in (ticket 44, part 2b, refusals R51 and R60).
 //!
 //! Off comes first: the server on the other side may be somebody else's by now. So nothing is counted before it, and
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
     Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, MembershipId, Method, Named, NotAllowed,
-    OutsideLetIn, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, PersonId,
-    Ref, Rules, RulesChange, Through, Weighing, WhoCameBy,
+    OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure, OutsideLoginId,
+    OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange, Through, Weighing,
+    WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -16,6 +16,8 @@ use uuid::Uuid;
 use crate::Store;
 use crate::called::Called;
 use crate::error::Result;
+use crate::leave_dates::set_by;
+use crate::organization::expected;
 use crate::outside_settings::named;
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::Ended;
@@ -34,7 +36,37 @@ const CONNECTED: &str = "WITH connected AS MATERIALIZED (
         count(*) FILTER (WHERE NOT lately AND NOT said) OVER () AS not_said
     FROM connected WHERE since IS NOT NULL ORDER BY since DESC, id LIMIT $4";
 
+/// Who last set a login up, and who tried it since. Both kinds of entry are few, so all of them are looked through.
+const BY_WHOM: &str = "SELECT DISTINCT ON (tried) kind = 'outside_login_tried' AS tried,
+        CASE actor WHEN 'person' THEN actor_id END AS member,
+        CASE actor WHEN 'agent' THEN actor_id END AS agent, actor_name::text AS name
+    FROM audit_log WHERE organization_id = $1 AND details->'login'->>'id' = $2::text
+        AND (kind IN ('outside_login_added', 'outside_login_tried') OR kind = 'outside_login_changed' AND EXISTS (
+            SELECT FROM jsonb_array_elements(details->'changes') c WHERE c->>'field' <> 'title'))
+    ORDER BY tried, at DESC, id DESC";
+
 impl Store {
+    pub(crate) async fn turn_on(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+        version: i64,
+    ) -> Result<OutsideLoginSettings> {
+        let permission = Permission::ChangeOrganization;
+        // The rules change with it, and that goes past those who wait.
+        self.take_away(by, permission, |mut tx, own| async move {
+            let is = tx.outside_login(login).await?;
+            tx.takes_an_owner(by, own.role())?;
+            expected(Some(version), is.version)?;
+            if !is.on {
+                tx.turn_on(by, is).await?;
+            }
+            let is = tx.outside_login(login).await?;
+            Ok((tx, is, Ended::no_access()))
+        })
+        .await
+    }
+
     pub(crate) async fn turn_off(
         &self,
         by: &Acting,
@@ -80,6 +112,130 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
+    /// Whoever runs the other server can come in as an owner, so it takes one, signed in. An agent waits for one:
+    /// see [`Event::always_waits`].
+    pub(crate) fn takes_an_owner(&self, by: &Acting, role: Role) -> Result<()> {
+        let is_there = matches!(by.through(), Through::Session { .. }) && role == Role::Owner;
+        if is_there || self.is_of_an_agent() {
+            Ok(())
+        } else {
+            Err(OutsideLoginFailure::ByOwner.into())
+        }
+    }
+
+    async fn turn_on(&mut self, by: &Acting, is: OutsideLoginSettings) -> Result<()> {
+        if let Some(why) = is.keeps_off() {
+            return Err(why.into());
+        }
+        let was = self.rules(None).await?.rules;
+        // Rules that cannot be read are refused by this as well.
+        let (then, changes) = was.changed(&was.with_outside().unwrap_or_default())?;
+        if then.second_step {
+            return Err(OutsideLoginFailure::SecondStep.into());
+        }
+        sqlx::query(
+            "UPDATE outside_logins SET disabled_at = NULL, version = version + 1
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(is.id.as_uuid())
+        .execute(self.connection())
+        .await?;
+        let before = match is.tried_at {
+            Some(tried_at) if self.is_of_an_agent() => {
+                Some(Box::new(self.before(is.id, tried_at, &then).await?))
+            }
+            _ => None,
+        };
+        let event = Event::OutsideLoginTurnedOn {
+            login: named(&is),
+            set_up: (&OutsideLoginSettings { on: true, ..is }).into(),
+            before,
+        };
+        self.record(by.actor(), &event).await?;
+        if !changes.is_empty() {
+            self.save_rules(&then).await?;
+            self.record(by.actor(), &Event::SignInRulesChanged { changes })
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// What whoever says yes reads beside what it is. The owners who are connected already are counted and not named:
+    /// what else somebody has to sign in with is theirs (ticket 24).
+    async fn before(
+        &mut self,
+        login: OutsideLoginId,
+        tried_at: OffsetDateTime,
+        then: &Rules,
+    ) -> Result<OutsideBefore> {
+        let by_whom = sqlx::query(BY_WHOM)
+            .bind(self.organization())
+            .bind(login.as_uuid())
+            .fetch_all(self.connection())
+            .await?;
+        let (mut set_up_by, mut tried_by) = (None, None);
+        for row in by_whom {
+            let name: Option<Called> = row.try_get("name")?;
+            let name = name.map(|Called(name)| name);
+            let by = set_by(row.try_get("member")?, row.try_get("agent")?, name);
+            if row.try_get("tried")? {
+                tried_by = Some(by);
+            } else {
+                set_up_by = Some(by);
+            }
+        }
+        let mut owners = OutsideLetIn::default();
+        for (owner, since) in self.owners_since(None).await? {
+            let logins = self.comes_by(owner).await?;
+            if !logins.contains(&login.as_uuid()) {
+                continue;
+            }
+            owners.people += 1;
+            if since > OffsetDateTime::now_utc() - JOINED_LATELY {
+                owners.joined_lately += 1;
+            } else if !self.has_said_address(owner).await? {
+                owners.address_not_said += 1;
+            } else if logins.len() == 1 && !self.has_means(owner, then).await? {
+                owners.no_way += 1;
+            }
+        }
+        Ok(OutsideBefore {
+            set_up_by,
+            tried_by,
+            tried_at,
+            owners: Some(owners),
+        })
+    }
+
+    /// Refuses rules that become such as no login goes with that is on: nobody who comes by one is asked for a second
+    /// step, and where they take none its button leads nowhere.
+    pub(crate) async fn go_with_outside(&mut self, was: &Rules, rules: &Rules) -> Result<()> {
+        let takes = |rules: &Rules| rules.methods.contains(&Method::OutsideLogin);
+        let why = if rules.second_step && !was.second_step {
+            OrganizationFailure::SecondStepWithOutside
+        } else if takes(was) && !takes(rules) {
+            OrganizationFailure::OutsideStillOn
+        } else {
+            return Ok(());
+        };
+        if self.is_one_on(None).await? {
+            return Err(why.into());
+        }
+        Ok(())
+    }
+
+    /// Whether one that is not this one is on.
+    async fn is_one_on(&mut self, but: Option<OutsideLoginId>) -> Result<bool> {
+        let another = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM outside_logins
+                WHERE organization_id = $1 AND id IS DISTINCT FROM $2 AND disabled_at IS NULL)",
+        )
+        .bind(self.organization())
+        .bind(but.map(OutsideLoginId::as_uuid));
+        Ok(another.fetch_one(self.connection()).await?)
+    }
+
     async fn turn_off(
         &mut self,
         by: &Acting,
@@ -126,14 +282,7 @@ impl Tx<InOrganization> {
         login: OutsideLoginId,
     ) -> Result<(Rules, Option<RulesChange>)> {
         let rules = self.rules(None).await?.rules;
-        let another: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM outside_logins
-                WHERE organization_id = $1 AND id <> $2 AND disabled_at IS NULL)",
-        )
-        .bind(self.organization())
-        .bind(login.as_uuid())
-        .fetch_one(self.connection())
-        .await?;
+        let another = self.is_one_on(Some(login)).await?;
         let change = (!another).then(|| rules.without_outside()).flatten();
         Ok((rules, change))
     }
@@ -260,9 +409,12 @@ impl Tx<InOrganization> {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        ApprovalFailure, Approvals, Asked, Failure, OnlyIf, OutsideLogin, OutsideLoginChange,
-        OutsideLoginNoted, OutsideLogins, Over, Risk, Role, Yes,
+        ApprovalFailure, Approvals, Asked, Failure, Maker, OnlyIf, OrganizationFailure,
+        Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginNoted, OutsideLogins, Over,
+        Risk, SealedOutsideSecret, Yes,
     };
+
+    use sqlx::Executor;
 
     use super::*;
     use crate::approvals::{to_ask, waits};
@@ -331,6 +483,19 @@ pub(crate) mod tests {
             member.person.as_uuid()
         );
         fixture.database.run(sql).await;
+    }
+
+    /// The version that whoever turns it on has to have read.
+    async fn version(fixture: &Fixture, login: OutsideLoginId) -> i64 {
+        let is = format!("SELECT version::text FROM outside_logins WHERE id = '{login}'");
+        fixture.database.value(is).await.parse().unwrap()
+    }
+
+    /// As whoever has just read it.
+    async fn turns_on(fixture: &Fixture, by: &Acting, login: OutsideLoginId) -> Result<bool> {
+        let is = version(fixture, login).await;
+        let on = fixture.store.turn_on_outside_login(by, login, is).await;
+        on.map(|is| is.on)
     }
 
     /// What is on, what the rules take, and what the log has of both.
@@ -759,5 +924,352 @@ pub(crate) mod tests {
         assert_eq!(remove().await, Ok::<_, Error>(()));
         let kept = "SELECT count(*) FROM outside_people WHERE login_id IS NULL";
         assert_eq!(number(&fixture, kept).await, 1);
+    }
+
+    /// Tried a moment ago, with all that it takes, and off.
+    async fn ready(fixture: &Fixture, login: OutsideLoginId) {
+        let sql = format!(
+            "UPDATE outside_logins SET client_id = 'hallkeep', disabled_at = now() WHERE id = '{login}';
+            INSERT INTO outside_secrets (organization_id, login_id, sealed)
+                SELECT organization_id, id, 'sealed' FROM outside_logins WHERE id = '{login}'
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE id = '{login}'"
+        );
+        fixture.database.run(sql).await;
+        rules(fixture, r#"["passkey"], "second_step": false"#).await;
+    }
+
+    const BY_AN_OWNER: OutsideLoginFailure = OutsideLoginFailure::ByOwner;
+
+    /// Refusal R60: whoever runs the other server comes in as anybody who is connected. So it is the word of an owner
+    /// who has just shown something of their own, and of nobody else, and the rules take it from then on.
+    #[tokio::test]
+    async fn on_is_the_word_of_an_owner_who_is_there() {
+        let fixture = begin().await;
+        let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+        ready(&fixture, login).await;
+        let on = async |by: &Acting| turns_on(&fixture, by, login).await;
+        let off = r#"0 on, ["passkey"] false,"#;
+        let by = inside(store, a, &a.admin).await;
+        for by in [&by, &Acting::operator(a.organization)] {
+            assert_eq!(on(by).await, failed(BY_AN_OWNER));
+        }
+        let member = inside(store, a, &a.member).await;
+        assert_eq!(on(&member).await, Err(NotAllowed::Permission.into()));
+        make_owner(&fixture, a, &a.admin).await;
+        let by = inside(store, a, &a.admin).await;
+        // By a sign-in from before, and by an outside login alone, which says what to do instead.
+        let shown_at = async |how: &str| {
+            let sql = format!(
+                "SET session_replication_role = replica;
+                UPDATE session_proofs SET {how} WHERE session_id = '{}'",
+                a.admin.session.as_uuid()
+            );
+            fixture.database.run(sql).await;
+        };
+        shown_at("proven_at = now() - interval '16 minutes'").await;
+        assert_eq!(on(&by).await, Err(ApprovalFailure::SignInAgain.into()));
+        assert!(state(&fixture, a).await.starts_with(off));
+        shown_at("proven_at = now()").await;
+        assert_eq!(on(&by).await, Ok(true));
+        let is = state(&fixture, a).await;
+        assert!(
+            is.starts_with(r#"1 on, ["passkey", "outside_login"] false,"#),
+            "{is}"
+        );
+        assert_eq!(
+            on(&by).await,
+            Ok(true),
+            "what is on stays on without a word"
+        );
+        let entries = "SELECT string_agg(kind, ' ' ORDER BY id) FROM audit_log
+            WHERE kind IN ('outside_login_turned_on', 'sign_in_rules_changed')";
+        assert_eq!(
+            fixture.database.value(entries).await,
+            "outside_login_turned_on sign_in_rules_changed"
+        );
+        // Nobody else's.
+        let not_there = turns_on(&fixture, &by, fixture.b.outside.id);
+        assert_eq!(not_there.await, failed(OutsideLoginFailure::NotThere));
+    }
+
+    /// Refusal R60: not as nobody has tried it, nor under a name from before that is another's, nor where the rules
+    /// promise a second step. While it is on, nobody asks for one, nor takes the login out of the rules beside it.
+    #[tokio::test]
+    async fn what_does_not_fit_keeps_it_off_and_nothing_comes_to_fit_less() {
+        let fixture = begin().await;
+        let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+        ready(&fixture, login).await;
+        make_owner(&fixture, a, &a.admin).await;
+        let by = inside(store, a, &a.admin).await;
+        let on = async || turns_on(&fixture, &by, login).await;
+        let change = async |sql: &str| {
+            fixture.database.run(format!("UPDATE {sql}")).await;
+        };
+        change("outside_logins SET client_id = 'another' WHERE NOT by_saml").await;
+        assert_eq!(on().await, failed(OutsideLoginFailure::NotTried));
+        // As a login of another server that was called so before there was a rule for it.
+        let another = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET kind = 'open_id', issuer = 'https://login.example.com', tried_at = now()
+            WHERE id = '{login}'"
+        );
+        fixture.database.run(another).await;
+        assert_eq!(on().await, failed(OutsideLoginFailure::NameOfAnother));
+        change("outside_logins SET title = 'Work'").await;
+        change(r#"organizations SET rules = '{"methods": ["passkey"], "second_step": true}'"#)
+            .await;
+        assert_eq!(on().await, failed(OutsideLoginFailure::SecondStep));
+        change(r#"organizations SET rules = '{"methods": ["passkey"], "second_step": false}'"#)
+            .await;
+        assert_eq!(on().await, Ok(true));
+
+        let asks = async |change: RulesChange| {
+            let changed = store.change_rules(&by, None, &change, now()).await;
+            changed.map(|now| now.rules.methods.len())
+        };
+        let second_step = RulesChange {
+            second_step: Some(true),
+            ..RulesChange::default()
+        };
+        let without = RulesChange {
+            methods: Some([Method::Passkey].into()),
+            ..RulesChange::default()
+        };
+        let refused = |why: OrganizationFailure| Err(Failure::Organization(why).into());
+        assert_eq!(
+            asks(second_step.clone()).await,
+            refused(OrganizationFailure::SecondStepWithOutside)
+        );
+        assert_eq!(
+            asks(without).await,
+            refused(OrganizationFailure::OutsideStillOn)
+        );
+        let sooner = RulesChange {
+            idle_minutes: Some(30),
+            ..RulesChange::default()
+        };
+        assert_eq!(asks(sooner).await, Ok(2));
+        let off = store.turn_off_outside_login(&by, login, &[], now()).await;
+        assert!(!off.unwrap().on);
+        assert_eq!(asks(second_step).await, Ok(1));
+    }
+
+    /// Refusals R26 and R60: an agent's word turns none on, also where agents need no yes, and an admin's yes is not
+    /// enough. The owner reads who set it up and who tried it, and of owners from before only how many.
+    #[tokio::test]
+    async fn an_agent_waits_for_an_owner_who_reads_who_set_it_up() {
+        let fixture = begin().await;
+        let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(alone).await;
+        let (with_key, _) = agent(store, a, "watcher", [5; 32]).await;
+        let admin = inside(store, a, &a.admin).await;
+        let off = store.turn_off_outside_login(&admin, login, &[], now());
+        off.await.unwrap();
+        ready(&fixture, login).await;
+        let client = |client_id: &str| OutsideLoginChange {
+            client_id: Some(client_id.to_owned()),
+            ..OutsideLoginChange::default()
+        };
+        let titled = OutsideLoginChange {
+            title: Some("Work with Google".to_owned()),
+            ..OutsideLoginChange::default()
+        };
+        // Whose word it is by now is that of the last change that counts, and a title is none.
+        for (by, change) in [
+            (&admin, client("one")),
+            (&with_key, client("two")),
+            (&admin, titled),
+        ] {
+            let changed = store.change_outside_login(by, login, None, &change).await;
+            changed.unwrap();
+        }
+        let is = store.outside_logins(&admin).await.unwrap();
+        let is = is.iter().find(|one| one.id == login).unwrap().version;
+        assert!(
+            store
+                .outside_login_tried(&admin, login, is, now())
+                .await
+                .unwrap()
+        );
+        // Three owners from before: one has a passkey, one has nothing else, one has just joined.
+        for owner in [&a.shared, &a.member, &a.admin] {
+            make_owner(&fixture, a, owner).await;
+            connect(&fixture, a, owner, a.outside).await;
+        }
+        take_means(&fixture, &a.member).await;
+        let lately = format!(
+            "UPDATE memberships SET created_at = now() WHERE id = '{}'",
+            a.shared.membership
+        );
+        fixture.database.run(lately).await;
+
+        let asks = async || waits(turns_on(&fixture, &with_key, login).await);
+        let asked = asks().await;
+        assert_eq!(asked.needs, Role::Owner);
+        assert_eq!(asked.risks.first(), Some(&Risk::BelievesOthers));
+        let told = |asked: &Asked| {
+            let mut events = asked.events.iter();
+            let before = events.find_map(|event| match event {
+                Event::OutsideLoginTurnedOn { before, .. } => before.clone(),
+                _ => None,
+            });
+            *before.unwrap()
+        };
+        let before = told(&asked);
+        assert!(matches!(&before.set_up_by, Some(Maker::Agent(one)) if one.name == "watcher"));
+        assert!(
+            matches!(&before.tried_by, Some(Maker::Person(one)) if one.id == a.admin.membership)
+        );
+        let owners = OutsideLetIn {
+            people: 3,
+            joined_lately: 1,
+            no_way: 1,
+            ..OutsideLetIn::default()
+        };
+        assert_eq!(before.owners, Some(owners));
+        // Whoever comes by another login too has a way in without this one.
+        let other = fixture.database.outside_login(a.organization).await;
+        connect(&fixture, a, &a.member, other).await;
+        let before = told(&asks().await);
+        assert_eq!(before.owners.map(|owners| owners.no_way), Some(0));
+        let gone = format!(
+            "UPDATE outside_logins SET disabled_at = now() WHERE id = '{}'",
+            other.id
+        );
+        fixture.database.run(gone).await;
+        assert!(state(&fixture, a).await.starts_with("0 on"));
+
+        let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
+        let id = approval.unwrap().id;
+        // It goes on to the version that was asked for.
+        let was_read = version(&fixture, login).await;
+        let says_yes = async |by: &Acting, seen: &str, read: i64| {
+            let yes = store.with_yes(Yes {
+                approval: id,
+                by: by.clone(),
+                seen: seen.to_owned(),
+            });
+            let on = yes.turn_on_outside_login(&with_key, login, read).await;
+            on.map(|is| is.on)
+        };
+        let owner = inside(store, a, &a.admin).await;
+        // As an admin again, for a moment.
+        let less = format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{}' AND role_id = '{}'",
+            a.admin.membership, a.roles.owner
+        );
+        fixture.database.run(less).await;
+        assert_eq!(
+            says_yes(&owner, &asked.seen, was_read).await,
+            Err(NotAllowed::AboveOwnRole.into())
+        );
+        make_owner(&fixture, a, &a.admin).await;
+        // How many owners it lets in changes nothing of the yes.
+        connect(&fixture, a, &a.ended, a.outside).await;
+        // Another secret does, though the login looks the same and was tried with it.
+        let secret = OutsideLoginChange {
+            secret: Some(SealedOutsideSecret(b"another".to_vec())),
+            ..OutsideLoginChange::default()
+        };
+        let changed = store.change_outside_login(&admin, login, None, &secret);
+        let is = changed.await.unwrap().version;
+        let tried = store.outside_login_tried(&admin, login, is, now());
+        assert!(tried.await.unwrap());
+        assert_eq!(
+            says_yes(&owner, &asked.seen, was_read).await,
+            Err(Failure::VersionOld(is).into())
+        );
+        let old = says_yes(&owner, &asked.seen, is).await;
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(now_is)))) = old
+        else {
+            panic!("{old:?}");
+        };
+        assert!(state(&fixture, a).await.starts_with("0 on"));
+        assert_eq!(says_yes(&owner, &now_is.seen, is).await, Ok(true));
+        let of_it = "SELECT count(*)::text FROM audit_log WHERE details ? 'before'";
+        assert_eq!(fixture.database.value(of_it).await, "0", "none in the log");
+    }
+
+    /// Refusal R60: an admin changes it while an owner turns it on, in another copy of the program. Whoever is second is
+    /// refused, whichever it is, so that nobody turns on what they did not read.
+    #[tokio::test]
+    async fn it_is_not_changed_while_it_is_turned_on() {
+        for turns_on_first in [false, true] {
+            let fixture = begin().await;
+            let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+            let copy = Store::open(&fixture.database.url()).await.unwrap();
+            ready(&fixture, login).await;
+            make_owner(&fixture, a, &a.admin).await;
+            let by = inside(store, a, &a.admin).await;
+            let read = version(&fixture, login).await;
+            let change = OutsideLoginChange {
+                client_id: Some("another".to_owned()),
+                ..OutsideLoginChange::default()
+            };
+            // Whoever is first has done all but write it into the log.
+            let mut holds = fixture.database.superuser().await;
+            let log = "BEGIN; LOCK TABLE audit_log IN SHARE MODE";
+            holds.execute(log).await.unwrap();
+            let second = async |waiting: i64| {
+                fixture.database.until_waiting(waiting, || false).await;
+            };
+            let turns = async |waiting: i64| {
+                second(waiting).await;
+                copy.turn_on_outside_login(&by, login, read).await
+            };
+            let changes = async |waiting: i64| {
+                second(waiting).await;
+                store.change_outside_login(&by, login, None, &change).await
+            };
+            let lets_go = async {
+                second(2).await;
+                holds.execute("COMMIT").await.unwrap();
+            };
+            let (one, other) = (i64::from(!turns_on_first), i64::from(turns_on_first));
+            let (on, changed, ()) = tokio::join!(turns(one), changes(other), lets_go);
+            if turns_on_first {
+                assert!(on.unwrap().on);
+                assert_eq!(changed, failed(OutsideLoginFailure::IsOn));
+            } else {
+                let is = changed.unwrap().version;
+                assert!(is > read);
+                assert_eq!(on, Err(Failure::VersionOld(is).into()));
+            }
+            let is = state(&fixture, a).await;
+            let expected = format!("{} on", u8::from(turns_on_first));
+            assert!(is.starts_with(&expected), "{is}");
+        }
+    }
+
+    /// Another secret while people come in by it is an owner's as well, and ends nothing of what it proved.
+    #[tokio::test]
+    async fn another_secret_of_one_that_is_on_is_an_owners() {
+        let fixture = begin().await;
+        let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+        let edition =
+            format!("SELECT edition::text FROM outside_editions WHERE login_id = '{login}'");
+        let was = fixture.database.value(edition.clone()).await;
+        let secret = OutsideLoginChange {
+            secret: Some(SealedOutsideSecret(b"another".to_vec())),
+            ..OutsideLoginChange::default()
+        };
+        let give = async |by: &Acting| {
+            let changed = store.change_outside_login(by, login, None, &secret).await;
+            changed.map(|is| is.on)
+        };
+        let admin = inside(store, a, &a.admin).await;
+        assert_eq!(give(&admin).await, failed(BY_AN_OWNER));
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(alone).await;
+        let (with_key, _) = agent(store, a, "watcher", [5; 32]).await;
+        let asked = waits(give(&with_key).await);
+        assert_eq!(asked.needs, Role::Owner);
+        assert!(!format!("{asked:?}").contains("another"), "{asked:?}");
+        make_owner(&fixture, a, &a.admin).await;
+        let owner = inside(store, a, &a.admin).await;
+        assert_eq!(give(&owner).await, Ok(true));
+        assert_eq!(fixture.database.value(edition).await, was);
     }
 }

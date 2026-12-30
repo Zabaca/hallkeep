@@ -11,12 +11,13 @@ POST   /api/v1/organizations/{organization}/outside-logins/metadata        chang
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-on change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
 GET    /api/v1/organizations/{organization}/people/{person}/outside-accounts change_organization
 DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{outside_account} change_organization
 ",
-    // While it is on, only its title changes.
+    // While it is on, only its title and its secret change.
     lacks: &[
         "UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'",
         // Of somebody with no role, so that it is not of whoever asks.
@@ -26,7 +27,7 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
                 AND NOT EXISTS (SELECT FROM membership_roles r WHERE r.membership_id = m.id)
             ORDER BY m.id LIMIT 1 ON CONFLICT DO NOTHING",
     ],
-    held: 7,
+    held: 8,
     ids: &[
         (
             "outside_login",
@@ -42,10 +43,11 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
         "add_outside_login Idempotency-Key",
         "change_outside_login If-Match",
         "remove_outside_login If-Match",
+        "turn_on_outside_login If-Match",
     ],
-    last: &["turn_off_outside_login", "remove_outside_login"],
-    // Whoever asks may be the person that the address names.
-    left: &["outside_account_is_yours"],
+    last: &["turn_on_outside_login", "turn_off_outside_login", "remove_outside_login"],
+    // Whoever asks may be the person that the address names, and the admin is no owner.
+    left: &["outside_account_is_yours", "outside_login_by_owner"],
     entries: &[
         (
             "outside_login_added",
@@ -68,6 +70,11 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "open_id", "issuer": "https://login.northwind.example",
                     "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_login_turned_on",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
         ),
         (
             "outside_login_added",

@@ -58,13 +58,18 @@ struct MovePage {
     list: MoveList,
     shown: Move,
     print: String,
-    /// Whether they signed in lately enough to say yes.
-    lately: bool,
+    /// Whether they signed in lately enough to say yes, or what they are to do first.
+    lately: Result<(), ApprovalFailure>,
     read: Read,
     now: OffsetDateTime,
 }
 
 impl MovePage {
+    /// Whether they came by an outside login alone, which is no yes of theirs.
+    fn takes_own(&self) -> bool {
+        self.lately == Err(ApprovalFailure::SignInByOwnMeans)
+    }
+
     fn title(&self) -> String {
         let count = people(self.list.people.len());
         match &self.shown.agreed {
@@ -272,8 +277,11 @@ async fn answer<S: Storage>(
         match error.into() {
             Failure::NotFound(_) | Failure::NotAllowed(_) => return Err(Problem::NotFound),
             // The page says that they have to sign in again, or who said yes before them.
-            Failure::Approval(ApprovalFailure::SignInAgain | ApprovalFailure::NoLongerWaits(_)) => {
-            }
+            Failure::Approval(
+                ApprovalFailure::SignInAgain
+                | ApprovalFailure::SignInByOwnMeans
+                | ApprovalFailure::NoLongerWaits(_),
+            ) => {}
             other => return Err(failed(other)),
         }
     }

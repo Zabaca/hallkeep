@@ -10,9 +10,8 @@ use hallkeep_core::{
     KeyLowered, KnownAt, Listed, MOST_APP_ROLES, Made, Member, MembershipId, MembershipRow,
     Mention, Method, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp,
     Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations,
-    Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange,
-    RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing, Through, Touches, judge_opening,
-    would_let_in,
+    Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
+    Served, Settings, SettingsChange, Thing, Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -810,9 +809,9 @@ impl Tx<InOrganization> {
     }
 
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
-    /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
-    /// has now, and `was` the rules until now: where the ways to sign in stay as they are, no owner loses
-    /// one, so none is looked at.
+    /// to sign in with is theirs and shows in nothing but this. `was` are the rules until now: where the ways
+    /// to sign in stay as they are, no owner loses one, so none is looked at. An outside login counts for
+    /// nobody, however they came (part 5 of ticket 44 brings one that is the only way).
     ///
     /// Nor is an owner who joined or came back within [`JOINED_LATELY`]: by the refusal it would show
     /// whether they were here before, and so belong to another organization. Two are all the same. One is
@@ -823,7 +822,6 @@ impl Tx<InOrganization> {
     pub(crate) async fn leaves_someone_in(
         mut self,
         by: &Acting,
-        role: Role,
         was: &Rules,
         rules: &Rules,
         now: OffsetDateTime,
@@ -838,22 +836,16 @@ impl Tx<InOrganization> {
             would_let_in(&row, by.organization(), rules, now)
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
             // What they showed of their own may be gone, or be a code by mail where none is sent any more,
-            // so an owner is looked at below like the others. An outside login is not theirs to lose.
-            let came_from_outside = row.proofs.iter().any(|proof| {
-                matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(login))
-                    if login.organization() == by.organization())
-            });
-            let takes_outside = rules.methods.contains(&Method::OutsideLogin);
-            if role == Role::Owner && came_from_outside && takes_outside {
-                return Ok(self);
-            }
+            // so an owner is looked at below like the others.
         }
         let ways = |rules: &Rules| (rules.methods.clone(), rules.second_step);
         // What cannot be read shows other ways than those that are stored.
         if !was.are_unread() && ways(was) == ways(rules) {
             return Ok(self);
         }
-        if self.an_owner_gets_in(maker, rules, now).await? {
+        // With the other server away nobody would come in, also where there is no owner yet.
+        let only_outside = rules.methods == BTreeSet::from([Method::OutsideLogin]);
+        if !only_outside && self.an_owner_gets_in(maker, rules, now).await? {
             Ok(self)
         } else {
             Err(OrganizationFailure::RulesShutOutOwners.into())
@@ -945,21 +937,25 @@ impl Tx<InOrganization> {
     /// elsewhere would otherwise show in what is refused to whoever wrote it (refusal R43).
     pub(crate) async fn is_counted_in(&mut self, owner: PersonId, rules: &Rules) -> Result<bool> {
         let mut has = self.has_as(owner).await?;
-        let said: bool = sqlx::query_scalar(
-            "SELECT address_said FROM memberships
-            WHERE organization_id = $1 AND person_id = $2 AND ended_at IS NULL",
-        )
-        .bind(self.organization())
-        .bind(owner.as_uuid())
-        .fetch_one(self.connection())
-        .await?;
+        let said = self.has_said_address(owner).await?;
         has.address &= said;
         has.gets_codes &= said;
         Ok(has.can_meet(rules))
     }
 
-    /// Whether someone has what it takes to sign in by these rules. An outside login is the
-    /// organization's, and there is none yet (ticket 44).
+    /// Whether this member said here that the address the organization has for them is theirs.
+    pub(crate) async fn has_said_address(&mut self, person: PersonId) -> Result<bool> {
+        let said = sqlx::query_scalar(
+            "SELECT address_said FROM memberships
+            WHERE organization_id = $1 AND person_id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(person.as_uuid());
+        Ok(said.fetch_one(self.connection()).await?)
+    }
+
+    /// Whether someone has what it takes to sign in by these rules, of their own. An outside login is the
+    /// organization's.
     pub(crate) async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
         Ok(self.has_as(person).await?.can_meet(rules))
     }
@@ -992,7 +988,7 @@ impl Tx<InOrganization> {
 
     pub(crate) async fn change_rules(
         mut self,
-        own: &TakingAway,
+        _: &TakingAway,
         by: &Acting,
         version: Option<i64>,
         change: &RulesChange,
@@ -1003,9 +999,8 @@ impl Tx<InOrganization> {
         if changes.is_empty() {
             return Ok((self, was));
         }
-        let mut tx = self
-            .leaves_someone_in(by, own.role(), &was.rules, &rules, now)
-            .await?;
+        let mut tx = self.leaves_someone_in(by, &was.rules, &rules, now).await?;
+        tx.go_with_outside(&was.rules, &rules).await?;
         tx.save_rules(&rules).await?;
         tx.record(by.actor(), &Event::SignInRulesChanged { changes })
             .await?;
@@ -1826,8 +1821,8 @@ pub(crate) mod tests {
 
     use hallkeep_core::{
         AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
-        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, Sessions, decide_access,
-        decide_inside,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Proven, Reason, RecoverWith, Sessions,
+        SignedInBy, decide_access, decide_inside,
     };
     use time::Duration;
 
@@ -2292,21 +2287,22 @@ pub(crate) mod tests {
         assert!(entries.items[1].details.contains("passkey, password"));
     }
 
-    /// Refusal R19: an owner who came by the organization's own outside login can have it take nothing else.
-    /// For anybody else that would shut the owners out, as far as is known.
+    /// Refusal R19: nobody has the organization take nothing but its outside login, also an owner who came by it and
+    /// has a passkey. With the other server away nobody would come in.
     #[tokio::test]
-    async fn an_owner_who_came_by_the_outside_login_may_leave_it_as_the_only_way() {
+    async fn an_outside_login_is_never_left_as_the_only_way() {
         use Method::{OutsideLogin, Passkey};
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         break_rules(&fixture, a, r#"{"methods": ["passkey", "outside_login"]}"#).await;
         let outside = SignedInBy::OutsideLogin(a.outside);
         let only_outside = methods(&[OutsideLogin]);
-        for (role, by, may) in [
-            (Role::Admin, outside, false),
-            (Role::Owner, SignedInBy::Passkey, false),
-            (Role::Owner, outside, true),
-        ] {
+        let refused = Err(failure(OrganizationFailure::RulesShutOutOwners));
+        for (n, (role, by)) in (0..).zip([
+            (Role::Admin, outside),
+            (Role::Owner, SignedInBy::Passkey),
+            (Role::Owner, outside),
+        ]) {
             set_roles(&fixture, a, &a.admin, &[role]).await;
             if role == Role::Admin {
                 set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
@@ -2314,7 +2310,7 @@ pub(crate) mod tests {
                 set_roles(&fixture, a, &a.member, &[]).await;
             }
             let person = a.admin.person;
-            let cookie = [80 + u8::from(may); 32];
+            let cookie = [80 + n; 32];
             fixture.database.run("DELETE FROM sessions").await;
             let session = store.start_session(person, by, cookie, now()).await;
             let mut session = session.unwrap().unwrap();
@@ -2325,7 +2321,7 @@ pub(crate) mod tests {
                 let alone = store.change_rules(&inside, None, &only_outside, now());
                 assert!(alone.await.is_err(), "{role:?}");
                 let passkey = Proven::SignIn(SignedInBy::Passkey);
-                let too = store.step_up(person, session, passkey, [90 + u8::from(may); 32], now());
+                let too = store.step_up(person, session, passkey, [90 + n; 32], now());
                 session = too.await.unwrap().unwrap();
             }
             let inside = decide_inside(store, person, a.organization, session, now()).await;
@@ -2333,12 +2329,23 @@ pub(crate) mod tests {
             let changed = store
                 .change_rules(&inside, None, &only_outside, now())
                 .await;
-            let what = format!("{role:?} {by:?}");
-            assert_eq!(changed.is_ok(), may, "{what} {changed:?}");
+            if by == outside {
+                assert_eq!(changed, refused, "{role:?}");
+                // Beside something of their own they may.
+                let beside = methods(&[Passkey, OutsideLogin]);
+                let changed = store.change_rules(&inside, None, &beside, now()).await;
+                assert!(changed.is_ok(), "{role:?} {changed:?}");
+            } else {
+                assert!(changed.is_err(), "{role:?} {changed:?}");
+            }
         }
-        let rules = store.sign_in_rules(&Acting::operator(a.organization)).await;
-        let rules = rules.unwrap().rules;
-        assert!(!rules.methods.contains(&Passkey) && rules.methods.contains(&OutsideLogin));
+        // Nor whoever runs it, where there is no owner whom it would shut out.
+        set_roles(&fixture, a, &a.admin, &[]).await;
+        let operator = Acting::operator(a.organization);
+        let alone = store.change_rules(&operator, None, &only_outside, now());
+        assert_eq!(alone.await, refused);
+        let rules = store.sign_in_rules(&operator).await.unwrap().rules;
+        assert_eq!(rules.methods, BTreeSet::from([Passkey, OutsideLogin]));
     }
 
     /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no
