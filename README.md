@@ -8,7 +8,7 @@ This page is how to begin. The others are in [docs](docs), and all of it is at h
 
 - [an app of your own](docs/apps/README.md), with [a page for the agent that adds it](docs/apps/agents.md) and [an example](examples/app/README.md), [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
 - [the setup of an organization in a file](docs/configuration-files/README.md)
-- [a company's own login, by SAML](docs/saml-login/README.md), which can be tried and not turned on yet
+- [a company's own login, by SAML](docs/saml-login/README.md), which is new and not audited
 - [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
 - [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
 - [when the key ring is lost](docs/signing-key.md)

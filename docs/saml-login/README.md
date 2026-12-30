@@ -2,7 +2,7 @@
 
 Northwind Dental's people sign in at Northwind's own server already: Entra ID, Okta, Google, Keycloak. This page connects that server to Northwind's organization in Hallkeep, so that they come in with what they have.
 
-**Not finished.** In this version such a login can be set up and tried, and not turned on, so nobody signs in by it yet. It is set up in the console, by command or over the API. It is new, and nobody from outside has looked at how it reads SAML. If the server speaks OpenID Connect too, that will be the better way.
+**New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If the server can do OpenID Connect, use that. It is set up in the console, by command or over the API, and an owner turns it on.
 
 | Server | How far this page is tried |
 |---|---|
@@ -13,7 +13,7 @@ Any other server that signs with RSA or ECDSA and SHA-256 can work. Go by [the s
 
 ## In the console, or by command
 
-**In the console:** Settings, **Outside logins**, More, **Your company's own server, by SAML**. Give what stands on the button. The page then shows what to put into your server, takes its metadata and says what is in it before anything is saved, and holds the try and the certificates. Steps 2 to 6 below say what to look out for, which is the same.
+**In the console:** Settings, **Outside logins**, More, **Your company's own server, by SAML**. Give what stands on the button. The page then shows what to put into your server, takes its metadata and says what is in it before anything is saved, and holds the try and the certificates. Steps 2 to 7 below say what to look out for, which is the same.
 
 **By command,** with `theirs.xml` as their metadata:
 
@@ -22,6 +22,7 @@ hallkeep outside-login add saml --title Northwind           # shows our ID and w
 hallkeep outside-login read --file theirs.xml               # saves nothing: is that your server?
 hallkeep outside-login set ID --metadata-file theirs.xml
 hallkeep outside-login show ID                              # and the page on which to try it
+hallkeep outside-login turn-on ID --if-version VERSION      # after a try, as step 7 says; an owner allows it
 hallkeep outside-login add-certificate ID new.pem
 hallkeep outside-login remove-certificate ID FINGERPRINT --because replaced
 ```
@@ -79,6 +80,25 @@ api -X PATCH "$logins/ID" -d '{"saml": {"address_attribute": "mail", "name_attri
 
 What is changed has to be tried again.
 
+**7. Turn it on.** An owner does this, and is the last who tries it: an admin could have put a certificate of their own there, and tried it with that one. Then read what `saml` has, which the console shows above its button:
+
+| Read | And ask |
+|---|---|
+| `certificates` | Is each of them your server's? `in_last_try` says `signed` of the one that signed the owner's try, and `same_key` of one with its key. Of `nothing` the try shows nothing: whoever has its key can come in as anybody who is connected. Take it out and try again, or say that it stays |
+| `added_by`, `sign_in_set_by`, `people` | Do you know who set each, and when? Their address stands beside the name, since a name is whatever somebody calls themselves |
+| `sign_in_address` | Is this where your people type their password? |
+| `last_try.name_is_address` | If it is `true`, the server calls people by their email address (step 3). It is better to change that now. Otherwise you say that an address never goes to somebody else, or that you take them out here first |
+
+In the console the owner ticks these and presses the button. Nothing is ticked beforehand. With a key it only asks, and an owner reads the same list and says yes on the page that the answer names:
+
+```sh
+api "$logins/ID" > login.json
+jq '.saml | {sign_in_address, sign_in_set_by, last_try, certificates, people}' login.json
+api -X POST "$logins/ID/turn-on" -H "if-match: \"$(jq .version login.json)\"" -d '{"kept_certificates": ["A FINGERPRINT"], "names_are_addresses": true}' | jq .
+```
+
+Leave out of the last line what does not hold for you. The sign-in rules may not ask for a second step while such a login is on, since nobody who comes by it is asked for one.
+
 ## What holds for every server
 
 - **Our requests are not signed.** Where the server demands it, turn that off for Hallkeep. An answer goes only to the address that was set there.
@@ -114,6 +134,8 @@ jq '{saml: {certificates: [.saml.certificates[].fingerprint | select(. != "THE O
 |---|---|
 | `replaced` | The server uses another one now. Nobody is signed out. Nothing that the old one signs counts from then on |
 | `key_may_be_known` | Somebody else may have its key. Every certificate with that key goes, and everybody who came in by the login signs in again. Then look at `api "$logins/ID/let-in"`: whom it let in, and which agents go on |
+
+**If the key was stolen and the owners have no other way in,** both are refused, taking its certificate away and turning the login off, for as long as nobody has come in by the server's other certificate: no owner would be left who can sign in. One sign-in by the other certificate opens it. Where the server cannot do that at once, whoever is at the machine gives an owner another way in with `hallkeep recover-owner --organization NAME`. So have each owner add a passkey before you need it.
 
 **If the server itself may have been broken into,** turn the login off first (`api -X POST "$logins/ID/turn-off" -d '{}'`), and look into it then.
 

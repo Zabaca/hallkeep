@@ -319,7 +319,38 @@ Built 2026-12-29. A company's own server is set up, looked at, changed, tried an
 | By command | `read` shows what metadata says and saves nothing. `set --metadata-file` saves it. `add-certificate` and `remove-certificate` make the list from the login as they read it |
 | Home | The sentence about a certificate that ends leads to the login's page |
 
-**Not done, or not checked:** no real server was set up from the console; the page of somebody who is no owner, while somebody is connected, was not walked in a browser (the API refuses them there). Who set each certificate and the address is 45g-2's list, which the console does not show.
+**Not done, or not checked:** no real server was set up from the console; the page of somebody who is no owner, while somebody is connected, was not walked in a browser (the API refuses them there). Who set each certificate and the address is 45g-2's list, which the console shows since 45h.
+
+## Result of 45h, the switch
+
+Built 2026-12-30, migration 0080. An owner turns a login by SAML on, in the console or over the API, and an agent asks for it. The trigger that kept these logins off is gone; what holds every kind (0083) holds them now.
+
+| | |
+|---|---|
+| Who | An owner who signed in within 15 minutes by something of their own, and who made the last try. An agent waits for an owner's yes, and the last try has to be by somebody who is an owner now |
+| Read before | "New, not audited", each certificate and the address where people sign in, in full, with who set it, their address, when, on whose word, and what the try shows of it. In the console above the button, by command in `show`, over the API in `saml`, for an agent's yes on its page |
+| Said | `kept_certificates` for each that the try shows nothing of. `names_are_addresses` where the server called whoever tried it by an email address, without which it is refused (`outside_login_names_are_addresses`). Nothing is ticked beforehand, and what was ticked counts for the version that was read |
+| Owners who can still come in | Another login counts only if a certificate of it has signed, and one that stays only if it signed after the one that goes, unless the key may be known. An owner who is disabled counts for nothing |
+| New in the API | `last_try.name_is_address`, and `same_key_as` of a certificate |
+| Gone | `OutsideLoginFailure::OnlyToTry`, the note `only_to_try`, and the console's sentence that it cannot be done |
+
+**Decided here**
+
+- **A login that is on says "not audited" no more.** The sentence is for whoever is about to turn it on.
+- **A try from before 0080 counts for nothing:** what the name was is not known of it, so it is made again.
+- **The column says what the last name was, and no more.** A server that calls some people by an address and others not shows only what whoever tried it was called.
+
+**A trial, for whoever attacks it.** Each of these has everything of its own, listens on this machine only and is gone afterwards. They need what `scripts/check` needs, and Docker.
+
+| What | How |
+|---|---|
+| Answers of your own against the real routes and the real database, in under a second each | `Saml::start()` in `crates/hallkeep/src/outside_saml_try.rs` is an organization with such a login, whose keys you hold. `goes` sets off, `says` is what an honest server answers, `signed` signs it, `posts` sends whatever you make of it. Put a test beside those there, and run it: `cargo test -p hallkeep --bin hallkeep outside_saml`. Whole sign-ins are in `outside_saml_coming.rs` |
+| A browser, over https and between two sites | `scripts/test-browser -c journeys.config.ts outside-saml`. The login server is the function `answer` in `tests/browser/journeys/outside-saml.spec.ts`: change what it says. With `await owner.pause()` at the place that you want, and `--headed --project chromium` behind, it stands still with an owner signed in, and `around.api` asks the API with an owner's key |
+| Real login servers | `scripts/test-saml-servers keycloak`, or `simplesamlphp`, or `authentik`. `SAML_ANSWERS=FOLDER` keeps what they send, signed and whole |
+| The setting up, the switch and the yes, without anybody coming in | `scripts/demo` is a program on http://localhost:8480, with a link for the owner and a key for an agent. The steps are in [the guide](../saml-login/README.md). `scripts/demo end` ends it |
+| Answers that are refused already | `tests/saml/hostile`, with `cases.json` |
+
+**Not done, or not checked:** nobody has turned one on that leads to Entra ID, Okta, Google or AD FS. The page of a yes has all of its certificates in one paragraph. What the log has of a switch does not say which certificates were kept with a word, nor that names were addresses.
 
 ## On paper (2026-12-29), agreed
 
