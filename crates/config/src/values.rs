@@ -21,6 +21,19 @@ pub const MOST_NETWORKS: usize = 50;
 /// The same for where an app that uses SAML takes answers.
 pub const MOST_ANSWER_ADDRESSES: usize = 100;
 
+/// What stands after the @ of an address. Not a whole ending, under which everybody buys theirs.
+pub fn domain(sent: &str) -> Read<String> {
+    hallkeep_sign_up::domain(sent).map_or_else(
+        || {
+            wrong(
+                "This is no domain that somebody has, such as northwind.example. A whole ending like com is none.",
+                "Give what stands after the @ in their addresses, without the @.",
+            )
+        },
+        Ok,
+    )
+}
+
 /// What to do when there are more than [`MOST_ADDRESSES`].
 pub const FEWER_ADDRESSES: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";
 /// The same for [`MOST_NETWORKS`].

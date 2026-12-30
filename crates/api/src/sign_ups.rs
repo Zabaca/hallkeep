@@ -31,7 +31,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Permission::Read,
             Shape::of::<SignUp>(),
             show,
-        ),
+        )
+        .tells_version(),
         Route::inside(
             Method::POST,
             PATH,
@@ -42,7 +43,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             turn_on,
         )
         .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With \"own\" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that \"make_customer\" makes, and this organization sees what it is called and who there uses the app. That needs \"keeps_apart\", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by \"organization\". Whoever is new can give themselves every role that the app has, which are in \"roles\": none of them may open anything of another customer, or of this organization. Whoever the app's key invited to a customer, or was invited to own one, is offered that one first. Whoever a colleague invited is not, and opens the link in that letter. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
-        .takes::<SignUpToOpen>(),
+        .takes::<SignUpToOpen>()
+        .versioned()
+        .tells_version(),
         Route::inside(
             Method::DELETE,
             PATH,
@@ -52,7 +55,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignUp>(),
             turn_off,
         )
-        .more("Whoever has signed up stays, and so does the organization that was made for them: turned on again, people go there as before. To close the app to all of them, use \"close_app\"."),
+        .more("Whoever has signed up stays, and so does the organization that was made for them: turned on again, people go there as before. To close the app to all of them, use \"close_app\".")
+        .tells_version(),
     ]
 }
 
@@ -117,6 +121,10 @@ pub struct SignUp {
     /// How many have signed up and wait for that.
     #[schema(example = 3)]
     waiting: u64,
+    /// The app's: it goes up with each change of either. Send it as `If-Match` with a change that rests on what you
+    /// read. Somebody else can have turned this off meanwhile, and a change would turn it on again.
+    #[schema(example = 2)]
+    version: i64,
     notes: Vec<Note>,
 }
 
@@ -145,8 +153,13 @@ impl SignUp {
             own: set.rules.own,
             domains: set.rules.domains.into_iter().collect(),
             waiting: set.waiting,
+            version: set.version,
             notes,
         }
+    }
+
+    fn answer(&self) -> Answer {
+        Answer::of(self).at_version(self.version)
     }
 }
 
@@ -169,7 +182,7 @@ fn app<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let set = call.storage.sign_up_set(&call.by, &app(&call)?).await;
-    Ok(Answer::of(&SignUp::of(set.map_err(failed)?)))
+    Ok(SignUp::of(set.map_err(failed)?).answer())
 }
 
 impl From<SignUpFailure> for Problem {
@@ -216,6 +229,14 @@ fn needs_owner() -> Problem {
     .as_problem()
 }
 
+pub(crate) fn no_mail_server() -> Problem {
+    Problem::new(
+        Code::NoMailServer,
+        "Whoever runs Hallkeep has named no mail server, so nobody who signs up could show that their address is theirs. Nothing was changed. An organization's own mail server is never used for this, since an admin could read the codes there.",
+        "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST.",
+    )
+}
+
 async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = app(&call)?;
     let mut body = std::mem::take(&mut call.body);
@@ -229,14 +250,11 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         waits: body.may("waits", flag),
         own: body.may("own", flag),
         keeps_apart: body.may("keeps_apart", flag),
+        version: call.version,
     };
     body.done(Some(()))?;
     if !call.post.has_server() {
-        return Err(Problem::new(
-            Code::NoMailServer,
-            "Whoever runs Hallkeep has named no mail server, so nobody who signs up could show that their address is theirs. Nothing was changed. An organization's own mail server is never used for this, since an admin could read the codes there.",
-            "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST.",
-        ));
+        return Err(no_mail_server());
     }
     let was = call.storage.sign_up_set(&call.by, &app).await;
     let was = was.map_err(failed)?;
@@ -262,7 +280,7 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Ask them to look at their email. People can sign up meanwhile.",
         ));
     }
-    Ok(Answer::of(&shown))
+    Ok(shown.answer())
 }
 
 /// The organization to make, with the letter to its owner.
@@ -292,5 +310,5 @@ async fn turn_off<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .let_nobody_sign_up(&call.by, &app(&call)?)
         .await;
-    Ok(Answer::of(&SignUp::of(set.map_err(failed)?)))
+    Ok(SignUp::of(set.map_err(failed)?).answer())
 }

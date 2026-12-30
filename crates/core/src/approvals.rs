@@ -155,6 +155,8 @@ pub fn origins_in(field: &str, value: &str) -> BTreeSet<String> {
 pub const SIGN_UP_DOMAINS: &str = "sign_up.domains";
 pub const SIGN_UP_WAITS: &str = "sign_up.waits";
 pub const SIGN_UP_OWN: &str = "sign_up.own";
+/// Whether anybody can at all, as a plan says it. The log has entries of their own for that.
+pub const SIGN_UP_OPEN: &str = "sign_up.open";
 
 /// Whether anybody can sign up by this who could not, or gets in at once who waited. The last domain that is taken
 /// off the list opens it to all. Of several changes one that lets in more is enough.
@@ -710,7 +712,12 @@ impl Event {
             Self::AppRoleAdded { app, role }
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
-            Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::InvitationMade {
+                groups, app: opens, ..
+            } => {
+                names.extend(groups.iter().map(group));
+                names.extend(opens.iter().map(app));
+            }
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
@@ -1221,8 +1228,11 @@ impl Asked {
         let all = if self.plan.is_some() {
             self.all
         } else {
-            let risky = self.events.iter();
-            risky.filter(|event| self.risk_of(event).is_some()).count()
+            // Each one who leaves is a thing to tell, also where that is not risky by itself.
+            let leaves = |event: &&Event| matches!(event, Event::MembershipEnded { .. });
+            let told = self.events.iter();
+            told.filter(|event| leaves(event) || self.risk_of(event).is_some())
+                .count()
         };
         (Some(event), all.saturating_sub(1))
     }
@@ -1793,6 +1803,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -1975,6 +1986,7 @@ mod tests {
                 address,
                 role,
                 groups,
+                app: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2651,6 +2663,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                app: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,
@@ -2770,6 +2783,33 @@ mod tests {
         // Where nobody can be named for it, it is asked about all the same.
         did.events = vec![put_in(&colleague)];
         assert_eq!(did.risks(), [Risk::LetsInStranger].into());
+    }
+
+    /// An agent that asks to end an admin and others is not asked about the admin alone.
+    #[test]
+    fn each_who_leaves_is_a_thing_to_tell() {
+        let ends = |roles: &[Role]| Event::MembershipEnded {
+            member: Named {
+                id: MembershipId::new(),
+                name: "Kim Lind".to_owned(),
+            },
+            roles: roles.iter().copied().collect(),
+            on_date: None,
+        };
+        let mut events: Vec<_> = (0..12).map(|_| ends(&[Role::Member])).collect();
+        events.push(ends(&[Role::Admin]));
+        let did = Did {
+            events,
+            ..Did::default()
+        };
+        let asked = Asked {
+            risks: did.risks(),
+            events: did.events,
+            ..Asked::unreadable()
+        };
+        let admin = asked.events.last();
+        assert_eq!(asked.gravest(), (admin, 12));
+        assert_eq!(asked.asked_for().more, Some(12));
     }
 
     #[test]

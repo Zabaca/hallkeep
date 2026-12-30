@@ -151,6 +151,8 @@ fn known(request: &str) -> Option<String> {
         // Its command comes with 33e-2.
         (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
+        ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
+        (_, ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
@@ -197,11 +199,24 @@ fn known(request: &str) -> Option<String> {
             "give_role".to_owned()
         }
         ("DELETE", ["people", _]) => "person_leaves".to_owned(),
+        ("POST", ["departures"]) => "person_leaves with people and now".to_owned(),
+        ("PUT", ["leaving"]) => "person_leaves with people and on".to_owned(),
         ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
         ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
         ("GET", ["leaving"]) => shows("people"),
-        // Its command comes with the rest of ticket 44.
-        (_, ["outside-logins", ..]) => NO_TOOL.to_owned(),
+        ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
+        ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
+        ("GET", ["outside-logins", login, "let-in"]) => {
+            format!("hallkeep outside-login let-in {login}")
+        }
+        ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
+        ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
+        ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-off"]) => {
+            format!("hallkeep outside-login turn-off {login}")
+        }
+        // A login by SAML is set up with ticket 45.
+        ("POST", ["outside-logins", "metadata"]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),

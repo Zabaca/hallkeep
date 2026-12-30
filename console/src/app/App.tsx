@@ -102,6 +102,24 @@ const Inside = ({
     if (asked !== undefined) localStorage.setItem(LAST, asked.id);
   }, [asked]);
 
+  // Of one that is not theirs, or is none, nothing is shown of another.
+  if (named !== "" && asked === undefined && mine !== undefined) {
+    return (
+      <main id="main">
+        <DeadEnd title={words.notYours.title}>
+          <p>{words.notYours.detail}</p>
+          <div className="buttons">
+            <a className={buttonClass()} href="/apps">
+              {words.mine}
+            </a>
+            <a className={buttonClass()} href={addressIn(mine.name)}>
+              {words.notYours.to(mine.title)}
+            </a>
+          </div>
+        </DeadEnd>
+      </main>
+    );
+  }
   if (mine === undefined) {
     return (
       <main id="main">
@@ -117,7 +135,11 @@ const Inside = ({
       : [
           {
             title: words.others,
-            places: others.map((one) => ({ href: addressIn(one.name), title: one.title })),
+            places: others.map((one) => ({
+              href: addressIn(one.name),
+              title: one.title,
+              note: one.customer_of?.title,
+            })),
           },
         ]),
   ];
@@ -142,11 +164,7 @@ const Inside = ({
   return (
     // Someone else who signed in meanwhile gets pages of their own, with nothing typed in them.
     <OrganizationContext key={organization.caller.id} value={organization}>
-      <Pages
-        organization={organization}
-        within={asked === undefined && named !== "" ? undefined : within}
-        places={places}
-      />
+      <Pages organization={organization} within={within} places={places} />
       <SessionOver />
     </OrganizationContext>
   );
@@ -190,20 +208,25 @@ const Pages = ({
   places,
 }: {
   organization: Organization;
-  /** What the address names under the organization, or nothing when it names another one. */
-  within: readonly string[] | undefined;
+  /** What the address names under the organization. */
+  within: readonly string[];
   places: readonly Places[];
 }) => {
   const home = addressIn(organization.name);
-  const named = within?.join("/");
+  const app = organization.customerOf?.title;
+  // A customer's admin has no Home: their people stand there. The other pages keep their addresses.
+  const named = within.join("/") || (app === undefined ? "" : "people");
   const area = areas.find((one) => one.path === named && one.screen !== undefined);
   const shown = areas.filter((one) => one.screen !== undefined && organization.may(one.needs));
   const linkTo = (one: (typeof shown)[number]) => ({
     href: addressIn(organization.name, one.path),
-    title: one.title,
+    title: (app === undefined ? undefined : one.customer?.title) ?? one.title,
   });
-  const inBar = shown.filter((one) => one.place === "bar");
-  const inMore = shown.filter((one) => one.place === "more");
+  const three = shown
+    .filter((one) => one.customer !== undefined)
+    .sort((a, b) => (a.customer?.order ?? 0) - (b.customer?.order ?? 0));
+  const inBar = app === undefined ? shown.filter((one) => one.place === "bar") : three;
+  const inMore = app === undefined ? shown.filter((one) => one.place === "more") : [];
   // A menu of one is a click for nothing.
   const [bar, more] = inMore.length === 1 ? [[...inBar, ...inMore], []] : [inBar, inMore];
 
@@ -224,6 +247,7 @@ const Pages = ({
   return (
     <Frame
       organization={organization.title}
+      under={app === undefined ? undefined : words.inApp(app)}
       home={home}
       me={organization.caller.name}
       bar={bar.map(linkTo)}

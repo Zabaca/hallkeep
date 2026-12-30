@@ -201,7 +201,12 @@ async fn whoever_changes_what_a_file_sets_is_told() {
         if route.id == "grant_access" {
             asked.body = Some(json!({ "app": "wiki", "group": "staff" }));
         }
-        let said = api.ask(&route.method, &asked, &owner).await;
+        // An agent waits for a person there, also where it waits for nothing else.
+        let by = match route.id {
+            "let_people_sign_up" => &api.console(a.admin.person).await,
+            _ => &owner,
+        };
+        let said = api.ask(&route.method, &asked, by).await;
         // There is one already, and what was not done warns of nothing.
         if route.id == "add_front_check" {
             assert_eq!(said.problem(), "front_check_exists");

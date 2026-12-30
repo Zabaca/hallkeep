@@ -8,6 +8,7 @@ This page is how to begin. The others are in [docs](docs), and all of it is at h
 
 - [an app of your own](docs/apps/README.md), with [a page for the agent that adds it](docs/apps/agents.md) and [an example](examples/app/README.md), [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
 - [the setup of an organization in a file](docs/configuration-files/README.md)
+- [a company's own login, by SAML](docs/saml-login/README.md), which can be tried and not turned on yet
 - [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
 - [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
 - [when the key ring is lost](docs/signing-key.md)
@@ -99,6 +100,8 @@ Whoever manages the app says who can sign up to it:
 - `hallkeep app sign-up wiki --only northwind.example` takes only addresses at that domain, and none below it. Say it once for each domain. The page tells everybody that only certain domains can sign up, and not which. Whoever is known here shows the address by a code again, since they may have left that company. `--all-domains` takes every address.
 - `hallkeep app sign-up wiki --wait` lets nobody open the app until somebody in the organization of those who sign up gives them access. Its admins get a letter when the first one waits, and find them in the console or with `hallkeep access-request list`. `hallkeep access-request decline --domain bad.example` says no to all from one domain who signed up by themselves. `--no-wait` ends the waiting for whoever comes next. Whoever waits already goes on waiting, and the command says how many do.
 - `hallkeep app sign-up wiki --own --keeps-apart` has each who signs up make an organization of their own, as its owner, with the app open to it. They are customers of the app, and `hallkeep app customers list wiki` says which there are. `--keeps-apart` is your word that the app keeps its customers apart by the claim `organization`, [as its guide says](docs/apps/README.md#customers-who-sign-up-by-themselves). Without it Hallkeep refuses. Nobody waits for a yes there, so it does not go together with `--wait`. `--one-for-all --owner ops@example.com` has whoever comes next go into one organization again.
+
+The console has the same on the app's page, under "Signing up", and a [configuration file](docs/configuration-files/README.md) in `[apps.wiki.sign_up]`.
 
 Neither holds up somebody who was invited there. An agent waits for a person's word before it lets more people sign up, and before it lets in somebody who came by themselves.
 

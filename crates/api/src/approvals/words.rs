@@ -461,6 +461,14 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
     says.join(" ")
 }
 
+/// Said of a key that is for an app which lets its own key make customers (ticket 42).
+pub fn makes_unasked(app: &str) -> String {
+    format!(
+        "With this key, the server of {} makes new organizations and invites whoever it names as their owner, without asking anybody: that is turned on at the app.",
+        quoted(app)
+    )
+}
+
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
@@ -610,6 +618,11 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         says.push(losers(asked));
     }
     says.extend(asked.elsewhere.iter().filter_map(elsewhere));
+    // Who leaves is said by name, however many they are.
+    let (leave, others): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|event| matches!(event, Event::MembershipEnded { .. }));
+    says.extend(leave.into_iter().map(|event| shall(event, asked)));
     let others: Vec<_> = others
         .into_iter()
         .map(|event| shall(event, asked))
@@ -1371,6 +1384,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             address,
             role,
             groups,
+            app,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1379,8 +1393,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             } else {
                 format!(" They join the groups {}.", listed(&groups))
             };
+            let opens = app.as_ref().map_or_else(String::new, |app| {
+                format!(" They can open the app {} once they join.", of(app))
+            });
             format!(
-                "Invite {} as {}, who can {}.{into}",
+                "Invite {} as {}, who can {}.{into}{opens}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -2007,6 +2024,34 @@ mod tests {
             people: None,
             id: AppId::new().as_uuid(),
             came: None,
+        }
+    }
+
+    /// However many leave at once, each is named where it is read without opening anything.
+    #[test]
+    fn who_leaves_is_never_folded_away() {
+        let ends = |name: String, role| Event::MembershipEnded {
+            member: Named {
+                id: MembershipId::new(),
+                name,
+            },
+            roles: [role].into(),
+            on_date: None,
+        };
+        let mut events: Vec<_> = (0..12)
+            .map(|n| ends(format!("Plain {n}"), Role::Member))
+            .collect();
+        events.push(ends("Kim Lind".to_owned(), Role::Admin));
+        let asked = asked(events);
+        assert_eq!(
+            title(&asked),
+            "End the membership of \"Kim Lind\", and 12 more things"
+        );
+        let (says, folds) = super::parts(&asked, &ops());
+        assert!(folds.is_empty(), "{folds:?}");
+        let says = without_marks(&says.concat());
+        for n in 0..12 {
+            assert!(says.contains(&format!("\"Plain {n}\"")), "{says}");
         }
     }
 
@@ -2995,6 +3040,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,

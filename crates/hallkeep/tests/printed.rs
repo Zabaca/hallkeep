@@ -76,11 +76,14 @@ crates/api/src/apps.rs: hallkeep app new-secret {0}
 crates/api/src/apps.rs: hallkeep front-check add {0}
 crates/api/src/explain.rs: hallkeep front-check add {}
 crates/api/src/plans.rs: hallkeep new-secret {}
+crates/api/src/plans/words.rs: hallkeep app sign-up {app}
 crates/authentik/src/file.rs: hallkeep app new-secret {name}
 crates/cli/src/config_files.rs: hallkeep apply {id}
 crates/cli/src/departures.rs: hallkeep person departure {}
 crates/cli/src/departures.rs: hallkeep person tick {id}
 crates/cli/src/import/check.rs: hallkeep person invite {}
+crates/cli/src/import/look.rs: hallkeep app change {name}
+crates/cli/src/import/look.rs: hallkeep app new-secret {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}
@@ -110,6 +113,11 @@ crates/cli/src/problem.rs: hallkeep group show {group}
 crates/cli/src/problem.rs: hallkeep invitation send-again {id}
 crates/cli/src/problem.rs: hallkeep invitation show {id}
 crates/cli/src/problem.rs: hallkeep offer make {app}
+crates/cli/src/problem.rs: hallkeep outside-login let-in {login}
+crates/cli/src/problem.rs: hallkeep outside-login remove {login}
+crates/cli/src/problem.rs: hallkeep outside-login set {login}
+crates/cli/src/problem.rs: hallkeep outside-login show {login}
+crates/cli/src/problem.rs: hallkeep outside-login turn-off {login}
 crates/cli/src/people.rs: hallkeep person stay {id}
 crates/cli/src/problem.rs: hallkeep person departure {person}
 crates/cli/src/problem.rs: hallkeep person end {person}
@@ -142,8 +150,15 @@ crates/hallkeep/src/moving.rs: --organization {}
 crates/mcp/src/requests.rs: hallkeep app close {app}
 crates/mcp/src/requests.rs: hallkeep app new-secret {app}
 crates/mcp/src/requests.rs: hallkeep app opened-to {app}
+crates/mcp/src/requests.rs: hallkeep app sign-up {app}
+crates/mcp/src/requests.rs: hallkeep app sign-up {app}
 crates/mcp/src/requests.rs: hallkeep front-check new-key {app}
 crates/mcp/src/requests.rs: hallkeep offer make {app}
+crates/mcp/src/requests.rs: hallkeep outside-login let-in {login}
+crates/mcp/src/requests.rs: hallkeep outside-login remove {login}
+crates/mcp/src/requests.rs: hallkeep outside-login set {login}
+crates/mcp/src/requests.rs: hallkeep outside-login show {login}
+crates/mcp/src/requests.rs: hallkeep outside-login turn-off {login}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}

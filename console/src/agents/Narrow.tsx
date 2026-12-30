@@ -3,6 +3,7 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Checks } from "../kit/Form.tsx";
 import type { FieldOf } from "../save/use-saving.ts";
 import { words } from "./Key.words.ts";
+import { Unasked } from "./Unasked.tsx";
 import "../apps/apps.css";
 
 export const USUAL_DAYS = "90";
@@ -32,6 +33,7 @@ export const Narrow = ({
         value={apps.value}
         onChange={apps.onChange}
       />
+      <Unasked apps={apps.value} />
     </Advanced>
   );
 };

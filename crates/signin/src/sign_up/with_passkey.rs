@@ -15,7 +15,7 @@ use crate::site::Part;
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{CHANGED, IS_KNOWN, SaysNew, SentPlace};
+use super::{CHANGED, IS_KNOWN, SaysNew, SentAgreed, SentPlace, TERMS_MOVED};
 
 #[derive(Deserialize)]
 pub struct Fields {
@@ -27,6 +27,8 @@ pub struct Fields {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(flatten)]
+    agreed: SentAgreed,
     #[serde(flatten)]
     place: SentPlace,
 }
@@ -57,6 +59,8 @@ pub async fn start<S: Storage>(
         let all = name.into_iter().chain(title).chain(typed.faults());
         return Err(Problem::Fields(all.collect()));
     };
+    let agreed = fields.agreed.read(&page.takes);
+    let agreed = agreed.ok_or(Problem::from(&TERMS_MOVED))?;
     let person = PersonId::new();
     let passkeys = &here.site.passkeys;
     let (options, state) = passkeys.ask_new(person, name, Vec::new())?;
@@ -71,6 +75,7 @@ pub async fn start<S: Storage>(
         address: String::new(),
         is_invited: false,
         keeps: Keeps::default(),
+        agreed,
     };
     app.ask(&here, &step, options).await
 }
@@ -80,6 +85,7 @@ pub async fn finish<S: Storage>(
     Part(id): Part<Uuid>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
+    app.counts_digits(&here, id).await?;
     let Step::SignUp {
         state,
         request,
@@ -87,6 +93,7 @@ pub async fn finish<S: Storage>(
         person,
         name,
         parts,
+        agreed,
         place,
         ..
     } = app.step(&here, answer.step).await?
@@ -100,7 +107,7 @@ pub async fn finish<S: Storage>(
         request,
         ..Asked::default()
     };
-    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = app.goes_on(&here, id, &asked, place.wants()).await?;
     let page = page.map_err(|_| Problem::from(&CHANGED))?;
     let to = place.to_go_to(&page.takes.into)?;
     let to = to.map_err(|_| Problem::StepOver)?;
@@ -120,6 +127,7 @@ pub async fn finish<S: Storage>(
         name,
         parts,
         passkey: Some(passkey),
+        agreed,
     };
     app.signs_up_as_new(&here, id, &page, new).await?;
     let session = here.start_session(&app, person, by).await?;

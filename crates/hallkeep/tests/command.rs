@@ -1894,6 +1894,31 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         .types("person departure samira@example.com --before --json")
         .json();
     assert_eq!(would["at"], Value::Null);
+    // Several at once: all who are not found are named, and nothing is done with the others.
+    let said = owner
+        .types("person end samira@example.com nobody@example.com other@example.com --yes")
+        .bad(5, "person_not_found");
+    assert!(
+        said.contains("Person number 2: nobody@example.com:") && said.contains("Person number 3:"),
+        "{said}"
+    );
+    // One whom the server refuses, by their place in the list.
+    let said = owner
+        .types("person end samira@example.com robin@example.com --yes")
+        .bad(6, "some_refused");
+    assert!(said.contains("Person number 2: Robin Vega:"), "{said}");
+    let said = owner
+        .types("person end samira@example.com robin@example.com")
+        .bad(6, "some_refused");
+    assert!(
+        said.contains("Person number 2: robin@example.com:"),
+        "{said}"
+    );
+    // One report for each before it is done, and twice named is once.
+    let said = owner
+        .types("person end samira@example.com SAMIRA@example.com")
+        .bad(2, "not_sure");
+    assert_eq!(said.matches("This is what ends when").count(), 1, "{said}");
     let said = owner.types("person end samira@example.com --yes").good();
     assert!(
         said.contains("Samira (samira@example.com) left the organization at"),
@@ -1914,6 +1939,32 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     let said = owner.types("person invite samira@example.com").good();
     assert!(
         said.contains("\"Samira\" belonged here with this address"),
+        "{said}"
+    );
+
+    // Two who are here, named in a file: their reports first, then both go.
+    for (who, name) in [("lee", "Lee Park"), ("ada", "Ada Kern")] {
+        let invite = format!("person invite {who}@example.com --hand-me-the-link");
+        let link = support::link_in(&owner.types(&invite).good()).unwrap();
+        let mut browser = server.browser();
+        let (mut passkey, name) = (support::Passkey::new(), serde_json::json!({ "name": name }));
+        browser.make(&link, name, &mut passkey).await;
+    }
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let list = folder.path().join("leaving.txt");
+    std::fs::write(&list, "lee@example.com\n\nada@example.com\n").unwrap();
+    let from = format!("person end --from {}", list.display());
+    let said = owner.types(&from).bad(2, "not_sure");
+    assert_eq!(said.matches("This is what ends when").count(), 2, "{said}");
+    assert!(said.contains("All 2 leave, or none does."), "{said}");
+    let at = OffsetDateTime::now_utc() + Duration::days(9);
+    let at = at.format(&Rfc3339).unwrap();
+    let waits = owner.types(&format!("{from} --on {at} --yes"));
+    assert_eq!(waits.exit, 9, "{}", waits.out);
+    let said = owner.types(&format!("{from} --yes")).good();
+    assert!(
+        said.contains("Lee Park (lee@example.com) left the organization at")
+            && said.contains("Ada Kern (ada@example.com) left the organization at"),
         "{said}"
     );
 }
@@ -2778,4 +2829,69 @@ async fn a_picture_is_set_from_a_file_and_taken_away_again() {
     owner
         .types("look picture nowhere.png")
         .bad(2, "file_not_read");
+}
+
+/// Ticket 44: an outside login is set up, looked at, changed and removed with the command. Its secret comes from a
+/// file and is printed nowhere, and whoever runs the command is told of commands.
+#[tokio::test]
+async fn an_outside_login_is_set_up_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let none = owner.types("outside-login list").good();
+    assert!(none.contains("There is no outside login."), "{none}");
+    let added = owner
+        .types("outside-login add google --only-domain example.com")
+        .good();
+    for part in [
+        "/outside/back/",
+        "not given",
+        "hallkeep outside-login set ",
+        "Whoever has an account that Google manages for example.com.",
+    ] {
+        assert!(added.contains(part), "{part}: {added}");
+    }
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let id = listed["logins"][0]["id"].as_str().unwrap().to_owned();
+
+    let file = owner.home.path().join("secret");
+    let file = file.to_str().unwrap().to_owned();
+    std::fs::write(&file, "a-secret-of-theirs\n").unwrap();
+    let set = ["outside-login", "set", &id, "--client-id", "hallkeep"];
+    let set = [&set[..], &["--secret-file", &file]].concat();
+    let said = owner.types_words(&set).good();
+    assert!(!said.contains("a-secret-of-theirs"), "{said}");
+    assert!(said.contains("here, and not shown"), "{said}");
+    // Trying it has no command: the page is named.
+    assert!(said.contains("/outside/try/"), "{said}");
+
+    let set = format!("outside-login set {id}");
+    owner.types(&set).bad(2, "nothing_to_change");
+    owner
+        .types(&format!("{set} --claim department"))
+        .bad(2, "value_wrong");
+    let wide = owner.types(&format!("{set} --any-domain")).good();
+    assert!(wide.contains("Everybody with a Google account."), "{wide}");
+    let old = owner.types(&format!("{set} --title Staff --if-version 1"));
+    assert_ne!(old.exit, 0);
+    assert!(old.err.contains("[version_old]"), "{}", old.err);
+    let nowhere = owner.types("outside-login add open-id");
+    assert_eq!(nowhere.exit, 2, "{}", nowhere.out);
+    assert!(nowhere.err.contains("--issuer"), "{}", nowhere.err);
+
+    let let_in = owner.types(&format!("outside-login let-in {id}")).good();
+    assert!(
+        let_in.contains("No agent goes on that it let in."),
+        "{let_in}"
+    );
+    owner.types(&format!("outside-login turn-off {id}")).good();
+    let removed = owner.types(&format!("outside-login remove {id}")).good();
+    assert!(removed.contains("is removed"), "{removed}");
+    assert!(
+        owner
+            .types("outside-login list")
+            .good()
+            .contains("no outside login")
+    );
 }

@@ -542,6 +542,9 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
+        /// The app that they can open once they join, when the invitation itself gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Mention<AppId>>,
         /// No letter brings the link. A person who invites has it, to pass it on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
@@ -925,7 +928,7 @@ pub enum Event {
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
     OutsideLoginFailed {
         login: Named<OutsideLoginId>,
-        /// The name of the fault in the crate for outside logins.
+        /// As [`NobodyCame::fault`](crate::NobodyCame) has it.
         why: String,
         /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1966,6 +1969,7 @@ mod tests {
                     address: "robin@example.com".to_owned(),
                     role: Role::Member,
                     groups: vec![group.clone()],
+                    app: None,
                     by_hand: true,
                     handed: true,
                     by_app: None,

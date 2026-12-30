@@ -1,0 +1,159 @@
+// Ticket 44: an outside login in the console. Set up, tried as far as this machine can, and turned off, at a
+// phone's width and at a desk's, light and dark, held to the rules.
+
+import type { Page } from "@playwright/test";
+import { ask, beside, held, listTitle, northwind, title } from "./console.ts";
+import { expect, test } from "./hallkeep.ts";
+
+/** What is on the screen now at both widths, light and dark. */
+async function shown(page: Page, name: string) {
+  const was = page.viewportSize() ?? { width: 1280, height: 800 };
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1280]) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: 800 });
+      await held(page, name, `${width}-${colorScheme}`, true);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize(was);
+}
+
+test("an outside login is added, set up and turned off", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(180_000);
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings`);
+  const settings = page.getByRole("list", { name: "Settings" });
+  await expect(settings).toContainText("Outside loginsNone");
+  // With the keyboard alone as far as the return address.
+  await settings.getByRole("button", { name: /Outside logins/ }).press("Enter");
+  await expect(title(page)).toHaveText("Nobody comes in by another login");
+  await expect(listTitle(page)).toBeAttached();
+  await shown(page, "outside-none");
+  await beside(page).getByRole("button", { name: "Add Google" }).press("Enter");
+  await expect(title(page)).toHaveText("Add Google");
+  await expect(beside(page)).toContainText("Whoever runs that server can come in as anybody here");
+  const add = page.getByRole("button", { name: "Add it and get the return address" });
+  await add.press("Enter");
+  await expect(beside(page)).toContainText("Give your company's domain, or tick the box.");
+  await shown(page, "outside-add");
+  await page.getByLabel("Your company's domain at Google").fill("example.com");
+  await add.press("Enter");
+
+  await expect(title(page)).toHaveText("Google");
+  await expect(beside(page)).toContainText("Off. The client ID or the secret is not here yet.");
+  await expect(beside(page)).toContainText("/outside/back/");
+  await expect(beside(page)).toContainText("Authorized redirect URIs");
+  await shown(page, "outside-new");
+  await page.getByLabel("Client ID").fill("hallkeep");
+  await page.getByLabel("Client secret").fill("a-secret-of-theirs");
+  await page.getByRole("button", { name: "Save" }).press("Enter");
+  await expect(beside(page)).toContainText("Nobody has tried it since it was last changed.");
+  await expect(page.getByLabel("Client secret")).toHaveValue("");
+  const tries = page.getByRole("link", { name: "Try it with an account of yours" });
+  await expect(tries).toHaveAttribute("href", /\/outside\/try\//);
+  await expect(tries).toHaveAttribute("target", "_blank");
+  expect(await page.content()).not.toContain("a-secret-of-theirs");
+  await shown(page, "outside-untried");
+  // Nobody can come in by it yet, and the page says so.
+  await expect(beside(page)).toContainText("Nobody can sign in with it");
+
+  // What was set over the API stays when something else is changed here.
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const [{ id }] = await hallkeep.database`SELECT id::text AS id FROM outside_logins`;
+  const origin = hallkeep.address;
+  const open = await page.request.post(at, {
+    headers: { origin },
+    data: {
+      kind: "open_id",
+      issuer: "https://login.northwind.example",
+      title: "Northwind staff",
+      only_with: { claim: "department", is: "sales" },
+      lets_in: "everybody",
+      client_id: "first",
+      client_secret: "another-secret",
+    },
+  });
+  expect(open.ok(), await open.text()).toBe(true);
+  await page.goto(`${home}/settings?open=outside.${(await open.json()).id}`);
+  // Open from the start, since something in it was set.
+  await expect(page.getByLabel("What it is called")).toBeVisible();
+  await expect(page.getByLabel("A claim that everybody must have")).toHaveValue("department");
+  await expect(page.getByRole("radio", { name: "Everybody who comes by it" })).toBeChecked();
+  await page.getByLabel("Client ID").fill("second");
+  await expect(beside(page)).toContainText("So nobody new comes in by it");
+  await shown(page, "outside-another-client");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("radio", { name: "People who are here or invited" })).toBeChecked();
+  await page.getByLabel("What it is called").fill("Our staff");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(title(page)).toHaveText("Our staff");
+  const [kept] = await hallkeep.database`SELECT only_claim, only_is FROM outside_logins
+    WHERE title = 'Our staff'`;
+  expect([kept?.only_claim, kept?.only_is]).toEqual(["department", "sales"]);
+
+  // One that is on, which whoever runs the database can make so without going anywhere.
+  await hallkeep.database`UPDATE outside_logins SET disabled_at = NULL WHERE id = ${id}`;
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  await expect(beside(page)).toContainText("On. People sign in with it.");
+  await expect(beside(page)).toContainText("Nobody is connected to it.");
+  await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveCount(0);
+  // Nothing that is set is out of sight while no field shows it.
+  await expect(beside(page)).toContainText("example.com");
+  await shown(page, "outside-on");
+  await page.getByRole("button", { name: "Turn off Google" }).press("Enter");
+  await expect(beside(page)).toContainText("Off.");
+  await shown(page, "outside-off");
+  await page.getByRole("button", { name: "Remove Google" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove Google" }).click();
+  await expect(title(page)).toHaveText("Everything here is as usual");
+
+  await page.goto(`${home}/settings?open=new-outside.github`);
+  await page.getByRole("button", { name: "Add it and get the return address" }).click();
+  await expect(title(page)).toHaveText("GitHub");
+  await expect(beside(page)).toContainText("Authorization callback URL");
+  await page.goto(`${home}/settings?open=outside-logins`);
+  await beside(page).getByText("More").click();
+  await expect(beside(page).getByRole("button", { name: "Any OpenID Connect" })).toBeVisible();
+  await shown(page, "outside-two");
+});
+
+test("what another admin saved meanwhile is shown, and is not undone", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  type Login = { id: string; lets_in: string; only_with: { claim: string; is: string } | null };
+  const { id } = await ask<Login>(page, hallkeep, "POST", "/outside-logins", {
+    kind: "open_id",
+    issuer: "https://login.northwind.example",
+    title: "Staff",
+    client_id: "one",
+    client_secret: "their-secret",
+    only_with: { claim: "department", is: "sales" },
+    lets_in: "everybody",
+  });
+  const theirs = (change: object) => ask(page, hallkeep, "PATCH", `/outside-logins/${id}`, change);
+  const now = () => ask<Login>(page, hallkeep, "GET", `/outside-logins/${id}`);
+
+  // The claim and what it has to say are one thing: their text never comes to stand beside this name.
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  await expect(page.getByLabel("What it has to say")).toHaveValue("sales");
+  await theirs({ only_with: { claim: "department", is: "engineering" } });
+  await page.getByLabel("A claim that everybody must have").fill("team");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(beside(page)).toContainText("department, engineering");
+  await shown(page, "outside-meanwhile");
+  expect((await now()).only_with).toEqual({ claim: "department", is: "engineering" });
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+
+  // Kept, and somebody else said meanwhile that nobody new comes in: that stands.
+  await page.getByLabel("Client ID").fill("second");
+  await page.getByText("Keep letting in everybody who comes by it").click();
+  await theirs({ lets_in: "here_or_invited" });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("radio", { name: "People who are here or invited" })).toBeChecked();
+  await expect(page.getByText("Keep letting in everybody")).toHaveCount(0);
+  await expect.poll(async () => (await now()).lets_in).toBe("here_or_invited");
+});

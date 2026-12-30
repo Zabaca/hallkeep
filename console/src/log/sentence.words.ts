@@ -21,6 +21,8 @@ export const words = {
   and: " and ",
   /** After what an agent did that waited for a yes, with who gave it. */
   allowedBy: ", allowed by ",
+  /** In a customer's log, that the app's own key did it, which is no agent there. */
+  byKey: (app: string) => `, by the key of the app ${app}`,
   /** After their name: whoever reads this to somebody else needs the name. */
   markedYou: " (you)",
   /** Why an app did not open, by the API's word for it. */

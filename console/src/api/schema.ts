@@ -432,7 +432,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody to a customer as a plain member who has the app.
-         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
+         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, whose invitation was ended there and no admin there has invited again since, or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
          */
         post: operations["invite_to_customer_app"];
         delete?: never;
@@ -450,7 +450,7 @@ export interface paths {
         };
         /**
          * Lists who can open the app at a customer, and the invitations that bring it and wait.
-         * @description For a key of the app alone. Somebody's address is told only when they have shown that it is theirs, and not the one that the organization wrote down for them. Needs a key of the app's organization that names the app, whose role has the permission `read`.
+         * @description For a key of the app alone. Somebody's address is told only when they have shown that it is theirs, and not the one that the organization wrote down for them. Of the invitations, those that somebody of the customer made are not listed, so one of the key's that an admin there sends again is theirs from then on. Needs a key of the app's organization that names the app, whose role has the permission `read`.
          */
         get: operations["list_customer_people"];
         put?: never;
@@ -752,7 +752,7 @@ export interface paths {
         head?: never;
         /**
          * Connects an app by SCIM 2.0, or changes what is sent of how it is connected.
-         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
+         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
          */
         patch: operations["change_provisioning"];
         trace?: never;
@@ -1025,6 +1025,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/departures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends the places of several people in the organization at once, and answers with the report on each.
+         * @description Each ends as with "DELETE .../people/{person}", and all of it is one change: all or none. Where one of them cannot be ended, because there is nobody with that id here, their role is above yours or they are the last owner, nothing is done and "faults" names each such. You are not in a list of others: leave on your own. An agent's request that needs a person waits for one yes for the whole list. What would end for each is told by "GET .../departure?before=true". Needs the permission `manage_people`.
+         */
+        post: operations["end_memberships"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/end": {
         parameters: {
             query?: never;
@@ -1196,7 +1216,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody into the organization by a link, which works once and for seven days.
-         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. Needs the permission `manage_people`.
+         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. A customer of an app can name that app, which they can then open once they join. Needs the permission `manage_people`.
          */
         post: operations["invite"];
         delete?: never;
@@ -1325,7 +1345,11 @@ export interface paths {
          * @description A date stays in it when the person was the only owner at that time, so that nothing was done, until somebody takes it back or sets another. One that was done for somebody who was an owner by then, though whoever set it was not, is in it for 14 days. The soonest first, at most 100. Every date that is set stands with the person. Needs the permission `read`.
          */
         get: operations["list_leaving"];
-        put?: never;
+        /**
+         * Sets one date on which several people leave, or moves it.
+         * @description As "PUT .../people/{person}/leaving" for each, and all of it is one change: all or none. Where one of them is refused, no date is set and "faults" names each such. An agent's request always waits until a person allows it, with one yes for the whole list. Needs the permission `manage_people`.
+         */
+        put: operations["set_leave_dates"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3664,7 +3688,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "own_among_others" | "some_refused" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "not_the_customers_app" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "sign_up_by_hand" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
         /** @description A customer of an app. */
         Customer: {
             /**
@@ -3730,6 +3754,21 @@ export interface components {
             app: components["schemas"]["Short"];
             /** @example true */
             on: boolean;
+        };
+        /** @description The app that an organization is a customer of. */
+        CustomerOf: {
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60
+             */
+            app: string;
+            /**
+             * @description The title of the organization that the app belongs to.
+             * @example Northwind Dental
+             */
+            from: string;
+            /** @example Notes */
+            title: string;
         };
         /** @description Those who have the app at a customer. */
         CustomerPeople: {
@@ -3854,6 +3893,10 @@ export interface components {
             at: string;
             by: components["schemas"]["Actor"];
         };
+        DateSet: {
+            date: components["schemas"]["LeaveDate"];
+            person: components["schemas"]["Who"];
+        };
         /** @description A date that whoever runs the organization should know of. */
         DateToKnow: {
             date: components["schemas"]["LeaveDate"];
@@ -3863,6 +3906,10 @@ export interface components {
              * @example false
              */
             was_owner_by_then: boolean;
+        };
+        /** @description The dates that were set, in the order in which the people were named. */
+        DatesSet: {
+            items: components["schemas"]["DateSet"][];
         };
         DatesToKnow: {
             items: components["schemas"]["DateToKnow"][];
@@ -3959,6 +4006,10 @@ export interface components {
          * @enum {string}
          */
         DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files" | "customers";
+        /** @description The reports on those who were ended at once, in the order in which they were named. */
+        Departures: {
+            departures: components["schemas"]["Departure"][];
+        };
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -4424,6 +4475,7 @@ export interface components {
         Invitation: {
             /** @example robin@example.com */
             address: string;
+            app: components["schemas"]["Short"] | null;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -4716,6 +4768,24 @@ export interface components {
              * @description With its date and time zone. It has to be still to come, and within two years.
              */
             at: string;
+        };
+        /**
+         * @description When several people are to leave.
+         * @example {
+         *       "at": "2027-01-31T18:00:00+01:00",
+         *       "people": [
+         *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+         *       ]
+         *     }
+         */
+        LeaveDatesToSet: {
+            /**
+             * Format: date-time
+             * @description With its date and time zone. It has to be still to come, and within two years.
+             */
+            at: string;
+            /** @description Their ids. Whoever is named twice gets the date once. */
+            people: string[];
         };
         /** @description A letter on its way. */
         Letter: {
@@ -5026,6 +5096,7 @@ export interface components {
              * @example deploy-agent
              */
             caller_name: string | null;
+            customer_of: components["schemas"]["CustomerOf"] | null;
             /**
              * Format: uuid
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -5435,7 +5506,7 @@ export interface components {
             only_domain: string | null;
             only_with: components["schemas"]["OutsideLoginOnlyWith"] | null;
             /**
-             * @description What to enter at the other server before it gives out a client ID.
+             * @description What to enter at the other server before it gives out a client ID. With SAML, where it sends its answers.
              * @example https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             return_address: string;
@@ -5517,7 +5588,7 @@ export interface components {
         /** @description What a kind of outside login brings, before there is one. */
         OutsideLoginKindTold: {
             /**
-             * @description Where the client ID and the secret come from.
+             * @description Where the client ID and the secret come from, or with SAML what to enter there.
              * @example In the Google Cloud console, under Clients.
              */
             found_at: string;
@@ -5832,6 +5903,18 @@ export interface components {
             who: components["schemas"]["WhoShown"][];
         };
         /**
+         * @description Whom to end.
+         * @example {
+         *       "people": [
+         *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+         *       ]
+         *     }
+         */
+        PeopleToEnd: {
+            /** @description Their ids. Whoever is named twice is ended once. */
+            people: string[];
+        };
+        /**
          * @description How many people get in less easily by the new rules than by those of now. Each is in one of these, by
          *     where they would stand then.
          */
@@ -6100,6 +6183,12 @@ export interface components {
              *     address looks like somebody else's. Look at the answer for the one that was taken.
              */
             address: string;
+            /**
+             * @description An app that they can open once they join, by its id or short name. Only for a customer of an app, and only
+             *     that app: the one that the organization was made for. It takes the permission `manage_access` too.
+             *     Without this the invitation itself gives no app.
+             */
+            app?: string;
             /** @description The ids or short names of the groups that they come into, which give them access to apps. */
             groups?: string[];
             /**
@@ -7372,6 +7461,13 @@ export interface components {
             since: string | null;
             /**
              * Format: int64
+             * @description The app's: it goes up with each change of either. Send it as `If-Match` with a change that rests on what you
+             *     read. Somebody else can have turned this off meanwhile, and a change would turn it on again.
+             * @example 2
+             */
+            version: number;
+            /**
+             * Format: int64
              * @description How many have signed up and wait for that.
              * @example 3
              */
@@ -7735,6 +7831,8 @@ export interface components {
          *     | `no_leave_date` | 404 | No date is set on which they leave |
          *     | `leave_date_passed` | 409 | The time has come |
          *     | `leave_date_decided` | 403 | Somebody else set your date |
+         *     | `own_among_others` | 409 | You are among them |
+         *     | `some_refused` | 409 | Some of them are refused |
          *     | `content_type_wrong` | 415 | The body has to be JSON |
          *     | `picture_refused` | 422 | The picture is not taken |
          *     | `body_too_long` | 413 | The body is too long |
@@ -7805,6 +7903,7 @@ export interface components {
          *     | `too_many_offers` | 409 | Too many offers wait for an answer |
          *     | `already_open` | 409 | The app is open to the organization already |
          *     | `not_open_here` | 409 | The app is closed to its own organization |
+         *     | `not_the_customers_app` | 409 | The invitation cannot give this app |
          *     | `opening_not_found` | 404 | The app is not open to that organization |
          *     | `several_apps` | 409 | Several apps have this short name |
          *     | `front_check_not_found` | 404 | The app has no front check |
@@ -7841,6 +7940,7 @@ export interface components {
          *     | `other_apps` | 403 | The key is for other apps |
          *     | `has_to_keep_apart` | 409 | The app has to keep its customers apart |
          *     | `nobody_says_yes` | 409 | There would be nobody to say yes |
+         *     | `sign_up_by_hand` | 409 | People signing up is turned on by hand here |
          *     | `made_by_signing_up` | 409 | The organization was made by signing up |
          *     | `own_request` | 403 | Nobody answers what they asked for themselves |
          *     | `saml_key_not_found` | 404 | There is no such key for SAML here |
@@ -7937,6 +8037,11 @@ export interface operations {
                      *           "address_is_verified": null,
                      *           "caller_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
                      *           "caller_name": "deploy-agent",
+                     *           "customer_of": {
+                     *             "app": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+                     *             "from": "Northwind Dental",
+                     *             "title": "Notes"
+                     *           },
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "northwind",
                      *           "notes": [
@@ -15343,6 +15448,11 @@ export interface operations {
             /** @description It went well. */
             200: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15379,6 +15489,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "since": "2026-08-23T09:30:00Z",
+                     *       "version": 2,
                      *       "waiting": 3,
                      *       "waits": true
                      *     }
@@ -15392,7 +15503,13 @@ export interface operations {
     let_people_sign_up: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
                 organization: string;
@@ -15419,6 +15536,11 @@ export interface operations {
             /** @description It went well. */
             200: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15455,6 +15577,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "since": "2026-08-23T09:30:00Z",
+                     *       "version": 2,
                      *       "waiting": 3,
                      *       "waits": true
                      *     }
@@ -15551,6 +15674,11 @@ export interface operations {
             /** @description It went well. */
             200: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15587,6 +15715,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "since": "2026-08-23T09:30:00Z",
+                     *       "version": 2,
                      *       "waiting": 3,
                      *       "waits": true
                      *     }
@@ -15903,6 +16032,249 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["AuditEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    end_memberships: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "people": [
+                 *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["PeopleToEnd"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "departures": [
+                     *         {
+                     *           "apps": [
+                     *             {
+                     *               "access": [
+                     *                 {
+                     *                   "group": {
+                     *                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                     "name": "staff",
+                     *                     "title": "Staff"
+                     *                   },
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "role": null
+                     *                 }
+                     *               ],
+                     *               "account": "by_hand",
+                     *               "anybody_may_sign_up": false,
+                     *               "front_check": false,
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "is_here": true,
+                     *               "last_opened_at": "2027-01-08T09:30:00Z",
+                     *               "launch_address": "https://wiki.example.com",
+                     *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "staff",
+                     *               "sign_ins": {
+                     *                 "at": "2027-01-10T14:03:14Z",
+                     *                 "state": "told",
+                     *                 "why": null
+                     *               },
+                     *               "ticked": {
+                     *                 "at": "2027-01-11T09:00:00Z",
+                     *                 "by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 }
+                     *               },
+                     *               "title": "Staff"
+                     *             }
+                     *           ],
+                     *           "at": "2027-01-10T14:03:11Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
+                     *           "due": null,
+                     *           "files": [
+                     *             {
+                     *               "file": "hallkeep.toml",
+                     *               "in_effect": true,
+                     *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "planned_at": null,
+                     *               "ticked": {
+                     *                 "at": "2027-01-11T09:00:00Z",
+                     *                 "by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 }
+                     *               }
+                     *             }
+                     *           ],
+                     *           "files_unknown": [],
+                     *           "groups": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "staff",
+                     *               "title": "Staff"
+                     *             }
+                     *           ],
+                     *           "invitations": [
+                     *             {
+                     *               "address": "sam@example.com",
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "ticked": {
+                     *                 "at": "2027-01-11T09:00:00Z",
+                     *                 "by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 }
+                     *               }
+                     *             }
+                     *           ],
+                     *           "kept_until": "2028-01-10T14:03:11Z",
+                     *           "keys": [
+                     *             {
+                     *               "agent": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "Robin Vega"
+                     *               },
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "is_yours": false,
+                     *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "ticked": {
+                     *                 "at": "2027-01-11T09:00:00Z",
+                     *                 "by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 }
+                     *               }
+                     *             }
+                     *           ],
+                     *           "log_since": "2026-01-10T00:00:00Z",
+                     *           "person": {
+                     *             "address": "robin@example.com",
+                     *             "back_since": null,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_here": false,
+                     *             "is_you": false,
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "requests": [
+                     *             {
+                     *               "agent": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "Robin Vega"
+                     *               },
+                     *               "asked_at": "2027-01-10T09:30:00Z",
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *             }
+                     *           ],
+                     *           "roles": [
+                     *             "admin"
+                     *           ],
+                     *           "stops_your_key": false,
+                     *           "tokens_until": "2027-01-10T14:08:11Z",
+                     *           "unread": [
+                     *             "apps_opened"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Departures"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -17061,6 +17433,11 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
+                     *           "app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "staff",
+                     *             "title": "Staff"
+                     *           },
                      *           "created_at": "2027-01-10T09:30:00Z",
                      *           "expires_at": "2027-01-17T09:30:00Z",
                      *           "groups": [
@@ -17143,6 +17520,11 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -17190,6 +17572,11 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -17323,6 +17710,11 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -17379,6 +17771,11 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -17509,6 +17906,11 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -18205,6 +18607,133 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["DatesToKnow"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    set_leave_dates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "at": "2027-01-31T18:00:00+01:00",
+                 *       "people": [
+                 *         "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["LeaveDatesToSet"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "date": {
+                     *             "at": "2027-01-31T17:00:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "held": false,
+                     *             "own": false
+                     *           },
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DatesSet"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -1,0 +1,3 @@
+{% if let Some(terms) = &takes.look.terms_address %}<input type="hidden" name="terms" value="{{ terms }}"><input type="hidden" name="privacy" value="{% if let Some(privacy) = &takes.look.privacy_address %}{{ privacy }}{% endif %}">
+<p class="hint">By signing up you agree to the terms of {{ takes.owner_title }}, linked on this page.</p>
+{% endif %}

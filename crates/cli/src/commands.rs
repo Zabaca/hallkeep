@@ -13,6 +13,7 @@ use crate::front_check::FrontCheck;
 use crate::import::{Import, PeopleToBring, Source};
 use crate::look::Look;
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
+use crate::outside::Outside;
 use crate::people::{Membership, People};
 use crate::place::Place;
 use crate::problem::Problem;
@@ -91,6 +92,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Saml(Saml),
     #[command(flatten)]
+    Outside(Outside),
+    #[command(flatten)]
     ConfigFiles(ConfigFiles),
     #[command(flatten)]
     Approvals(Approvals),
@@ -118,6 +121,7 @@ impl<M: Args> Command<M> {
             Self::FrontCheck(command) => command.place(),
             Self::Look(command) => command.place(),
             Self::Saml(command) => command.place(),
+            Self::Outside(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
             Self::Asking(command) => command.place(),

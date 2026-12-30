@@ -17,7 +17,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{KEY, OTHER};
 use hallkeep_core::OutsideLoginId;
-use hallkeep_saml::outside::{Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose};
+use hallkeep_saml::outside::{
+    Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose, seems_to_answer,
+};
 use hallkeep_saml::{Certificate, NewKey};
 use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
@@ -271,6 +273,7 @@ every_answer!(
         keycloak_default,
         simplesamlphp_default,
         simplesamlphp_mail,
+        simplesamlphp_persistent,
     ]
 );
 
@@ -574,11 +577,12 @@ fn an_answer_for_one_login_does_not_count_at_another() {
 
 #[test]
 fn a_name_that_is_empty_or_not_plain_is_refused() {
-    let longest = "a".repeat(256);
-    for good in ["robin", "Zo\u{eb} 山田", "a&amp;b", &longest] {
+    // It ends by bytes, since it is kept as it is.
+    let (longest, in_letters) = ("a".repeat(255), "山".repeat(85));
+    for good in ["robin", "Zo\u{eb} 山田", "a&amp;b", &longest, &in_letters] {
         assert_eq!(refused(&called(good)), None, "{good:?}");
     }
-    let too_long = "a".repeat(257);
+    let (too_long, too_many) = ("a".repeat(256), "山".repeat(86));
     for bad in [
         "",
         " ",
@@ -592,6 +596,7 @@ fn a_name_that_is_empty_or_not_plain_is_refused() {
         "ro\u{202e}bin",
         "ro\u{a0}bin",
         &too_long,
+        &too_many,
         &"a".repeat(150_000),
     ] {
         assert_eq!(refused(&called(bad)), Some(Fault::NoName), "{bad:.20?}");
@@ -1098,4 +1103,29 @@ fn nothing_that_was_sent_is_printed() {
     for theirs in ["robin", "Robin", "_assertion-1", "Password"] {
         assert!(!printed.contains(theirs), "{printed}");
     }
+}
+
+/// It is asked of answers that nobody has signed.
+#[test]
+fn a_refused_answer_names_a_request_or_none() {
+    let named = |document: &str| seems_to_answer(&STANDARD.encode(document));
+    for (document, request) in [
+        (
+            r#"<a InResponseTo="_one"><b InResponseTo="_two"/></a>"#,
+            Some("_one"),
+        ),
+        ("<a InResponseTo='_one'/>", Some("_one")),
+        (
+            r#"<a InResponseTo="" b="c"><b InResponseTo="_two"/></a>"#,
+            Some("_two"),
+        ),
+        (r#"<a InResponseTo="_o ne"/>"#, None),
+        (r#"<a InResponseTo="_one"#, Some("_one")),
+        ("<a InResponseTo=", None),
+        ("<a/>", None),
+        ("", None),
+    ] {
+        assert_eq!(named(document).as_deref(), request, "{document}");
+    }
+    assert_eq!(seems_to_answer("%%%"), None);
 }
