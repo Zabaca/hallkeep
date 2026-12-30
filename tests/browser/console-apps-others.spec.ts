@@ -1,7 +1,7 @@
 // Apps that another organization opened to this one, and as what somebody is let in to an app.
 
 import type { Page } from "@playwright/test";
-import { ask, beside, held, northwind, pressedTwice, title } from "./console.ts";
+import { ask, beside, held, northwind, pressedTwice, takesPress, title } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 /** Northwind, offered two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
@@ -326,7 +326,7 @@ test("one of one's own asks as what, and by the keyboard alone", async ({ hallke
   if (!(await offered(page).getByRole("button", { name: "Let in as Editor" }).evaluate((one) => one === document.activeElement))) {
     await page.keyboard.press("Tab");
   }
-  await expect(letIn(page, "Mina Okafor", "Let in as Editor")).toBeEnabled();
+  await takesPress(letIn(page, "Mina Okafor", "Let in as Editor"));
   await page.keyboard.press("Enter");
   await expect(users(page)).toContainText("Mina Okafor as Editor");
 

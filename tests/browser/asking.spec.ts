@@ -2,7 +2,7 @@
 
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
-import { ask, held, northwind, title } from "./console.ts";
+import { ask, held, northwind, takesPress, title } from "./console.ts";
 import { Device, linkIn } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
@@ -121,9 +121,9 @@ test("a no is written with its reason, and read by whoever asked", async ({
   await page.getByRole("button", { name: "Not now" }).click();
   await expect(page.getByRole("button", { name: "Give access" })).toBeVisible();
   await page.getByRole("button", { name: "Say no" }).click();
-  // As a person types. An Enter in the frame in which the question opens would be the second of a pair, and does nothing.
-  await why.pressSequentially("The <i>office</i> looks after that.", { delay: 25 });
-  await expect(page.getByRole("button", { name: "Say no" })).toBeEnabled();
+  await why.fill("The <i>office</i> looks after that.");
+  // An Enter as soon as the question opens would be the second of a pair, and does nothing.
+  await takesPress(page.getByRole("button", { name: "Say no" }));
   await why.press("Enter");
   await expect(page.getByText("You said no.")).toBeVisible();
 
