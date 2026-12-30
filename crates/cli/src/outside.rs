@@ -57,7 +57,8 @@ pub enum OutsideCommand {
         once: Once,
     },
     /// Change what is given, and leave the rest as it is. While people sign in by it, only the title changes, and
-    /// with saml also the attributes, the sign-in address and the certificates.
+    /// with saml also the attributes, the sign-in address and the certificates. Another sign-in address signs
+    /// everybody out who came in by the login, and nobody has tried it: try it on its page right after.
     Set {
         /// Its id, from "hallkeep outside-login list"
         login: String,

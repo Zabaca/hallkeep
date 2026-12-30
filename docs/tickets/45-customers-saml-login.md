@@ -467,15 +467,20 @@ It has shown enough when all three targets went through without a find, each too
 
 ### 8. The words
 
-**The form** (console; the API's sentences are the same). Our side first, since most servers show theirs only afterwards:
+**The form** (console; the API's sentences are the same). It is added by its title first, since our values have the login's own ID in them. Then our side, since most servers show theirs only afterwards:
 
 ```
- Add a login: your company's own server, by SAML
+ Add your company's own server, by SAML
 
  For Entra ID, Okta, Google Workspace, Keycloak, AD FS and others. If
  yours can do OpenID Connect too, take that: it changes its keys by itself.
 
- 1. Put these into your server
+ What stands on the button       [ Northwind                            ]
+ [ Add it, turned off ]
+
+ Then, on the login's own page:
+
+ Put these into your server
  Where it adds an app by hand. Many read the first and need nothing else:
    Our metadata          https://login.example.com/outside/saml/0193...   [Copy]
  v It asks for them one at a time
@@ -487,7 +492,7 @@ It has shown enough when all three targets went through without a find, each too
  email address. An address can go to somebody else one day, and whoever
  has it then comes in as the person before them.
 
- 2. Tell Hallkeep about your server
+ Tell Hallkeep about your server
    Its metadata: the link, or the text of the file
                                  [                                      ]
                                  [ Read it ]
@@ -497,9 +502,6 @@ It has shown enough when all three targets went through without a find, each too
    Where people sign in          [                                      ]
      Also called SSO URL or login URL.
    Its certificate               [ -----BEGIN CERTIFICATE-----          ]
-
- What stands on the button?      [ Northwind                            ]
- [ Add it, turned off ]          Nobody can sign in by it yet.
 ```
 
 **After "Read it":** "Read from sso.northwind.example. Nothing is saved yet. It calls itself ... People sign in at ... Look at this address: is it your company's? It signs with one certificate, good until 9 February 2031." It says what is missing where something is: "It takes sign-ins only by POST, which Hallkeep does not send. Look for an address with HTTP-Redirect." The link is read once. Hallkeep never goes back by itself, because whoever changed that page could then come in as anybody.

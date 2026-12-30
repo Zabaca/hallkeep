@@ -34,8 +34,9 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
           </Section>
         </>
       )}
-      {may && stage === "untried" && (
+      {may && (stage === "untried" || (stage === "on" && login.tried_at === null)) && (
         <Section title={words.one.tryTitle}>
+          {stage === "on" && <p>{saml.trying.on}</p>}
           <p>
             <a
               className={buttonClass("main")}

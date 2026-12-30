@@ -65,6 +65,8 @@ export const SamlSettings = ({
   // Whoever changes it sends people somewhere else to type their password.
   const maySignIn = !isInUse || organization.role === "owner";
   const letsIn = saving.field("lets_in");
+  const signIn = saving.field("sign_in");
+  const moves = login.enabled && signIn.value.trim() !== (login.saml?.sign_in_address ?? "");
   return (
     <SavingForm
       saving={saving}
@@ -81,13 +83,22 @@ export const SamlSettings = ({
     >
       <Field {...saving.field("title")} label={words.one.title} help={words.one.titleHelp} />
       {login.saml?.sign_in_address === null ? null : maySignIn ? (
-        <Field
-          {...saving.field("sign_in")}
-          name="saml.sign_in_address"
-          label={saml.settings.signIn}
-          help={saml.theirs.signInHelp}
-          type="url"
-        />
+        <div className="stack-tight">
+          <Field
+            {...signIn}
+            name="saml.sign_in_address"
+            label={saml.settings.signIn}
+            help={saml.theirs.signInHelp}
+            type="url"
+          />
+          <div role="status">
+            {moves && (
+              <p>
+                <b>{saml.settings.moves}</b>
+              </p>
+            )}
+          </div>
+        </div>
       ) : (
         <p className="soft">{saml.settings.ownerSignIn}</p>
       )}

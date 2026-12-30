@@ -8,7 +8,7 @@ import { Breakable } from "../kit/Breakable.tsx";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { moveFocus } from "../lib/focus.ts";
-import { ProblemError, toProblem } from "../lib/problem.ts";
+import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import type { Login } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
@@ -53,8 +53,9 @@ export const Certificates = ({
       version: read.version,
     });
     await sent.catch(async (thrown) => {
-      // The list is read again, so that the next press is on what stands there now.
-      if (toProblem(thrown).code === "version_old") await readAgain();
+      // Somebody else may have changed the list meanwhile, which the API says in more ways than one. So it is read
+      // again whatever was said, and the next press is on what stands there now.
+      await readAgain();
       throw thrown;
     });
     say(done);
@@ -67,6 +68,13 @@ export const Certificates = ({
   };
   const isOnly = server.certificates.length === 1;
   const ownerAdds = isInUse && organization.role !== "owner";
+  /** What is to be known before this one goes. */
+  const before = (one: Certificate): string | undefined => {
+    if (isOnly) return ownerAdds ? words.onlyOwnerAdds : undefined;
+    const stay = server.certificates.filter((other) => other.fingerprint !== one.fingerprint);
+    const leavesUnsigned = stay.every((other) => other.last_signed_at === null);
+    return one.last_signed_at !== null && leavesUnsigned ? words.staysUnsigned : undefined;
+  };
   return (
     <div ref={box}>
       <Section title={words.title}>
@@ -80,6 +88,7 @@ export const Certificates = ({
                 ) : taking === one.fingerprint ? (
                   <Take
                     one={one}
+                    warning={before(one)}
                     take={async (why) => {
                       // The row goes, so the focus goes to the top of the list.
                       const thing = box.current?.closest<HTMLElement>(".leaf-thing");
@@ -158,10 +167,12 @@ const Told = ({ one }: { one: Certificate }) => {
 /** Why it goes. Nothing is ticked beforehand: the one signs nobody out, and the other one everybody. */
 const Take = ({
   one,
+  warning,
   take,
   keep,
 }: {
   one: Certificate;
+  warning: string | undefined;
   take: (why: Exclude<Why, "">) => Promise<void>;
   keep: () => void;
 }) => {
@@ -181,6 +192,11 @@ const Take = ({
           { id: "key_may_be_known", label: words.known },
         ]}
       />
+      {warning !== undefined && (
+        <p>
+          <b>{warning}</b>
+        </p>
+      )}
       <ActionButton
         tone="danger"
         label={words.takeIt}

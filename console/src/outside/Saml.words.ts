@@ -64,6 +64,7 @@ export const words = {
   trying: {
     note: "It opens in a tab of its own. Nobody is signed in and nothing is connected by it. When you are back here, this page says that it was tried.",
     no: "If your server shows a page of its own that says no, it does not know Hallkeep yet. Compare our ID there, letter for letter.",
+    on: "People sign in by it, and nobody has tried it as it is now.",
   },
   notYet: {
     title: "Turn it on",
@@ -103,6 +104,10 @@ export const words = {
     keep: "Keep it",
     taken: "The certificate is taken away.",
     last: "It is the only one. Turn the login off before taking it away.",
+    staysUnsigned:
+      "What stays has never signed anything. Nobody may come in by this login until your server uses it.",
+    onlyOwnerAdds:
+      "It is the only one, and people are connected to this login, so only an owner can put one back.",
   },
   settings: {
     signIn: "Where people sign in",
@@ -110,6 +115,8 @@ export const words = {
     addressHelp: "By the name that your server gives it. Leave it empty for none.",
     name: "The attribute that holds their name",
     ownerSignIn: "While somebody is connected by it, only an owner changes where people sign in.",
+    moves:
+      "Everybody who came in by this login is signed out when you save this address, and nobody has tried it. Try it on this page right after.",
     issuer: "What it calls itself",
     host: "Where people sign in",
   },

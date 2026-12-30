@@ -130,3 +130,98 @@ test("a company's own server by SAML is set up, its certificates come and go, an
     .poll(async () => (await hallkeep.database`SELECT id FROM outside_logins`).length)
     .toBe(0);
 });
+
+// What is said before a press that costs somebody their sign-in, and after somebody else changed the list.
+test("who is signed out or shut out by a change is said before it is made", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { home } = await northwind(hallkeep, page);
+  const panel = beside(page);
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const origin = { origin: hallkeep.address };
+  const made = await page.request.post(at, {
+    headers: origin,
+    data: {
+      kind: "saml",
+      title: "Northwind",
+      issuer: THEM,
+      saml: { sign_in_address: SIGN_IN, certificates: [pair("a").cert, pair("b").cert] },
+    },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { id } = await made.json();
+  const open = () => page.goto(`${home}/settings?open=outside.${id}`);
+  const list = panel.getByRole("list", { name: "Certificates that Hallkeep takes answers by" });
+  const take = () => page.getByRole("button", { name: "Take it away" });
+  await open();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+
+  // Somebody else takes one meanwhile, and the list from before is pressed on.
+  await panel.getByText("Add one", { exact: true }).click();
+  await page.getByRole("textbox", { name: "The new certificate" }).fill(pair("c").cert);
+  const had = (await (await page.request.get(`${at}/${id}`)).json()).saml.certificates;
+  const gone = await page.request.patch(`${at}/${id}`, {
+    headers: origin,
+    data: { saml: { certificates: [had[1].fingerprint], taken_because: "replaced" } },
+  });
+  expect(gone.ok(), await gone.text()).toBe(true);
+  await page.getByRole("button", { name: "Add it" }).click();
+  await expect(panel).toContainText("It was changed since you read it");
+  await expect(panel).not.toContainText("does not read");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "Add it" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+
+  // On, and only one of the two has signed: what stays when it goes has never signed.
+  await hallkeep.database`UPDATE outside_logins SET disabled_at = NULL, tried_at = now()`;
+  await hallkeep.database`UPDATE outside_certificates SET last_signed_at = now()
+    WHERE fingerprint = (SELECT min(fingerprint::bytea) FROM outside_certificates)`;
+  await open();
+  const signed = list.getByRole("listitem").filter({ hasText: "Last signed" });
+  await signed.getByRole("button", { name: /^Take away / }).click();
+  await expect(signed).toContainText("Nobody may come in by this login until your server uses it.");
+  await signed.getByRole("button", { name: "Keep it" }).click();
+
+  // Another address while it is on: said before the press, and the page then has the try.
+  await expect(panel).not.toContainText("signed out when you save");
+  await page
+    .getByRole("textbox", { name: "Where people sign in" })
+    .fill("https://other.example/in");
+  await expect(panel).toContainText("is signed out when you save this address");
+  await shown(page, "saml-moves");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel).toContainText("nobody has tried it as it is now");
+  await expect(page.getByRole("link", { name: "Try it with an account of yours" })).toBeVisible();
+
+  // Off, somebody connected, one certificate, and whoever reads is an admin.
+  await hallkeep.database`UPDATE outside_logins SET disabled_at = now()`;
+  const [left] = (await (await page.request.get(`${at}/${id}`)).json()).saml.certificates;
+  const one = await page.request.patch(`${at}/${id}`, {
+    headers: origin,
+    data: { saml: { certificates: [left.fingerprint], taken_because: "replaced" } },
+  });
+  expect(one.ok(), await one.text()).toBe(true);
+  await hallkeep.database`
+    INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+    SELECT gen_random_uuid(), organization_id, person_id, ${id}, ${THEM}, 'ana', now(), true
+    FROM memberships WHERE name = 'Ana Duarte'`;
+  await hallkeep.database`
+    INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT m.organization_id, m.id, r.id FROM memberships m, roles r
+    WHERE m.name = 'Ana Duarte' AND r.key = 'owner' AND r.organization_id = m.organization_id`;
+  await hallkeep.database`
+    UPDATE membership_roles SET role_id = (SELECT id FROM roles WHERE key = 'admin'
+      AND organization_id = membership_roles.organization_id)
+    WHERE membership_id = (SELECT id FROM memberships WHERE name = 'Robin Vega')`;
+  await open();
+  await expect(panel).toContainText("only an owner adds a certificate");
+  await list.getByRole("button", { name: /^Take away / }).click();
+  await expect(list).toContainText("so only an owner can put one back");
+  await shown(page, "saml-only-one");
+  await page.getByRole("radio", { name: "Our server uses another one now" }).check();
+  await take().click();
+  await expect(list.getByRole("listitem")).toHaveCount(0);
+});
