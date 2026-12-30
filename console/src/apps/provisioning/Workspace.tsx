@@ -56,6 +56,7 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
             ...(is.closed_when_said > 0 ? [say.waiting(is.closed_when_said, deletes)] : []),
             say.from(app, own, deletes),
           ]}
+          isLoss={false}
           note={say.look(app)}
           yes={{
             label: say.yes(own),

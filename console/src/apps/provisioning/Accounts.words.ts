@@ -85,6 +85,10 @@ export const words = {
       `${many(n, "account is deleted", "accounts are deleted")} for good without another word`,
     of_nobody: (n: number) => `${many(n, "account is", "accounts are")} not known here`,
     not_told: (n: number) => `${many(n, "person gets", "people get")} none yet`,
+    address_taken: (n: number) =>
+      n === 1
+        ? "1 person's address is taken by an account that is not theirs"
+        : `${count.format(n)} people's addresses are taken by accounts that are not theirs`,
     stays: (n: number) =>
       `${many(n, "account stays", "accounts stay")} as ${verb(n, "it is", "they are")}`,
     of_others: (n: number) =>
@@ -106,6 +110,8 @@ export const words = {
     of_nobody: () => "Hallkeep never touches them.",
     not_told: (_: number, app: string) =>
       `They have not said that their address is theirs, so ${app} is not told of them. They can say so on the page of their apps.`,
+    address_taken: (_: number, app: string) =>
+      `Give the account its own address in ${app}, or the person another one here.`,
     stays: (_: number, app: string) =>
       `They are no longer theirs from here, and their people still have ${app}.`,
     of_others: () => "Nothing is done with them.",

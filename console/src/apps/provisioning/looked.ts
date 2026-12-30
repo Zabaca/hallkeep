@@ -21,9 +21,10 @@ const ORDER: Record<Kind, number> = {
   delete_at_once: 6,
   of_nobody: 7,
   not_told: 8,
-  stays: 9,
-  of_others: 10,
-  fits: 11,
+  address_taken: 9,
+  stays: 10,
+  of_others: 11,
+  fits: 12,
 };
 
 /** Those of which there are some, in their order. */

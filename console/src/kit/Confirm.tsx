@@ -26,6 +26,7 @@ export const Confirm = ({
   yes,
   no,
   waits = false,
+  isLoss = true,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
   note?: string | undefined;
@@ -40,6 +41,8 @@ export const Confirm = ({
   no: string;
   /** While what goes is still being read: the yes waits for it, or it would be given blind. */
   waits?: boolean;
+  /** Not where nothing goes, and it only cannot be taken back or reaches further than it seems. */
+  isLoss?: boolean;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
@@ -57,7 +60,7 @@ export const Confirm = ({
         <Modal className="modal">
           <Dialog role="alertdialog" className="dialog">
             <Heading slot="title">{title}</Heading>
-            <p>{words.lost}</p>
+            <p>{isLoss ? words.lost : words.comes}</p>
             <ul className="lost">
               {lost.map((item) => (
                 <li key={item}>{item}</li>

@@ -36,6 +36,23 @@ export const words = {
   saying: "Saying yes…",
   said: (name: string) => `The yes about ${whose(name)} account is kept. It is being done.`,
   saidAll: (n: number) => `The yes to these ${count.format(n)} accounts is kept. It is being done.`,
+  notTheirsToo: {
+    trigger: "It is not theirs",
+    ask: (name: string) => `Is this not ${whose(name)} account?`,
+    stays: (name: string, app: string) =>
+      `The account stays in ${app} as it is, also when ${name} leaves.`,
+    staysOf: (name: string, app: string) =>
+      `The account stays in ${app} as it is, though ${name} has lost ${app}.`,
+    again: (name: string) =>
+      `You are asked again only when something else in it points to ${name}.`,
+    noOther: (name: string) =>
+      `No other account is made for ${name} as long as this one has their address.`,
+    nothing: (app: string) => `Nothing is done in ${app}.`,
+    yes: (name: string) => `Yes, it is not ${whose(name)}`,
+    no: "Go on asking",
+    busy: "Saying so…",
+    said: (name: string) => `It is kept that this is not ${whose(name)} account.`,
+  },
   forGood: "Whatever is in it goes with it, and nothing brings it back.",
   lost: (name: string, app: string, at: string, group: string | null) =>
     `${name} lost ${app} ${at}${group === null ? "" : `, with the group ${group}`}.`,
@@ -102,8 +119,9 @@ export const words = {
     lost: "Whatever is in them goes with them, and nothing brings it back.",
     yes: "Yes, delete for good",
     no: "Delete nothing",
-    said: "Somebody said yes to deleting these. It is being done.",
-    old: "They had their yes already, or it is not what would be done any more. Read the accounts again to see.",
+    said: (n: number, at: string) =>
+      `Somebody said yes ${at} to deleting ${n === 1 ? "1 account" : `${count.format(n)} accounts`} for good.`,
+    old: "It is not what would be deleted any more. Read the accounts again to see.",
   },
 
   workspace: {

@@ -18,6 +18,7 @@ const none: Preview["counts"] = {
   change: 0,
   turn_off: 0,
   fits: 0,
+  address_taken: 0,
   not_told: 0,
   stays: 0,
   of_others: 0,
@@ -60,6 +61,7 @@ test("a look that nobody asked for is no question, once there was a yes", () => 
     unread: 0,
     left_out: 0,
     agreed_at: null,
+    deletions_agreed_at: null,
   };
   expect(isAsked(last, "on")).toBe(false);
   expect(isAsked(last, "setting_up")).toBe(true);

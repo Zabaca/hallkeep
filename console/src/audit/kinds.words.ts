@@ -240,8 +240,8 @@ export const kinds: Record<string, Kind> = {
   ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(
-    "Someone's account in an app got a yes",
-    "provisioning scim whose taken over closed deleted",
+    "A question about someone's account in an app was answered",
+    "provisioning scim yes whose not theirs taken over closed deleted",
   ),
   account_deletion_sent: told(
     "An app was told to delete an account",

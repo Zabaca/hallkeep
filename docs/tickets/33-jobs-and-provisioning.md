@@ -720,10 +720,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
-- After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
 - While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
-- "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.
 
@@ -761,3 +758,20 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - When our id newly appears in such an account, the reason says that nothing but an address leads to it.
 - An app that gives the id out again for an account with the same address of theirs is not asked about.
 - Of more than 50 such accounts of one person, the first are asked about again.
+
+## Result of 33g-2b
+
+**There is:** "It is not theirs" beside the yes, in every question about one account, whether or not it takes a yes. A dialog says before what comes of it. The preview has the line "1 person's address is taken by an account that is not theirs", with what to do. A yes to deletions stands there with its time, also for whoever comes later, and no second one is offered.
+
+**Decided here**
+
+- **The dialog names the address** only where the account has the address that this person has here, and they are to have one: else nothing hinders another account.
+- **Of whoever has lost the app** it says that the account stays though they have lost it. "Also when they leave" would be late.
+- **A dialog where nothing is lost says "What comes of it"** (`isLoss` of `Confirm`). The one on whose the workspace is has it too.
+- **Whose role it takes** is said also of a question without a yes, since "It is not theirs" takes the same role.
+- **The log calls an answer an answer:** "A question about someone's account in an app was answered", since it is no yes any more in each case.
+
+**Known**
+
+- What the app has refused is none of the questions, so "It is not theirs" is not offered there, though the API takes it.
+- The page has no way back from "It is not theirs". A later yes takes it back only when the question comes again.
