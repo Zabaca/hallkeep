@@ -554,10 +554,23 @@ async fn an_id_that_is_given_out_again_goes_to_whom_it_was_made_for() {
     let (robin, kim) = (setup.a().member.membership, setup.a().admin.membership);
     setup.keep_said(robin, "7", None).await;
     setup.found().await;
+    // Of the one that had it somebody has said that it is not Kim's. What was read before that is not done.
+    let before = setup.read(kim).await;
+    let not_kims = r#"UPDATE app_accounts SET not_theirs = '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'"#;
+    setup.fixture.database.run(not_kims).await;
+    assert!(!setup.keep(&before, Found::Made("7")).await);
     let kims = setup.read(kim).await;
     assert!(!setup.keep(&kims, Found::There("7")).await);
     assert!(setup.keep(&kims, Found::Made("7")).await);
     assert_eq!(setup.has("7").await, "admin");
+    let not_theirs = setup.read(kim).await.known.not_theirs;
+    assert_eq!(
+        not_theirs
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["8"]
+    );
     assert_eq!(setup.read(robin).await.known.id, None);
 }
 

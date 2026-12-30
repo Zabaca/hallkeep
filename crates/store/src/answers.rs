@@ -213,6 +213,32 @@ fn question(row: &PgRow) -> Result<Question> {
 }
 
 impl Tx<InOrganization> {
+    /// Whoever says yes has read that somebody had said before that it is not theirs, so that is over.
+    async fn keep_yeses(
+        &mut self,
+        app: AppId,
+        whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
+                not_theirs = jsonb_path_query_array(not_theirs, '$[*] ? (!(@.id == $ids[*]))',
+                    jsonb_build_object('ids', jsonb_path_query_array(waits, '$.**.id'))),
+                waits = jsonb_build_object('agreed', jsonb_build_object(
+                    'step', coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}'),
+                    'until', $5::bigint))
+            WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(each(whom, |(id, _)| id.as_uuid()))
+        .bind(now)
+        .bind((now + AGREED_FOR).unix_timestamp())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The account that this person's question is about is known as theirs no more, and what points to them in it now says
     /// nothing from now on. Whose it was stays known, so that they are named when it goes to somebody else.
     async fn keep_that_it_is_not_theirs(
@@ -571,23 +597,7 @@ impl Store {
             if let (Said::No, [(id, _)], [(_, _, _, account)]) = (said, whom, all.as_slice()) {
                 tx.keep_that_it_is_not_theirs(app, *id, account).await?;
             } else {
-            sqlx::query(
-                "UPDATE app_accounts SET wanted = wanted + 1, waits_since = $4,
-                    -- Whoever says yes has read that it was said before.
-                    not_theirs = jsonb_path_query_array(not_theirs, '$[*] ? (!(@.id == $ids[*]))',
-                        jsonb_build_object('ids', jsonb_path_query_array(waits, '$.**.id'))),
-                    waits = jsonb_build_object('agreed', jsonb_build_object(
-                        'step', coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}'),
-                        'until', $5::bigint))
-                WHERE organization_id = $1 AND app_id = $2 AND membership_id = ANY ($3)",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .bind(each(whom, |(id, _)| id.as_uuid()))
-            .bind(now)
-            .bind((now + AGREED_FOR).unix_timestamp())
-            .execute(tx.connection())
-            .await?;
+                tx.keep_yeses(app, whom, now).await?;
             }
             // Whoever is at work for one of the others sees by the number that something has happened.
             sqlx::query(

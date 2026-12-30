@@ -556,6 +556,11 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         for waits in shapes(&has(address)) {
             let asked = waits_with(&fixture, a, &waits).await;
             assert_eq!(asked.takes_no_yes(), is_used, "{waits}");
+            // That it is not this person's takes nothing from whoever uses it.
+            let by = inside(&fixture.store, a, &a.admin).await;
+            let (app, whom) = (Ref::Id(a.app), (a.member.membership, asked.read));
+            let said = fixture.store.say_not_theirs(&by, &app, whom, now());
+            assert_eq!(said.await, Ok(()), "{waits}");
         }
     }
     for waits in [

@@ -188,6 +188,20 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
         (shared.membership, Kind::Match),
     ];
     let id = setup.keep(&kinds).await;
+    // Of each account somebody had said that it is not theirs, and that it is so of another one.
+    setup.fixture.database.run(
+        r#"SET session_replication_role = replica;
+        UPDATE provisioning_steps SET step = jsonb_set(step, '{step}', '{ "matched": { "account": { "id": "7" } } }')
+            WHERE membership_id IS NOT NULL;
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
+            SELECT p.organization_id, p.app_id, s.membership_id,
+                '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'
+            FROM provisioning_steps s JOIN provisioning_previews p ON p.id = s.preview_id
+            WHERE s.membership_id IS NOT NULL
+            ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET not_theirs = excluded.not_theirs"#,
+    ).await;
+    let said = "SELECT string_agg(m.name || ' ' || jsonb_path_query_array(not_theirs, '$[*].id')::text, ' ' ORDER BY m.name)
+        FROM app_accounts k JOIN memberships m ON m.id = k.membership_id WHERE k.wanted > 0";
     // What is deleted is no part of an app that nobody has said yes to.
     assert_eq!(setup.agree(id, Part::Deletions).await, old());
     setup.agree(id, Part::Usual).await.unwrap();
@@ -195,6 +209,9 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
         setup.beside().await,
         "admin: step, member: step, shared: agreed"
     );
+    // Whoever says yes to it has read whose it is said to be.
+    let only_shared = r#"admin ["7", "8"] member ["7", "8"] shared ["8"]"#;
+    assert_eq!(setup.value(said).await, only_shared);
     // It is rounded to a second.
     let is_for_a_day = "SELECT abs((waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since) - 86400)
         <= 1 FROM app_accounts WHERE waits ? 'agreed'";
