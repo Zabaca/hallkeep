@@ -2434,7 +2434,12 @@ impl Work<'_> {
         let mut all = BTreeMap::new();
         for step in &self.steps {
             if let Step::NewSecret(id, _) = step {
-                let after = self.is.apps.get(id).map(|app| (&self.is, app));
+                // One that is off can be turned on again, and has its secret by then.
+                let mut app = self.is.apps.get(id).cloned();
+                if let Some(app) = &mut app {
+                    app.row.disabled_at = None;
+                }
+                let after = app.as_ref().map(|app| (&self.is, app));
                 all.insert(*id, openings(None, after, self.now, self.effort).gain);
             }
         }

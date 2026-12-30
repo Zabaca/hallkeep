@@ -537,7 +537,6 @@ impl Tx<InOrganization> {
             without_ids: missing.is_some_and(IdsMissing::is_to_be_put_right),
         };
         self.record(by.actor(), &event).await?;
-        let missing = missing.filter(|_| !asked.without_ids);
         Ok((self.app(&Ref::Id(app.id)).await?, missing))
     }
 }
@@ -850,8 +849,9 @@ impl Management for Store {
                 now,
             };
             let made = tx.new_app_secret(&taking, by, app, version, &secret, &asked);
-            let made = made.await?;
-            Ok((tx, made, Ended::no_access()))
+            let (app, missing) = made.await?;
+            let missing = missing.filter(|_| !without_ids);
+            Ok((tx, (app, missing), Ended::no_access()))
         })
         .await
     }

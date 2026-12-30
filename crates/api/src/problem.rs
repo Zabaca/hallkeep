@@ -20,9 +20,9 @@ use crate::plans::words::{called, count};
 use crate::route::Parameter;
 
 /// What to do before an app gets a secret with which it would know nobody again.
-const KEEP_THE_IDS: &str = "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true.";
+const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now.";
 /// The same where somebody opened it from here already.
-const TOLD_FIRST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so add it anew first: \"hallkeep import authentik check\" says how.";
+const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
 
 /// Of those whom an app would not know again, who opened it from here before an id was kept.
 pub(crate) fn told(ids: IdsMissing) -> String {
@@ -891,15 +891,19 @@ impl From<Failure> for Problem {
             Failure::IdsNotKept(app, ids) => Self::new(
                 Code::IdsNotKept,
                 format!(
-                    "{} from another login server and can open {}, and no id is kept by which it knows them.{} With a new login it would take each of them for somebody new, or let nobody in. No secret was made or changed.",
+                    "{} from another login server{}, and no id is kept by which it knows them.{} With a new login it would take each of them for somebody new, or let nobody in. No secret was made or changed.",
                     count(ids.of, "person came", "people came"),
-                    called(&app.title, &app.name),
+                    match (ids.before_access, called(&app.title, &app.name)) {
+                        (true, app) => format!(". Nobody has access to {app} yet"),
+                        (false, app) if ids.of == 1 => format!(" and has access to {app}"),
+                        (false, app) => format!(" and have access to {app}"),
+                    },
                     told(ids),
                 ),
                 if ids.told == 0 {
                     KEEP_THE_IDS.to_owned()
                 } else {
-                    format!("{TOLD_FIRST} {KEEP_THE_IDS}")
+                    format!("{KEEP_THE_IDS} {TOLD_LAST}")
                 },
             ),
             Failure::Gone => Self::new(

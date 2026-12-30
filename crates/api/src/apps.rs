@@ -792,8 +792,13 @@ pub(crate) fn ids_missing(app: Option<&str>, ids: IdsMissing) -> Note {
     Note::new(
         "ids_missing",
         format!(
-            "Of {} from another login server and can open {app}, it would know {} again.{none}{}",
+            "Of {} from another login server{}, it would know {} again.{none}{}",
             count(ids.of, "person who came", "people who came"),
+            match ids {
+                ids if ids.before_access => format!(", before anybody has access to {app}"),
+                ids if ids.of == 1 => format!(" and has access to {app}"),
+                _ => format!(" and have access to {app}"),
+            },
             ids.known(),
             told(ids),
         ),

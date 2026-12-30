@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
-    Holder, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen, NewSamlKey,
-    NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref,
-    Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup, Step, Tells, Thing, Through,
-    Wanted, work_out,
+    Holder, IdsMissing, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen,
+    NewSamlKey, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans,
+    Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup, Step, Tells, Thing,
+    Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -328,6 +328,7 @@ impl Store {
             let tells = Tells {
                 made,
                 saml,
+                ids_missing: work.ids_missing,
                 ..tells
             };
             tx.plan_applied(id, &tells, now).await?;
@@ -445,6 +446,8 @@ struct Work<'a> {
     /// As [`Planned::get_secrets`] and [`Wanted::without_ids`].
     get_secrets: BTreeMap<AppId, Vec<MembershipId>>,
     without_ids: bool,
+    /// As [`Tells::ids_missing`], but as it was when each got its secret.
+    ids_missing: Vec<(String, IdsMissing)>,
     /// What each step that takes something away shows for the sign-ins to apps.
     ended: Vec<Ended>,
     /// The apps with SAML of which nobody was told yet who else has their id.
@@ -468,6 +471,7 @@ impl<'a> Work<'a> {
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
             get_secrets: BTreeMap::new(),
             without_ids: false,
+            ids_missing: Vec::new(),
             ended: Vec::new(),
             shares: Vec::new(),
         }
@@ -726,8 +730,10 @@ impl<'a> Work<'a> {
                     after: self.get_secrets.get(&id).map(Vec::as_slice),
                     now,
                 };
-                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash, &asked)
-                    .await?;
+                let app = Ref::Id(id);
+                let made = tx.new_app_secret(taking, by, &app, None, &hash, &asked);
+                let (app, ids) = made.await?;
+                self.ids_missing.extend(ids.map(|ids| (app.name, ids)));
             }
             Step::NewProxyKey(id, hash) => {
                 tx.new_proxy_key(taking, by, &Ref::Id(id), None, &hash)

@@ -202,7 +202,7 @@ pub struct IdsLookedAt {
     pub refused: BTreeMap<String, MoveRefused>,
 }
 
-/// Of those who came from another login server and can open an app, how many it would not know again. They are the
+/// Of those who came from another login server and have access to an app, how many it would not know again. They are the
 /// numbers of [`KnownAgain`], as far as this server knows them alone: whether an id that is kept is still the one
 /// there, only the other one says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +212,8 @@ pub struct IdsMissing {
     /// They opened it from here before one was kept, so it has them as somebody new.
     pub told: usize,
     pub of: usize,
+    /// Nobody at all has access to it yet, so these are all who came: each can get it once it has a secret.
+    pub before_access: bool,
 }
 
 impl IdsMissing {

@@ -1296,7 +1296,7 @@ impl Tx<InOrganization> {
     }
 
     /// How many of those who came from there it would not know again: of whoever can open the app `after` a plan, or
-    /// can now. None when it knows all, and for one that is open to other organizations, for which no ids are kept.
+    /// can now, as if it were on. Where nobody has access to it these are all who came. None when it knows all, and for one that is open to other organizations, for which no ids are kept.
     pub(crate) async fn ids_missing(
         &mut self,
         app: AppId,
@@ -1327,9 +1327,14 @@ impl Tx<InOrganization> {
                 self.who_opens(app, &ids, now).await?
             }
         };
+        let before_access = can_open.is_empty()
+            && match after {
+                Some(_) => true,
+                None => !self.somebody_has(app).await?,
+            };
         let came: Vec<_> = came
             .into_iter()
-            .filter(|(id, _)| can_open.contains(id))
+            .filter(|(id, _)| before_access || can_open.contains(id))
             .collect();
         let lack = came.iter().filter(|(_, is_kept)| !is_kept);
         let lack: Vec<Uuid> = lack.map(|(id, _)| *id).collect();
@@ -1338,8 +1343,22 @@ impl Tx<InOrganization> {
             missing: lack.len() - told,
             told,
             of: came.len(),
+            before_access,
         };
         Ok(Some(ids).filter(|ids| ids.is_something()))
+    }
+
+    /// Whether anybody who is here has access to the app, by themselves or in a group.
+    async fn somebody_has(&mut self, app: AppId) -> Result<bool> {
+        let some = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM access a
+                LEFT JOIN group_members g ON g.organization_id = a.organization_id AND g.group_id = a.group_id
+                JOIN memberships m ON m.organization_id = a.organization_id
+                    AND m.id = coalesce(a.membership_id, g.membership_id)
+                WHERE a.organization_id = $1 AND a.app_id = $2 AND m.ended_at IS NULL)",
+        );
+        let some = some.bind(self.organization()).bind(app.as_uuid());
+        Ok(some.fetch_one(self.connection()).await?)
     }
 
     /// Whether an app gets a secret, which is what it is switched with, by whichever way it is given one. Where it
@@ -2620,7 +2639,12 @@ pub(crate) mod tests {
         for (member, id) in [(&a.member, "1"), (&a.shared, "2")] {
             moving.came(member, id).await;
         }
-        assert_eq!(secret(&person, false).await, Ok(None), "nobody can open it");
+        // Nobody has access to it yet, so any of them can still get it: that is no way past either.
+        let nobody_yet = |made| match made {
+            Err(Error::Management(Failure::IdsNotKept(_, ids))) => ids.before_access && ids.of == 2,
+            _ => false,
+        };
+        assert!(nobody_yet(secret(&person, false).await));
         for one in [&a.member, &a.shared] {
             let to = Holder::Person(one.membership);
             store
@@ -2635,6 +2659,7 @@ pub(crate) mod tests {
                 missing,
                 told,
                 of: 2,
+                before_access: false,
             };
             Err(Failure::IdsNotKept(named.clone(), ids).into())
         };
@@ -2665,7 +2690,7 @@ pub(crate) mod tests {
         let logged = "SELECT string_agg(coalesce(details->>'without_ids', 'no'), ' ' ORDER BY id) FROM audit_log
             WHERE kind = 'app_secret_made' AND organization_id";
         let logged = format!("{logged} = '{}'", a.organization.as_uuid());
-        assert_eq!(database.value(&logged).await, "no no true");
+        assert_eq!(database.value(&logged).await, "no true");
         // An app that is open to others keeps no ids, and may be in use there.
         moving
             .fixture
@@ -2683,6 +2708,7 @@ pub(crate) mod tests {
             missing: 1,
             told: 0,
             of: 2,
+            before_access: false,
         });
         assert_eq!(secret(&person, false).await, Ok(one_of_two));
         assert_eq!(secret(&person, true).await, Ok(None));

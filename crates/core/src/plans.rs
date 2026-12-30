@@ -891,7 +891,7 @@ pub struct Planned {
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
-    /// The apps that are here and get a secret, with whoever can open each once the plan is done.
+    /// The apps that are here and get a secret, with whoever can open each once the plan is done and it is on.
     pub get_secrets: BTreeMap<AppId, Vec<MembershipId>>,
 }
 

@@ -478,7 +478,7 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
         let (exit, _, said) = there.tries_elsewhere(&key, words);
         assert!(exit == 6 && said.contains("[ids_not_kept]"), "{said}");
         for part in [
-            "3 people came from another login server and can open",
+            "3 people came from another login server",
             "with --move once more",
             "send it again with --without-ids",
         ] {
@@ -494,10 +494,24 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
     let access = "SET session_replication_role = replica; DELETE FROM access";
     there.server.database.run(access).await;
     is_refused(&plans, false);
+    // Nor before anybody has access to it, nor while it is off: both are over in a moment.
+    let secret_of_wiki = ["app", "new-secret", "wiki"];
+    is_refused(&secret_of_wiki, false);
     let grant = ["access", "grant", "--app", "wiki", "--group", "clinic"];
     assert_eq!(there.tries_elsewhere(&key, &grant).0, 0);
+    for (enabled, is_off) in [("false", true), ("true", false)] {
+        let turned = ["app", "change", "wiki", "--enabled", enabled];
+        assert_eq!(there.tries_elsewhere(&key, &turned).0, 0);
+        is_refused(&secret_of_wiki, false);
+        is_refused(&plans, false);
+        let off = there
+            .value("SELECT disabled_at IS NOT NULL FROM apps")
+            .await;
+        assert_eq!(off, is_off.to_string());
+    }
     // Whoever knows better says so, and reads what it means.
-    let planned = there.types_elsewhere(&key, &["plan", &wiki, "--without-ids"]);
+    let knows_better = there.types_elsewhere(&key, &["plan", &wiki, "--without-ids"]);
+    let planned = &knows_better;
     assert!(
         planned.contains("it would know 0 again. No id is kept for 3"),
         "{planned}"
@@ -534,7 +548,7 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
     assert_eq!(app["known_again"], json!(0));
     let count = |of: &str| app[of].as_array().unwrap().len();
     assert_eq!((count("none_kept"), count("told_already")), (2, 1));
-    is_refused(&["app", "new-secret", "wiki"], true);
+    is_refused(&secret_of_wiki, true);
     is_refused(&plans, true);
     there.server.database.run("DELETE FROM last_opened").await;
 
@@ -544,10 +558,22 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
     let gone = "SET session_replication_role = replica; DELETE FROM app_person_ids";
     there.server.database.run(gone).await;
     is_refused(&["apply", &plan], false);
+    // What it says of them is so as it is done, and not as it was when the plan was made.
     there.brings(&id, "");
-    let applied = there.types_elsewhere(&key, &["apply", &plan]);
+    let applied = there.types_elsewhere(&key, &["apply", &id_of(&knows_better)]);
     assert!(!applied.contains("No id is kept"), "{applied}");
     assert_ne!(there.value(had).await, before);
+    let another = there.types_elsewhere(&key, &["new-secret", "app"]);
+    std::fs::write(folder.join("wiki.secret"), &another).unwrap();
+    let plan = there.types_elsewhere(&key, &plans);
+    assert!(!plan.contains("No id is kept"), "{plan}");
+    let one = format!("{gone} WHERE called <> 'hash-2'");
+    there.server.database.run(one).await;
+    let applied = there.types_elsewhere(&key, &["apply", &id_of(&plan)]);
+    assert!(
+        applied.contains("it would know 1 again. No id is kept for 2"),
+        "{applied}"
+    );
 }
 
 /// Once the app is here, the same command keeps the ids by which it knew people, and it knows them again. Refusal

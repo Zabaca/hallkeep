@@ -889,7 +889,8 @@ async fn a_secret_of_a_file_is_kept_nowhere() {
     let same = api.plan("a.toml", text, more, &owner).await.good();
     assert_eq!(same["empty"], true, "{same}");
     let new = RandomToken::new(TokenKind::AppSecret).unwrap();
-    let more = json!({ "secrets": { "apps.lamp.secret": new.expose() } });
+    // It never was at the login server that people here came from.
+    let more = json!({ "secrets": { "apps.lamp.secret": new.expose() }, "without_ids": true });
     let plan = api.plan("a.toml", text, more, &owner).await.good();
     assert_eq!(plan["changes"][0]["kind"], "app_secret");
     assert_eq!(plan["changes"][0]["settings"], json!([]));
