@@ -157,6 +157,8 @@ pub struct Preview {
     pub left_out: u32,
     /// Who said yes to it, a person or an agent for whom a person did, and when.
     pub agreed: Option<(Uuid, OffsetDateTime)>,
+    /// When somebody said yes to its deletions, which is a yes of its own.
+    pub deletions_agreed_at: Option<OffsetDateTime>,
 }
 
 /// The last look at the accounts in an app.

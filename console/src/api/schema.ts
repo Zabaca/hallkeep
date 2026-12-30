@@ -2557,6 +2557,12 @@ export interface components {
             counts: components["schemas"]["PreviewCounts"];
             /**
              * Format: date-time
+             * @description When somebody said yes to its deletions, which take a yes of their own.
+             * @example null
+             */
+            deletions_agreed_at: string | null;
+            /**
+             * Format: date-time
              * @description Until when somebody can say yes to it, if nothing changes before.
              * @example 2027-01-10T10:30:00Z
              */
@@ -14256,6 +14262,7 @@ export interface operations {
                      *           "stays": 0,
                      *           "turn_off": 1
                      *         },
+                     *         "deletions_agreed_at": null,
                      *         "good_until": "2027-01-10T10:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
@@ -14314,6 +14321,7 @@ export interface operations {
                      *           "stays": 0,
                      *           "turn_off": 1
                      *         },
+                     *         "deletions_agreed_at": null,
                      *         "good_until": "2027-01-10T10:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
@@ -14554,6 +14562,7 @@ export interface operations {
                      *           "stays": 0,
                      *           "turn_off": 1
                      *         },
+                     *         "deletions_agreed_at": null,
                      *         "good_until": "2027-01-10T10:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,

@@ -212,6 +212,12 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     // Whoever says yes to it has read whose it is said to be.
     let only_shared = r#"admin ["7", "8"] member ["7", "8"] shared ["8"]"#;
     assert_eq!(setup.value(said).await, only_shared);
+    let said_yes = async || {
+        let look = setup.fixture.store.last_look(&setup.by, &setup.app).await;
+        let last = look.unwrap().last.unwrap();
+        (last.agreed.is_some(), last.deletions_agreed_at.is_some())
+    };
+    assert_eq!(said_yes().await, (true, false));
     // It is rounded to a second.
     let is_for_a_day = "SELECT abs((waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since) - 86400)
         <= 1 FROM app_accounts WHERE waits ? 'agreed'";
@@ -220,6 +226,7 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     assert_ne!(setup.value(looks).await, "0");
 
     setup.agree(id, Part::Deletions).await.unwrap();
+    assert_eq!(said_yes().await, (true, true));
     assert_eq!(
         setup.beside().await,
         "admin: step, member: agreed, shared: agreed"

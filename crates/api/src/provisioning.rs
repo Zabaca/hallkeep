@@ -13,7 +13,8 @@ use hallkeep_core::provisioning::{
     Untried, Waiting, Ways, YesTo, deletions_in_a_day,
 };
 use hallkeep_core::{
-    App, AppId, MayTry, MembershipId, Named, Permission, PreviewId, Ref, Role, TRIES_OF_APPS, Thing,
+    App, AppId, Failure, MayTry, MembershipId, Named, Permission, PreviewId, Ref, Role,
+    TRIES_OF_APPS, Thing,
 };
 use hallkeep_keys::app_token_place;
 use serde::Serialize;
@@ -502,6 +503,10 @@ pub struct PreviewShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true, value_type = Option<String>, format = DateTime, example = json!(null))]
     agreed_at: Option<OffsetDateTime>,
+    /// When somebody said yes to its deletions, which take a yes of their own.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true, value_type = Option<String>, format = DateTime, example = json!(null))]
+    deletions_agreed_at: Option<OffsetDateTime>,
 }
 
 /// How many there are of each kind.
@@ -975,10 +980,11 @@ fn ways(body: &mut Fields, is: Ways) -> Ways {
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
-    // First its version, so that a change after this is seen when it is saved.
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     let was = call.storage.provisioning(&call.by, &wanted).await;
     let was = was.map_err(failed)?;
+    // Read together with the address, so that a change after this is seen when it is saved.
+    let version = was.as_ref().map_or(app.version, |was| was.version);
     let is = was.as_ref().map(|was| &was.connection);
     let mut body = std::mem::take(&mut call.body);
     let has_ways = body.has("ways");
@@ -995,6 +1001,10 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let token = body.may("token", token);
     body.done(Some(()))?;
+    // Whoever has read it before a change does not know to which address this would go by now.
+    if call.version.is_some_and(|read| read != version) {
+        return Err(Failure::VersionOld(version).into());
+    }
     if let Some(token) = &token {
         let place = app_token_place(call.by.organization(), app.id);
         let sealed = call.ring.seal(&place, token.as_bytes());
@@ -1018,10 +1028,9 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         tried.unwrap_or(Err(Untried::Silent)).map_err(untried)?;
     }
     // What was tried is what is saved: the token goes to no address that somebody else has saved meanwhile.
-    let version = call.version.or(Some(app.version));
     let done = call
         .storage
-        .change_provisioning(&call.by, &wanted, version, &change);
+        .change_provisioning(&call.by, &wanted, Some(version), &change);
     let done = done.await.map_err(failed)?;
     Ok(answer(&ProvisioningShown::of(done, &at_api(&call))))
 }
@@ -1173,6 +1182,7 @@ impl From<Preview> for PreviewShown {
             unread: one.unread,
             left_out: one.left_out,
             agreed_at: one.agreed.map(|(_, at)| at),
+            deletions_agreed_at: one.deletions_agreed_at,
         }
     }
 }

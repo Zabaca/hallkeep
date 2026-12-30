@@ -6387,6 +6387,20 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     assert_eq!(late.problem(), "version_old");
     assert_eq!(api.get(&path, &person).await.good(), now);
 
+    // Whoever has read it before a change has nobody asked, and nothing is saved.
+    let asked_before = api.asked.load(Ordering::SeqCst);
+    let version = now["version"].as_i64().unwrap();
+    let with = async |version: i64, change: Value| {
+        let sent = api.request(&Method::PATCH, &path, &person);
+        let sent = sent.header("if-match", format!("\"{version}\""));
+        api.send(sent.json(&change)).await
+    };
+    let late = with(version - 1, json!({ "token": token })).await;
+    assert_eq!(late.problem(), "version_old");
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
+    assert_eq!(api.get(&path, &person).await.good(), now);
+    with(version, json!({ "closing": "delete" })).await.good();
+
     // Whoever may not change this app has nobody asked, a key that is good for another app alone too.
     let asked_before = api.asked.load(Ordering::SeqCst);
     let robot = api.admin(a).await;

@@ -555,6 +555,15 @@
             "$ref": "#/components/schemas/PreviewCounts",
             "description": "How many there are of each kind."
           },
+          "deletions_agreed_at": {
+            "description": "When somebody said yes to its deletions, which take a yes of their own.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "good_until": {
             "description": "Until when somebody can say yes to it, if nothing changes before.",
             "example": "2027-01-10T10:30:00Z",
@@ -594,7 +603,8 @@
           "counts",
           "unread",
           "left_out",
-          "agreed_at"
+          "agreed_at",
+          "deletions_agreed_at"
         ],
         "type": "object"
       },
@@ -18318,6 +18328,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
@@ -18389,6 +18400,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
@@ -18707,6 +18719,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,

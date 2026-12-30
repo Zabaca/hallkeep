@@ -291,6 +291,15 @@ impl Tx<InOrganization> {
     }
 }
 
+/// When somebody said yes to the deletions of the preview `v`. It is one yes to all of them, so any of them says it.
+macro_rules! deletions_agreed_at {
+    () => {
+        "CASE WHEN v.counts ? 'delete' THEN (SELECT s.agreed_at FROM provisioning_steps s
+            WHERE s.organization_id = v.organization_id AND s.preview_id = v.id AND s.step ->> 'kind' = 'delete'
+            LIMIT 1) END AS deletions_agreed_at"
+    };
+}
+
 fn preview(row: &PgRow) -> Result<Preview> {
     let by: Option<Uuid> = row.try_get("agreed_by")?;
     let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
@@ -305,6 +314,7 @@ fn preview(row: &PgRow) -> Result<Preview> {
         unread: number(unread.into()),
         left_out: number(left_out.into()),
         agreed: by.zip(at),
+        deletions_agreed_at: row.try_get("deletions_agreed_at")?,
     })
 }
 
@@ -338,11 +348,11 @@ impl Previews for Store {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
-                FROM provisioning_previews
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
-                ORDER BY made_at DESC, id DESC LIMIT 1",
+                ORDER BY made_at DESC, id DESC LIMIT 1"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -449,12 +459,12 @@ impl Previews for Store {
             }
             let old = || Error::from(ProvisioningFailure::PreviewOld);
             let shown = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
                     AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1
-                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))",
+                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
