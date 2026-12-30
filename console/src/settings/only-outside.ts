@@ -20,3 +20,24 @@ export const outsideNames = (logins: readonly Login[], other: string) => {
     untimed: on.filter((login) => UNTIMED.includes(login.kind)).map((login) => login.title),
   };
 };
+
+/** What this owner ticked or unticked, by the membership. Nothing else of theirs stands against what is saved. */
+export type Ticks = Readonly<Record<string, boolean>>;
+
+/** Their ticks laid over what stands, so that what another owner saved meanwhile stays. */
+export const laidOver = (standing: readonly string[], ticks: Ticks): string[] => [
+  ...standing.filter((id) => ticks[id] !== false),
+  ...Object.keys(ticks).filter((id) => ticks[id] === true && !standing.includes(id)),
+];
+
+/** The ticks that say this and not what stands, among those that can be ticked. */
+export const ticksOf = (
+  standing: readonly string[],
+  value: readonly string[],
+  listed: readonly string[],
+): Ticks =>
+  Object.fromEntries(
+    listed
+      .filter((id) => value.includes(id) !== standing.includes(id))
+      .map((id) => [id, value.includes(id)]),
+  );

@@ -21,11 +21,12 @@ export const words = {
     `It counts at once: whoever is signed in some other way has to sign in by ${login}.`,
   anew: (login: string, several: boolean) =>
     `${login} never ${several ? "say" : "says"} when somebody signed in there. So an app that asks for a new sign-in opens only to the owners who are named here, and to whoever also shows something of their own, such as a passkey, and then goes by ${login} once more.`,
+  /** Whoever is named is counted with everybody else, and gets in without it. */
   never: (n: number, login: string) =>
     people(
       n,
-      `has never come in by ${login}, and has to do so next.`,
-      `have never come in by ${login}, and have to do so next.`,
+      `has never come in by ${login}, and has to do so next, unless named here.`,
+      `have never come in by ${login}. Those not named here have to do so next.`,
     ),
   everybody: (login: string) => `Of those counted, everybody has come in by ${login} before.`,
   make: (login: string) => `Make everybody come through ${login}`,
@@ -35,6 +36,7 @@ export const words = {
   saved: "Who gets in without it is saved",
   back: "To let other ways count again, tick them under Ways to sign in.",
   owner: "Only an owner does this.",
+  meanwhile: "It was changed since you read it. What you ticked is laid over what stands now.",
   notYou: (login: string) => `You are not among them: you come in by ${login} alone.`,
   ownerChanges: (login: string) => `An owner says who gets in without ${login}.`,
   /** For the ways to sign in, where only another login is left ticked. */

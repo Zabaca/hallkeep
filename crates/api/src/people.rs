@@ -58,9 +58,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             },
             Parameter {
                 name: "role",
-                what: "Only who has this role inside Hallkeep.",
+                what: "Only who has this role inside Hallkeep, which is more than being a member.",
                 example: "owner",
-                takes: Takes::OneOf(&["member", "auditor", "helper", "admin", "owner"]),
+                takes: Takes::OneOf(&["auditor", "helper", "admin", "owner"]),
             },
             Parameter {
                 name: "ended",
@@ -221,12 +221,14 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
+    // Not `member`: whoever has another role is one too, with or without saying so.
     let role = query.may("role", |value| {
-        Role::from_name(text(value)?).map_or_else(
+        let role = Role::from_name(text(value)?).filter(|role| *role != Role::Member);
+        role.map_or_else(
             || {
                 wrong(
-                    "There is no such role inside Hallkeep.",
-                    "Give member, auditor, helper, admin or owner.",
+                    "The list cannot be asked for this role.",
+                    "Give auditor, helper, admin or owner.",
                 )
             },
             Ok,

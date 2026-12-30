@@ -6348,7 +6348,7 @@ async fn the_people_of_one_role_are_listed_for_whoever_sees_roles_there() {
     }
 
     // Said as every wrong parameter is.
-    for wrong in ["boss", "Owner", "owner,admin", ""] {
+    for wrong in ["boss", "Owner", "owner,admin", "member", ""] {
         let said = api.get(&format!("{people}?role={wrong}"), &auditor).await;
         assert_eq!(
             (said.status, said.problem().as_str()),
@@ -6358,11 +6358,8 @@ async fn the_people_of_one_role_are_listed_for_whoever_sees_roles_there() {
         let fault = &said.json()["faults"][0];
         assert_eq!(fault["field"], "role", "{}", said.text);
         for role in Role::ALL {
-            assert!(
-                fault["fix"].as_str().unwrap().contains(role.as_str()),
-                "{}",
-                said.text
-            );
+            let is_named = fault["fix"].as_str().unwrap().contains(role.as_str());
+            assert_eq!(is_named, role != Role::Member, "{}", said.text);
         }
     }
 }

@@ -625,14 +625,6 @@ fn calls(ready: &Ready) -> Vec<Case> {
         },
         |_| None
     );
-    people!(
-        "people: those who are members",
-        |_| MemberFilter {
-            role: Some(Role::Member),
-            ..MemberFilter::default()
-        },
-        |_| None
-    );
     case!(TIMES, "a person", |store, i, r, by| short(
         store
             .person(&by, MembershipId::from_uuid(r.there.member))

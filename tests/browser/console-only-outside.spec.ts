@@ -72,7 +72,7 @@ test("everybody comes through the outside login, but for the owners who are name
       e.login_id, e.edition
     FROM sessions s, outside_editions e WHERE s.revoked_at IS NULL`;
   await page.goto(`${home}/settings?open=setting.signin`);
-  await expect(page5).toContainText("6 people have never come in by Google, and have to do so next.");
+  await expect(page5).toContainText("6 people have never come in by Google. Those not named here have to do so next.");
   await expect(page5).toContainText(
     "opens only to the owners who are named here, and to whoever also shows something of their own",
   );
@@ -99,4 +99,29 @@ test("everybody comes through the outside login, but for the owners who are name
   await expect.poll(stored).toBe(1);
   await expect(save).toHaveCount(0);
   await expect(page5).toBeFocused();
+
+  // Another owner names somebody meanwhile. The Save says so, reads again and sends nothing, and the tick that was
+  // made here is laid over what stands now. A second press right after is none.
+  const sam = owners.getByRole("checkbox", { name: "Sam Whitlock" });
+  await hallkeep.database`INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT m.organization_id, m.id, r.id FROM memberships m
+    JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'owner'
+    WHERE m.name = 'Ana Duarte'`;
+  await page.reload();
+  await owners.getByRole("checkbox", { name: "Ana Duarte" }).check();
+  await expect(save).toBeVisible();
+  await hallkeep.database`UPDATE organizations SET version = version + 1, rules = jsonb_set(rules,
+    '{owners_with_passkey}', (SELECT jsonb_agg(id) FROM memberships WHERE name IN ('Robin Vega', 'Sam Whitlock')))`;
+  let sent = 0;
+  page.on("request", (one) => {
+    if (one.method() === "PATCH") sent += 1;
+  });
+  await save.click();
+  await expect(page5).toContainText("It was changed since you read it.");
+  await expect(sam).toBeChecked();
+  await save.click();
+  expect(sent).toBe(1);
+  await page.waitForTimeout(700);
+  await save.click();
+  await expect.poll(stored).toBe(3);
 });

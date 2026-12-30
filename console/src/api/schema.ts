@@ -21821,10 +21821,10 @@ export interface operations {
                  */
                 group?: string;
                 /**
-                 * @description Only who has this role inside Hallkeep.
+                 * @description Only who has this role inside Hallkeep, which is more than being a member.
                  * @example owner
                  */
-                role?: "member" | "auditor" | "helper" | "admin" | "owner";
+                role?: "auditor" | "helper" | "admin" | "owner";
                 /**
                  * @description Send true to also see those who have left.
                  * @example true
