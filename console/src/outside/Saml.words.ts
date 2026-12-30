@@ -87,6 +87,7 @@ export const words = {
       "Your server tells people apart by their email address. I make sure that an address never goes to somebody else, or I take them out here first.",
     you: "you",
     person: (name: string, address: string) => (address === "" ? name : `${name} (${address})`),
+    noAddress: (name: string) => `"${name}", whose address is not known here`,
     before: (names: string) => `, before that ${names}`,
     word: (who: string, person: string) => `${who}, on the word of ${person}`,
     anothers: (name: string) =>

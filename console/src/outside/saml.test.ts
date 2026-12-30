@@ -158,7 +158,7 @@ describe("turning a login by SAML on", () => {
     const robin = "Robin Vega (vera@example.com), before that Vera";
     expect(whoSet(known, by("person", "1", "Robin Vega"), null)).toBe(robin);
     expect(whoSet(known, by("person", "2", "Robin Vega"), null)).toBe("you");
-    expect(whoSet(known, by("person", "3", "Ana"), null)).toBe("Ana");
+    expect(whoSet(known, by("person", "3", "Ana"), null)).toContain('"Ana", whose address');
     const word = { id: "1", name: "Robin Vega" };
     expect(whoSet(known, by("agent", "9", "watcher"), word)).toBe(
       `the agent watcher, on the word of ${robin}`,

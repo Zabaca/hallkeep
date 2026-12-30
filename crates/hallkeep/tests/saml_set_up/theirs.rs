@@ -351,6 +351,7 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
         .text
         .contains("I make sure that an address never goes to somebody else");
     assert!(told, "{}", said.text);
+    assert!(said.text.contains("added by you on "), "{}", said.text);
     let kept = json!({
         "kept_certificates": [other["fingerprint"]],
         "names_are_addresses": true,

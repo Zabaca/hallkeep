@@ -89,7 +89,7 @@ const TURN_ON = "/outside-logins/{outside_login}/turn-on";
 
 const named = (server: Server, who: Who): string => {
   const one = server.people.find((one) => one.id === who.id);
-  if (one === undefined) return who.name;
+  if (one === undefined) return saml.on.noAddress(who.name);
   if (one.is_you) return saml.on.you;
   const before = [...one.names_before, ...one.addresses_before];
   const is = saml.on.person(one.name, one.address);
@@ -112,7 +112,7 @@ export const whoSet = (
     const agent = leads.agent(name);
     return word === null ? agent : saml.on.word(agent, named(server, word));
   }
-  return by.id === null ? name : named(server, { id: by.id, name });
+  return by.id === null ? saml.on.noAddress(name) : named(server, { id: by.id, name });
 };
 
 /** A name for the key of a certificate, the same for two that have one key. */
