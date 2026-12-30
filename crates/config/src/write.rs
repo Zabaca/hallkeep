@@ -323,6 +323,9 @@ impl Writer<'_> {
             .map(|way| way.as_str().to_owned())
             .collect();
         line(file, "methods", texts(&methods));
+        if rules.take_only_outside() {
+            file.push_str("# Some owners come in with a passkey as well. An owner sets this and names them, signed in, in the console.\n# No file does.\n");
+        }
         line(file, "second_step", rules.second_step);
         line(file, "idle_minutes", rules.idle_minutes);
         line(file, "longest_hours", rules.longest_hours);

@@ -7,9 +7,9 @@ use std::time::Duration;
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
     Holder, IdsMissing, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen,
-    NewSamlKey, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans,
-    Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup, Step, Tells, Thing,
-    Through, Wanted, work_out,
+    NewSamlKey, NotAllowed, OutsideLoginId, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId,
+    Planned, Plans, Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup,
+    Step, Tells, Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,22 @@ use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
 
 mod setup;
+
+/// The outside logins that these turn off. None where they make somebody an owner first, who may be the one that gets
+/// in: only applying it can tell.
+fn logins_going_off(steps: &[Step]) -> Vec<OutsideLoginId> {
+    if steps
+        .iter()
+        .any(|step| matches!(step, Step::GiveRole(_, Role::Owner)))
+    {
+        return Vec::new();
+    }
+    let off = steps.iter().filter_map(|step| match step {
+        Step::TurnOffOutsideLogin(id) => Some(*id),
+        _ => None,
+    });
+    off.collect()
+}
 
 impl Plans for Store {
     async fn setup(&self, by: &Acting) -> Result<Setup> {
@@ -59,6 +75,7 @@ impl Plans for Store {
             };
             let to_count = (planned.to_count(), planned.say_again());
             let get_secrets = planned.get_secrets;
+            let go_off = logins_going_off(&planned.steps);
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -76,9 +93,21 @@ impl Plans for Store {
                 (plan, planned.seen, named, asked, tells),
                 to_count,
                 get_secrets,
+                go_off,
             ))
         });
-        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets) = made.await?;
+        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets, go_off) =
+            made.await?;
+        // Whoever may turn one off hears it now and not only once it is applied. To others it would tell what an owner
+        // has to sign in with.
+        if !go_off.is_empty() && by.may(Permission::ChangeOrganization) {
+            let go_off = &go_off;
+            self.read(by, |mut tx| async move {
+                tx.leaves_an_owner(by, go_off, now).await?;
+                Ok((tx, ()))
+            })
+            .await?;
+        }
         let then = &plan.tells;
         let is_new = !then.with_secret.is_empty() || !then.without_secret.is_empty();
         if !to_count.0.is_empty() || !get_secrets.is_empty() || is_new {

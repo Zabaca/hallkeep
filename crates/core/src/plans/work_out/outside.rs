@@ -136,6 +136,19 @@ fn is_one_on(setup: &Setup) -> bool {
     setup.outside_logins.values().any(|login| login.on)
 }
 
+/// Why no file makes these the rules, by which no means of a person's own opens anything. As they are they stay, so an
+/// export fits. The same is asked again of whoever applies it, by the store.
+fn nothing_own(was: &Rules, is: &Rules) -> Option<Misfit> {
+    let ways = |rules: &Rules| (rules.methods.clone(), rules.second_step);
+    if !is.take_nothing_own() || !was.are_unread() && ways(was) == ways(is) {
+        None
+    } else if is.take_only_outside() {
+        Some(Misfit::OnlyOutsideByOwner)
+    } else {
+        Some(Misfit::OnlyLoginOfApp)
+    }
+}
+
 impl Work<'_> {
     /// They come before the rules, which follow the last one that goes off, and what goes comes before what is new,
     /// so that one can take the place of another.
@@ -258,6 +271,26 @@ impl Work<'_> {
         let step = Step::RemoveOutsideLogin(id);
         if self.is_removed(Mark::OutsideLogin(id), step, entry) {
             self.is.outside_logins.remove(&id);
+        }
+    }
+
+    /// One that is open to the customers of an app does not go with the accounts that their people connected. Asked once
+    /// all else is known, since an app that goes takes along that the login is open to it.
+    pub(super) fn open_logins_stay(&mut self) {
+        let goes = self.steps.iter().filter_map(|step| match step {
+            Step::RemoveOutsideLogin(id) => self.was.outside_logins.get(id),
+            _ => None,
+        });
+        let mut open = Vec::new();
+        for login in goes {
+            let at = self.was.login_called(login).place();
+            let stay = login.customers_of.iter();
+            for app in stay.filter(|app| self.is.apps.contains_key(&app.id)) {
+                open.push((at.clone(), Misfit::LoginOpenTo(login.id, app.clone())));
+            }
+        }
+        for (at, why) in open {
+            self.fault(Spot::default(), &at, why);
         }
     }
 
@@ -440,7 +473,8 @@ impl Work<'_> {
                 return self.fault(spot, AT, why);
             }
         };
-        if let Some((of, why)) = self.against_logins(&then, &becomes, went_off) {
+        let why = nothing_own(&then, &becomes).map(|why| ("methods", why));
+        if let Some((of, why)) = why.or_else(|| self.against_logins(&then, &becomes, went_off)) {
             return self.fault(spot, &format!("{AT}.{of}"), why);
         }
         let changes = if went_off {

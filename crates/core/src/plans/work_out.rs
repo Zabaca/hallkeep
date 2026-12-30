@@ -141,6 +141,7 @@ pub fn work_out(
         work.role(role);
     }
     work.owners();
+    work.open_logins_stay();
     work.keys();
     work.effects();
     work.done()

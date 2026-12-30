@@ -691,6 +691,13 @@ Built 2026-12-29 from 720406496, with no migration. `[outside_logins."Google"]` 
 - **The rules go along.** With the last login that is on, `outside_login` leaves the ways to sign in, and the plan says so. A file whose rules do not fit the logins that are on is refused in the plan.
 - **An export put in again changes nothing,** also with a certificate that has ended since.
 
-**Known only when it is applied:** that no owner would be left who can sign in, and that somebody is connected to a login by SAML whose certificates or address change. The plan is refused then with the reason, and nothing is done.
+**With parts 5 and 6:**
+
+- **Rules by which nothing of a person's own opens anything** are refused in the plan, with the code that they have by hand: `outside_login` alone, and `outside_login_of_app` with nothing or only the other beside it. Where an owner set the first, a file leaves it.
+- **Turning a login off is refused in the plan when no owner gets in without it,** as by hand. Otherwise it is done, also where everybody has to come through it: that is the way back when the other server is away. Whoever may only read is not told, since it says what an owner has to sign in with.
+- **One that is open to customers is not removed,** unless its app goes in the same plan.
+- **Left out of files:** which owners come in with a passkey as well (`owners_with_passkey`), since whoever names them shows that they get in; opening a login to the customers of an app, since it says who comes in at other organizations; closing it, as opening it.
+
+**Known only when it is applied:** that somebody is connected to a login by SAML whose certificates or address change, and that no owner would be left where the same file makes somebody an owner. The plan is refused then with the reason, and nothing is done.
 
 **Not in a file:** that one was tried, who is connected, and the agents that go with turning one off by hand.

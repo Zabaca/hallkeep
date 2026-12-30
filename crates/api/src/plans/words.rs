@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, OutsideLoginFailure,
-    People, PlanEntry, PlanFault, Role, Spot, Tells, TemplateLeft, There, ToTake, as_seen,
-    by_others, is_unseen,
+    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, OnlyOutside,
+    OrganizationFailure, OutsideLoginFailure, People, PlanEntry, PlanFault, Role, Spot, Tells,
+    TemplateLeft, There, ToTake, as_seen, by_others, is_unseen,
 };
 
 use crate::problem::{Code, Fault, Problem};
@@ -544,6 +544,14 @@ fn names(names: &[String]) -> String {
     }
 }
 
+/// What the API says of the same by hand.
+fn as_by_hand(problem: Problem) -> (Code, String, String) {
+    match problem.faults.into_iter().next() {
+        Some(one) => (one.code, one.detail, one.fix),
+        None => (problem.code, problem.detail, problem.fix),
+    }
+}
+
 /// Something in the file that does not fit what is there.
 pub fn of_fault(fault: PlanFault) -> Fault {
     let name = fault.at.rsplit('.').next().unwrap_or_default().to_owned();
@@ -776,15 +784,16 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "Leave the rest as it is. Or write \"enabled = false\" beside it: then it is turned off first, and everybody who is signed in by it alone is out. An owner turns it on again once somebody has tried it.".to_owned(),
         ),
         // What is wrong with one is the same as when it is set by hand.
-        Misfit::OutsideLogin(why) => {
-            let problem = Problem::from(why);
-            let first = problem.faults.into_iter().next();
-            let (code, detail, fix) = match first {
-                Some(one) => (one.code, one.detail, one.fix),
-                None => (problem.code, problem.detail, problem.fix),
-            };
-            (code, detail, fix)
+        Misfit::OutsideLogin(why) => as_by_hand(why.into()),
+        Misfit::LoginOpenTo(login, app) => (
+            Code::OutsideLoginIsOpen,
+            format!("It is open to the customers of {}. Every account that their people connected goes with it for good, and whether there are any is not known here.", quoted(&app.title)),
+            format!("To keep them, leave the login in the file, with \"enabled = false\" when nobody is to come in by it. To remove it all the same, close it first with \"DELETE /api/v1/organizations/{{organization}}/outside-logins/{login}/customers-of/{}\".", app.name),
+        ),
+        Misfit::OnlyOutsideByOwner => {
+            as_by_hand(OrganizationFailure::from(OnlyOutside::ByOwner).into())
         }
+        Misfit::OnlyLoginOfApp => as_by_hand(OrganizationFailure::RulesShutOutOwners.into()),
         Misfit::SecondStepWithOutside => (
             Code::OutsideLoginSecondStep,
             "People sign in by an outside login, and nobody is asked for a second step who comes by it. So this rule would promise what does not hold.".to_owned(),

@@ -1085,8 +1085,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "turn_off_outside_login.end_agents",
         "Agents come with their first keys, which no file makes, and end for good.",
     ),
-    ("open_outside_login_to_customers", "As for adding one."),
-    ("close_outside_login_to_customers", "As for turning it off."),
+    (
+        "open_outside_login_to_customers",
+        "It says who comes in at other organizations, so whoever does it is there, or waits for a yes. A file leaves it as it is.",
+    ),
+    ("close_outside_login_to_customers", "As for opening it."),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",

@@ -175,6 +175,9 @@ async fn whoever_changes_what_a_file_sets_is_told() {
         a.admin.membership
     );
     api.fixture.database.run(named).await;
+    // One that is open to customers is not removed.
+    let closed = "DELETE FROM customer_logins";
+    api.fixture.database.run(closed).await;
     let text = api.exported(&owner).await;
     let file = "f\u{fc}r \"alle\".toml";
     api.have(file, &text, json!({ "takes_over": "main" }), &owner)
@@ -1904,6 +1907,28 @@ async fn a_file_turns_an_outside_login_off_and_removes_it() {
     };
     assert!(takes().await);
 
+    // Open to the customers of the wiki it stays.
+    let remove = json!({ "allow_remove": true });
+    api.have(
+        "a.toml",
+        "[outside_logins.Google]\nkind = \"google\"\n",
+        json!({}),
+        &owner,
+    )
+    .await;
+    let open = api.plan("a.toml", "", remove, &owner).await;
+    let fault = &open.json()["faults"][0];
+    assert_eq!(fault["code"], "outside_login_is_open", "{}", open.text);
+    let close = format!(
+        "{LOGINS}/{}/customers-of/wiki",
+        google["id"].as_str().unwrap()
+    );
+    assert!(fault["fix"].as_str().unwrap().contains(&close), "{fault}");
+    api.fixture
+        .database
+        .run("DELETE FROM customer_logins")
+        .await;
+
     let text = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
     let plan = api.plan("a.toml", text, json!({}), &owner).await.good();
     assert_eq!(plan["takes_away"], true, "{plan}");
@@ -1949,4 +1974,66 @@ async fn a_file_gives_a_login_that_was_used_no_other_certificate() {
     let said = api.apply(&plan, &owner).await;
     assert_eq!(said.problem(), "outside_login_was_used", "{}", said.text);
     assert_eq!(api.exported(&owner).await, before);
+}
+
+/// Refusals R19 and R51: rules by which nothing of a person's own opens anything, and turning off the login that no owner
+/// gets in without. A plan refuses both with the code that the same has by hand, and nothing is done.
+#[tokio::test]
+async fn a_file_is_refused_with_the_code_that_the_same_has_by_hand() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let (a, database) = (&api.fixture.a, &api.fixture.database);
+    let rules = format!(
+        "SELECT rules::text FROM organizations WHERE id = '{}'",
+        a.organization
+    );
+    let was = database.value(rules.as_str()).await;
+    for (methods, code) in [
+        (json!(["outside_login"]), "only_outside_by_owner"),
+        (json!(["outside_login_of_app"]), "rules_shut_out_owners"),
+        (
+            json!(["outside_login", "outside_login_of_app"]),
+            "rules_shut_out_owners",
+        ),
+    ] {
+        let body = json!({ "methods": methods, "second_step": false });
+        let by_hand = api.patch(&format!("{HERE}/rules"), body, &owner).await;
+        assert_eq!(by_hand.json()["code"], code, "{}", by_hand.text);
+        let text = format!("[rules]\nmethods = {methods}\nsecond_step = false\n");
+        let said = api.plan("a.toml", &text, json!({}), &owner).await;
+        let fault = &said.json()["faults"][0];
+        assert_eq!(
+            (said.status, &fault["code"]),
+            (422, &json!(code)),
+            "{}",
+            said.text
+        );
+        assert_eq!(fault["field"], "rules.methods");
+    }
+    assert_eq!(database.value(rules.as_str()).await, was);
+
+    let id = login(&api, "Google", &owner).await["id"].clone();
+    let alone = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM membership_roles WHERE organization_id = '{0}' AND role_id = '{1}';
+        INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{2}', '{1}');
+        UPDATE memberships SET created_at = now() - interval '30 days', came_back_at = NULL, address_said = true;
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}}'
+            WHERE id = '{0}';
+        DELETE FROM passkeys WHERE person_id = '{3}'",
+        a.organization,
+        a.roles.owner,
+        a.admin.membership,
+        a.admin.person.as_uuid()
+    );
+    database.run(alone).await;
+    let off = format!("{LOGINS}/{}/turn-off", id.as_str().unwrap());
+    let by_hand = api.post(&off, json!({}), &owner).await;
+    let text = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    let said = api.plan("a.toml", text, json!({}), &owner).await;
+    for refused in [by_hand, said] {
+        assert_eq!(refused.status, 409, "{}", refused.text);
+        assert_eq!(refused.json()["code"], "no_owner_left");
+    }
+    assert_eq!(login(&api, "Google", &owner).await["enabled"], true);
 }

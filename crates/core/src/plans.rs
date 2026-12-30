@@ -1333,6 +1333,13 @@ pub enum Misfit {
     LoginOnByOwner(Option<OutsideLoginId>),
     /// Why the login cannot be so, as when it is set by hand.
     OutsideLogin(OutsideLoginFailure),
+    /// The rules would have everybody come through the outside login, or change that. An owner does it who is there and
+    /// shows that they get in without it.
+    OnlyOutsideByOwner,
+    /// The rules would take nothing but the login of an app, which whoever makes the app can close.
+    OnlyLoginOfApp,
+    /// The login is open to the customers of this app, which stays, and what their people connected would go with it.
+    LoginOpenTo(OutsideLoginId, Mention<AppId>),
     /// Nobody who comes by an outside login is asked for a second step, and one is on.
     SecondStepWithOutside,
     /// The rules would not take outside logins any more, and one is on.

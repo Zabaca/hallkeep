@@ -2136,11 +2136,89 @@ async fn a_file_turns_off_no_login_that_an_owner_needs() {
             ..outside("Google")
         })
     };
-    let made = plan(&fixture, &wanted).await;
     let by = Acting::operator(a.organization);
-    let applied = store.apply_plan(&by, made.id, now()).await;
-    let expected = Failure::OutsideLogin(OutsideLoginFailure::NoOwnerLeft);
-    assert_eq!(applied.unwrap_err(), Error::Management(expected));
+    let expected = Error::Management(Failure::OutsideLogin(OutsideLoginFailure::NoOwnerLeft));
+    // Whoever may turn it off hears it from the plan.
+    let refused = store.make_plan(&by, &wanted, now()).await.map(drop);
+    assert_eq!(refused, Err(expected.clone()));
+    // Whoever only reads hears nothing of what an owner has. Whoever then applies it does.
+    set_roles(&fixture, a, a.member.membership, &["auditor"]).await;
+    let auditor = inside(store, a, &a.member).await;
+    assert!(!auditor.may(Permission::ChangeOrganization));
+    let made = store.make_plan(&auditor, &wanted, now()).await.unwrap();
+    let applied = store.apply_plan(&by, made.id, now()).await.map(drop);
+    assert_eq!(applied, Err(expected.clone()));
     let new = "SELECT count(*)::text FROM groups WHERE name = 'new'";
     assert_eq!(fixture.database.value(new).await, "0");
+
+    // A file that first makes somebody an owner who gets in is held up by no plan, and is done.
+    let (admin, member) = (a.admin.membership, a.member.membership);
+    let with_owner = Wanted {
+        roles: roles(&[(Owner, &[admin, member])]).roles,
+        ..wanted.clone()
+    };
+    let made = store.make_plan(&by, &with_owner, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let before = format!(
+        "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{}';
+        SET session_replication_role = replica;
+        DELETE FROM groups WHERE name = 'new';
+        DELETE FROM membership_roles WHERE role_id = '{}' AND membership_id = '{member}'",
+        a.outside.id, a.roles.owner
+    );
+    fixture.database.run(before).await;
+
+    // Where everybody has to come through it, the same holds, and with a passkey of an owner it is the way back.
+    let only = format!(
+        "UPDATE organizations SET rules = '{{\"methods\": [\"outside_login\"], \"owners_with_passkey\": [\"{owner}\"], \"second_step\": false}}'
+        WHERE id = '{}'",
+        a.organization
+    );
+    fixture.database.run(only).await;
+    let refused = store.make_plan(&by, &wanted, now()).await.map(drop);
+    assert_eq!(refused, Err(expected));
+    let passkey = format!(
+        "SET session_replication_role = replica;
+        UPDATE passkeys SET person_id = '{person}' WHERE person_id = '{}'",
+        a.member.person.as_uuid()
+    );
+    fixture.database.run(passkey).await;
+    let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let rules = format!(
+        "SELECT rules::text FROM organizations WHERE id = '{}'",
+        a.organization
+    );
+    let rules = fixture.database.value(rules).await;
+    let rules =
+        hallkeep_core::Rules::read(&serde_json::from_str::<serde_json::Value>(&rules).unwrap());
+    assert_eq!(rules.methods, hallkeep_core::Rules::default().methods);
+    assert!(rules.owners_with_passkey.is_empty());
+}
+
+/// Refusal: nobody tells by a plan that everybody comes through the outside login, not even an owner who could by hand.
+#[tokio::test]
+async fn a_file_does_not_have_everybody_come_through_an_outside_login() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    set_roles(&fixture, a, a.admin.membership, &["owner"]).await;
+    let wanted = Wanted {
+        rules: Some(rules(RulesChange {
+            methods: Some([Method::OutsideLogin].into()),
+            second_step: Some(false),
+            ..RulesChange::default()
+        })),
+        ..file("a.toml")
+    };
+    let owner = inside(store, a, &a.admin).await;
+    for by in [owner, Acting::operator(a.organization)] {
+        let refused = store.make_plan(&by, &wanted, now()).await.unwrap_err();
+        let Error::Management(Failure::Plan(PlanFailure::Misfits(faults))) = refused else {
+            panic!("{refused:?}")
+        };
+        assert_eq!(
+            faults.first[0].why,
+            hallkeep_core::Misfit::OnlyOutsideByOwner
+        );
+    }
 }

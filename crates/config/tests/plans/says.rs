@@ -2412,3 +2412,122 @@ fn a_plan_outlasts_a_sign_in_by_an_outside_login() {
     assert_eq!(seen(&|one| one.last_signed_at = Some(NOW)), before);
     assert_ne!(seen(&|one| one.key = [7; 32]), before);
 }
+
+/// With everybody coming through Google, as an owner set it who is named.
+fn only_by_google() -> (Setup, MembershipId) {
+    let mut is = turned_on(applied(&nothing(), LOGINS), "Google");
+    let named = MembershipId::new();
+    is.rules.methods = [Method::OutsideLogin].into();
+    is.rules.owners_with_passkey = [named].into();
+    (is, named)
+}
+
+/// Refusal R19: rules by which nothing of a person's own opens anything, whichever logins are there, on or off. An owner
+/// says so who shows that they get in all the same, and a file shows nothing.
+#[test]
+fn no_file_has_everybody_come_through_an_outside_login() {
+    let off = applied(&nothing(), LOGINS);
+    let on = turned_on(off.clone(), "Google");
+    let mut with_app = off.clone();
+    with_app.rules.methods.insert(Method::OutsideLoginOfApp);
+    let (only, _) = only_by_google();
+    let goes_off = "\n[outside_logins.Google]\nkind = \"google\"\nenabled = false";
+    let outside = "\"outside_login\"";
+    let of_app = "\"outside_login_of_app\"";
+    let both = format!("{outside}, {of_app}");
+    for (was, methods, more, why) in [
+        (&nothing(), outside, "", Misfit::OnlyOutsideByOwner),
+        (&off, outside, "", Misfit::OnlyOutsideByOwner),
+        (&on, outside, "", Misfit::OnlyOutsideByOwner),
+        (&on, outside, goes_off, Misfit::OnlyOutsideByOwner),
+        (&only, outside, goes_off, Misfit::OnlyOutsideByOwner),
+        (&with_app, outside, "", Misfit::OnlyOutsideByOwner),
+        (&off, of_app, "", Misfit::OnlyLoginOfApp),
+        (&with_app, of_app, "", Misfit::OnlyLoginOfApp),
+        (&on, &both, "", Misfit::OnlyLoginOfApp),
+        (&only, &both, "", Misfit::OnlyLoginOfApp),
+    ] {
+        let text = format!("[rules]\nmethods = [{methods}]\nsecond_step = false{more}");
+        let told = faults(was, &wanted(&text));
+        assert_eq!(told, [(1, "rules.methods".into(), why)], "{text}");
+    }
+}
+
+/// What an owner set stays when it is written out and put in again, and the rest can change beside it.
+#[test]
+fn a_file_leaves_that_everybody_comes_through_an_outside_login() {
+    let (is, named) = only_by_google();
+    let written = hallkeep_config::write(&is);
+    assert!(written.contains("methods = [\"outside_login\"]") && written.contains("No file does."));
+    assert!(plan(&is, &removing(&written)).tells.is_empty());
+    let sooner = written.replace("idle_minutes = 1440", "idle_minutes = 7");
+    let then = apply(&is, &removing(&sooner));
+    assert_eq!(
+        (then.rules.idle_minutes, then.rules.owners_with_passkey),
+        (7, [named].into())
+    );
+}
+
+/// The way back when the other server is away: off with the login the usual ways count again, and nobody is named.
+#[test]
+fn a_file_turns_off_the_login_that_everybody_comes_through() {
+    let (is, _) = only_by_google();
+    let off = "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n";
+    let told = lines(&plan(&is, &wanted(off)).tells.changes);
+    assert!(
+        told[1].contains("methods \"outside_login\" to \"passkey, password\""),
+        "{told:?}"
+    );
+    let then = apply(&is, &wanted(off)).rules;
+    let usual = Rules::default();
+    assert_eq!(
+        (then.methods, then.second_step),
+        (usual.methods, usual.second_step)
+    );
+    assert!(then.owners_with_passkey.is_empty());
+    // With the app's login beside it, that one is not left alone.
+    let mut is = is;
+    is.rules.owners_with_passkey.clear();
+    is.rules.methods.insert(Method::OutsideLoginOfApp);
+    let then = apply(&is, &wanted(off)).rules.methods;
+    let left = [Method::Passkey, Method::Password, Method::OutsideLoginOfApp];
+    assert_eq!(then, left.into());
+}
+
+/// Refusal R51: what people of customers connected would go with it, unless the app goes as well.
+#[test]
+fn a_file_removes_no_login_that_is_open_to_customers() {
+    let text =
+        format!("{LOGINS}[apps.notes]\nredirect_addresses = [\"https://notes.example.com/\"]\n");
+    let text = text.replace("[rules]\nmethods = [\"passkey\"]\n", "");
+    let mut is = turned_on(applied(&nothing(), &text), "Google");
+    let app = is
+        .apps
+        .values()
+        .find_map(|there| there.own.as_ref())
+        .unwrap();
+    let app = Mention {
+        id: app.app.id,
+        name: app.app.name.clone(),
+        title: app.app.title.clone(),
+    };
+    let id = login(&is, "Google");
+    is.outside_logins.get_mut(&id).unwrap().customers_of = vec![app.clone()];
+    let without = text.replace(
+        "[outside_logins.\"Google\"]\nkind = \"google\"\nclient_id = \"one\"\n",
+        "",
+    );
+    let open = Misfit::LoginOpenTo(id, app);
+    assert_eq!(
+        faults(&is, &removing(&without)),
+        [(0, "outside_logins.Google".into(), open)]
+    );
+    // It is left as it is, turned off, or goes with the app.
+    assert!(plan(&is, &wanted(&without)).tells.changes.is_empty());
+    let off = text.replace(
+        "client_id = \"one\"\n",
+        "client_id = \"one\"\nenabled = false\n",
+    );
+    assert!(!apply(&is, &removing(&off)).outside_logins[&id].on);
+    assert!(!apply(&is, &removing("")).outside_logins.contains_key(&id));
+}
