@@ -18,7 +18,7 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
 ",
     // While it is on, only its title changes.
     lacks: &["UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'"],
-    held: 5,
+    held: 7,
     ids: &[(
         "outside_login",
         "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",

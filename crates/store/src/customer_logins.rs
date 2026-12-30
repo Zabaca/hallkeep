@@ -8,7 +8,7 @@ use hallkeep_core::{
     Acting, AppId, AtApp, ByAccount, Connected, ConnectedAccount, CustomerLogins, Event,
     FullySignedIn, KnownAtApp, KnownServer, MeansVersion, MembershipId, Method, Named,
     OrganizationId, OutsideAccount, OutsideLogin, OutsideLoginFailure, OutsideLoginId,
-    OutsideLoginSettings, Permission, PersonId, Place, Ref, Rules, SignedUp,
+    OutsideLoginSettings, Permission, PersonId, Place, Ref, Rules, SignedUp, ToCustomers,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -30,21 +30,21 @@ impl CustomerLogins for Store {
         by: &Acting,
         login: OutsideLoginId,
         app: &Ref<AppId>,
-        open: bool,
+        to: ToCustomers<'_>,
     ) -> Result<OutsideLoginSettings> {
         let needs = Permission::ChangeOrganization;
-        if !open {
+        if matches!(to, ToCustomers::Closed) {
             // Whoever closes it goes before all who wait, as whoever turns it off.
             return self
                 .take_away(by, needs, |mut tx, _| async move {
-                    let is = tx.open_login(by, login, app, false).await?;
+                    let is = tx.open_login(by, login, app, to).await?;
                     // What it proved is held against this row.
                     Ok((tx, is, Ended::by_the_database()))
                 })
                 .await;
         }
         self.change(by, needs, |mut tx, _| async move {
-            let is = tx.open_login(by, login, app, true).await?;
+            let is = tx.open_login(by, login, app, to).await?;
             Ok((tx, is))
         })
         .await
@@ -184,15 +184,20 @@ impl Tx<InOrganization> {
         by: &Acting,
         login: OutsideLoginId,
         app: &Ref<AppId>,
-        open: bool,
+        to: ToCustomers<'_>,
     ) -> Result<OutsideLoginSettings> {
         let is = self.outside_login(login).await?;
         let app = self.own_app(app).await?;
-        if open && KnownServer::from_kind(is.kind.as_str()).is_none() {
-            return Err(OutsideLoginFailure::NotForCustomers.into());
-        }
-        if open && !is.on {
-            return Err(OutsideLoginFailure::IsOff.into());
+        let open = matches!(to, ToCustomers::Open(_));
+        if let ToCustomers::Open(tried) = to {
+            let not = match KnownServer::from_kind(is.kind.as_str()) {
+                None => Some(OutsideLoginFailure::NotForCustomers),
+                Some(server) if !tried.contains(&server) => Some(OutsideLoginFailure::NotTried),
+                Some(_) => (!is.on).then_some(OutsideLoginFailure::IsOff),
+            };
+            if let Some(not) = not {
+                return Err(not.into());
+            }
         }
         let sql = if open {
             "INSERT INTO customer_logins (organization_id, login_id, app_id, kind)

@@ -53,6 +53,12 @@ pub enum KnownServer {
 }
 
 impl KnownServer {
+    /// Those of which somebody tried that they hand out nothing for a code with another return address than the one
+    /// that it was given out for. **None was tried yet,** and only these are opened to an app's customers: whoever makes
+    /// the app can have another site at the same client, and hand in here what one of them brought there. How it is
+    /// tried is in ticket 44, "The trial of the return address".
+    pub const TRIED: &[Self] = &[];
+
     /// As its kind is stored, or none for a server whose address somebody typed.
     pub fn from_kind(kind: &str) -> Option<Self> {
         match kind {

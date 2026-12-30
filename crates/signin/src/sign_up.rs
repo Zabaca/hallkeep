@@ -390,7 +390,7 @@ impl<S: Storage> App<S> {
             SignedUp::WaitsForMost => &WAITS_FOR_MOST,
             SignedUp::MadeMost => &MADE_MOST,
             SignedUp::AccountOver => &coming::ACCOUNT_OVER,
-            SignedUp::AccountTaken => &coming::SOMEBODY_ELSES,
+            SignedUp::AccountTaken => &coming::SOMEBODY_ELSES_AT_APP,
         }))
     }
 }

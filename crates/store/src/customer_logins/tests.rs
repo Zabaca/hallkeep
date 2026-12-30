@@ -2,9 +2,10 @@
 //! and R60).
 
 use hallkeep_core::{
-    AppId, Customers, Decision, KnownServer, Means, MeansChange, Missing, OutsideButton,
-    OutsidePeople, Proven, Reason, SessionId, Sessions, SignInRefusal, SignedInBy, SignsUpTo,
-    UnknownAccount, WhoSignsUp, WhoseLogins, decide_access, decide_fully_signed_in,
+    AppId, AppSessionId, Customers, Decision, KnownServer, Means, MeansChange, Missing,
+    OutsideButton, OutsidePeople, Proven, Reason, SessionId, Sessions, SignInRefusal, SignedInBy,
+    SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins, decide_access, decide_again,
+    decide_fully_signed_in,
 };
 use sqlx::AssertSqlSafe;
 
@@ -35,13 +36,21 @@ fn at(fixture: &Fixture) -> AtApp {
     }
 }
 
+fn to(open: bool) -> ToCustomers<'static> {
+    if open {
+        ToCustomers::Open(&[KnownServer::Google, KnownServer::GitHub])
+    } else {
+        ToCustomers::Closed
+    }
+}
+
 async fn opens(fixture: &Fixture, login: OutsideLogin, open: bool) -> Result<OutsideLoginSettings> {
     let a = &fixture.a;
     let by = inside(&fixture.store, a, &a.admin).await;
     let app = Ref::Id(a.app);
     fixture
         .store
-        .open_to_customers(&by, login.id, &app, open)
+        .open_to_customers(&by, login.id, &app, to(open))
         .await
 }
 
@@ -81,7 +90,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         }
         let done = walk
             .store
-            .open_to_customers(walk.by, login, &app, open)
+            .open_to_customers(walk.by, login, &app, to(open))
             .await;
         walk.did(name, done).await;
     }
@@ -160,6 +169,24 @@ async fn may_open(
     }
 }
 
+async fn app_opens(
+    fixture: &Fixture,
+    person: PersonId,
+    session: SessionId,
+    through: OrganizationId,
+) -> AppSessionId {
+    let (store, app) = (&fixture.store, fixture.a.app);
+    let decided = decide_access(store, person, app, Some(through), session, now()).await;
+    let Decision::Granted(granted) = &decided.unwrap() else {
+        panic!("they may not open it");
+    };
+    let started = store.as_person(person, |mut tx| async move {
+        let started = tx.start_app_session(granted).await?;
+        Ok((tx, started))
+    });
+    started.await.unwrap().unwrap().0
+}
+
 /// Refusals R51 and R60: a customer's people come in by it at that customer, for as long as the login stands as it was,
 /// is open to the app's customers, and the customer takes it in its own rules.
 #[tokio::test]
@@ -208,6 +235,9 @@ async fn a_taken_login_goes_with_everything_that_it_rests_on() {
             may_open(&fixture, person, session, b.organization).await,
             Ok(())
         );
+        let app = app_opens(&fixture, person, session, b.organization).await;
+        let token = async || decide_again(store, person, app, now()).await.unwrap();
+        assert!(token().await.is_ok());
 
         let waits = came(store, a.outside).await;
         fixture
@@ -216,6 +246,7 @@ async fn a_taken_login_goes_with_everything_that_it_rests_on() {
             .await;
         let refused = may_open(&fixture, person, session, b.organization).await;
         assert!(refused.is_err(), "{how}");
+        assert!(token().await.is_err(), "{how}");
         let still = whose(&fixture, at(&fixture), "0042").await;
         assert_eq!(still.and_then(|(_, at)| at), None, "{how}");
         if !how.starts_with("the customer") {
@@ -321,7 +352,7 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
     let failed = |why: OutsideLoginFailure| Err::<(), _>(why.into());
     let open = async |login: OutsideLoginId, app: AppId| {
         let app = Ref::Id(app);
-        let done = store.open_to_customers(&by, login, &app, true);
+        let done = store.open_to_customers(&by, login, &app, to(true));
         done.await.map(drop)
     };
     let typed = OutsideLoginId::new();
@@ -358,6 +389,13 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
         failed(OutsideLoginFailure::NotThere)
     );
     assert!(open(a.outside.id, b.app).await.is_err());
+    // Which way each server goes with a code for another address has to be known: of these two it is not yet.
+    let app = Ref::Id(a.app);
+    for tried in [KnownServer::TRIED, &[KnownServer::GitHub]] {
+        let to = ToCustomers::Open(tried);
+        let done = store.open_to_customers(&by, a.outside.id, &app, to).await;
+        assert_eq!(done.map(drop), failed(OutsideLoginFailure::NotTried));
+    }
     // Nor past the program: the kind is the login's own.
     let (login, here, app) = (typed, a.organization, a.app);
     let past = store.in_organization(here, |mut tx| async move {
@@ -441,6 +479,74 @@ async fn an_account_is_one_persons_at_all_customers() {
         Connected::SomebodyElses
     );
     assert_eq!(whose(&fixture, at(&fixture), "0042").await, None);
+}
+
+/// Refusal R60: whoever was ended at the customer is known by their account and gets in nowhere by it, and connects no
+/// other.
+#[tokio::test]
+async fn an_account_lets_nobody_in_who_was_ended_at_the_customer() {
+    let fixture = place().await;
+    let (a, b) = (&fixture.a, &fixture.b);
+    let person = b.member.person;
+    connects(&fixture, &b.member, "0042").await;
+    let ended = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = now() WHERE person_id = '{}'",
+        person.as_uuid()
+    );
+    fixture.database.run(ended).await;
+    let known = Some((person, None));
+    for named in [None, Some(b.organization)] {
+        let at = AtApp { app: a.app, named };
+        assert_eq!(whose(&fixture, at, "0042").await, known);
+        let none = fixture.store.customer_of(person, a.outside, at).await;
+        assert_eq!(none, Ok(None));
+    }
+    let more = connects(&fixture, &b.member, "0043").await;
+    assert_eq!(more, Connected::NotAMember);
+}
+
+/// Refusal R60: past the program's words too, an organization that the app was only opened to sees no login of its
+/// maker's, and nobody writes an account down where the login says nothing.
+#[tokio::test]
+async fn the_walls_keep_a_login_to_the_customers() {
+    let fixture = place().await;
+    let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+    let sees = async || {
+        let sees = store.in_organization(b.organization, |mut tx| async move {
+            let seen = "SELECT count(*) FROM customer_logins WHERE login_id = $1";
+            let seen = sqlx::query_scalar::<_, i64>(seen).bind(a.outside.id.as_uuid());
+            let seen = seen.fetch_one(tx.connection()).await?;
+            Ok((tx, seen))
+        });
+        sees.await.unwrap()
+    };
+    let person = b.member.person;
+    let writes = async |login: OutsideLogin, kind: &str, at: OrganizationId, subject: &str| {
+        let sql = &format!(
+            "INSERT INTO taken_accounts (id, organization_id, person_id, login_id, kind, subject, connected_at)
+            VALUES (gen_random_uuid(), '{at}', '{}', '{}', '{kind}', '{subject}', now())",
+            person.as_uuid(),
+            login.id
+        );
+        let done = store.as_person(person, |mut tx| async move {
+            sqlx::query(AssertSqlSafe(sql.clone()))
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        });
+        done.await.is_ok()
+    };
+    assert_eq!(sees().await, 1);
+    assert!(writes(a.outside, "google", b.organization, "1").await);
+    assert!(!writes(a.outside, "github", b.organization, "2").await);
+    // On, theirs, and not one that anybody opened.
+    assert!(!writes(b.outside, "google", b.organization, "3").await);
+    let opened =
+        "SET session_replication_role = replica; UPDATE app_organizations SET made_for_app = false";
+    database.run(opened).await;
+    assert_eq!(sees().await, 0);
+    assert!(!writes(a.outside, "google", b.organization, "4").await);
 }
 
 /// Refusals R57 and R60: whoever signs up brings the account with them, or nothing of them is kept.

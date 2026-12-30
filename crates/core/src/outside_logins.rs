@@ -507,6 +507,8 @@ pub enum OutsideLoginFailure {
     /// Its address was typed, so it is not opened to the customers of an app: whoever runs that server could come in
     /// as anybody there.
     NotForCustomers,
+    /// Nobody has tried yet what its server does with a code that was given out for another address.
+    NotTried,
     /// It is off, and opened to nobody before it is on.
     IsOff,
 }

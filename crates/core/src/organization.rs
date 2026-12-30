@@ -99,10 +99,13 @@ impl Rules {
         }
         let mut methods = self.methods.clone();
         methods.remove(&Method::OutsideLogin);
-        let usual = methods.is_empty().then(Self::default);
+        // The login of an app is no way in by itself: whoever makes the app can close it.
+        let is_left = methods.iter().any(|one| *one != Method::OutsideLoginOfApp);
+        let usual = (!is_left).then(Self::default);
+        methods.extend(usual.iter().flat_map(|usual| &usual.methods).copied());
         Some(RulesChange {
-            second_step: usual.as_ref().map(|usual| usual.second_step),
-            methods: Some(usual.map_or(methods, |usual| usual.methods)),
+            second_step: usual.map(|usual| usual.second_step),
+            methods: Some(methods),
             ..RulesChange::default()
         })
     }
@@ -625,6 +628,15 @@ mod tests {
             Some(of(&[Method::Password], false))
         );
         assert_eq!(without(of(&[outside], false)), Some(Rules::default()));
+        // The login of an app stays, and is never what is left alone.
+        let of_app = Method::OutsideLoginOfApp;
+        let mut usual = Rules::default();
+        usual.methods.insert(of_app);
+        assert_eq!(without(of(&[outside, of_app], false)), Some(usual));
+        assert_eq!(
+            without(of(&[outside, of_app, Method::Password], false)),
+            Some(of(&[of_app, Method::Password], false))
+        );
     }
 
     #[test]

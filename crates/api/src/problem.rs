@@ -262,6 +262,7 @@ codes! {
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
     OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
     OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",
+    OutsideLoginNotTried "outside_login_not_tried" UNPROCESSABLE_ENTITY "This kind of outside login is not opened to customers yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",

@@ -70,6 +70,12 @@ pub static SOMEBODY_ELSES: Told = Told {
     detail: "Nothing was changed. An account belongs to one person. If both are you, ask an admin.",
 };
 
+/// The same at the customers of an app, where taking it off makes nobody else's of it, and no admin can.
+pub static SOMEBODY_ELSES_AT_APP: Told = Told {
+    detail: "Nothing was changed. An account stays with whoever connected it first, also after they took it off. If that was you, sign in as you did then. If not, use another account.",
+    ..SOMEBODY_ELSES
+};
+
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/outside/account/{id}", get(account::<S>))
@@ -254,8 +260,9 @@ struct ConnectPage {
     name: String,
     /// Goes back with the button, which is good for this session alone.
     session: String,
-    /// Whether they belong to the organization.
-    belongs: bool,
+    /// The organization that the page names, if they belong to it. It goes back with the button too: the account is
+    /// connected there or nowhere.
+    counts_at: Option<OrganizationId>,
     /// The app at whose customers it counts, where the organization is one of them or none of theirs is.
     app: Option<String>,
 }
@@ -634,7 +641,7 @@ fn taken_by_none(here: &Here, way: &OutsideWay, going: &Going) -> Result<Respons
         frame: Frame::of(here),
         title: format!("{login} does not sign you in there"),
         detail: format!(
-            "You are known by this account, and the organization that you open {place} through does not let its people in by {login}. Sign in another way, or ask an admin there."
+            "You are known by this account. But the organization that you open {place} through does not let its people in by {login}, or you do not belong to it any more. Sign in another way, or ask an admin there."
         ),
         reference: None,
         again: None,
@@ -715,7 +722,7 @@ enum Counts {
     /// At the organization that has set up the login.
     AtItsOwn,
     /// At a customer of the app, as it is called.
-    AtCustomer(String),
+    AtCustomer(String, OrganizationId),
     Nowhere,
 }
 
@@ -755,9 +762,17 @@ impl Waiting {
             .await
             .map_err(stored)?;
         Ok(match customer {
-            Some((title, _)) => Counts::AtCustomer(title),
+            Some((title, taken)) => Counts::AtCustomer(title, taken.organization()),
             None => Counts::Nowhere,
         })
+    }
+
+    fn counts_at(&self, counts: &Counts) -> Option<OrganizationId> {
+        match counts {
+            Counts::AtItsOwn => Some(self.way.organization),
+            Counts::AtCustomer(_, customer) => Some(*customer),
+            Counts::Nowhere => None,
+        }
     }
 
     /// Where somebody goes who is new, and brings the account where they are taken in with it.
@@ -835,8 +850,8 @@ async fn account<S: Storage>(
     let means = app.storage.own_means(session.person).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let counts = is.counts_for(&app, session.person).await?;
-    let belongs = !matches!(counts, Counts::Nowhere);
-    if !belongs && invited.is_some() {
+    let counts_at = is.counts_at(&counts);
+    if counts_at.is_none() && invited.is_some() {
         // The invitation is theirs to take as who they are.
         let going = &is.came.going;
         let there = is.here.as_browser(going.browser);
@@ -847,7 +862,7 @@ async fn account<S: Storage>(
     let (place, of_app) = match counts {
         // Its people know it by the names that it has there.
         Counts::AtItsOwn => (is.way.place.clone(), None),
-        Counts::AtCustomer(title) => (title, Some(place)),
+        Counts::AtCustomer(title, _) => (title, Some(place)),
         Counts::Nowhere => (place, is.came.to.as_ref().map(|to| to.title.clone())),
     };
     show(&ConnectPage {
@@ -859,7 +874,7 @@ async fn account<S: Storage>(
         called: is.came.called,
         name_there: is.came.name,
         is_unverified: is.came.is_unverified,
-        belongs,
+        counts_at,
         name: means.name,
         session: session.id.as_uuid().to_string(),
     })
@@ -922,6 +937,8 @@ struct Pressed {
     form: String,
     #[serde(default)]
     session: String,
+    #[serde(default)]
+    place: String,
 }
 
 /// For somebody who signs in here already, also as somebody else than who is signed in now.
@@ -961,16 +978,28 @@ async fn connect<S: Storage>(
     };
     let (account, address) = (is.came.account(), is.came.address.as_deref());
     let now = OffsetDateTime::now_utc();
-    let connected = match (is.counts_for(&app, full.person()).await?, &is.came.to) {
-        (Counts::AtCustomer(_), Some(to)) => {
+    let counts = is.counts_for(&app, full.person()).await?;
+    // Their yes was to one organization. Where it counts at another by now, or at none, the page says so.
+    if is
+        .counts_at(&counts)
+        .is_none_or(|at| at.to_string() != sent.place)
+    {
+        return Ok(Redirect::to(&is.here.link(&is.path())).into_response());
+    }
+    let mut elses = &SOMEBODY_ELSES;
+    let connected = match (counts, &is.came.to) {
+        (Counts::AtCustomer(_, customer), Some(to)) => {
+            elses = &SOMEBODY_ELSES_AT_APP;
+            let at = AtApp {
+                named: Some(customer),
+                ..to.at()
+            };
             let new = ByAccount {
                 unknown: &is.unknown,
                 account: &account,
                 address,
             };
-            app.storage
-                .connect_at_customer(&full, new, to.at(), now)
-                .await
+            app.storage.connect_at_customer(&full, new, at, now).await
         }
         _ => {
             app.storage
@@ -983,7 +1012,7 @@ async fn connect<S: Storage>(
         Connected::Over => return Err((&ACCOUNT_OVER).into()),
         // The page says so now.
         Connected::NotAMember => return Ok(Redirect::to(&is.here.link(&is.path())).into_response()),
-        Connected::SomebodyElses => return Err((&SOMEBODY_ELSES).into()),
+        Connected::SomebodyElses => return Err(elses.into()),
         Connected::SessionOver => return is.first_shows(&app, SIGN_IN).await,
     }
     let going = &is.came.going;

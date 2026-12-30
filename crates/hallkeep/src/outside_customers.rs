@@ -1,7 +1,7 @@
 //! The customers of an app who come by the login of whoever makes it (ticket 44, part 6; refusals R51 and R60),
 //! through the pages and the database that Hallkeep has, with the made-up server of `outside_try` in Google's place.
 
-use hallkeep_core::{CustomerLogins, Ref};
+use hallkeep_core::{CustomerLogins, KnownServer, Ref, ToCustomers};
 
 use crate::outside_coming::{
     ADDRESS, field, leaves_by, location, on, on_the_way, press, session_of, stranger, unknown, way,
@@ -37,10 +37,11 @@ async fn start() -> All {
         .await;
     rules(&all, r#""passkey", "email_code", "outside_login_of_app""#).await;
     let app = Ref::Id(a.app);
+    let open = ToCustomers::Open(&[KnownServer::Google]);
     let opened = all
         .fixture
         .store
-        .open_to_customers(&all.by, all.login.id, &app, true);
+        .open_to_customers(&all.by, all.login.id, &app, open);
     opened.await.unwrap();
     all
 }
@@ -219,6 +220,17 @@ async fn somebody_new_signs_up_and_brings_the_account() {
     let page = all.asks(&other, &to, None).await;
     assert_eq!(page.status, 404, "{}", page.body);
 
+    // Nor one that came on another way than to an app.
+    let astray = stranger();
+    all.theirs.is("0043", ADDRESS);
+    let query = leaves_by(&all, &astray, &way(all.login.id)).await;
+    let (path, _) = unknown(&all, &astray, &all.returns(&astray, &query).await).await;
+    let account = path.rsplit('/').next().unwrap();
+    let request = on_the_way(&all, &astray).await;
+    let to = format!("/sign-up?request={request}&account={account}");
+    let page = all.asks(&astray, &to, None).await;
+    assert_eq!(page.status, 404, "{}", page.body);
+
     let (to, _) = shows(&all, &browser, &at, "kim@northwind.example").await;
     assert!(to.contains("/name?"), "{to}");
     let page = all.asks(&browser, &to, None).await;
@@ -234,6 +246,25 @@ async fn somebody_new_signs_up_and_brings_the_account() {
     assert_eq!(place, all.fixture.b.organization.to_string());
     let (_, came) = comes(&all, &stranger(), "0042", "").await;
     assert_eq!(who(&all, &came).await, Some(kim));
+}
+
+/// Refusal R60: an account that somebody took off is nobody else's to connect, and they read what would help.
+#[tokio::test]
+async fn an_account_stays_with_whoever_connected_it_first() {
+    let all = start().await;
+    assert_eq!(connect(&all, "0042").await.status, 200);
+    let off = "UPDATE taken_accounts SET is_off = true";
+    all.fixture.database.run(off).await;
+    let admin = all.signed_in(all.fixture.b.admin.session).await;
+    let (_, came) = comes(&all, &admin, "0042", "").await;
+    let (at, page) = unknown(&all, &admin, &came).await;
+    let done = press(&all, &admin, &at, &page.body, "connect").await;
+    assert_eq!(done.status, 409, "{}", done.body);
+    // No admin can help, so none is named.
+    let told = "also after they took it off. If that was you, sign in as you did then.";
+    assert!(done.body.contains(told), "{}", done.body);
+    let theirs = "SELECT count(*) FROM taken_accounts WHERE NOT is_off";
+    assert_eq!(all.fixture.database.value(theirs).await, "0");
 }
 
 /// Refusal R60: whoever says that they are new, and shows an address that somebody signs in with, is asked whether the
@@ -258,4 +289,74 @@ async fn whoever_turns_out_to_be_known_is_asked_first() {
     assert_eq!(done.status, 200, "{}", done.body);
     let (_, came) = comes(&all, &stranger(), "0042", "").await;
     assert_eq!(who(&all, &came).await, Some(b(&all)));
+}
+
+/// Refusal R60: what somebody pressed was to connect it at the customer that the page named. When that customer does not
+/// count any more, it is connected nowhere: not at the maker, where they belong as well.
+#[tokio::test]
+async fn an_account_is_connected_where_the_page_said_or_nowhere() {
+    for (how, what) in [
+        (
+            "the customer takes it no more",
+            r#"UPDATE organizations SET rules = '{"methods": ["passkey"]}' WHERE id = 'ID'"#,
+        ),
+        ("it was closed", "DELETE FROM customer_logins"),
+        (
+            "they were ended there",
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = now() WHERE organization_id = 'ID'",
+        ),
+    ] {
+        let all = start().await;
+        let customer = all.fixture.b.organization;
+        let browser = all.signed_in(all.fixture.shared_session).await;
+        let named = format!("&through={customer}&only=1");
+        let (_, came) = comes(&all, &browser, "0042", &named).await;
+        let (at, page) = unknown(&all, &browser, &came).await;
+        assert!(page.body.contains("at Organization b"), "{}", page.body);
+        let what = what.replace("ID", &customer.to_string());
+        all.fixture.database.run(what).await;
+        let done = press(&all, &browser, &at, &page.body, "connect").await;
+        assert_eq!(location(&done), at, "{how}");
+        let anywhere = "SELECT (SELECT count(*) FROM outside_people WHERE subject = '0042')
+            + (SELECT count(*) FROM taken_accounts WHERE subject = '0042')";
+        assert_eq!(all.fixture.database.value(anywhere).await, "0", "{how}");
+    }
+}
+
+/// Refusal R60: what an account says at the maker says nothing at a customer that the app names, and the other way
+/// round. Whoever was ended at the one comes in at the other, and there alone.
+#[tokio::test]
+async fn an_account_says_nothing_at_the_maker_of_a_customer_and_the_other_way_round() {
+    let all = start().await;
+    let (maker, customer) = (all.fixture.a.organization, all.fixture.b.organization);
+    let shared = all.fixture.shared.as_uuid().to_string();
+    let named = format!("&through={customer}&only=1");
+    let ends = async |at: hallkeep_core::OrganizationId| {
+        let sql = format!(
+            "SET session_replication_role = replica; UPDATE memberships SET ended_at = now()
+            WHERE person_id = '{shared}' AND organization_id = '{at}'"
+        );
+        all.fixture.database.run(sql).await;
+    };
+    for (more, place) in [("", "at Organization a"), (&named, "at Organization b")] {
+        // Connected at the maker it is still not known at the customer.
+        let browser = all.signed_in(all.fixture.shared_session).await;
+        let (_, came) = comes(&all, &browser, "0042", more).await;
+        let (at, page) = unknown(&all, &browser, &came).await;
+        assert!(page.body.contains(place), "{}", page.body);
+        let done = press(&all, &browser, &at, &page.body, "connect").await;
+        assert_eq!(done.status, 200, "{}", done.body);
+        let (_, came) = comes(&all, &stranger(), "0042", more).await;
+        assert_eq!(who(&all, &came).await, Some(shared.clone()));
+    }
+    ends(maker).await;
+    let (_, came) = comes(&all, &stranger(), "0042", &named).await;
+    assert_eq!(who(&all, &came).await, Some(shared.clone()));
+    ends(customer).await;
+    let (_, came) = comes(&all, &stranger(), "0042", &named).await;
+    assert_eq!(came.status, 403, "{}", came.body);
+    let why = "or you do not belong to it any more";
+    assert!(came.body.contains(why), "{}", came.body);
+    assert!(session_of(&came).is_none());
 }

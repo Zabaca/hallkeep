@@ -4,12 +4,12 @@
 use axum::http::Method;
 use hallkeep_config::values::uuid;
 use hallkeep_core::{
-    AgentId, AppId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
+    AgentId, AppId, GOOGLE_COMPANY, KnownServer, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
     MOST_THEIR_CERTIFICATES, Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn,
     OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission,
-    SamlSetup, SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, Thing, host_in,
-    outside_returns_to, outside_saml_answers_at, outside_saml_id, outside_tried_at,
-    shown_fingerprint,
+    SamlSetup, SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, Thing,
+    ToCustomers, host_in, outside_returns_to, outside_saml_answers_at, outside_saml_id,
+    outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -129,7 +129,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             open_to_customers,
         )
-        .more("People of the organizations that were made for the app can then connect an account of their own there and sign in by it, and whoever signs up to the app can bring one. A customer that is made from then on takes it in its sign-in rules, as `outside_login_of_app`. One that was there before adds it to its rules itself, also the one that people sign up into, and each can take it out. You are not told who comes by it. The login has to be on, and keeps letting in your own people as before. One whose address somebody typed is never opened: whoever runs that server could come in as anybody there. An agent waits for a person."),
+        .more("People of the organizations that were made for the app can then connect an account of their own there and sign in by it, and whoever signs up to the app can bring one. A customer that is made from then on takes it in its sign-in rules, as `outside_login_of_app`. One that was there before adds it to its rules itself, also the one that people sign up into, and each can take it out. You are not told who comes by it. The login has to be on, and keeps letting in your own people as before. One whose address somebody typed is never opened: whoever runs that server could come in as anybody there. That is also why each of the two is opened only once somebody tried that it hands out nothing for a code with another return address than its own: until then the answer is `outside_login_not_tried`, and a customer adds a login of its own. An agent waits for a person."),
         Route::inside(
             Method::DELETE,
             "/outside-logins/{outside_login}/customers-of/{app}",
@@ -1090,18 +1090,18 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn open_to_customers<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    opens(call, true).await
+    opens(call, ToCustomers::Open(KnownServer::TRIED)).await
 }
 
 async fn close_to_customers<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    opens(call, false).await
+    opens(call, ToCustomers::Closed).await
 }
 
-async fn opens<S: Storage>(call: Call<S>, open: bool) -> Result<Answer, Problem> {
+async fn opens<S: Storage>(call: Call<S>, to: ToCustomers<'_>) -> Result<Answer, Problem> {
     let app = call.reference("app", AppId::from_uuid, Thing::App)?;
     let done = call
         .storage
-        .open_to_customers(&call.by, wanted(&call)?, &app, open);
+        .open_to_customers(&call.by, wanted(&call)?, &app, to);
     let login = done.await.map_err(failed)?;
     Ok(Answer::of(&shown(&call, login)))
 }
@@ -1163,6 +1163,11 @@ impl From<OutsideLoginFailure> for Problem {
                 Code::OutsideLoginNotForCustomers,
                 "Only Google and GitHub are opened to the customers of an app. Whoever runs a server whose address somebody typed could come in there as anybody. Nothing was changed.",
                 "Add a login of the kind google or github for them, and open that one. A customer with a login server of its own sets that up itself.",
+            ),
+            OutsideLoginFailure::NotTried => Self::new(
+                Code::OutsideLoginNotTried,
+                "This version of Hallkeep opens no login of this kind to customers yet. Whoever makes the app could have another site with the same client ID, and come in as one of the customers' people with what they brought there. Whether the server stops that was not tried. Nothing was changed.",
+                "Until then each customer adds a login of its own there with \"POST /api/v1/organizations/{organization}/outside-logins\".",
             ),
             OutsideLoginFailure::IsOff => Self::new(
                 Code::OutsideLoginIsOff,

@@ -1771,7 +1771,9 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GroupId, InvitationId, Mention, Method, ProofRow, Proven, SignedInBy};
+    use crate::{
+        GroupId, InvitationId, Mention, Method, OutsideLoginId, ProofRow, Proven, SignedInBy,
+    };
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -2644,6 +2646,15 @@ mod tests {
             file: "main".to_owned(),
         };
         assert!(plan.is_within(&apps));
+        // A login is the whole organization's, whichever app it is opened to.
+        let login = Named {
+            id: OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let (app, closed) = (mine.clone(), login.clone());
+        assert!(!Event::OutsideLoginOpened { login, app }.is_within(&apps));
+        let app = mine.clone();
+        assert!(!Event::OutsideLoginClosed { login: closed, app }.is_within(&apps));
         // Not even one that it would make itself.
         assert!(!Event::AppAdded { app: mine.clone() }.is_within(&apps));
         let group = at(GroupId::new());

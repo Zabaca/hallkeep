@@ -1648,6 +1648,11 @@ async fn the_description_is_true() {
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
+        // Google and GitHub are to be tried first. The store's `customer_logins` opens one.
+        if route.id == "open_outside_login_to_customers" {
+            assert_eq!(said.json()["code"], "outside_login_not_tried");
+            continue;
+        }
         // The two things that no key does. `ending.rs` and `forgetting.rs` do them as an owner.
         if route.id == "end_organization" {
             assert_eq!(said.json()["code"], "ended_by_owner");

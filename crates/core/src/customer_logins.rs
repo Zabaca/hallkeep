@@ -8,8 +8,9 @@
 use time::OffsetDateTime;
 
 use crate::{
-    Acting, AppId, Connected, FullySignedIn, MeansVersion, OrganizationId, OutsideAccount,
-    OutsideLogin, OutsideLoginId, OutsideLoginSettings, PersonId, Ref, Storage, UnknownAccount,
+    Acting, AppId, Connected, FullySignedIn, KnownServer, MeansVersion, OrganizationId,
+    OutsideAccount, OutsideLogin, OutsideLoginId, OutsideLoginSettings, PersonId, Ref, Storage,
+    UnknownAccount,
 };
 
 /// The app that somebody is on the way to, to whose customers the login is open.
@@ -38,15 +39,23 @@ pub struct ByAccount<'a> {
     pub address: Option<&'a str>,
 }
 
+/// What becomes of a login for the customers of an app.
+#[derive(Clone, Copy, Debug)]
+pub enum ToCustomers<'a> {
+    /// Opened, if its server is one of these. Outside a test that is [`KnownServer::TRIED`].
+    Open(&'a [KnownServer]),
+    Closed,
+}
+
 pub trait CustomerLogins: Storage {
     /// Opens a login that is on to the customers of an app, or closes it again: then all that it proved to them is
-    /// gone. A customer that is made from then on begins with rules that take it.
+    /// gone, until it is opened again. A customer that is made from then on begins with rules that take it.
     fn open_to_customers(
         &self,
         by: &Acting,
         login: OutsideLoginId,
         app: &Ref<AppId>,
-        open: bool,
+        to: ToCustomers<'_>,
     ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
 
     /// Whose account this is at the customers of the login's apps. It notes that it was used where it gets them in.
