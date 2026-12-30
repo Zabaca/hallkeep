@@ -749,7 +749,8 @@ impl Store {
                     WHERE g.organization_id = $1 AND g.app_id = $2),
                 people AS MATERIALIZED (
                     SELECT m.id, m.address_said, k.membership_id IS NOT NULL AS is_known, k.wanted, k.seen, k.seen_at,
-                        app.is_on, app.is_open AND m.ended_at IS NULL AND may.id IS NOT NULL AS has
+                        app.is_on, app.is_open AND m.ended_at IS NULL AND may.id IS NOT NULL AS has,
+                        k.waits IS NOT NULL AND NOT k.waits ? 'not_told' AS is_asked
                     FROM app CROSS JOIN memberships m
                     LEFT JOIN may ON may.id = m.id
                     LEFT JOIN app_accounts k
@@ -759,8 +760,11 @@ impl Store {
                         OR m.id IN (SELECT membership_id FROM accounts_once_known
                             WHERE organization_id = $1 AND app_id = $2))),
                 differ AS MATERIALIZED (
-                    SELECT id, has, is_on AND (address_said OR NOT has) AS is_queued FROM people
+                    SELECT id, has, is_on AND (address_said OR NOT has OR is_asked) AS is_queued FROM people
                     WHERE is_known AND id = ANY ($3)
+                        -- What was asked about them before another address was written for them, and every yes to
+                        -- it, is over: their line becomes `not_told`, and then they are left alone as before.
+                        OR is_on AND is_asked AND has AND NOT address_said
                         OR is_on AND (address_said OR NOT has) AND CASE WHEN is_known THEN
                             CASE WHEN has THEN seen ->> 'should' IS DISTINCT FROM 'have'
                                 -- Whether they still have it without this organization is asked again each day.

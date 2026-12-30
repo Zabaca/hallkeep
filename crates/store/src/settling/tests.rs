@@ -2034,3 +2034,51 @@ async fn whoever_has_not_shown_their_address_is_read_without_it_and_taken_up_aga
     setup.begin().await;
     assert_eq!(setup.found().await, ["settle member"]);
 }
+
+/// Refusal R40. What was asked about somebody, or said yes to, is looked at once more after another address is written for
+/// them, though nothing else of theirs differs. Their line is left alone after that, and somebody of whom nothing was asked
+/// is left alone from the first.
+#[tokio::test]
+async fn what_was_asked_of_whoever_is_given_another_address_is_looked_at_once_more() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let member = a.member.membership;
+    let set = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    setup.settle_all().await;
+    set(format!(
+        "UPDATE memberships SET address_said = false WHERE id = '{member}'"
+    ))
+    .await;
+    for waits in [r#"{"step": {}}"#, r#"{"agreed": {"step": {}, "until": 1}}"#] {
+        setup.begin().await;
+        assert_eq!(setup.found().await, NOBODY);
+        set(format!(
+            "UPDATE app_accounts SET waits = '{waits}', waits_since = now() WHERE membership_id = '{member}'"
+        ))
+        .await;
+        setup.begin().await;
+        assert_eq!(setup.found().await, ["settle member"], "{waits}");
+        let job = setup.take_one("settle_account").await.unwrap();
+        let was = setup.read(member).await;
+        let not_told = Settled {
+            side: was.should.side(),
+            account: None,
+            waits: Some(r#"{"not_told": {"step": null}}"#.to_owned()),
+        };
+        let of = (a.organization, a.app);
+        let now = OffsetDateTime::now_utc();
+        let ended = setup
+            .store()
+            .end_settling(&job, of, &was, Some(&not_told), now);
+        assert!(ended.await.unwrap());
+        setup.begin().await;
+        assert_eq!(setup.found().await, NOBODY, "{waits}");
+        set(format!(
+            "UPDATE app_accounts SET waits = NULL, waits_since = NULL WHERE membership_id = '{member}'"
+        ))
+        .await;
+    }
+}

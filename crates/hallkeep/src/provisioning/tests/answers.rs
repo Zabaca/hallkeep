@@ -1120,3 +1120,79 @@ async fn an_account_that_is_not_theirs_is_not_closed_when_they_leave() {
         assert_eq!(asked.had_by.unwrap().name, "member", "{closing:?}");
     }
 }
+
+/// Refusal R40. Another address that is written for somebody who is asked about ends the question, and every yes to it:
+/// their line is `not_told`, nothing stays being done, and who waited behind them can be answered. Whether the new address
+/// is shown elsewhere changes nothing of that (R43).
+#[tokio::test]
+async fn a_question_is_over_when_another_address_is_written_for_whom_it_was_asked() {
+    for (says_yes, elsewhere) in [(false, false), (true, false), (true, true)] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(Closes::Delete).await;
+        world.leaves(world.robin()).await;
+        world
+            .run("DELETE FROM jobs WHERE kind <> 'find_accounts'; DELETE FROM app_accounts")
+            .await;
+        world.hours(&peer).await;
+        // Kim's account has Robin's address as well. Kim leaves, and Robin comes and is asked about it.
+        let kims = id_of(&peer, "shared@example.com").await;
+        let both = "member-a@example.com";
+        let to =
+            json!({ "userName": both, "displayName": "shared", "emails": [{ "value": both }] });
+        peer.alter(&kims, to).await;
+        world.leaves(&world.fixture.a.shared).await;
+        world.hours(&peer).await;
+        world.comes(world.robin()).await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        let of = |all: &[Waiting], name: &str| {
+            let one = all.iter().find(|one| one.member.name == name);
+            one.cloned().unwrap()
+        };
+        assert!(of(&asked, "shared").comes_after);
+        if says_yes {
+            world.yes_to(&[&of(&asked, "member")]).await.unwrap();
+        }
+
+        let robin = world.robin().person.as_uuid();
+        if elsewhere {
+            world
+                .run(&format!(
+                    "INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (gen_random_uuid(), '{robin}', 'robin.new@example.com', now())"
+                ))
+                .await;
+        }
+        let change = MemberChange {
+            address: Some("robin.new@example.com".to_owned()),
+            ..MemberChange::default()
+        };
+        let member = world.robin().membership;
+        let written = world
+            .store()
+            .change_person(&world.by, member, None, &change);
+        written.await.unwrap();
+        world.hours(&peer).await;
+
+        let line = world.waits_with("member").await;
+        assert!(matches!(line, Some(Waits::NotTold { .. })), "{line:?}");
+        let read = world.store().provisioning(&world.by, &world.app()).await;
+        let read = read.unwrap().unwrap();
+        assert_eq!((read.waiting, read.being_done), (1, 0));
+        let asked = world.asked().await;
+        assert_eq!(of(&asked, "member").answer, None);
+        let kim = of(&asked, "shared");
+        assert_eq!(
+            (kim.comes_after, kim.answer),
+            (false, Some(YesTo::Delete)),
+            "{says_yes} {elsewhere}"
+        );
+        assert!(
+            peer.all()
+                .await
+                .iter()
+                .any(|one| one["id"] == kims.as_str())
+        );
+    }
+}
