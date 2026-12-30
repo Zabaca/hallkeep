@@ -194,6 +194,8 @@ mod field {
     pub const PUTS_RIGHT: &str = "provisioning.puts_right";
     pub const OWN_WORKSPACE: &str = "provisioning.own_workspace";
     pub const CLOSES: &str = "provisioning.closes";
+    /// The same in an app where accounts are deleted.
+    pub const DELETES: &str = "provisioning.deletes";
     pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
     pub const KEEPS_USER_NAME: &str = "provisioning.keeps_user_name";
     pub const FINDS_BY_EXTERNAL_ID: &str = "provisioning.finds_by_external_id";
@@ -397,7 +399,7 @@ pub fn forgotten(known: u32) -> Option<Change> {
 
 /// How it is written down that somebody has said that the workspace at an app is the organization's alone, by which so many
 /// accounts are closed that waited for nothing else, or that nobody says so any more.
-pub fn whose_workspace(closes: Option<u32>) -> Vec<Change> {
+pub fn whose_workspace(closes: Option<u32>, closing: Closing) -> Vec<Change> {
     let is_own = closes.is_some();
     let mut changes = vec![Change {
         field: field::OWN_WORKSPACE.to_owned(),
@@ -405,10 +407,16 @@ pub fn whose_workspace(closes: Option<u32>) -> Vec<Change> {
         to: is_own.to_string(),
     }];
     let closes = closes.filter(|many| *many > 0);
-    changes.extend(closes.map(|many| Change {
-        field: field::CLOSES.to_owned(),
-        from: "0".to_owned(),
-        to: many.to_string(),
+    changes.extend(closes.map(|many| {
+        Change {
+            field: match closing {
+                Closing::Deactivate => field::CLOSES,
+                Closing::Delete => field::DELETES,
+            }
+            .to_owned(),
+            from: "0".to_owned(),
+            to: many.to_string(),
+        }
     }));
     changes
 }

@@ -239,7 +239,7 @@ impl Tx<InOrganization> {
         while let Some(after) = last {
             last = sqlx::query_scalar(
                 "WITH these AS MATERIALIZED (
-                    SELECT membership_id, step -> 'step' AS step,
+                    SELECT membership_id, step -> 'step' AS step, step -> 'should' AS should,
                         step ->> 'kind' = ANY ($4) AS is_covered,
                         step ->> 'should' = 'have_none' AND step ->> 'kind' IN ('asks', 'fits') AS goes_on
                     FROM provisioning_steps
@@ -257,13 +257,15 @@ impl Tx<InOrganization> {
                 -- How `Waits` of the crate `scim` is written, which reads this.
                 beside AS (
                     INSERT INTO app_accounts AS k
-                        (organization_id, app_id, membership_id, wanted, waits, waits_since)
-                    SELECT $1, $9, membership_id, 1, CASE WHEN is_covered
+                        (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+                    SELECT $1, $9, membership_id, 1, jsonb_build_object('should', should), $8, CASE WHEN is_covered
                         THEN jsonb_build_object('agreed', jsonb_build_object('step', step, 'until', $10::bigint))
                         ELSE jsonb_build_object('step', step) END, $8
                     FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                         wanted = k.wanted + 1,
+                        -- What a yes would mean hangs on it, and nobody has looked at some of them yet.
+                        seen = coalesce(k.seen, excluded.seen), seen_at = coalesce(k.seen_at, excluded.seen_at),
                         -- A yes is to what somebody has read, also where it was said before that it is not theirs.
                         not_theirs = CASE WHEN excluded.waits ? 'agreed' THEN jsonb_path_query_array(k.not_theirs,
                             '$[*] ? (!(@.id == $ids[*]))', jsonb_build_object('ids',

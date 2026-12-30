@@ -162,7 +162,7 @@ impl Provisioning for Store {
             let is = tx.provisioned(id).await?;
             let is = is.ok_or(ProvisioningFailure::NotConnected)?;
             if was_own && !is.own_workspace {
-                changes.extend(whose_workspace(None));
+                changes.extend(whose_workspace(None, is.connection.closing));
             }
             let app = is.app.clone();
             tx.record(by.actor(), &Event::AppChanged { app, changes })
@@ -215,7 +215,7 @@ impl Provisioning for Store {
             let is = is.ok_or(ProvisioningFailure::NotConnected)?;
             let event = Event::AppChanged {
                 app: is.app.clone(),
-                changes: whose_workspace(closes),
+                changes: whose_workspace(closes, is.connection.closing),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, is))

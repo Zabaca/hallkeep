@@ -850,11 +850,16 @@ fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
 
 /// What is said when what was known of accounts is forgotten.
 fn stay_open(many: u32) -> Note {
-    Note::new(
-        "accounts_stay",
+    let stay = if many == 1 {
+        "One App account that was looked after stays as it is where it is. Nothing here can close it any more, also when its person leaves, unless the app is connected again.".to_owned()
+    } else {
         format!(
             "{many} App accounts that were looked after stay as they are where they are. Nothing here can close them any more, also when their person leaves, unless the app is connected again."
-        ),
+        )
+    };
+    Note::new(
+        "accounts_stay",
+        stay,
         "Close in the app by hand whatever should not be open there.",
     )
 }

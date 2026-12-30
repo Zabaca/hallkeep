@@ -1721,6 +1721,18 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     assert_eq!(setup.value(log).await, "2");
     let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
     assert_eq!(setup.value(agreed).await, "0");
+    // Where accounts are deleted, whoever is asked and whoever reads the log is told that.
+    let deletes = "UPDATE provisioning SET closing = 'delete'";
+    setup.fixture.database.run(deletes).await;
+    let closes = Some(read().await.closed_when_said);
+    assert_ne!(closes, Some(0));
+    let said = store.say_whose_workspace(&setup.by, &app, None, closes);
+    said.await.unwrap();
+    let deleted =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.deletes%'";
+    assert_eq!(setup.value(deleted).await, "1");
+    let back = store.say_whose_workspace(&setup.by, &app, None, None);
+    back.await.unwrap();
 
     setup.said_whose(true).await;
     let another = token(2);

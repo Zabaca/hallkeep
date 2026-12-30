@@ -603,6 +603,8 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **It outlasts their name.** Once somebody's name is taken out, the word stays, without the addresses and names that are not kept as theirs anyway. Without it an account with our id would count as theirs again, and be closed.
 - **A connection that was changed since it was read is not tried** (`version_old`). Before, that was seen only when it was saved.
 - **A preview says when its deletions had their yes** (`deletions_agreed_at`), which is a yes of its own.
+- **What a yes would mean is said right after the first yes to a preview.** The preview's own word on who should have an account counts until somebody has been looked at.
+- **Whoever allows an agent's word on a workspace reads that nothing brings back what is deleted,** where the app deletes (`provisioning.deletes` in the log, in the place of `provisioning.closes`).
 
 **The words for the console and the command (33g, 33e-2):**
 
@@ -611,7 +613,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - The kind `address_taken`: "Their address is taken by an account that is not theirs". What to do: "Give the account its own address in {app}, or {person} another one here."
 - Whoever may not say it reads whose role it takes (`needs_role`), as with a yes.
 
-**Tried:** 18 guards were taken out one at a time. 13 made a test fail, for four there is a test now, and one did nothing and is gone.
+**Tried:** 21 guards were taken out one at a time. 16 made a test fail, for four there is a test now, and one did nothing and is gone.
 
 **Known**
 
