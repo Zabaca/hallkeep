@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::manage::Setter;
 use crate::saml::words;
-use crate::{Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId, Ref, Storage};
+use crate::{
+    Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId, Ref, Role, Storage,
+};
 
 mod answers;
 mod deletions;
@@ -490,6 +492,8 @@ pub struct ProvisionedApp {
     pub own_workspace: bool,
     /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them.
     pub closed_when_said: u32,
+    /// How many of those are of owners. For them only an owner's word counts.
+    pub of_owners: u32,
 }
 
 /// The connection with what it takes to be let in, for whatever asks the app.
@@ -508,6 +512,20 @@ pub struct OwnConnection {
     /// then whoever loses the app is asked about ([`StillUsed::Perhaps`]). It is of this address and this token: with
     /// another one nobody has said so.
     pub own_workspace: bool,
+    /// Whether an owner has said it. Anybody else's word goes for no account of an owner, about which a person is asked still.
+    pub said_by_owner: bool,
+}
+
+impl ProvisionedApp {
+    /// How many are closed when somebody with this role says whose the workspace is.
+    pub fn closed_by_word_of(&self, role: Role) -> u32 {
+        let of_others = if role.reaches(Role::Owner) {
+            0
+        } else {
+            self.of_owners
+        };
+        self.closed_when_said.saturating_sub(of_others)
+    }
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.

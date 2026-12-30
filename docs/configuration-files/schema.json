@@ -180,6 +180,74 @@
               "description": "Whether the ID token has the person's name and address too, as far as the app asks for them.",
               "type": "boolean"
             },
+            "provisioning": {
+              "additionalProperties": false,
+              "description": "How Hallkeep looks after the accounts that people have in the app (SCIM). The app has to be connected first, which no file does.",
+              "properties": {
+                "address": {
+                  "description": "Where the app is connected. It only says which connection this is for: with another address than the one that is there, the file is refused.",
+                  "maxLength": 2000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "changes": {
+                  "description": "How it is told a change of an account: by PATCH with a part for each field, by PATCH with all in one, or by PUT.",
+                  "enum": [
+                    "patch",
+                    "patch_together",
+                    "put"
+                  ]
+                },
+                "closed_holds_address": {
+                  "description": "Whether a deactivated account still holds its address there.",
+                  "type": "boolean"
+                },
+                "closing": {
+                  "description": "What is done with an account that somebody should no longer have. With \"delete\" it is deleted, with whatever the app deletes along with it.",
+                  "enum": [
+                    "deactivate",
+                    "delete"
+                  ]
+                },
+                "external_ids": {
+                  "description": "What becomes of externalId, the id that Hallkeep gives an account there.",
+                  "enum": [
+                    "kept",
+                    "kept_as_made",
+                    "not_kept"
+                  ]
+                },
+                "finds_by_address": {
+                  "description": "How it finds an account by its address: by emails.value, by a name of its own (email), or not at all.",
+                  "enum": [
+                    "standard",
+                    "email",
+                    "never"
+                  ]
+                },
+                "finds_by_external_id": {
+                  "description": "Whether it finds an account by externalId.",
+                  "type": "boolean"
+                },
+                "groups": {
+                  "description": "Whether it has groups that could be filled from here.",
+                  "type": "boolean"
+                },
+                "keeps_user_name": {
+                  "description": "Whether the app keeps the user name that it is sent.",
+                  "type": "boolean"
+                },
+                "plain_json": {
+                  "description": "Whether it wants application/json, and not application/scim+json.",
+                  "type": "boolean"
+                },
+                "puts_right": {
+                  "description": "Whether what is found to differ in the app at night is put right, and not only shown.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
             "public": {
               "description": "Whether it cannot keep a secret, as in a browser or on a phone. It never changes.",
               "type": "boolean"

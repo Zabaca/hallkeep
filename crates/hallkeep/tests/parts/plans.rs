@@ -227,7 +227,8 @@ async fn whoever_changes_what_a_file_sets_is_told() {
     }
 }
 
-/// Exported, taken away altogether and applied again, an organization is what it was.
+/// Exported, taken away altogether and applied again, an organization is what it was. An app whose accounts are looked
+/// after is connected in between.
 #[tokio::test]
 async fn an_organization_is_applied_again_as_it_was_exported() {
     let api = Api::start().await;
@@ -253,7 +254,20 @@ async fn an_organization_is_applied_again_as_it_was_exported() {
         "{empty}"
     );
 
-    api.have("a.toml", &first, json!({}), &owner).await;
+    let whole = api.plan("a.toml", &first, json!({}), &owner).await;
+    assert_eq!(whole.json()["faults"][0]["code"], "app_not_provisioned");
+    let (before, table) = first.split_once("\n[apps.wiki.provisioning]\n").unwrap();
+    let after = table.find("\n[").map_or("", |at| &table[at..]);
+    let without = format!("{before}{after}");
+    api.have("a.toml", &without, json!({}), &owner).await;
+    assert_eq!(api.exported(&owner).await, without);
+    let connect = format!(
+        "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
+        SELECT organization_id, id, 'https://app.example.com/scim', 'sealed', '{{}}',
+            'deactivate', false FROM apps WHERE organization_id = '{}' AND name = 'wiki'",
+        api.fixture.a.organization
+    );
+    api.fixture.database.run(connect).await;
     assert_eq!(api.exported(&owner).await, first);
     let plan = api.plan("a.toml", &first, json!({}), &owner).await.good();
     assert_eq!(plan["empty"], true, "{plan}");
@@ -350,6 +364,60 @@ async fn an_app_with_saml_is_made_again_from_its_export() {
         1
     );
     assert_eq!(api.exported(&owner).await, text);
+}
+
+/// Refusal R40. Where an app is not connected the whole plan is refused, and says in which order it goes. From then on
+/// the file says how its accounts are looked after, and an export of it asks for nothing.
+#[tokio::test]
+async fn how_accounts_are_looked_after_is_in_a_file_and_connecting_is_not() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let path = format!("{APPS}/wiki/provisioning");
+    let is = async || api.get(&path, &owner).await.good();
+    let before = is().await;
+    let address = before["connection"]["address"].as_str().unwrap();
+    let text = api.exported(&owner).await;
+    assert!(text.contains("[apps.wiki.provisioning]\n"), "{text}");
+    let all = || json!({ "allow_remove": true, "takes_over": "main" });
+    let plan = api.plan("a.toml", &text, all(), &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+
+    let deletes = "[apps.wiki.provisioning]\nclosing = \"delete\"\n";
+    let over = || json!({ "takes_over": "main" });
+    let plan = api.plan("a.toml", deletes, over(), &owner).await.good();
+    assert_eq!(plan["takes_away"], false);
+    assert!(note(&plan, "accounts_deleted").is_some(), "{plan}");
+    let done = api.apply(&plan, &owner).await.good();
+    assert!(note(&done, "accounts_deleted").is_some(), "{done}");
+    let after = is().await;
+    let mut becomes = before["connection"].clone();
+    becomes["closing"] = json!("delete");
+    assert_eq!(after["connection"], becomes);
+
+    let moved = "[apps.wiki.provisioning]\naddress = \"https://other.example.com/scim\"\n";
+    let said = api.plan("a.toml", moved, json!({}), &owner).await;
+    let fault = said.json()["faults"][0].clone();
+    assert_eq!(said.problem(), "file_wrong");
+    assert_eq!(fault["code"], "value_wrong");
+    assert_eq!(fault["line"], 2);
+    assert!(fault["detail"].as_str().unwrap().contains(address));
+
+    api.delete(&path, &owner).await.good();
+    let said = api.plan("a.toml", deletes, json!({}), &owner).await;
+    let fault = said.json()["faults"][0].clone();
+    assert_eq!(said.problem(), "file_wrong");
+    assert_eq!(fault["code"], "app_not_provisioned");
+    assert_eq!(fault["field"], "apps.wiki.provisioning");
+    let fix = fault["fix"].as_str().unwrap();
+    let order = [
+        "without [apps.wiki.provisioning]",
+        "Then connect the app with",
+        "apps/wiki/provisioning\"",
+        "Then plan and apply",
+    ];
+    let places = order.map(|part| fix.find(part).unwrap_or_else(|| panic!("{part} in {fix}")));
+    assert!(places.is_sorted(), "{fix}");
+    assert!(!api.exported(&owner).await.contains(".provisioning]"));
 }
 
 /// What only the server can find wrong is told where it stands in the file, all of it at once, and nothing of

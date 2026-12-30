@@ -447,6 +447,7 @@ impl PlanShown {
         }
         let is_done = plan.applied_at.is_some();
         notes.extend(words::of_saml(&tells, is_done));
+        notes.extend(words::of_accounts(&tells));
         notes.extend(words::of_new_apps(&tells, is_done));
         if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
@@ -963,8 +964,15 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
         "change_group" | "remove_group" | "add_group_member" | "remove_group_member" => {
             Some(Pointed::Group(group().ok()?))
         }
-        "change_app" | "remove_app" | "new_app_secret" | "add_app_role" | "change_app_role"
-        | "remove_app_role" | "change_app_look" => Some(Pointed::App(app()?)),
+        "change_app"
+        | "remove_app"
+        | "new_app_secret"
+        | "add_app_role"
+        | "change_app_role"
+        | "remove_app_role"
+        | "change_app_look"
+        | "change_provisioning"
+        | "remove_provisioning" => Some(Pointed::App(app()?)),
         "grant_access" => {
             let app: Ref<AppId> = rules::reference(sent("app")?, AppId::from_uuid)?;
             Some(Pointed::App(app))

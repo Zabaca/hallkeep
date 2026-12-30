@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::provisioning::{
+    Changes, Closing, Connection, ConnectionChange, ExternalIds, FindsByAddress, Ways,
+};
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
@@ -230,6 +233,9 @@ pub struct WantedApp {
     /// It uses SAML, and nothing of OpenID Connect is said beside this.
     #[serde(default)]
     pub saml: Option<Box<WantedSaml>>,
+    /// How Hallkeep looks after the accounts that people have in it.
+    #[serde(default)]
+    pub provisioning: Option<Box<WantedProvisioning>>,
     /// What the template that the file names says of the app. It counts only when the app is made:
     /// for one that is there it changes nothing and is compared with nothing.
     #[serde(default)]
@@ -360,6 +366,49 @@ impl WantedSaml {
     }
 }
 
+/// What a file says of how Hallkeep looks after the accounts in an app. It connects none: that takes a token, which
+/// Hallkeep tries before it keeps it, and no file has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedProvisioning {
+    pub spot: Spot,
+    /// Where the app is connected. It moves nothing there: another one is refused.
+    pub address: Option<At<String>>,
+    pub closing: Option<Closing>,
+    pub puts_right: Option<bool>,
+    pub external_ids: Option<ExternalIds>,
+    pub keeps_user_name: Option<bool>,
+    pub finds_by_external_id: Option<bool>,
+    pub finds_by_address: Option<FindsByAddress>,
+    pub changes: Option<Changes>,
+    pub closed_holds_address: Option<bool>,
+    pub groups: Option<bool>,
+    pub plain_json: Option<bool>,
+}
+
+impl WantedProvisioning {
+    /// What it makes of the connection that there is. The address is held against that one before.
+    pub fn change(&self, was: &Connection) -> ConnectionChange {
+        let is = &was.ways;
+        ConnectionChange {
+            address: None,
+            token: None,
+            // Each by its name, or one that is added is in no file.
+            ways: Some(Ways {
+                external_ids: self.external_ids.unwrap_or(is.external_ids),
+                keeps_user_name: self.keeps_user_name.unwrap_or(is.keeps_user_name),
+                finds_by_external_id: self.finds_by_external_id.unwrap_or(is.finds_by_external_id),
+                finds_by_address: self.finds_by_address.unwrap_or(is.finds_by_address),
+                changes: self.changes.unwrap_or(is.changes),
+                closed_holds_address: self.closed_holds_address.unwrap_or(is.closed_holds_address),
+                groups: self.groups.unwrap_or(is.groups),
+                plain_json: self.plain_json.unwrap_or(is.plain_json),
+            }),
+            closing: self.closing,
+            puts_right: self.puts_right,
+        }
+    }
+}
+
 /// An app of the file that is there already, so that the template named at it changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateLeft {
@@ -475,6 +524,8 @@ pub struct OwnApp {
     /// What is set for its own sign-in pages.
     pub look: Box<Look>,
     pub said: SamlSaid,
+    /// How Hallkeep looks after the accounts in it, for one that is connected.
+    pub provisioning: Option<Connection>,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
     pub open_to: Vec<Mention<OrganizationId>>,
@@ -576,6 +627,8 @@ pub enum Step {
     ChangeApp(AppId, AppChange),
     /// Only what differs.
     ChangeSaml(AppId, Box<SamlChange>),
+    /// Of one that is connected, and neither its address nor its token.
+    ChangeProvisioning(AppId, Box<ConnectionChange>),
     NewSecret(AppId, [u8; 32]),
     AddAppRole(AppId, RoleId, NewAppRole),
     ChangeAppRole(AppId, RoleId, AppRoleChange),
@@ -618,6 +671,7 @@ impl Step {
             | Self::ChangeApp(..)
             | Self::ChangeLook(Some(_), _)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
@@ -660,6 +714,7 @@ impl Step {
             | Self::AddApp(..)
             | Self::AddSamlApp(..)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
             | Self::AddFrontCheck(..)
@@ -697,24 +752,25 @@ impl Step {
             // Once the app that it may be of is there.
             Self::ChangeLook(..) => 9,
             Self::ChangeSaml(..) => 10,
-            Self::NewSecret(..) => 11,
-            Self::AddAppRole(..) => 12,
-            Self::ChangeAppRole(..) => 13,
-            Self::ChangeFrontCheck(..) => 14,
-            Self::AddFrontCheck(..) => 15,
-            Self::NewProxyKey(..) => 16,
-            Self::AddMembers(..) => 17,
-            Self::GiveAccess(..) => 18,
-            Self::GiveRole(..) => 19,
+            Self::ChangeProvisioning(..) => 11,
+            Self::NewSecret(..) => 12,
+            Self::AddAppRole(..) => 13,
+            Self::ChangeAppRole(..) => 14,
+            Self::ChangeFrontCheck(..) => 15,
+            Self::AddFrontCheck(..) => 16,
+            Self::NewProxyKey(..) => 17,
+            Self::AddMembers(..) => 18,
+            Self::GiveAccess(..) => 19,
+            Self::GiveRole(..) => 20,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 20,
-            Self::RemoveAppRole(..) => 21,
-            Self::RemoveGroup(_) => 22,
-            Self::TakeMembers(..) => 23,
-            Self::ChangeRules(_) => 24,
-            Self::TakeRole(..) => 25,
-            Self::ChangePerson(..) => 26,
+            Self::TakeAccess(..) => 21,
+            Self::RemoveAppRole(..) => 22,
+            Self::RemoveGroup(_) => 23,
+            Self::TakeMembers(..) => 24,
+            Self::ChangeRules(_) => 25,
+            Self::TakeRole(..) => 26,
+            Self::ChangePerson(..) => 27,
         }
     }
 }
@@ -1117,6 +1173,10 @@ pub enum Misfit {
     PublicNeverChanges,
     PublicHasNoSecret,
     PublicNeedsPkce,
+    /// Hallkeep does not look after the accounts in the app, and a file cannot connect it.
+    NotProvisioned,
+    /// It does at this address, and a file cannot move it to another.
+    ProvisionedElsewhere(String),
     /// The app is closed to its own organization.
     NotOpenHere,
     /// There is no such app of another organization here.

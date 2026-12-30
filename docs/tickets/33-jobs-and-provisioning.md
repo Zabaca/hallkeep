@@ -744,6 +744,9 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **As long as it has their address, no other one is made for them.** An app would refuse the second one, or have two with one address. The preview counts them under a kind of their own, `address_taken`, and says what to do.
 - **A later yes takes it back,** by name or to a whole preview. So does an account that the app has just made for them with the same id.
 - **It goes with the connection:** at another place the same id can be another account.
+- **A preview from before is old for a yes that covers such an account.** Each line keeps what was said of that person's accounts when it was worked out. When that is no longer the same, the yes to its part is refused and the app is read again. Whoever only waited is not asked the same again by it.
+- **The word on a workspace goes as far as the role of whoever says it.** After an admin's word a person is still asked about the account of an owner, or of somebody who was one when they left (`said_by_owner`, in 0088 too). `closed_when_said` counts for whoever reads it.
+- **A token goes with its address, or with the version that was read.** Alone it is refused, and the refusal names the address that is kept.
 - **It outlasts their name.** Once somebody's name is taken out, the word stays, without the addresses and names that are not kept as theirs anyway. Without it an account with our id would count as theirs again, and be closed.
 - **A connection that was changed since it was read is not tried** (`version_old`). Before, that was seen only when it was saved.
 - **A preview says when its deletions had their yes** (`deletions_agreed_at`), which is a yes of its own.
@@ -781,3 +784,22 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - What the app has refused is none of the questions, so "It is not theirs" is not offered there, though the API takes it.
 - The page has no way back from "It is not theirs". A later yes takes it back only when the question comes again.
+
+## Result of 33e-3
+
+**There is:** the table `[apps.NAME.provisioning]` in a file, with `address`, `closing`, `puts_right` and the eight ways beside them. A plan shows what changes in it, an apply does it as the API's change does, and an export writes it for each app that is connected.
+
+**Decided here**
+
+- **A file connects no app and moves none.** Either takes the app's token, which goes into no file and no plan. Where the app is not connected (`app_not_provisioned`), or connected at another address, the plan as a whole is refused at that line and says what to do. The order for a new installation stands in the guide: apply without the table, connect the app, apply with it.
+- **The address is held against the one of the connection letter by letter.** It is there so that a file for one place changes nothing at another.
+- **What is not said stays,** and a missing table changes nothing, with `--allow-remove` too.
+- **The yeses are not in a file:** whose the workspace is, a preview, who waits, and what is not theirs. Each is said by somebody who has looked.
+- **An agent's plan waits for a person where the same change by itself does,** decided at the same place.
+- **A plan that begins to delete accounts says so** in a note (`accounts_deleted`).
+- **A `token` in the table is refused without showing it** (`secret_in_file`).
+- **An export that is read back changes nothing.** It has no token, and a line beside the table says where that is given.
+
+**Known**
+
+- A preview by hand that somebody is looking at is gone after a plan that changes the connection, as after the API's change.

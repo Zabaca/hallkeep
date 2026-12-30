@@ -752,7 +752,7 @@ export interface paths {
         head?: never;
         /**
          * Connects an app by SCIM 2.0, or changes what is sent of how it is connected.
-         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
+         * @description A new connection needs `address` and `token`. With another host, the token has to be given again. A token goes with its `address`, or with `If-Match` where the address that is kept is meant. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.
          */
         patch: operations["change_provisioning"];
         trace?: never;
@@ -812,7 +812,7 @@ export interface paths {
         put?: never;
         /**
          * Says yes to what a preview shows. From the first yes on, Hallkeep looks after the accounts in the app.
-         * @description `usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were. When an agent asks, a person has to allow it within that hour. Needs the permission `manage_apps`.
+         * @description `usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were, and nobody says of an account that `part` covers that it is not theirs. When an agent asks, a person has to allow it within that hour. Needs the permission `manage_apps`.
          */
         post: operations["agree_to_preview"];
         delete?: never;
@@ -892,7 +892,7 @@ export interface paths {
         put?: never;
         /**
          * Says that nobody outside the organization uses the workspace at the app, or takes that back.
-         * @description Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.
+         * @description Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. For accounts of owners only an owner's word counts: after another one, a person is still asked about each. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.
          */
         post: operations["say_whose_workspace"];
         delete?: never;
@@ -6711,7 +6711,8 @@ export interface components {
             being_done: number;
             /**
              * Format: int32
-             * @description How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.
+             * @description How many of those who wait do so for nothing else, at most. Their accounts are closed when you say it. Those of owners
+             *     are among them only when you are one.
              * @example 4
              */
             closed_when_said: number;
@@ -6732,7 +6733,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             /**
              * @description Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is
-             *     asked about the account of whoever loses the app, and it is not deleted.
+             *     asked about the account of whoever loses the app, and it is not deleted. When it was not an owner who said it, that goes
+             *     on for the accounts of owners.
              * @example false
              */
             own_workspace: boolean;

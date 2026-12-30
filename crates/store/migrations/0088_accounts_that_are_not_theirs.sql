@@ -3,3 +3,6 @@
 -- with the connection, since at another place the same id can be another account.
 ALTER TABLE app_accounts ADD COLUMN not_theirs jsonb NOT NULL DEFAULT '[]'
     CHECK (jsonb_typeof(not_theirs) = 'array' AND jsonb_array_length(not_theirs) <= 50);
+
+-- Whether it was an owner who said whose the workspace is (0087). Anybody else's word goes for no account of an owner.
+ALTER TABLE provisioning ADD COLUMN said_by_owner boolean NOT NULL DEFAULT false;

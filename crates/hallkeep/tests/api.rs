@@ -5786,6 +5786,18 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
         .await
         .good();
     assert_eq!(back["own_workspace"], false);
+
+    // For an owner's account only an owner says it.
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.member.membership, a.roles.owner
+    );
+    run(owner).await;
+    let (_, closes, not_said) = note().await;
+    assert_eq!(closes, 0);
+    let not_said = not_said.unwrap()["detail"].to_string();
+    let words = "deletes none. Owners' accounts wait for an owner's word.";
+    assert!(not_said.contains(words), "{not_said}");
 }
 
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
@@ -5901,7 +5913,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     let first_look = "Look in the app first whether anybody still works with it";
     for is_said in [false, true] {
         run(format!(
-            "UPDATE provisioning SET own_workspace = {is_said};
+            "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said};
             UPDATE app_accounts SET waits = '{theirs}', seen = '{{ \"should\": \"have\" }}' WHERE membership_id = '{robin}'"
         ))
         .await;
@@ -5911,7 +5923,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
         assert_eq!(fix.contains(first_look), !is_said, "{fix}");
     }
     // Once it is said whose the workspace is, nothing else is to be looked at.
-    run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
+    run("UPDATE provisioning SET own_workspace = true, said_by_owner = true".to_owned()).await;
     run(format!(
         "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
         json!({ "step": close })
@@ -6382,7 +6394,7 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
         let other = json!({ "address": good, "token": "sesame-of-another" });
         api.patch(&path, other, &person).await.good()
     };
-    let late = json!({ "token": token });
+    let late = json!({ "address": "https://slow.example.com/scim", "token": token });
     let (late, now) = tokio::join!(api.patch(&path, late, &person), meanwhile);
     assert_eq!(late.problem(), "version_old");
     assert_eq!(api.get(&path, &person).await.good(), now);
@@ -6397,6 +6409,17 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     };
     let late = with(version - 1, json!({ "token": token })).await;
     assert_eq!(late.problem(), "version_old");
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
+    assert_eq!(api.get(&path, &person).await.good(), now);
+    // Nor is a token sent alone to an address that whoever sends it may not have read.
+    let alone = api.patch(&path, json!({ "token": token }), &person).await;
+    assert_eq!(alone.problem(), "request_wrong");
+    assert_eq!(alone.json()["field"], "address");
+    assert!(
+        alone.text.contains(good) && alone.text.contains(&format!("\\\"{version}\\\"")),
+        "{}",
+        alone.text
+    );
     assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
     assert_eq!(api.get(&path, &person).await.good(), now);
     with(version, json!({ "closing": "delete" })).await.good();
@@ -6425,7 +6448,7 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     assert_eq!(api.asked.load(Ordering::SeqCst), asked_before + 1);
 
     // No more than so many are tried for one organization, and another one has its own.
-    let give = json!({ "token": token });
+    let give = json!({ "address": good, "token": token });
     for _ in 0..3 {
         api.patch(&path, give.clone(), &person).await.good();
     }

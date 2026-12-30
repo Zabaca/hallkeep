@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use hallkeep_core::provisioning::{Closing, Connection, Ways};
 use hallkeep_core::*;
 
 use crate::model::*;
@@ -1867,4 +1868,130 @@ fn a_changed_app_with_saml_is_told_once() {
     let nothing =
         "[apps.wiki.saml]\nsigned = \"both\"\nnaming = { from = \"address\", within = \"\" }";
     assert!(plan(&by_saml(), &wanted(nothing)).steps.is_empty());
+}
+
+/// The wiki, connected as most apps are.
+fn provisioned() -> Setup {
+    let mut setup = small();
+    let own = setup
+        .apps
+        .values_mut()
+        .filter_map(|there| there.own.as_mut());
+    let wiki = own.into_iter().find(|own| own.app.name == "wiki").unwrap();
+    wiki.provisioning = Some(Connection {
+        address: "https://wiki.example.com/scim/v2".to_owned(),
+        ways: Ways {
+            groups: false,
+            ..Ways::default()
+        },
+        closing: Closing::Deactivate,
+        puts_right: false,
+    });
+    setup
+}
+
+/// What a file says of it is told and done, and the rest stays, also a way that the file was written before.
+#[test]
+fn a_file_says_how_accounts_in_an_app_are_looked_after() {
+    let was = provisioned();
+    let written = hallkeep_config::write(&was);
+    assert!(plan(&was, &removing(&written)).tells.changes.is_empty());
+    for (from, to) in [
+        ("closing = \"deactivate\"", "closing = \"delete\""),
+        ("puts_right = false", "puts_right = true"),
+        ("external_ids = \"kept\"", "external_ids = \"not_kept\""),
+        ("keeps_user_name = true", "keeps_user_name = false"),
+        (
+            "finds_by_external_id = true",
+            "finds_by_external_id = false",
+        ),
+        (
+            "finds_by_address = \"standard\"",
+            "finds_by_address = \"never\"",
+        ),
+        ("changes = \"patch\"", "changes = \"put\""),
+        (
+            "closed_holds_address = true",
+            "closed_holds_address = false",
+        ),
+        ("groups = false", "groups = true"),
+        ("plain_json = false", "plain_json = true"),
+    ] {
+        let there = format!("\n{from}\n");
+        assert_eq!(written.matches(&there).count(), 1, "{from} in {written}");
+        // Without the line, whatever is there stays.
+        let changed = written.replace(&there, &format!("\n{to}\n"));
+        let is = apply(&was, &wanted(&changed));
+        let without = wanted(&written.replace(&there, "\n"));
+        assert!(plan(&is, &without).tells.changes.is_empty(), "{from}");
+        let planned = plan(&was, &wanted(&changed));
+        let [entry] = &planned.tells.changes[..] else {
+            panic!("{:?}", planned.tells.changes);
+        };
+        let word = |text: &str| text.split_once(" = ").unwrap().1.replace('"', "");
+        let name = from.split_once(' ').unwrap().0;
+        assert_eq!(
+            line(entry),
+            format!(
+                "Change App apps.wiki.provisioning, provisioning.{name} \"{}\" to \"{}\"",
+                word(from),
+                word(to)
+            )
+        );
+        assert!(!planned.tells.takes_away && !planned.tells.needs_owner);
+        assert_eq!(hallkeep_config::write(&is), changed);
+    }
+}
+
+/// An app that nobody names any more, or whose table is gone, is looked after as before.
+#[test]
+fn no_file_ends_how_accounts_are_looked_after() {
+    let written = hallkeep_config::write(&provisioned());
+    let is = apply(&provisioned(), &removing(&written));
+    let (before, rest) = written.split_once("\n[apps.wiki.provisioning]").unwrap();
+    let after = rest.split_once("\n[").map_or("", |(_, after)| after);
+    let without = format!("{before}\n[{after}");
+    let without = without.trim_end_matches('[');
+    let planned = plan(&is, &removing(without));
+    assert_eq!(
+        (planned.tells.changes, planned.tells.left),
+        (vec![], vec![])
+    );
+}
+
+/// Refusal R40. Either takes a token, with which Hallkeep would send to wherever the file says.
+#[test]
+fn a_file_connects_no_app_and_moves_none() {
+    let at = "apps.wiki.provisioning".to_owned();
+    let text = "[apps.wiki.provisioning]\nclosing = \"delete\"";
+    let told = |setup: &Setup, text: &str| faults(setup, &wanted(text));
+    assert_eq!(
+        told(&small(), text),
+        [(1, at.clone(), Misfit::NotProvisioned)]
+    );
+    let new = "[apps.new]\nredirect_addresses = [\"https://new.example.com/\"]\n[apps.new.provisioning]\naddress = \"https://new.example.com/scim\"";
+    assert_eq!(
+        told(&provisioned(), new),
+        [(
+            3,
+            "apps.new.provisioning".to_owned(),
+            Misfit::NotProvisioned
+        )]
+    );
+    let here = "https://wiki.example.com/scim/v2";
+    for other in [
+        "https://other.example.com/scim/v2",
+        "https://wiki.example.com/scim/v2?a=b",
+        "https://wiki.example.com/other",
+        "",
+    ] {
+        let text = format!("{text}\naddress = \"{other}\"");
+        let moves = Misfit::ProvisionedElsewhere(here.to_owned());
+        assert_eq!(
+            told(&provisioned(), &text),
+            [(3, format!("{at}.address"), moves)]
+        );
+    }
+    let same = format!("{text}\naddress = \" {here} \"");
+    assert_eq!(plan(&provisioned(), &wanted(&same)).steps.len(), 1);
 }

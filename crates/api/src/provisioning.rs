@@ -77,7 +77,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             change,
         )
-        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
+        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. A token goes with its `address`, or with `If-Match` where the address that is kept is meant. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
         .takes::<ProvisioningToChange>()
         .versioned()
         .tells_version(),
@@ -102,7 +102,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             say_whose,
         )
-        .more("Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it.")
+        .more("Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. For accounts of owners only an owner's word counts: after another one, a person is still asked about each. When an agent asks, a person has to allow it.")
         .takes::<WhoseWorkspace>()
         .versioned()
         .tells_version(),
@@ -150,7 +150,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LookShown>(),
             agree,
         )
-        .more("`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were. When an agent asks, a person has to allow it within that hour.")
+        .more("`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were, and nobody says of an account that `part` covers that it is not theirs. When an agent asks, a person has to allow it within that hour.")
         .takes::<PartToAgree>(),
         Route::inside(
             Method::GET,
@@ -347,10 +347,12 @@ pub struct ProvisioningShown {
     #[schema(example = 0)]
     being_done: u32,
     /// Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is
-    /// asked about the account of whoever loses the app, and it is not deleted.
+    /// asked about the account of whoever loses the app, and it is not deleted. When it was not an owner who said it, that goes
+    /// on for the accounts of owners.
     #[schema(example = false)]
     own_workspace: bool,
-    /// How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.
+    /// How many of those who wait do so for nothing else, at most. Their accounts are closed when you say it. Those of owners
+    /// are among them only when you are one.
     #[schema(example = 4)]
     closed_when_said: u32,
     /// How many are deleted within 24 hours without a word, by how many are known now. The rest is asked about.
@@ -775,8 +777,9 @@ impl From<Connection> for ConnectionShown {
 
 impl ProvisioningShown {
     /// `at` is the address of the app's own settings in the API.
-    fn of(is: ProvisionedApp, at: &str) -> Self {
+    fn of(is: ProvisionedApp, by: Role, at: &str) -> Self {
         let mut notes = Vec::new();
+        let closed = is.closed_by_word_of(by);
         if is.forgotten > 0 {
             notes.push(stay_open(is.forgotten));
         }
@@ -806,7 +809,8 @@ impl ProvisioningShown {
         };
         if !is.own_workspace {
             let deletes = is.connection.closing == Closing::Delete;
-            notes.push(not_said_whose(is.closed_when_said, deletes, at));
+            let of_owners = is.closed_when_said - closed;
+            notes.push(not_said_whose([closed, of_owners], deletes, at));
         }
         Self {
             app: Short::of(is.app, AppId::as_uuid),
@@ -816,7 +820,7 @@ impl ProvisioningShown {
             waiting: is.waiting,
             being_done: is.being_done,
             own_workspace: is.own_workspace,
-            closed_when_said: is.closed_when_said,
+            closed_when_said: closed,
             deletions_in_a_day: deletions_in_a_day(is.known.into()),
             version: is.version,
             notes,
@@ -824,13 +828,17 @@ impl ProvisioningShown {
     }
 }
 
-/// What is said for as long as nobody has said whose the workspace is, with how many wait for that. Whoever has chosen that
-/// accounts are deleted is told that these are not.
-fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
+/// What is said for as long as nobody has said whose the workspace is, with how many wait for that, and how many more for an
+/// owner's word. Whoever has chosen that accounts are deleted is told that these are not.
+fn not_said_whose([many, of_owners]: [u32; 2], deletes: bool, at: &str) -> Note {
     let wait = match many {
         0 => String::new(),
         1 => " One account waits for that.".to_owned(),
         many => format!(" {many} accounts wait for that."),
+    };
+    let for_owner = match of_owners {
+        0 => "",
+        _ => " Owners' accounts wait for an owner's word.",
     };
     let stay = if deletes {
         " Whatever somebody says yes to turning off until then is not deleted after that either, unless somebody says yes to that too."
@@ -840,10 +848,10 @@ fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
     Note::new(
         "workspace_not_said",
         format!(
-            "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{stay}{wait}"
+            "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{stay}{wait}{for_owner}"
         ),
         format!(
-            "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them."
+            "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them. That can be taken back, and what was deleted by then stays gone."
         ),
     )
 }
@@ -898,7 +906,11 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let is = call.storage.provisioning(&call.by, &wanted).await;
     if let Some(is) = is.map_err(failed)? {
-        return Ok(answer(&ProvisioningShown::of(is, &at_api(&call))));
+        return Ok(answer(&ProvisioningShown::of(
+            is,
+            call.by.role(),
+            &at_api(&call),
+        )));
     }
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     let connect = Note::new(
@@ -1010,6 +1022,21 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     if call.version.is_some_and(|read| read != version) {
         return Err(Failure::VersionOld(version).into());
     }
+    // It would go to the address that is kept, whoever has saved that one meanwhile.
+    if let Some(is) =
+        is.filter(|_| token.is_some() && change.address.is_none() && call.version.is_none())
+    {
+        return Err(Fault::new(
+            "address",
+            Code::FieldMissing,
+            format!(
+                "A token alone goes to the address that is kept, {}, and this does not say that it is the one you mean. Nothing was sent there or saved.",
+                is.address
+            ),
+            format!("Send \"address\" with the token, or say what you have read with If-Match: \"{version}\"."),
+        )
+        .into());
+    }
     if let Some(token) = &token {
         let place = app_token_place(call.by.organization(), app.id);
         let sealed = call.ring.seal(&place, token.as_bytes());
@@ -1037,7 +1064,11 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_provisioning(&call.by, &wanted, Some(version), &change);
     let done = done.await.map_err(failed)?;
-    Ok(answer(&ProvisioningShown::of(done, &at_api(&call))))
+    Ok(answer(&ProvisioningShown::of(
+        done,
+        call.by.role(),
+        &at_api(&call),
+    )))
 }
 
 async fn say_whose<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1068,7 +1099,11 @@ async fn say_whose<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         call.storage
             .say_whose_workspace(&call.by, &app, call.version, closes.filter(|_| own));
     let is = said.await.map_err(failed)?;
-    Ok(answer(&ProvisioningShown::of(is, &at_api(&call))))
+    Ok(answer(&ProvisioningShown::of(
+        is,
+        call.by.role(),
+        &at_api(&call),
+    )))
 }
 
 fn tried_too_often(wait: Duration) -> Problem {
@@ -1693,7 +1728,7 @@ impl From<ProvisioningFailure> for Problem {
             }
             ProvisioningFailure::PreviewOld => Self::new(
                 Code::PreviewOutdated,
-                "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already, or the connection or who can open the app has changed.",
+                "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already or answered of an account in it whether it is theirs, or the connection or who can open the app has changed.",
                 "Have the app's accounts read again, look at what would be done, and say yes to that.",
             ),
             ProvisioningFailure::QuestionOld => Self::new(

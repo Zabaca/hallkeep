@@ -62,6 +62,15 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
   An app that Hallkeep has a template for needs no table: `template = "slack"` and `blanks = { workspace = "northwind-dental" }` say the same, and as above they count only when the app is made. What a table says beside them counts before the template, setting by setting, so that `[apps.slack.saml]` with `another_account = true` and nothing else is enough. `hallkeep app templates slack` says what has to be so in the app first and what to put where.
 
   When another app has the same id, the two count as one: whoever has a name at one of them is the same person at the other. If they are two accounts at the service, say `another_account = true`. It is a word about that moment, so it counts only in a plan that makes the app or changes its id or an address. Of two that the plan makes, either can say it. Two apps with one id or one address are one place, and a name that two people have in one place takes a role that reaches both, for whoever applies the plan too. An export has it in a comment at the one that said it, and says at the other that it was said. The plan says for which apps this matters, and how many people would wait or be called something else.
+- **How Hallkeep looks after the accounts in an app** is a table of the app, and only for one that is connected:
+
+  ```toml
+  [apps.wiki.provisioning]
+  closing = "deactivate"
+  puts_right = true
+  ```
+
+  A file connects no app and moves none to another address: either takes the token of the app, which Hallkeep has to use and tries at once, so no file and no plan has it. So where the app is new, it goes in this order: plan and apply the file without that table, connect the app with its address and token, and plan and apply the file with the table. Before that the whole plan is refused (`app_not_provisioned`), as it is with an `address` in the table that is not the one of the connection. The other settings say how this app does what the standard leaves open; `hallkeep check --example` has them all. An app without the table is looked after as before, also with `--allow-remove`. What an agent changes there waits for a person where the same change by itself does: to delete accounts and not turn them off, to put right at night what differs, and what becomes of the ids that Hallkeep gives.
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
 - **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`. When an admin changes somebody's address, change it in the files too: the next plan refuses the old one as `person_not_found`. A domain in another alphabet can be written as people type it, and an exported file has it in its plain form (`xn--`).
 - **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. `hallkeep person show` says who changed the name or the address of somebody last. For whoever is an owner already the address will do, since only an owner changes that one. An admin can still give the same address to somebody else, and then the file is refused (`several_people`) until it has the id.
@@ -138,6 +147,8 @@ People and their invitations, keys and agents, and what one organization offers 
 The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`.
 
 An organization's own mail server is not in one either. Only a letter shows whether a server, its login and its password work together, so they are set with `hallkeep mail change` and tried with `hallkeep mail test`. No plan changes or removes them.
+
+The tokens with which Hallkeep looks after accounts in apps are not in one, and neither is any yes to what is done with an account: to a preview, to whoever waits, or to whose the workspace at the app is. Each is said once, by somebody who has looked.
 
 For apps that use SAML, the organization's key is not in one, and neither are the ids that people have at an app from before. A plan that adds such an app makes the key if there is none. The ids are given with `hallkeep saml give-id`, and an app that has some keeps its id.
 
