@@ -350,6 +350,21 @@ pub enum Event {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
+    /// A domain that the organization means to show is its own.
+    DomainAdded {
+        domain: String,
+    },
+    /// Its record was seen, the first time or again after it had stopped counting.
+    DomainProven {
+        domain: String,
+    },
+    /// Its record has not been seen for so long that it counts no more.
+    DomainLost {
+        domain: String,
+    },
+    DomainRemoved {
+        domain: String,
+    },
     /// The name and the address of somebody who had left were taken out of what the organization keeps.
     NameRemoved {
         member: Named<MembershipId>,
@@ -1181,6 +1196,11 @@ impl Event {
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
             | Self::SigningKeyRemoved { .. }
+            // 42g
+            | Self::DomainAdded { .. }
+            | Self::DomainProven { .. }
+            | Self::DomainLost { .. }
+            | Self::DomainRemoved { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }

@@ -126,6 +126,8 @@ pub enum DomainFailure {
     TooMany,
     #[error("this domain was looked at just now")]
     LookedJustNow,
+    #[error("the organization has had its domains looked at too often")]
+    LookedOften,
 }
 
 /// What Hallkeep keeps of them.

@@ -1028,6 +1028,30 @@ impl Store {
         };
         Ok(held.map_or(MayTry::Now, |until| after(until - now)))
     }
+
+    /// Counts one look at a domain that this organization asked for (ticket 42g). Each is a question to a name
+    /// server, about a name that they chose.
+    pub(crate) async fn may_look_at_a_domain(
+        &self,
+        organization: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<MayTry> {
+        let whose = hashed("organization", &[organization.as_uuid().as_bytes()]);
+        let count = ("domain_looked", whose);
+        let held = match self.memory.held([count].into_iter(), now) {
+            Some(until) => Some(until),
+            None => {
+                let line = Line::Trying(Caller::Network(whose));
+                let rate = Rate {
+                    at_once: 30,
+                    every: time::Duration::minutes(2),
+                };
+                let took = self.take(Of::new(count, rate), 0, line, now).await?;
+                took.is_held.then_some(took.next)
+            }
+        };
+        Ok(held.map_or(MayTry::Now, |until| after(until - now)))
+    }
 }
 
 impl Asking for Store {

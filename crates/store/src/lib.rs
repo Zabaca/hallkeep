@@ -32,6 +32,7 @@ mod codes;
 mod customers;
 mod deletions;
 mod departures;
+mod domains;
 mod ending;
 mod error;
 mod explain;
