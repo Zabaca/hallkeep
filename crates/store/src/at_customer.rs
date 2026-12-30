@@ -1168,6 +1168,109 @@ mod tests {
         }
     }
 
+    /// Refusal R58: nor by an address that the customer had written down for them before, and that they never showed. The
+    /// app still knows them by it. Not when the log is gone either, only when an owner has taken out their name.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_takes_in_nobody_who_was_ended_by_an_earlier_address() {
+        for (meanwhile, expected) in [
+            ("nothing", Accepted::LinkOver),
+            ("the log is gone", Accepted::LinkOver),
+            ("another change", Accepted::LinkOver),
+            ("an admin sends it again", Accepted::Joined),
+            ("the name is taken out", Accepted::Joined),
+        ] {
+            let there = there().await;
+            let (store, database) = (&there.fixture.store, &there.fixture.database);
+            let address = "Kim@example.com";
+            let link = |hash: u8| NewLink {
+                hash: [hash; 32],
+                letter: None,
+                handed: false,
+            };
+            let kim = |id: u8| NewPerson {
+                id: PersonId::new(),
+                name: "Kim".to_owned(),
+                parts: NameParts::default(),
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![id; 16],
+                    credential: r#"{"counter": 1}"#.to_owned(),
+                    name: "First".to_owned(),
+                }),
+            };
+            // By a link that was passed on by hand, or sent by the customer's own mail server.
+            let new = NewInvitation {
+                address: address.to_owned(),
+                name: None,
+                role: Role::Member,
+                groups: Vec::new(),
+                link: link(51),
+            };
+            store.invite(&there.admin, &new, None, now()).await.unwrap();
+            let joined = store.join_as_new([51; 32], &kim(61), now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+            let place = format!("SELECT id FROM memberships WHERE address = '{address}'");
+            let place = database.value(place).await;
+            let place = MembershipId::from_uuid(place.parse().unwrap());
+            let becomes = async |address: &str| {
+                let change = hallkeep_core::MemberChange {
+                    address: Some(address.to_owned()),
+                    ..Default::default()
+                };
+                let changed = store.change_person(&there.admin, place, None, &change);
+                changed.await.unwrap();
+            };
+            becomes("kim.lind@example.com").await;
+            if meanwhile == "another change" {
+                becomes("kim@elsewhere.example").await;
+            }
+            let ended = store.end_membership(&there.admin, place, now()).await;
+            ended.unwrap();
+            match meanwhile {
+                "the log is gone" => {
+                    let gone = "SET session_replication_role = replica; DELETE FROM audit_log_about; DELETE FROM audit_log";
+                    database.run(gone).await;
+                }
+                "the name is taken out" => {
+                    let gone = format!(
+                        "UPDATE memberships SET name = 'somebody who left', address = 'removed@invalid',
+                            name_removed_at = now() WHERE id = '{}'",
+                        place.as_uuid()
+                    );
+                    database.run(gone).await;
+                }
+                _ => {}
+            }
+            let new = InvitesToApp {
+                address: address.to_lowercase(),
+                link: link(52),
+                ..there.invitation()
+            };
+            // The key is not told.
+            store.invite_to_app(&there.key, &new, now()).await.unwrap();
+            let mut hash = 52;
+            if meanwhile == "an admin sends it again" {
+                let id = format!(
+                    "SELECT id FROM invitations WHERE organization_id = '{}' AND used_at IS NULL
+                        AND address = 'kim@example.com'",
+                    there.id
+                );
+                let id = database.value(id).await;
+                let id = InvitationId::from_uuid(id.parse().unwrap());
+                let sent = store.invite_again(&there.admin, id, &link(53), now()).await;
+                sent.unwrap();
+                hash = 53;
+            }
+            let other = &there.fixture.b.admin;
+            if expected == Accepted::LinkOver {
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, [hash; 32], &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{meanwhile}");
+            }
+            let joined = store.join_as_new([hash; 32], &kim(62), now()).await;
+            assert_eq!(joined, Ok(expected), "{meanwhile}");
+        }
+    }
+
     /// The key is ended, the app closed there, the app turned off or the customer ended while a change of the key
     /// waits for its turn: the change is asked again and does nothing.
     #[tokio::test]

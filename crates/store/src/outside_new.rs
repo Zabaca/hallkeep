@@ -239,7 +239,7 @@ impl Tx<InOrganization> {
             back = Some((person, place));
         } else {
             let takes;
-            (tx, takes) = tx.takes_in_new(&used, now).await?;
+            (tx, takes) = tx.takes_in_new(&used).await?;
             if !takes {
                 return Ok((tx, Err(StaysOut::LinkOver)));
             }

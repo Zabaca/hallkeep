@@ -2447,7 +2447,7 @@ async fn a_link_that_is_over_says_so_and_nothing_else() {
         assert_eq!(page.status, 404, "{link}");
         seen.push(page.body);
     }
-    assert!(seen[0].contains("ask whoever invited you to send it again"));
+    assert!(seen[0].contains("ask an admin there to send it again"));
     assert!(seen.iter().all(|page| *page == seen[0]));
     assert_eq!(count(&server, "people").await, "2");
 }
