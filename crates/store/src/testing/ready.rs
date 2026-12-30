@@ -41,6 +41,8 @@ impl TestDatabase {
 fn model() -> String {
     let mut all = Context::new(&SHA256);
     for one in sqlx::migrate!().iter() {
+        // Also the number: one that was given another is applied again by no copy.
+        all.update(&one.version.to_le_bytes());
         all.update(&one.checksum);
     }
     all.update(include_bytes!("../rights.sql"));

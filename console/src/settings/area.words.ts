@@ -5,6 +5,8 @@ export const words = {
   customerSignIn: "Sign-in",
   signIn: "Change how people sign in",
   signInWords: "sign in passkey password second step rules security",
+  domains: "Add your domain",
+  domainsWords: "domain dns txt record join invitation prove",
   lasting: "Change how long a sign-in lasts",
   lastingWords: "session timeout idle logout",
   agents: "Change whether agents wait for a person",
@@ -24,8 +26,10 @@ export const words = {
     mail_settings_removed: "removed the organization's mail server",
     domain_added: "added the domain {domain}",
     domain_proven: "found the record of the domain {domain}, which proves it",
-    domain_lost: "found no record of the domain {domain} for three days: it is not proven any more",
+    domain_lost:
+      "has not seen the record of the domain {domain} for three days: it is not proven any more",
     domain_removed: "removed the domain {domain}",
+    domain_joins_changed: "changed whether people join by the domain {domain}",
   },
   changed: {
     methods: "the ways to sign in",

@@ -109,18 +109,6 @@ pub(crate) fn bought(domain: &str) -> Option<&str> {
     domain.get(begins..)
 }
 
-/// The mailbox that an address is of, as far as anybody can see from outside. Many addresses lead to one: what follows
-/// a `+` is for its owner to sort by, and Google takes no notice of dots.
-pub fn mailbox(address: &str) -> String {
-    let address = address.to_lowercase();
-    let (name, domain) = address.rsplit_once('@').unwrap_or((&address, ""));
-    let name = name.split_once('+').map_or(name, |(name, _)| name);
-    match domain {
-        "gmail.com" | "googlemail.com" => format!("{}@gmail.com", name.replace('.', "")),
-        _ => format!("{name}@{domain}"),
-    }
-}
-
 /// The domains whose addresses are not counted together.
 #[derive(Clone, Debug, Default)]
 pub struct Shared {
@@ -169,22 +157,6 @@ impl Shared {
 mod tests {
     use super::*;
     use crate::Throwaway;
-
-    #[test]
-    fn many_spellings_of_one_mailbox_are_one() {
-        for (address, is_of) in [
-            ("robin@example.com", "robin@example.com"),
-            ("Robin+notes@Example.com", "robin@example.com"),
-            ("robin+a+b@example.com", "robin@example.com"),
-            ("r.o.b.i.n+x@gmail.com", "robin@gmail.com"),
-            ("ro.bin@googlemail.com", "robin@gmail.com"),
-            // Elsewhere these are two people.
-            ("ro.bin@example.com", "ro.bin@example.com"),
-            ("+robin@example.com", "@example.com"),
-        ] {
-            assert_eq!(mailbox(address), is_of, "{address}");
-        }
-    }
 
     #[test]
     fn whoever_has_a_domain_has_all_below_it() {

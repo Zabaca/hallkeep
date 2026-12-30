@@ -80,6 +80,8 @@ macro_rules! is_asked_of_another {
         "(jsonb_path_exists(waits, '$.**.close.how ? (@ == \"delete\")')
             AND EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
                 AND g.membership_id <> k.membership_id AND g.seen ->> 'should' = 'have'
+                -- Who may not be told of is asked nothing, though their line keeps what was asked before.
+                AND NOT g.waits ? 'not_told'
                 AND jsonb_path_exists(g.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
                     jsonb_path_query_array(k.waits, '$.**.close.account.id')))))"
     };

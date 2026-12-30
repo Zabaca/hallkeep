@@ -18,11 +18,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    Agreed, AppId, Attempt, CameTo, CodeFor, GoesInto, InvitedThere, JustShown, MaySignUp,
-    MeansVersion, NameParts, NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal,
-    SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WantsInto, WhoSignsUp,
+    Agreed, AppId, Attempt, ByDomain, CameTo, CodeFor, GoesInto, InvitedThere, JustShown,
+    MaySignUp, MeansVersion, NameParts, NewMeans, NewPasskey, Offered, PersonId, Role, ShownCode,
+    SignInRefusal, SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WantsInto,
+    WhoSignsUp, mailbox,
 };
-use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -124,6 +124,87 @@ const MADE_MOST: Told = Told {
     title: "You have made ten organizations already",
     detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need ended. That one still counts for 30 days after its end.",
 };
+
+/// Where the domain of their address takes somebody, of the customers that let them in by it (42g).
+enum ByTheirDomain<'a> {
+    /// To none: they go where the app takes people in.
+    Stays,
+    Joins(&'a ByDomain),
+    /// To one of several, which they say first.
+    Chooses,
+}
+
+/// `into` is where the app takes people in.
+fn by_their_domain<'a>(
+    all: &'a [ByDomain],
+    wants: WantsInto,
+    into: &GoesInto,
+) -> ByTheirDomain<'a> {
+    if let WantsInto::Invited(id) = wants {
+        // A button of a page that showed where the app takes people in sends that one.
+        if into.there().is_some_and(|(for_all, _)| for_all == id) {
+            return ByTheirDomain::Stays;
+        }
+        if let Some(one) = all.iter().find(|one| one.organization == id) {
+            return ByTheirDomain::Joins(one);
+        }
+    }
+    match all {
+        [] => ByTheirDomain::Stays,
+        // Where each makes their own, nothing is chosen for them.
+        [one] if *into != GoesInto::TheirOwn => ByTheirDomain::Joins(one),
+        _ => ByTheirDomain::Chooses,
+    }
+}
+
+fn joins_by_domain(one: &ByDomain) -> GoesInto {
+    GoesInto::ByDomain {
+        id: one.organization,
+        title: one.title.clone(),
+    }
+}
+
+/// The page on which they say which, before the last one.
+enum Choosing {
+    /// Where each makes their own: one that others have made, or their own.
+    OneOrOwn(Box<ChoosePage>),
+    /// Where the app takes people into one for all: which of those of their domain.
+    Which(Box<WhichPage>),
+}
+
+impl Choosing {
+    fn answer(&self) -> Result<Response, Problem> {
+        match self {
+            Self::OneOrOwn(page) => page.answer(),
+            Self::Which(page) => show(page.as_ref()),
+        }
+    }
+}
+
+/// For whoever can join one of several by their domain.
+#[derive(Template)]
+#[template(path = "sign_up_which.html")]
+struct WhichPage {
+    frame: Frame,
+    /// What each is called, and where choosing it leads.
+    choices: Vec<(String, String)>,
+}
+
+/// `to` gives where a choice leads.
+fn which_page(
+    here: &Here,
+    takes: &TakesPeople,
+    all: &[ByDomain],
+    to: impl Fn(WantsInto) -> String,
+) -> WhichPage {
+    let choices = all
+        .iter()
+        .map(|one| (one.title.clone(), to(WantsInto::Invited(one.organization))));
+    WhichPage {
+        frame: frame_for(here, takes),
+        choices: choices.collect(),
+    }
+}
 
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
@@ -265,6 +346,19 @@ impl<S: Storage> App<S> {
         ]
     }
 
+    /// Whether an organization can have the domain of this address to itself.
+    fn has_to_itself(&self, address: &str) -> bool {
+        hallkeep_core::domain_of(address)
+            .is_some_and(|domain| !self.domains.is_for_anybody(domain.as_str()))
+    }
+
+    /// Whether those of the domain of their address are offered to them. Where the app named the organization that
+    /// they go through, it is that one. And a list of the domains that anybody can have an address at can have grown
+    /// since one was proven.
+    fn offers_by_domain(&self, asked: &Asked, address: &str) -> bool {
+        asked.named().is_none() && self.has_to_itself(address)
+    }
+
     /// Refuses an address that is thrown away.
     pub fn is_kept(&self, address: String) -> Result<String, Cow<'static, str>> {
         match self.domains.throwaway.has(&address) {
@@ -370,7 +464,7 @@ impl<S: Storage> App<S> {
         id: Uuid,
         asked: &Asked,
         wants: WantsInto,
-    ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
+    ) -> Result<Result<NamePage, Choosing>, Problem> {
         self.counts_digits(here, id).await?;
         self.goes_on(here, id, asked, wants).await
     }
@@ -388,24 +482,35 @@ impl<S: Storage> App<S> {
         id: Uuid,
         asked: &Asked,
         wants: WantsInto,
-    ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
+    ) -> Result<Result<NamePage, Choosing>, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         let may = self.storage.may_sign_up(shown(here, id), wants, now());
         let may = may.await;
         let send_to = format!("/sign-up/{id}/name");
         let to = |wants| here.link(&format!("{}{}", asked.at(&send_to), in_address(wants)));
-        let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
+        let may = may.map_err(Problem::stored::<S>)?;
+        let (address, takes, invited, mut waits, by_domain) = match may {
             MaySignUp::Yes {
                 address,
                 takes,
                 invited,
                 waits,
-            } => (address, *takes, invited, waits),
-            MaySignUp::Choose { takes, offered } => {
+                by_domain,
+            } => (address, *takes, invited, waits, by_domain),
+            MaySignUp::Choose {
+                address,
+                takes,
+                offered,
+                by_domain,
+            } => {
                 self.storage.it_worked(attempt).await;
                 let takes = self.looking(*takes).await?;
-                let page = ChoosePage::of(frame_for(here, &takes), takes, offered, to);
-                return Ok(Err(Box::new(page.after(wants))));
+                let by_domain = match self.offers_by_domain(asked, &address) {
+                    true => by_domain,
+                    false => Vec::new(),
+                };
+                let page = ChoosePage::of(frame_for(here, &takes), takes, offered, by_domain, to);
+                return Ok(Err(Choosing::OneOrOwn(Box::new(page.after(wants)))));
             }
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
@@ -413,10 +518,30 @@ impl<S: Storage> App<S> {
             MaySignUp::Over => return Err(Problem::from(&OVER)),
         };
         self.storage.it_worked(attempt).await;
-        let takes = self.looking(takes).await?;
+        let mut takes = self.looking(takes).await?;
+        let makes_own = takes.into == GoesInto::TheirOwn;
+        if self.offers_by_domain(asked, &address) {
+            match by_their_domain(&by_domain, wants, &takes.into) {
+                ByTheirDomain::Stays => {}
+                ByTheirDomain::Joins(one) => {
+                    takes.into = joins_by_domain(one);
+                    waits = false;
+                }
+                ByTheirDomain::Chooses if makes_own => {
+                    let none = Offered::default();
+                    let page = ChoosePage::of(frame_for(here, &takes), takes, none, by_domain, to);
+                    return Ok(Err(Choosing::OneOrOwn(Box::new(page.after(wants)))));
+                }
+                ByTheirDomain::Chooses => {
+                    let page = which_page(here, &takes, &by_domain, to);
+                    return Ok(Err(Choosing::Which(Box::new(page))));
+                }
+            }
+        }
         let name = invited.as_ref().and_then(|one| one.name.clone());
         let mut comes_into = Place::of(&takes.into);
-        comes_into.chooses = comes_into.is_invited.then(|| to(WantsInto::Unsaid));
+        let chose = comes_into.is_invited || (makes_own && comes_into.by_domain);
+        comes_into.chooses = chose.then(|| to(WantsInto::Unsaid));
         Ok(Ok(NamePage {
             frame: frame_for(here, &takes),
             asked: Asked::default(),
@@ -468,14 +593,17 @@ impl<S: Storage> App<S> {
             },
         };
         let (address, is_invited) = (&page.address, page.invited.is_some());
-        let is_elsewhere = matches!(page.takes.into, GoesInto::Invited { .. });
+        let is_elsewhere = matches!(
+            page.takes.into,
+            GoesInto::Invited { .. } | GoesInto::ByDomain { .. }
+        );
         let done = self.signs_up(here, &signs_up, address, is_invited).await?;
         Err(Problem::from(match done {
             SignedUp::Joined(_) => return Ok(()),
             SignedUp::NotShown => &OVER,
             SignedUp::HasLeft | SignedUp::NotTheirAddress | SignedUp::GoesByOwner => &NOT_WITH_THIS,
             SignedUp::Not(_) => &IS_KNOWN,
-            // The invitation is over since they read of it.
+            // The invitation is over, or the domain counts no more, since they read of it.
             SignedUp::NotOpen if is_elsewhere => &CHANGED,
             SignedUp::NotOpen => &NOT_OPEN,
             // Whoever is new has just shown it, and waits for nothing.

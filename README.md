@@ -95,6 +95,8 @@ They go in turn: one from each network that asks, or from each person who is sig
 
 The two lists can be files, one domain on each line: `HALLKEEP_SIGN_UP_THROWAWAY_DOMAINS_FILE` and `HALLKEEP_SIGN_UP_SHARED_DOMAINS_FILE`. Whoever opens an invitation is held up by neither.
 
+**Domains of an organization.** An organization can show that a domain is its own, by a TXT record that Hallkeep looks for, and can then let whoever has an address there join where it is a customer of your app. Hallkeep asks the name servers that its machine asks anyway, and believes them: it does not check signed answers (DNSSEC), so whoever answers in their place can make a domain look proven. Run it with name servers that you trust. The value of the record names your server, and whoever sets one has to see that it is the address where they are signed in.
+
 Whoever manages the app says who can sign up to it:
 
 - `hallkeep app sign-up wiki --only northwind.example` takes only addresses at that domain, and none below it. Say it once for each domain. The page tells everybody that only certain domains can sign up, and not which. Whoever is known here shows the address by a code again, since they may have left that company. `--all-domains` takes every address.

@@ -7,9 +7,9 @@ use hallkeep_core::{
     AgentId, AppId, GOOGLE_COMPANY, KnownServer, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
     MOST_THEIR_CERTIFICATES, Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn,
     OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission,
-    SamlSetup, SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, Thing,
-    ToCustomers, host_in, outside_returns_to, outside_saml_answers_at, outside_saml_id,
-    outside_tried_at, shown_fingerprint,
+    SamlSetup, SealedOutsideSecret, Spot, TheirCertificate, TheirSaml, TheirSamlChange, Thing,
+    ToCustomers, WantedOutsideLogin, host_in, outside_returns_to, outside_saml_answers_at,
+    outside_saml_id, outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -741,24 +741,6 @@ fn lets_in(value: &Value) -> Read<LetsIn> {
     )
 }
 
-fn domain(value: &Value) -> Read<String> {
-    let domain = text(value)?.to_ascii_lowercase();
-    let is_one = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    };
-    if domain.len() <= 253 && domain.contains('.') && domain.split('.').all(is_one) {
-        Ok(domain)
-    } else {
-        wrong(
-            "This is not the name of a domain.",
-            "Give what stands after the @ in the addresses of your company at Google, such as northwind.example.",
-        )
-    }
-}
-
 /// Null takes it away, where there can be one already.
 fn only_with(body: &mut Fields, is_new: bool) -> Option<Option<OnlyIf>> {
     const NAME: &str = "only_with";
@@ -781,6 +763,7 @@ fn only_with(body: &mut Fields, is_new: bool) -> Option<Option<OnlyIf>> {
 }
 
 /// What both a new login and a change can say.
+#[derive(Default)]
 struct Sent {
     title: Option<String>,
     client_id: Option<String>,
@@ -863,9 +846,9 @@ fn read(
     let secret = body.may("client_secret", plain);
     let (has_domain, has_with) = (body.has("only_domain"), body.has("only_with"));
     let domain = if is_new {
-        body.may("only_domain", domain).map(Some)
+        body.may("only_domain", rules::company_domain).map(Some)
     } else {
-        body.may_end("only_domain", domain)
+        body.may_end("only_domain", rules::company_domain)
     };
     let with = only_with(body, is_new);
     let is_google = matches!(kind, Some(OutsideKind::Google));
@@ -931,6 +914,40 @@ fn judge(kind: &OutsideKind, sent: &Sent, returns_to: &str) -> Vec<Fault> {
     .into_iter()
     .filter_map(|(field, why)| why.map(|why| unfit(field, why)))
     .collect()
+}
+
+/// What a configuration file says of a login and nobody could use, each where the file has it. The file alone says
+/// whether that is so: what is there already is only known to the store.
+pub(crate) fn unfit_in_a_file(
+    login: &WantedOutsideLogin,
+    origin: &str,
+    setup: &dyn SamlSetup,
+) -> Vec<(Spot, Fault)> {
+    // What stands in for the server of one that is there already.
+    const THERE: &str = "https://login.example.com";
+    let change = login.change();
+    let issuer = login.issuer.as_ref().map(|issuer| issuer.is.as_str());
+    let Some(kind) = login.kind.is.of(Some(issuer.unwrap_or(THERE))) else {
+        return Vec::new();
+    };
+    let returns_to = outside_returns_to(origin, OutsideLoginId::new());
+    let faults = if kind.saml().is_some() {
+        judge_saml(&change.saml, setup)
+    } else {
+        let sent = Sent {
+            client_id: change.client_id,
+            only: change.only,
+            ..Sent::default()
+        };
+        judge(&kind, &sent, &returns_to)
+    };
+    let at = login.called.place();
+    let placed = faults.into_iter().map(|fault| {
+        let (spot, field) = (login.spot_at(&fault.field), &fault.field);
+        let at = format!("{at}.{field}");
+        (spot, Fault { field: at, ..fault })
+    });
+    placed.collect()
 }
 
 fn unfit(field: &str, why: Unfit) -> Fault {

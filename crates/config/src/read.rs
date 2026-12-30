@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress};
 use hallkeep_core::{
     AppId, At, Effort, Holder, MOST_SIGN_UP_DOMAINS, MembershipId, Method, NoAddress, Role,
-    RulesChange, SamlCertificate, SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedLook,
-    WantedOpenedApp, WantedOrganization, WantedPerson, WantedProvisioning, WantedRole, WantedRules,
-    WantedSaml, WantedSignUp, Who, mail_address,
+    RulesChange, SamlCertificate, SamlConnection, SamlNaming, SamlNamingChange, Spot,
+    TheirCertificate, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
+    WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson, WantedProvisioning,
+    WantedRole, WantedRules, WantedSaml, WantedSignUp, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -22,6 +22,7 @@ use crate::templates::{self, Filled, FilledSaml, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
 
+mod outside;
 pub(crate) mod saml;
 
 /// How many faults are told, with the first in the file before the others. The rest are counted.
@@ -91,6 +92,8 @@ pub struct File {
     pub secrets: Vec<SecretRef>,
     /// Those of apps that use SAML, in the order in which each app has them.
     pub certificates: Vec<CertificateText>,
+    /// Those that the other servers of outside logins sign with, in the same way.
+    pub their_certificates: Vec<CertificateText>,
 }
 
 /// A certificate in a file, as it stands there.
@@ -99,8 +102,8 @@ pub struct CertificateText {
     /// Its place, such as `apps.wiki.saml.certificates[0]`.
     pub at: String,
     pub spot: Spot,
-    /// The app, by its short name.
-    pub app: String,
+    /// The app, by its short name, or the outside login as the file names it.
+    pub of: String,
     pub text: String,
 }
 
@@ -148,11 +151,20 @@ impl File {
         hash: impl Fn(&SecretRef) -> Option<[u8; 32]>,
         mut unknown: impl FnMut(SecretKind) -> [u8; 32],
         certificate: impl Fn(&CertificateText) -> Option<SamlCertificate>,
+        theirs: impl Fn(&CertificateText) -> Option<TheirCertificate>,
     ) -> Wanted {
         let mut certificates: HashMap<_, Vec<_>> = HashMap::new();
         for one in &self.certificates {
-            let of_app = certificates.entry(&*one.app).or_default();
+            let of_app = certificates.entry(&*one.of).or_default();
             of_app.extend(certificate(one));
+        }
+        for login in &mut self.wanted.outside_logins {
+            let called = login.called.text();
+            if let Some(all) = &mut login.saml.certificates {
+                let own = self.their_certificates.iter();
+                let own = own.filter(|one| one.of == called);
+                all.is = own.filter_map(&theirs).collect();
+            }
         }
         let secrets = self.secrets.iter();
         let secrets: HashMap<_, _> = secrets.map(|one| ((&*one.app, one.kind), one)).collect();
@@ -203,6 +215,7 @@ pub fn read_within(
         count: 0,
         secrets: Vec::new(),
         certificates: Vec::new(),
+        their_certificates: Vec::new(),
     };
     reader.name(name);
     if text.len() > LONGEST {
@@ -272,6 +285,7 @@ pub fn read_within(
         wanted,
         secrets: reader.secrets,
         certificates: reader.certificates,
+        their_certificates: reader.their_certificates,
     })
 }
 
@@ -405,6 +419,7 @@ struct Reader<'t> {
     count: usize,
     secrets: Vec<SecretRef>,
     certificates: Vec<CertificateText>,
+    their_certificates: Vec<CertificateText>,
 }
 
 /// How many letters begin in some bytes.
@@ -576,6 +591,7 @@ impl<'t> Reader<'t> {
             .into_iter()
             .filter_map(|(name, part)| self.person(name, part));
         let mut people: Vec<_> = people.collect();
+        let outside_logins = self.outside_logins(&mut file);
         self.done(file);
         people.sort_by_key(|one| one.spot);
         // The parser has them by name, and whoever reads a plan has the file beside it.
@@ -595,6 +611,7 @@ impl<'t> Reader<'t> {
             apps,
             opened_apps,
             people,
+            outside_logins,
         }
     }
 
@@ -672,13 +689,17 @@ impl<'t> Reader<'t> {
         let Some((spot, value)) = part.left.remove(name) else {
             return Vec::new();
         };
+        let called = if name == "outside_logins" {
+            "its title in quotes"
+        } else {
+            "its short name"
+        };
         let Some(table) = value.get_ref().as_table() else {
             let detail = format!(
                 "This is {}, and each of the {name} is a table of its own.",
                 kind_of(value.get_ref())
             );
-            let fix =
-                format!("Begin each with a line [{name}.NAME], with its short name for NAME.");
+            let fix = format!("Begin each with a line [{name}.NAME], with {called} for NAME.");
             self.fault(spot, name, Code::ValueWrong, detail, fix);
             return Vec::new();
         };
@@ -697,7 +718,7 @@ impl<'t> Reader<'t> {
                 // `[apps]` with the settings of an app right in it.
                 let fix = if known.contains(&own) {
                     format!(
-                        "Put the short name of the one it is for into the line above: [{name}.NAME]."
+                        "Say in the line above which one it is for: [{name}.NAME], with {called} for NAME."
                     )
                 } else {
                     format!("Begin it with a line [{at}], and put its settings below.")

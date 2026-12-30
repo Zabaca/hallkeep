@@ -18,14 +18,14 @@ const YES: Answer = Answer::Yes {
     role: None,
 };
 
-fn only(domains: &[&str]) -> SignUpRulesChange {
+pub(super) fn only(domains: &[&str]) -> SignUpRulesChange {
     SignUpRulesChange {
         domains: Some(domains.iter().map(|one| (*one).to_owned()).collect()),
         ..AS_IT_IS
     }
 }
 
-const WAIT: SignUpRulesChange = SignUpRulesChange {
+pub(super) const WAIT: SignUpRulesChange = SignUpRulesChange {
     waits: Some(true),
     ..AS_IT_IS
 };
@@ -36,7 +36,7 @@ const WAIT_NO_MORE: SignUpRulesChange = SignUpRulesChange {
 };
 
 impl Open {
-    async fn set(&self, rules: &SignUpRulesChange) -> SignUpSet {
+    pub(super) async fn set(&self, rules: &SignUpRulesChange) -> SignUpSet {
         let (store, a) = (&self.fixture.store, &self.fixture.a);
         let by = inside(store, a, &a.admin).await;
         let app = Ref::Id(a.app);
@@ -86,7 +86,7 @@ impl Open {
     }
 
     /// A code for an address that somebody typed right in this browser, `minutes` ago.
-    async fn showed(&self, address: &str, purpose: &str, browser: u8, minutes: i32) {
+    pub(super) async fn showed(&self, address: &str, purpose: &str, browser: u8, minutes: i32) {
         self.run(&format!(
             "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, used_at, shown_until, expires_at)
             VALUES (gen_random_uuid(), decode(repeat('{browser:02x}', 32), 'hex'), '{address}', '{purpose}',
@@ -189,7 +189,7 @@ impl Open {
         inside.unwrap().unwrap()
     }
 
-    async fn strangers(&self) -> String {
+    pub(super) async fn strangers(&self) -> String {
         self.value(
             "SELECT coalesce(string_agg(address, ' ' ORDER BY address), '') FROM memberships
             WHERE is_stranger",
@@ -303,6 +303,46 @@ async fn whoever_is_known_shows_the_address_again_where_only_some_can_sign_up() 
     open.run(past).await;
     store.remove_expired().await.unwrap();
     assert_eq!(open.told(&by, theirs).await, Ok(false));
+}
+
+/// Refusal: whoever was ended stays out where an app takes certain domains, with something behind a `+` as without.
+/// Whoever is still there is not refused for it.
+#[tokio::test]
+async fn whoever_was_ended_there_stays_out_where_an_app_takes_certain_domains() {
+    const TAGGED: &str = "robin+2@example.net";
+    const OWN: &str = "robin+3@example.net";
+    let open = Open::create().await;
+    open.set(&only(&["example.net"])).await;
+    assert_eq!(
+        open.comes("robin@example.net").await,
+        SignedUp::Joined(open.into)
+    );
+    let admin = &open.fixture.b.admin;
+    let by = full(&open.fixture.store, admin.person, admin.session).await;
+    open.run(&format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{}', '{OWN}', now())",
+        admin.person.as_uuid()
+    ))
+    .await;
+    open.showed(OWN, "sign_in", 7, 1).await;
+    // What they are asked while Robin is there, and press once Robin has been ended.
+    let keeps = open.keeps(&by, OWN).await;
+
+    let id = "SELECT id::text FROM memberships WHERE address = 'robin@example.net'";
+    let id = MembershipId::from_uuid(open.value(id).await.parse().unwrap());
+    let store = &open.fixture.store;
+    store
+        .end_membership(&operator(open.into), id, now())
+        .await
+        .unwrap();
+
+    assert_eq!(open.comes(TAGGED).await, SignedUp::HasLeft);
+    assert_eq!(open.told(&by, OWN).await, Err(SignedUp::HasLeft));
+    assert_eq!(open.as_known(&by, OWN, &keeps).await, SignedUp::HasLeft);
+    for still_there in ["noa@example.net", "noa+2@example.net"] {
+        assert_eq!(open.comes(still_there).await, SignedUp::Joined(open.into));
+    }
 }
 
 /// Refusal: what holds is what is set when they press the button, not what the page said.

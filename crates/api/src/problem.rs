@@ -119,6 +119,7 @@ codes! {
     TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
     DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
     DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
+    DomainNotProven "domain_not_proven" CONFLICT "The domain is not proven",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -289,6 +290,7 @@ codes! {
     OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
     OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginRenamed "outside_login_renamed" CONFLICT "The outside login has another title by now",
     OutsideLoginIsOpen "outside_login_is_open" CONFLICT "This outside login is open to customers",
     OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
     OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",

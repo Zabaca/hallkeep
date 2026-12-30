@@ -7,8 +7,8 @@ use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
-    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SIGN_UP_OPEN,
-    SamlSetup, Thing, Wanted, without_marks,
+    NamesThen, OutsideLoginId, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref,
+    Role, SIGN_UP_OPEN, SamlSetup, Thing, Wanted, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -212,7 +212,7 @@ pub struct PlannedChange {
     #[schema(value_type = String, example = "change")]
     does: hallkeep_core::Does,
     /// What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,
-    /// `app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.
+    /// `app_secret`, `app_role`, `access`, `front_check`, `proxy_key` or `outside_login`.
     #[schema(value_type = String, example = "group")]
     kind: hallkeep_core::Kind,
     /// The setting in the file.
@@ -409,10 +409,13 @@ impl PlanShown {
             let things = words::count(beyond.len(), "thing is", "things are");
             // Only that is let go of, and not whoever is in a list beside those the file names.
             let whole = |entry: &&PlanEntry| {
-                matches!(entry.kind, Kind::Group | Kind::App | Kind::FrontCheck)
+                matches!(
+                    entry.kind,
+                    Kind::Group | Kind::App | Kind::FrontCheck | Kind::OutsideLogin
+                )
             };
             let let_go = if beyond.iter().any(whole) {
-                " To keep the groups, apps and front checks that the file does not name any more, without this file, use \"let_go\"."
+                " To keep the groups, apps, front checks and outside logins that the file does not name any more, without this file, use \"let_go\"."
             } else {
                 ""
             };
@@ -441,6 +444,7 @@ impl PlanShown {
             ));
         }
         notes.extend(beforehand::warnings(&tells.changes));
+        notes.extend(beforehand::outside(&tells.changes));
         notes.extend(beforehand::outlasting(&tells.outlasting));
         notes.extend(words::of_roles_to_take(&tells.to_take));
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
@@ -701,7 +705,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let (issuer, saml) = (call.issuer.clone(), call.saml.clone());
     let read = move || {
         let file = hallkeep_config::read_within(&sent, &name, Some(&issuer), &mut effort);
-        let wanted = with_secrets(file.map_err(of_faults)?, secrets, &*saml)?;
+        let wanted = with_secrets(file.map_err(of_faults)?, secrets, &issuer, &*saml)?;
         Ok::<_, Problem>(Wanted {
             allow_remove,
             takes_over,
@@ -769,6 +773,7 @@ fn no_plan(error: impl Into<Failure>) -> Problem {
 fn with_secrets(
     file: File,
     mut secrets: BTreeMap<String, String>,
+    issuer: &str,
     saml: &dyn SamlSetup,
 ) -> Result<Wanted, Problem> {
     let (mut hashes, mut certificates) = (BTreeMap::new(), BTreeMap::new());
@@ -791,6 +796,23 @@ fn with_secrets(
         match saml.certificate(&one.text) {
             Ok(certificate) => {
                 certificates.insert(one.at.clone(), certificate);
+            }
+            Err(why) => wrong(words::at(
+                Fault::new(
+                    &one.at,
+                    Code::ValueWrong,
+                    why,
+                    "Give the certificate itself, in PEM, with its first and its last line.",
+                ),
+                one.spot,
+            )),
+        }
+    }
+    let mut theirs = BTreeMap::new();
+    for one in &file.their_certificates {
+        match saml.their_certificate(&one.text) {
+            Ok(certificate) => {
+                theirs.insert(one.at.clone(), certificate);
             }
             Err(why) => wrong(words::at(
                 Fault::new(
@@ -830,8 +852,17 @@ fn with_secrets(
             next.unwrap_or_default()
         },
         |one| certificates.get(&one.at).cloned(),
+        |one| theirs.get(&one.at).cloned(),
     );
     let (mut faults, mut count) = (Vec::new(), 0);
+    for login in &wanted.outside_logins {
+        for (spot, fault) in crate::outside_logins::unfit_in_a_file(login, issuer, saml) {
+            count += 1;
+            if faults.len() < MOST_FAULTS {
+                faults.push(words::at(fault, spot));
+            }
+        }
+    }
     for app in &wanted.apps {
         let written = app.saml.as_deref().map(|saml| (saml, None));
         // What a template says is made of what was filled into it, so that is where it is told.
@@ -1009,6 +1040,13 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
         "add_front_check" | "change_front_check" | "end_front_check" | "new_proxy_key" => {
             Some(Pointed::FrontCheck(app()?))
         }
+        "change_outside_login"
+        | "remove_outside_login"
+        | "turn_on_outside_login"
+        | "turn_off_outside_login" => {
+            let login = hallkeep_config::values::uuid(call.name("outside_login"));
+            Some(Pointed::OutsideLogin(OutsideLoginId::from_uuid(login?)))
+        }
         // A file sets no other thing of a person.
         "change_person" => {
             let parts = ["given_name", "family_name"];
@@ -1049,6 +1087,23 @@ pub async fn warning<S: Storage>(
                 as_it_is.into_iter().chain(escaped.into_iter().flatten())
             })
             .collect();
+        if route == "change_outside_login" && call.body.peek("title").is_some() {
+            return format!(
+                "The configuration file {file} sets this. If it names the login by its title and that is another one now, change it there as well: until then the next plan of that file is refused. It changes back what else it says otherwise, and leaves what it says nothing of."
+            );
+        }
+        // What a file does not find by its name is a new one to it.
+        let named = match route {
+            "change_group" => Some(("group", "with its members and all that it gives")),
+            "change_app" => Some(("app", "with its connection, its roles and all access to it")),
+            "change_app_role" => Some(("role", "with the access that was given with it")),
+            _ => None,
+        };
+        if let Some((thing, with)) = named.filter(|_| call.body.peek("name").is_some()) {
+            return format!(
+                "The configuration file {file} sets this. If it says the name before, change it there as well, or say there with renamed_from that this {thing} gets it back: otherwise the next plan of that file adds a new {thing} with the name before and lists this one, {with}, as more than the file says. A plan that may remove things removes it. What else was changed that the file says is changed back as well."
+            );
+        }
         format!(
             "The configuration file {file} sets this. If it says anything of what was changed, change it there as well: the next plan of that file changes that back, leaves what it says nothing of, and lists what is more than it says."
         )

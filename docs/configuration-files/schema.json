@@ -657,6 +657,111 @@
       },
       "type": "object"
     },
+    "outside_logins": {
+      "additionalProperties": false,
+      "description": "The logins of other servers by which people may come in, each by its title, or by its id where two have one title.",
+      "patternProperties": {
+        "^.{1,200}$": {
+          "additionalProperties": false,
+          "description": "The login of another server by which people may come in. Its secret is in no file: \"hallkeep outside-login set\" takes it.",
+          "properties": {
+            "client_id": {
+              "description": "The client ID that the other server gave out. Not for saml.",
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "enabled": {
+              "description": "With false nobody comes in by it, at once. True fits only while it is on: an owner turns it on by hand, once it was tried.",
+              "type": "boolean"
+            },
+            "issuer": {
+              "description": "What the other server calls itself, letter for letter. For open_id and saml. Once it is set it never changes.",
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "description": "Which server says who somebody is. It has to be there, and never changes: open_id is any other that speaks OpenID Connect.",
+              "enum": [
+                "google",
+                "github",
+                "open_id",
+                "saml"
+              ]
+            },
+            "lets_in": {
+              "description": "Whether people come in who are here or were invited, or everybody who comes by it, as a plain member.",
+              "enum": [
+                "here_or_invited",
+                "everybody"
+              ]
+            },
+            "only_domain": {
+              "description": "For google: the domain of your company's accounts there, whose people alone come in. Empty text for every account there is.",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "only_with": {
+              "additionalProperties": false,
+              "description": "For open_id: a claim that the other server has to have signed, or nobody comes in. Both empty for none.",
+              "properties": {
+                "claim": {
+                  "description": "Its name, such as department.",
+                  "type": "string"
+                },
+                "is": {
+                  "description": "What it has to say, letter for letter.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "claim",
+                "is"
+              ],
+              "type": "object"
+            },
+            "renamed_from": {
+              "description": "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.",
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "saml": {
+              "additionalProperties": false,
+              "description": "What there is to know of a server that speaks SAML.",
+              "properties": {
+                "address_attribute": {
+                  "description": "The attribute that holds the email address of whoever comes. Empty text for none.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "certificates": {
+                  "description": "All that it signs with, each whole and in PEM. Whoever has the key to one of them can come in as anybody who is connected, so take them from the server's own settings.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name_attribute": {
+                  "description": "The one that holds their name. Empty text for none.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "sign_in_address": {
+                  "description": "Where people sign in there, by redirect. It begins with https://.",
+                  "maxLength": 2000,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "people": {
       "additionalProperties": false,
       "description": "The first and last names of people who belong here, each by their address or id.",

@@ -70,8 +70,12 @@ impl Place {
     /// The address counts as theirs.
     pub async fn with_robin() -> Self {
         let place = Self::open().await;
+        place.robin_is_elsewhere().await;
         place
-            .run(
+    }
+
+    pub async fn robin_is_elsewhere(&self) {
+        self.run(
                 "SET session_replication_role = replica;
                 INSERT INTO organizations (id, name, title, rules)
                     SELECT md5('bakery')::uuid, 'lakeside-bakery', 'Lakeside Bakery', rules
@@ -83,9 +87,8 @@ impl Place {
                 DELETE FROM membership_roles;
                 UPDATE memberships SET organization_id = md5('bakery')::uuid;
                 UPDATE person_emails SET verified_at = now()",
-            )
-            .await;
-        place
+        )
+        .await;
     }
 
     /// Whether anybody can sign up, as an admin says.

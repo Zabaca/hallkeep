@@ -67,8 +67,12 @@ impl std::fmt::Display for DomainName {
 }
 
 /// The value that the record of one organization has. It is no secret: it stands in DNS for anybody to read.
-pub fn record_value(random: u128) -> String {
-    format!("{PREFIX}{random:032x}")
+///
+/// It names the server that asks for it, by the host of its address.
+pub fn record_value(server: &str, random: u128) -> String {
+    let host = server.split_once("://").map_or(server, |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or(host).to_ascii_lowercase();
+    format!("{PREFIX}{host}/{random:032x}")
 }
 
 /// What the last look at DNS found.
@@ -106,6 +110,8 @@ pub struct OwnDomain {
     pub found: Option<Found>,
     /// When the record was last there.
     pub seen_at: Option<OffsetDateTime>,
+    /// People with an address there can join without being invited, while it is proven.
+    pub joins: bool,
 }
 
 impl OwnDomain {
@@ -129,6 +135,13 @@ pub enum DomainFailure {
     LookedJustNow,
     #[error("the organization has had its domains looked at too often")]
     LookedOften,
+    #[error("nobody joins by a domain that is not proven")]
+    NotProven,
+}
+
+/// The domain of an address, as it would stand here. None where it is nothing that can be added.
+pub fn domain_of(address: &str) -> Option<DomainName> {
+    DomainName::of(address.rsplit_once('@')?.1)
 }
 
 /// What Hallkeep keeps of them.
@@ -155,11 +168,24 @@ pub trait Domains: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
 
+    /// Keeps what was found when `asked` was looked for. Nothing is kept where the domain has another value by
+    /// now, having been removed and added again meanwhile.
     fn looked(
         &self,
         by: &Acting,
         domain: &DomainName,
+        asked: &str,
         found: Found,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
+
+    /// Lets people with an address there join, or no longer. Turning it on takes a proven domain, and of whoever
+    /// is signed in a sign-in from the last minutes.
+    fn set_joins(
+        &self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
 
@@ -226,8 +252,11 @@ mod tests {
 
     #[test]
     fn only_the_whole_value_counts() {
-        let value = record_value(7);
-        assert_eq!(value, "hallkeep-domain=00000000000000000000000000000007");
+        let value = record_value("https://id.northwind.example", 7);
+        assert_eq!(
+            value,
+            "hallkeep-domain=id.northwind.example/00000000000000000000000000000007"
+        );
         let found = |all: &[&str]| {
             let all: Vec<String> = all.iter().map(|&one| one.to_owned()).collect();
             Found::among(Ok(&all), &value)
@@ -237,7 +266,10 @@ mod tests {
         let longer = format!("{value}0");
         let upper = value.to_ascii_uppercase();
         let spaced = format!(" {value}");
-        for other in [longer.as_str(), upper.as_str(), spaced.as_str(), PREFIX] {
+        // The same number, as another server would ask for it.
+        let elsewhere = record_value("https://id.lakeside.example", 7);
+        let others = [&longer, &upper, &spaced, &elsewhere];
+        for other in others.map(String::as_str).into_iter().chain([PREFIX]) {
             assert_eq!(found(&[other]), Found::OtherValues, "{other}");
         }
         assert_eq!(Found::among(Err(NotAnswered), &value), Found::NoAnswer);
@@ -248,11 +280,12 @@ mod tests {
         let at = OffsetDateTime::UNIX_EPOCH + Duration::days(20_000);
         let mut domain = OwnDomain {
             domain: DomainName::of("lakeside.example").unwrap(),
-            value: record_value(1),
+            value: record_value("https://id.northwind.example", 1),
             added_at: at,
             looked_at: None,
             found: None,
             seen_at: None,
+            joins: false,
         };
         assert!(!domain.is_proven(at));
         domain.seen_at = Some(at);

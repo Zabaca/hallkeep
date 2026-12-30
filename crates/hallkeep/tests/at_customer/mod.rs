@@ -363,6 +363,64 @@ async fn a_key_does_at_a_customer_what_its_role_lets_it() {
     }
 }
 
+#[tokio::test]
+async fn the_value_of_a_domain_names_the_server_that_asks_for_it() {
+    let there = There::start().await;
+    let api = &there.api;
+    let admin = api.admin(&api.fixture.a).await;
+    let asked = Asked {
+        path: format!(
+            "/api/v1/organizations/{}/domains",
+            api.fixture.a.organization
+        ),
+        body: Some(json!({ "domain": "lakeside.example" })),
+        version: None,
+    };
+    let added = api.ask(&Method::POST, &asked, &admin).await;
+    assert_eq!(added.status, 200, "{}", added.text);
+    let value = added.json()["record"]["value"].clone();
+    let issuer = api
+        .fixture
+        .database
+        .value("SELECT origin FROM issuers")
+        .await;
+    let host = issuer.split_once("://").unwrap().1.trim_end_matches('/');
+    let begins = format!("hallkeep-domain={host}/");
+    assert!(value.as_str().unwrap().starts_with(&begins), "{value}");
+}
+
+/// A domain is of the whole organization. A look writes nothing in the log, which would be what turns a key that
+/// is for one app away, so the look asks of itself.
+#[tokio::test]
+async fn an_apps_key_has_no_domain_looked_at() {
+    let there = There::start().await;
+    let api = &there.api;
+    let a = &api.fixture.a;
+    let key = key_of(api, a.organization, Some(a.app), Role::Admin)
+        .await
+        .1;
+    let database = &api.fixture.database;
+    let path = format!(
+        "/api/v1/organizations/{}/domains/{}.example",
+        a.organization,
+        a.organization.as_uuid()
+    );
+    let as_it_is = "SELECT concat_ws(' ', domain, looked_at, joins) FROM domains
+        WHERE organization_id = (SELECT id FROM organizations WHERE name = 'org-a')";
+    let before = database.value(as_it_is).await;
+    for (method, of) in [(Method::POST, "/check"), (Method::DELETE, "/joining")] {
+        let path = format!("{path}{of}");
+        let asked = Asked {
+            path,
+            ..Asked::default()
+        };
+        let said = api.ask(&method, &asked, &key).await;
+        assert_eq!(said.status, 403, "{of}: {}", said.text);
+        assert_eq!(said.json()["code"], "other_apps", "{of}");
+    }
+    assert_eq!(database.value(as_it_is).await, before);
+}
+
 /// What the key sends wrong is refused in words, and changes nothing.
 #[tokio::test]
 async fn what_the_key_sends_wrong_changes_nothing() {

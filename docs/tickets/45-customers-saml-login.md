@@ -380,7 +380,7 @@ Lines are guesses, tests included. Each can go to `main` alone.
 | **45h** | **The switch.** The trigger goes, "new, not audited", names that are addresses | 400 | **2b-3.** And before it: 45e to 45g on `main`, two readers, 50's attacker, the eight hours | **0080**; R68's last part |
 | **45i** | The console's form, the command | 1,000 | **part 4** | none |
 
-45c can begin now, 45d after PR 240, 45e and 45f after that, all of them before 2b-3. If 45e grows past 1,500, the sign-in moves to a part after the try. A real customer can use it after 45h by the API, and after 45i in the console. In a configuration file it comes with part 7 of 44, never "on".
+45c can begin now, 45d after PR 240, 45e and 45f after that, all of them before 2b-3. If 45e grows past 1,500, the sign-in moves to a part after the try. A real customer can use it after 45h by the API, and after 45i in the console. In a configuration file it comes with part 7 of 44, never "on". (Built there: its address, its certificates and the attributes that are read.)
 
 **R68, as I would write it:** Somebody who comes in by a SAML answer that this browser did not ask for: with no cookie or another browser's, by the address with the random value alone or a second time, by an assertion that counted before, or by one that nobody asked for; an answer that waits when the login, its certificates or its edition are not what they were; rubbish that ends a sign-in, sets a cookie, is written down or keeps others from signing in; somebody taken for another because two servers, or two ways of one server, have the same id; a SAML login that is turned on before it may be.
 

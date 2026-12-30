@@ -63,6 +63,8 @@ pub enum Takes {
     Certificates,
     /// Each with its name and with what it is filled from.
     Attributes,
+    /// A claim and what it has to say.
+    OnlyWith,
 }
 
 pub const WAYS: &[&str] = &["passkey", "password", "email_code", "outside_login"];
@@ -87,6 +89,9 @@ pub const CHANGES: &[&str] = &["patch", "patch_together", "put"];
 
 /// How long the address can be at which an app is connected, as the API has it.
 pub const LONGEST_ADDRESS: usize = 2000;
+
+pub const LOGIN_KINDS: &[&str] = &["google", "github", "open_id", "saml"];
+pub const LETS_IN: &[&str] = &["here_or_invited", "everybody"];
 
 const RENAMED: &str = "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.";
 
@@ -125,6 +130,11 @@ pub const SECTIONS: &[Section] = &[
                 "people",
                 Takes::Named,
                 "The first and last names of people who belong here, each by their address or id.",
+            ),
+            setting(
+                "outside_logins",
+                Takes::Named,
+                "The logins of other servers by which people may come in, each by its title, or by its id where two have one title.",
             ),
         ],
     },
@@ -568,7 +578,83 @@ pub const SECTIONS: &[Section] = &[
             ),
         ],
     },
+    Section {
+        at: "outside_logins.*",
+        what: "The login of another server by which people may come in. Its secret is in no file: \"hallkeep outside-login set\" takes it.",
+        settings: &[
+            setting("renamed_from", Takes::Title, RENAMED),
+            setting(
+                "kind",
+                Takes::One(LOGIN_KINDS),
+                "Which server says who somebody is. It has to be there, and never changes: open_id is any other that speaks OpenID Connect.",
+            ),
+            setting(
+                "issuer",
+                Takes::Text(LONGEST_OF_A_SERVER),
+                "What the other server calls itself, letter for letter. For open_id and saml. Once it is set it never changes.",
+            ),
+            setting(
+                "client_id",
+                Takes::Text(LONGEST_OF_A_SERVER),
+                "The client ID that the other server gave out. Not for saml.",
+            ),
+            setting(
+                "only_domain",
+                Takes::TextOrNone,
+                "For google: the domain of your company's accounts there, whose people alone come in. Empty text for every account there is.",
+            ),
+            setting(
+                "only_with",
+                Takes::OnlyWith,
+                "For open_id: a claim that the other server has to have signed, or nobody comes in. Both empty for none.",
+            ),
+            setting(
+                "lets_in",
+                Takes::One(LETS_IN),
+                "Whether people come in who are here or were invited, or everybody who comes by it, as a plain member.",
+            ),
+            setting(
+                "enabled",
+                Takes::Flag,
+                "With false nobody comes in by it, at once. True fits only while it is on: an owner turns it on by hand, once it was tried.",
+            ),
+            setting(
+                "saml",
+                Takes::Table,
+                "What there is to know of a server that speaks SAML.",
+            ),
+        ],
+    },
+    Section {
+        at: "outside_logins.*.saml",
+        what: "What there is to know of a server that speaks SAML.",
+        settings: &[
+            setting(
+                "sign_in_address",
+                Takes::AddressOrNone,
+                "Where people sign in there, by redirect. It begins with https://.",
+            ),
+            setting(
+                "certificates",
+                Takes::Certificates,
+                "All that it signs with, each whole and in PEM. Whoever has the key to one of them can come in as anybody who is connected, so take them from the server's own settings.",
+            ),
+            setting(
+                "address_attribute",
+                Takes::TextOrNone,
+                "The attribute that holds the email address of whoever comes. Empty text for none.",
+            ),
+            setting(
+                "name_attribute",
+                Takes::TextOrNone,
+                "The one that holds their name. Empty text for none.",
+            ),
+        ],
+    },
 ];
+
+/// How long what another server gives out can be, as in the API.
+pub const LONGEST_OF_A_SERVER: usize = 2048;
 
 /// What a table of a look takes.
 const LOOK: &[Setting] = &[
@@ -833,6 +919,79 @@ pub const COVERED: &[(&str, &str)] = &[
     ("stop_sign_up", "apps.*.sign_up.open"),
     ("change_person.given_name", "people.*.given_name"),
     ("change_person.family_name", "people.*.family_name"),
+    ("add_outside_login.kind", "outside_logins.*.kind"),
+    ("add_outside_login.issuer", "outside_logins.*.issuer"),
+    ("add_outside_login.title", "outside_logins.*"),
+    ("add_outside_login.client_id", "outside_logins.*.client_id"),
+    (
+        "add_outside_login.only_domain",
+        "outside_logins.*.only_domain",
+    ),
+    (
+        "add_outside_login.only_with.claim",
+        "outside_logins.*.only_with",
+    ),
+    (
+        "add_outside_login.only_with.is",
+        "outside_logins.*.only_with",
+    ),
+    ("add_outside_login.lets_in", "outside_logins.*.lets_in"),
+    (
+        "add_outside_login.saml.sign_in_address",
+        "outside_logins.*.saml.sign_in_address",
+    ),
+    (
+        "add_outside_login.saml.certificates",
+        "outside_logins.*.saml.certificates",
+    ),
+    (
+        "add_outside_login.saml.address_attribute",
+        "outside_logins.*.saml.address_attribute",
+    ),
+    (
+        "add_outside_login.saml.name_attribute",
+        "outside_logins.*.saml.name_attribute",
+    ),
+    (
+        "change_outside_login.title",
+        "outside_logins.*.renamed_from",
+    ),
+    ("change_outside_login.issuer", "outside_logins.*.issuer"),
+    (
+        "change_outside_login.client_id",
+        "outside_logins.*.client_id",
+    ),
+    (
+        "change_outside_login.only_domain",
+        "outside_logins.*.only_domain",
+    ),
+    (
+        "change_outside_login.only_with.claim",
+        "outside_logins.*.only_with",
+    ),
+    (
+        "change_outside_login.only_with.is",
+        "outside_logins.*.only_with",
+    ),
+    ("change_outside_login.lets_in", "outside_logins.*.lets_in"),
+    (
+        "change_outside_login.saml.sign_in_address",
+        "outside_logins.*.saml.sign_in_address",
+    ),
+    (
+        "change_outside_login.saml.certificates",
+        "outside_logins.*.saml.certificates",
+    ),
+    (
+        "change_outside_login.saml.address_attribute",
+        "outside_logins.*.saml.address_attribute",
+    ),
+    (
+        "change_outside_login.saml.name_attribute",
+        "outside_logins.*.saml.name_attribute",
+    ),
+    ("remove_outside_login", "outside_logins.*"),
+    ("turn_off_outside_login", "outside_logins.*.enabled"),
 ];
 
 /// What the API can change and no file says, with the reason. One with a dot is a setting, and one
@@ -1028,26 +1187,28 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
     (
-        "add_outside_login",
-        "Only a person who goes there and back shows whether another login server fits, and its secret is in no file. So it is set up and tried by hand.",
+        "add_outside_login.client_secret",
+        "Hallkeep needs the secret itself at the other server, and a plan would have to keep it. It is given by itself, from a file or standard input.",
     ),
-    ("change_outside_login", "As for adding one."),
+    ("change_outside_login.client_secret", "As for adding one."),
     ("read_outside_login_metadata", "It only looks."),
     (
         "remove_outside_account",
         "It mends one mistake, and no file says which account somebody has.",
     ),
-    ("remove_outside_login", "As for adding one."),
     (
         "turn_on_outside_login",
-        "It takes an owner who reads what it does, and who is there.",
+        "It takes an owner who reads what it does, and who is there. A file can say that one is off.",
     ),
     (
-        "turn_off_outside_login",
-        "As for adding one. It cannot wait for a file either.",
+        "turn_off_outside_login.end_agents",
+        "Agents come with their first keys, which no file makes, and end for good.",
     ),
-    ("open_outside_login_to_customers", "As for adding one."),
-    ("close_outside_login_to_customers", "As for turning it off."),
+    (
+        "open_outside_login_to_customers",
+        "It says who comes in at other organizations, so whoever does it is there, or waits for a yes. A file leaves it as it is.",
+    ),
+    ("close_outside_login_to_customers", "As for opening it."),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",
@@ -1063,4 +1224,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It looks for that record, and sets nothing up.",
     ),
     ("remove_domain", "As for adding one."),
+    ("let_join_by_domain", "As for adding one."),
+    ("stop_join_by_domain", "As for adding one."),
 ];
