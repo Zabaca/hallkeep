@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -7,6 +7,7 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
+import type { Problem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
@@ -19,6 +20,7 @@ import "./Confirm.css";
  */
 export const Confirm = ({
   trigger,
+  triggerSaid,
   tone = "danger",
   title,
   lost,
@@ -26,10 +28,13 @@ export const Confirm = ({
   yes,
   no,
   waits = false,
+  unread,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
-  note?: string | undefined;
+  note?: ReactNode;
   trigger: string;
+  /** What a screen reader calls the button, where the same words stand on several. It holds them. */
+  triggerSaid?: string | undefined;
   tone?: Tone;
   /** "Remove Grafana?" */
   title: string;
@@ -40,6 +45,8 @@ export const Confirm = ({
   no: string;
   /** While what goes is still being read: the yes waits for it, or it would be given blind. */
   waits?: boolean;
+  /** Why what goes could not be read, so that a yes that waits for it says why, with another try. */
+  unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
@@ -52,7 +59,12 @@ export const Confirm = ({
         setOpen(next);
       }}
     >
-      <AriaButton className={buttonClass(tone)}>{trigger}</AriaButton>
+      <AriaButton
+        className={buttonClass(tone)}
+        {...(triggerSaid === undefined ? {} : { "aria-label": triggerSaid })}
+      >
+        {trigger}
+      </AriaButton>
       <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <Modal className="modal">
           <Dialog role="alertdialog" className="dialog">
@@ -64,6 +76,9 @@ export const Confirm = ({
               ))}
             </ul>
             {note !== undefined && <p>{note}</p>}
+            {unread !== undefined && (
+              <ProblemView problem={unread.problem} onRetry={unread.retry} />
+            )}
             {problem !== undefined && <ProblemView problem={problem} />}
             <div className="buttons">
               <Button

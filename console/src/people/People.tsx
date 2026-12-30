@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { useList, useRead } from "../api/read.ts";
@@ -11,6 +11,7 @@ import { type Row, RuledList } from "../kit/RuledList.tsx";
 import { ready } from "../lib/load.ts";
 import { dayName } from "../lib/time.ts";
 import { words as time } from "../lib/time.words.ts";
+import { useSettled } from "../lib/use-settled.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./People.words.ts";
 import { words as shared } from "./shared.words.ts";
@@ -22,16 +23,6 @@ type Invitation = Answer<"get", "/invitations/{invitation}">;
 /** How many of the invitations stand above the people before someone asks for all. */
 const FEW = 5;
 const PAGE = 50;
-
-/** What is typed, a moment after it stops changing. */
-const useSettled = (value: string, after: number) => {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), after);
-    return () => clearTimeout(timer);
-  }, [value, after]);
-  return settled;
-};
 
 /** Without capitals and marks, as the server searches people: "lukasz" finds Łukasz. */
 const plain = (text: string) =>
@@ -193,6 +184,13 @@ export default function People() {
           </p>
         )}
         {!alone && <Field name="search" label={words.find} value={typed} onChange={setTyped} />}
+        {!alone && organization.may("manage_people") && (
+          <p>
+            <button type="button" className="link-button" onClick={() => show("several-leaving")}>
+              {words.several}
+            </button>
+          </p>
+        )}
         {waiting.load.state === "failed" && (
           <RuledList label={words.invited.title} of={waiting.load} empty={words.empty} />
         )}

@@ -529,3 +529,69 @@ From the last reading of 40-1 (hk-r16-1, the same day):
 
 - **What was let in is listed by agent, each with all its keys,** as soon as any key it has or had names the login, ended ones too. A key that another admin renews, or makes for that agent, names no login: a list that goes by keys would show the old one, somebody would end it, and the agent would go on with the new one.
 - The page says that this is not all that was done meanwhile: whoever came by the login can have invited somebody, or made them an admin, and those sign in with means of their own. It leads to the log for that time.
+
+## Part 4a, the console and the command: the pages, written before the code
+
+Cut in two. **4a:** the command; in the console the list, one login, setting up, trying, off and removing. It turns none on: that comes once part 2b-3 is in. **4b:** one's own ways in, an account that is somebody else's taken off by an admin, removing a login that has people.
+
+| Page | What it says first |
+|---|---|
+| A line in Settings, "Outside logins" | "None", "Google is on", or how many are set up and off |
+| The list, beside | The state: "Nobody comes in by another login" or "People can come in with Google". Then each by name with On, Off or Not set up, then Add Google, Add GitHub, and under More "Any OpenID Connect" |
+| Adding one | What that server learns, whose accounts could come, and that whoever runs it can come in as anybody who uses it. Google asks here for the company's domain or "everybody"; OpenID Connect for its address. Button: "Add it and get the return address" |
+| One that has no client yet | The return address, to copy, with where it goes there. Then two fields: client ID and secret |
+| One that was not tried since its last change | "Try it", in a tab of its own, with an account of yours |
+| One that is off | That nobody can sign in with it, in the server's words, for as long as that is so |
+| One that is on | "Turn off", which works at once. Beside it who is connected, who has nothing else, and the agents that it let in, each with a tick to end it |
+| One by SAML | Its name, and that nothing here sets it up yet. Nothing to press (45i) |
+
+On every one of OpenID Connect and the two made ready: what it is called and the claim that everybody must have are under Advanced, and a value that was set over the API is shown there and sent only when somebody changes it. Another client ID says before it is saved that nobody new comes in unless "everybody who comes" is said again.
+
+**The command:** `hallkeep outside-login` `list`, `show`, `add`, `set`, `turn-off`, `let-in`, `remove`. The secret is read from a file or from standard input, never from the command line.
+
+**What another admin saved meanwhile** (after the first reading): the claim and what it has to say are one field, and so are the domain at Google and "everybody", so that a change to either is shown as theirs beside mine. "Keep letting in everybody" goes along only while what is there still says so. The shared way of saving hands its `send` what the changes are held against, for whatever goes beside them.
+
+## Part 4b, an account that was somebody else's, and removing a login with people: before the code
+
+**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off.
+
+**An account that was somebody else's.** The person's page gets "Accounts at outside logins", for whoever may change the organization: each by the login's name, since when, and whether the person has taken it off. Those taken off are shown too, since that is where a wrong one can hide: the row stays, and nobody else can connect the account.
+
+- **"It was not theirs"** removes the row. The account belongs to nobody, and whoever it is connects it, signed in by their own means. What the login proved in their sessions ends, so whoever is signed in by it alone is asked to sign in again. Keys and agents that were made then go on; the page says so and leads to the log.
+- **An owner's account is taken off by an owner.** Nobody does it to their own here: that is `/ways-in`.
+- **Only somebody who belongs here.** Of whoever has ended the row stays, or they would come back as somebody new.
+- An agent waits for a yes: it takes away a way in.
+
+**Removing a login that has people.** It is off first, as now. It may then be removed with people connected: each account stays written down without its login (the table does that already), so whoever was ended is known again. The page says before the yes how many lose this way in, how many have no other, and how many agents it let in go on and can no longer be found by it, with the ticks to end those first.
+
+## Result of part 4b
+
+Built as written above, with these points.
+
+- **The account is removed at `DELETE /people/{person}/outside-accounts/{account}`**, listed beside it with `GET`, and on the command line as `hallkeep outside-login accounts` and `remove-account`. The rows go by a policy of their own (0089), which holds only while the organization asks in that person's scope, so no sign-in and nobody's own page can delete one.
+- **Whoever had signed in by it as that person is signed out:** their sessions that hold a proof by that login are ended, not only the proof.
+- **A login that goes with people on it** waits for a yes when an agent asks, and the question says how many lose this way in. The log says it as before, without counts.
+- **A login that is off offers its agents with ticks**, so they can be ended before it is removed (`turn-off` with `end_agents`, which an off one takes already).
+
+Left as rows: nobody can look up which person holds an account at another server, so an admin looks on the person's page; keys and agents made in a session that came by a wrong account go on, and only the log shows them.
+
+**After the first reading:**
+
+- **Removing an account** also holds the person while it goes, so that whoever is halfway in by it stays out, and ends every sign-in of the person to an app, also one that would outlast signing out (ADR 0007): whoever came in by the account may be in them. Turning a login off needs none of this: a sign-in that only that login proved is refused from then on.
+  - Of turning off, one limit: the app is told nothing at that moment. It hears at its next refresh or check, and an access token lives out its five minutes.
+  - And the other: a sign-in that a passkey or a password proved as well goes on by that.
+- **The log** names the login and the person, and keeps nothing of the account.
+- **Either removal** is said in words where a person says yes to an agent, with the counts for a login, and waits for that yes also where agents need none.
+- **Why an account has no login** is written down (0089): removed with its login, or taken off by the person. The page offers no removal of the first kind, since that row knows an ended person again.
+
+## Part 4c, turning on: the pages, written before the code
+
+| Page | What it says first |
+|---|---|
+| A login that is off and was tried | "Turn it on": which accounts count; who joins by it, in the server's words; that whoever runs that server can come in as anybody who is connected, owners too, and that nobody is asked for a second step who comes by it; how many are connected from before; what the sign-in rules become. Under that the button "Turn on Google" |
+| The same while the rules ask for a second step | That it stays off until they ask for none, with the way there. No button |
+| The same for an admin | All of it, and "Only an owner turns it on." |
+| A login that is on | What can change: its name, and by an owner its secret |
+
+The button is the yes: there is no second dialog over the same sentences. A sign-in that is not fresh is said by the server, with the way to sign in again. The page sends the version that it showed. **The command** `hallkeep outside-login turn-on ID --if-version N`: by a key it waits for an owner, as every agent's does.
+

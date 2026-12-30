@@ -483,20 +483,20 @@ impl<S: Storage> App<S> {
         if !session.has_own_sign_in() {
             return Ok(ToThem::InTheirOwnWay { at });
         }
+        let (into, title) = match takes.into.there() {
+            Some((id, title)) => (Some(id), title.to_owned()),
+            None => (None, String::new()),
+        };
         let stands = self
             .storage
-            .as_who_they_are(session.person, takes.app.id, takes.into);
+            .as_who_they_are(session.person, takes.app.id, into);
         Ok(match stands.await.map_err(Problem::stored::<S>)? {
             AsWhoTheyAre::MaySignUp => ToThem::SignUp { at },
             AsWhoTheyAre::GoesByOwner => ToThem::ByOwner {
                 title: takes.owner_title,
             },
-            AsWhoTheyAre::BelongsThere => ToThem::BelongsThere {
-                title: takes.into_title,
-            },
-            AsWhoTheyAre::WasThere => ToThem::WasThere {
-                title: takes.into_title,
-            },
+            AsWhoTheyAre::BelongsThere => ToThem::BelongsThere { title },
+            AsWhoTheyAre::WasThere => ToThem::WasThere { title },
         })
     }
 }

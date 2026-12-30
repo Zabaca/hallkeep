@@ -4,8 +4,8 @@
 //! invitation whose link they hold, or by an address that they have shown by digits of ours.
 
 use hallkeep_core::{
-    Actor, Connected, Event, InvitedThere, JoinsBy, LetsIn, MayJoin, Method, Named, NewByAccount,
-    OrganizationId, OutsideAccount, OutsideNew, PersonId, ShownCode, StaysOut, UnknownAccount,
+    Actor, Connected, Event, JoinsBy, LetsIn, MayJoin, Method, Named, NewByAccount, OrganizationId,
+    OutsideAccount, OutsideNew, PersonId, ShownCode, StaysOut, UnknownAccount,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -63,14 +63,14 @@ impl OutsideNew for Store {
     ) -> Result<MayJoin> {
         let here = unknown.login.organization();
         let may = self.in_organization(here, |tx| async move {
-            let (tx, brought) = tx.brought_by_account(unknown, account, by, now).await?;
+            let (mut tx, brought) = tx.brought_by_account(unknown, account, by, now).await?;
             let may = match brought {
                 Ok(brought) => MayJoin::Yes {
                     address: brought.address,
-                    invited: brought.invited.map(|used| InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    }),
+                    invited: match &brought.invited {
+                        Some(used) => Some(tx.invited_there(used).await?),
+                        None => None,
+                    },
                 },
                 Err(why) => MayJoin::No(why),
             };
@@ -189,7 +189,7 @@ impl Tx<InOrganization> {
         }
         let Some(link) = link else {
             let address = shown.unwrap_or_default();
-            let (tx, brought) = tx.brought_by(&address, now).await?;
+            let (tx, brought) = tx.brought_by(&address, None, now).await?;
             let invited = match brought {
                 ByAddress::Known => return Ok((tx, Err(StaysOut::IsKnown))),
                 ByAddress::WasThere => return Ok((tx, Err(StaysOut::WasThere))),

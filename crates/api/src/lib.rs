@@ -55,6 +55,7 @@ mod mail;
 mod me;
 mod not_come;
 mod organization;
+mod outside_accounts;
 mod outside_logins;
 mod people;
 mod plans;
@@ -210,6 +211,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         saml_keys::routes(),
         saml::routes(),
         outside_logins::routes(),
+        outside_accounts::routes(),
         provisioning::routes(),
     ]
     .into_iter()
@@ -234,6 +236,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         saml_keys::NAMES,
         customers::NAMES,
         outside_logins::NAMES,
+        outside_accounts::NAMES,
         provisioning::NAMES,
     ]
     .into_iter()

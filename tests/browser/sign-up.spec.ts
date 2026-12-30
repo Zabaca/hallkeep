@@ -113,6 +113,71 @@ test("whoever is invited as the owner reads that, and is it once they have signe
   await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
 });
 
+test("somebody new starts with an organization of their own, or joins the one that invited them", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  await hallkeep.database`INSERT INTO sign_ups (organization_id, app_id, on_since, own)
+    SELECT organization_id, id, now(), true FROM apps WHERE name = 'wiki'`;
+  const comes = async (address: string) => {
+    await page.context().clearCookies();
+    await page.goto(app.address);
+    await page.getByRole("link", { name: "Sign up" }).click();
+    await page.getByLabel("Your email address").fill(address);
+    await page.keyboard.press("Enter");
+    await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(address));
+    await page.keyboard.press("Enter");
+  };
+  await comes(SAM);
+  await expect(heading(page)).toHaveText("What are you and your organization called?");
+  await looksRight(page, "own");
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.keyboard.press("Enter");
+  const title = page.getByLabel("What your organization is called");
+  await expect(title).toHaveAccessibleDescription("Fill this in.");
+  await looksRight(page, "own-wrong");
+  await page.getByRole("button", { name: "Sign up with a passkey" }).press("Enter");
+  await expect(title).toBeFocused();
+  await page.keyboard.type("Hillside Garage");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Hello Sam Ito, on the first page.")).toBeVisible();
+
+  await hallkeep.database`INSERT INTO invitations
+      (id, organization_id, address, role_id, token_hash, expires_at, gives_app, made_by_membership)
+    SELECT gen_random_uuid(), m.organization_id, 'kim@example.com', r.id, pg_catalog.sha256('one'::bytea), now() + interval '1 day',
+      a.id, m.id
+    FROM memberships m JOIN organizations o ON o.id = m.organization_id AND o.title = 'Hillside Garage'
+      JOIN roles r ON r.organization_id = o.id AND r.key = 'admin' AND r.app_id IS NULL, apps a`;
+  await comes("kim@example.com");
+  await expect(heading(page)).toHaveText("Join one of these, or make your own?");
+  await expect(page.getByText("nobody has checked these names")).toBeVisible();
+  await looksRight(page, "own-choose");
+  await page.getByRole("link", { name: "Make an organization of my own" }).press("Enter");
+  await expect(title).toBeVisible();
+  await page.goBack();
+  await page.getByRole("link", { name: "Join Hillside Garage" }).press("Enter");
+  const invited = "Hillside Garage, a customer of Northwind Dental's app Wiki. Sam Ito invited you, as an admin.";
+  await expect(page.getByText(invited)).toBeVisible();
+  await looksRight(page, "own-invited");
+  await hallkeep.database`UPDATE invitations SET revoked_at = now()`;
+  await page.getByLabel("Your name").fill("Kim Lee");
+  await page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Something here has changed");
+  await looksRight(page, "own-changed");
+  await title.fill("Bayside Garage");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Hello Kim Lee, on the first page.")).toBeVisible();
+
+  const [all] = await hallkeep.database`SELECT count(*)::int AS made FROM organizations
+    WHERE title IN ('Hillside Garage', 'Bayside Garage')`;
+  expect(all?.made).toBe(2);
+});
+
 test("somebody new makes a passkey at the last step, and signs in with it", async ({
   hallkeep,
   device: _,

@@ -265,9 +265,10 @@ fn as_most_write_it(part: &str) -> String {
 }
 
 impl Connection {
-    /// Whether another one is at another host, where an account with the same id is somebody else's.
+    /// Whether another one is at another place, where an account with the same id is somebody else's. Customers of an app can
+    /// have one host, each with a path of their own.
     pub fn is_elsewhere(&self, other: &Self) -> bool {
-        is_elsewhere(&self.address, &other.address)
+        !is_one_place(&self.address, &other.address)
     }
 }
 
@@ -454,9 +455,13 @@ pub struct OwnConnection {
     /// Whether the app cannot do without a first and a last name. It is a setting of the app itself, which
     /// every way of telling it who somebody is goes by.
     pub needs_full_name: bool,
-    /// Another one for each host, and each time that the app is connected. What is kept of an account is of this
+    /// Another one for each place, and each time that the app is connected. What is kept of an account is of this
     /// one place, since the same id is somebody else's at another. A new token does not change it.
     pub place: Uuid,
+    /// Whether somebody has said that nobody outside the organization uses the workspace at the app that this leads to. Until
+    /// then whoever loses the app is asked about ([`StillUsed::Perhaps`]). It is of this address and this token: with
+    /// another one nobody has said so.
+    pub own_workspace: bool,
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.
@@ -534,8 +539,8 @@ pub trait Provisioning: Storage {
     /// without it, any will do.
     ///
     /// With another address it is being set up again, since the yes was to what the app at the one before had.
-    /// With another host all that was known of the accounts is forgotten as well, as when it is removed. One that
-    /// had stopped goes on. With another token it is seen first whether the accounts that are known are there
+    /// At another place, which another path is too, all that was known of the accounts is forgotten as well, as when it is
+    /// removed. One that had stopped goes on. With another token it is seen first whether the accounts that are known are there
     /// ([`State::NewToken`]). When none is known it is being set up again.
     fn change_provisioning(
         &self,
@@ -683,6 +688,24 @@ mod tests {
         }
         let odd = "https://app.example.com/%zz/%2";
         assert!(is_one_place(odd, odd));
+    }
+
+    /// Refusal R40. Customers of an app can have one host, each with a path of their own.
+    #[test]
+    fn what_is_known_of_accounts_goes_to_no_other_place() {
+        let at = |address: &str| Connection {
+            address: address.to_owned(),
+            ..connection()
+        };
+        let was = at("https://app.example.com/scim/v2/one");
+        for (other, is_elsewhere) in [
+            ("https://app.example.com/scim/v2/two", true),
+            ("https://app.example.com/scim/v2", true),
+            ("https://other.example.com/scim/v2/one", true),
+            ("https://APP.example.com:443/scim/v2/one/", false),
+        ] {
+            assert_eq!(was.is_elsewhere(&at(other)), is_elsewhere, "{other}");
+        }
     }
 
     /// Refusal R40.

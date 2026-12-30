@@ -95,6 +95,8 @@ codes! {
     NoLeaveDate "no_leave_date" NOT_FOUND "No date is set on which they leave",
     LeaveDatePassed "leave_date_passed" CONFLICT "The time has come",
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
+    OwnAmongOthers "own_among_others" CONFLICT "You are among them",
+    SomeRefused "some_refused" CONFLICT "Some of them are refused",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -259,6 +261,8 @@ codes! {
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
+    OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
     OutsideLoginByOwner "outside_login_by_owner" FORBIDDEN "Only an owner turns an outside login on",
     OutsideLoginNotTried "outside_login_not_tried" CONFLICT "Nobody has tried this outside login as it is now",
@@ -741,6 +745,7 @@ impl From<NotForCustomer> for Problem {
 impl From<Failure> for Problem {
     fn from(failure: Failure) -> Self {
         match failure {
+            Failure::NotAll(refused) => crate::departures::some_refused(&[], refused),
             Failure::NotFound(thing) => Self::not_found(thing),
             Failure::NotAllowed(why) => why.into(),
             Failure::NameTaken => Fault::new(

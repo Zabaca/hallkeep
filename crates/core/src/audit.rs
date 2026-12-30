@@ -892,6 +892,16 @@ pub enum Event {
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
+        /// As in [`Event::OutsideLoginTurnedOff`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        let_in: Option<OutsideLetIn>,
+    },
+    /// Whoever did this took an account off somebody else, because it was not theirs. It belongs to nobody now.
+    OutsideAccountRemoved {
+        member: Named<MembershipId>,
+        /// None where they had taken it off, or the login was gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<Named<OutsideLoginId>>,
     },
     /// Whoever is connected to it comes in by it from then on, and whoever runs the other server as any of them.
     OutsideLoginTurnedOn {
@@ -1148,6 +1158,7 @@ impl Event {
             // 44
             | Self::OutsideLoginRemoved { .. }
             | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideAccountRemoved { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
@@ -1376,6 +1387,7 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_account_removed",
         "outside_login_turned_on",
         "outside_login_turned_off",
         "outside_login_connected",
@@ -2506,8 +2518,19 @@ mod tests {
                 Event::OutsideLoginRemoved {
                     login: google.clone(),
                     set_up: whole.clone(),
+                    let_in: None,
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideAccountRemoved {
+                    member: member.clone(),
+                    login: Some(google.clone()),
+                },
+                json!({
+                    "kind": "outside_account_removed", "member": { "id": id, "name": "Robin" },
+                    "login": named_google,
+                }),
             ),
             (
                 Event::OutsideLoginTurnedOn {
@@ -2789,6 +2812,7 @@ mod tests {
                     "expires_at": "2032-01-09T12:00:00Z", "back": false }),
             ),
             ("saml_key_ended", json!({ "key": id })),
+            ("outside_account_removed", json!({ "member": named })),
             (
                 "outside_login_removed",
                 json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),

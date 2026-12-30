@@ -507,14 +507,16 @@ pub enum OutsideLoginFailure {
     SameServer,
     /// People come in by it, so it is turned off before anything but its title or its secret changes.
     IsOn,
+    /// The member has no such account, or no more.
+    NoSuchAccount,
+    /// Somebody's own is theirs to take off, on their own page.
+    OwnAccount,
     /// Only an owner turns one on, or gives one that is on another secret.
     ByOwner,
     /// Nobody went there and came back with all of it as it is now.
     NotTried,
     /// The sign-in rules ask for a second step, which nobody is asked for who comes by it.
     SecondStep,
-    /// Somebody is connected by it, or an agent that it let in goes on.
-    WasUsed,
     /// Somebody is connected by it, so whoever could sign for its server could come in as them.
     IsConnected,
     /// Without it no owner could come in any more.
@@ -596,6 +598,19 @@ impl fmt::Debug for BegunTry {
     }
 }
 
+/// An account at another server that somebody here is known by, and whoever may change the organization reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberAccount {
+    pub id: Uuid,
+    /// None once they took it off, or the login was removed. It lets nobody in then, and nobody else can connect it.
+    pub login: Option<Named<OutsideLoginId>>,
+    /// It has no login because that was removed, and not because they took it off.
+    pub login_removed: bool,
+    pub issuer: String,
+    pub address: Option<String>,
+    pub connected_at: OffsetDateTime,
+}
+
 /// An organization's outside logins, as the store keeps them. All of it takes the right to change the
 /// organization, but for reading the settings.
 pub trait OutsideLogins: Storage {
@@ -649,6 +664,14 @@ pub trait OutsideLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
 
+    /// Who last changed what counts of a login, and who tried it since, as far as the audit log goes back. It takes
+    /// the right to read that log.
+    fn who_set_up_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+    ) -> impl Future<Output = Result<(Option<Maker>, Option<Maker>), Self::Error>> + Send;
+
     /// What a login let in, while it is on and after it.
     fn who_came_by(
         &self,
@@ -656,6 +679,24 @@ pub trait OutsideLogins: Storage {
         login: OutsideLoginId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<WhoCameBy, Self::Error>> + Send;
+
+    /// The accounts of somebody who belongs here, also those that are taken off.
+    fn outside_accounts_of(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+    ) -> impl Future<Output = Result<Vec<MemberAccount>, Self::Error>> + Send;
+
+    /// For one that was somebody else's all along. It belongs to nobody from then on, and whoever signed in by it
+    /// as this person is out. Only of somebody who belongs here: of whoever was ended it stays, or they would come
+    /// back as somebody new.
+    fn remove_outside_account(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        account: Uuid,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<MemberAccount, Self::Error>> + Send;
 
     /// The login with its secret, for somebody who may change it.
     fn outside_login_to_try(
