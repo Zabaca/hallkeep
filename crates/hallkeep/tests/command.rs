@@ -2802,6 +2802,12 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
         said.contains("--token-file: The app refuses this token."),
         "{said}"
     );
+    // A key of Hallkeep's own is not handed to an app.
+    let ours = file("ours", "hk_key_not-for-an-app\n");
+    let said = owner
+        .types(&format!("{connect} --token-file {ours}"))
+        .bad(2, "token_wrong");
+    assert!(!said.contains("not-for-an-app"), "{said}");
     let token = file("token", &format!("{TOKEN}\n"));
     let said = owner
         .types(&format!("{connect} --token-file {token}"))
@@ -2819,6 +2825,14 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     owner
         .types("provisioning change notes")
         .bad(2, "nothing_to_change");
+    // A new token says where it goes.
+    let another = format!("provisioning change notes --token-file {token}");
+    let said = owner.types(&another).bad(2, "address_not_said");
+    assert!(
+        said.contains(&format!("The one that is kept is {at}.")),
+        "{said}"
+    );
+    owner.types(&format!("{another} --address {at}")).good();
     let said = owner
         .types("provisioning change notes --closing delete")
         .good();
@@ -2871,6 +2885,10 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
         .good();
     assert!(said.contains("only counted"), "{said}");
 
+    let deletions = format!("provisioning agree notes --preview {id} --deletions");
+    for line in [deletions.clone(), format!("{deletions} --yes")] {
+        owner.types(&line).bad(6, "nothing_to_delete");
+    }
     assert_eq!(owner.types("provisioning agree notes --yes").exit, 2);
     let said = owner.types("provisioning agree notes").bad(2, "not_sure");
     assert!(said.contains("It does not cover:"), "{said}");

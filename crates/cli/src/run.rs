@@ -174,7 +174,7 @@ pub(crate) fn notes(answer: &Value) -> String {
                 text(answer, "/id")
             ),
             "app_provisioning_stopped" => format!(
-                "{} \"hallkeep provisioning change {}\" takes --new-token for another token, and --address for another address.",
+                "{} \"hallkeep provisioning change {} --new-token --address ADDRESS\" gives it another token, at the address that is kept or at another one.",
                 with_commands(&text(note, "/fix")),
                 text(answer, "/app/name")
             ),

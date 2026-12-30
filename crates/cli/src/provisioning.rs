@@ -65,10 +65,10 @@ pub enum ProvisioningCommand {
         /// of the accounts any more, and those at the one before stay as they are
         #[arg(long, value_name = "ADDRESS")]
         address: Option<String>,
-        /// Ask for another token
+        /// Ask for another token. Say with --address where it goes, also when that is the address that is kept
         #[arg(long, conflicts_with = "token_file")]
         new_token: bool,
-        /// A file with another token, or - to read it from standard input
+        /// A file with another token, or - to read it from standard input. Say with --address where it goes
         #[arg(long, value_name = "FILE")]
         token_file: Option<String>,
         #[command(flatten)]
@@ -245,7 +245,7 @@ fn with_the_way(problem: Problem, app: &str) -> Problem {
             format!("\"hallkeep provisioning waiting {app}\" lists who waits now.")
         }
         "app_provisioning_stopped" => format!(
-            "\"hallkeep provisioning change {app}\" takes --new-token for another token, and --address for another address."
+            "\"hallkeep provisioning change {app} --new-token --address ADDRESS\" gives it another token, at the address that is kept or at another one."
         ),
         _ => return problem,
     };
@@ -282,7 +282,15 @@ async fn does(server: &Server, app: &str, command: &ProvisioningCommand) -> Done
             if let Some(address) = address {
                 body.insert("address".to_owned(), json!(address));
             }
-            if *new_token || token_file.is_some() {
+            let another_token = *new_token || token_file.is_some();
+            // Said before the token is asked for: it would go to the address that is kept, whoever has saved that one.
+            if another_token && address.is_none() && version.if_version.is_none() {
+                let is = server.ask(Ask::get(&at)).await?;
+                if let Some(kept) = is.pointer("/connection/address").and_then(Value::as_str) {
+                    return Err(to_which(kept));
+                }
+            }
+            if another_token {
                 body.insert("token".to_owned(), json!(token(token_file.as_deref())?));
             }
             if body.is_empty() {
@@ -393,7 +401,21 @@ fn token(file: Option<&str>) -> Result<String, Problem> {
         Some(file) => token_in(file)?,
         None => token_typed()?,
     };
-    Ok(read.trim().to_owned())
+    of_the_app(read.trim())
+}
+
+/// What was given, unless a secret of Hallkeep's own is in it, such as from the file that keeps a key: the app would be
+/// handed it.
+fn of_the_app(given: &str) -> Result<String, Problem> {
+    let between = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if given.split(between).any(|part| part.starts_with("hk_")) {
+        return Err(Problem::usage(
+            "token_wrong",
+            "What was given has a key or another secret of Hallkeep's own in it, which an app must not get. Nothing was sent.",
+            "Give the token that the app makes for this, in its settings for SCIM.",
+        ));
+    }
+    Ok(given.to_owned())
 }
 
 const GIVE_A_FILE: &str =
@@ -450,7 +472,8 @@ fn token_typed() -> Result<String, Problem> {
     tcsetattr(&stdin, OptionalActions::Drain, &quiet).map_err(failed)?;
     let _ = write!(std::io::stderr(), "The token, which is not shown: ");
     let typed = typed_line(stdin.lock());
-    let _ = tcsetattr(&stdin, OptionalActions::Drain, &before);
+    // What was typed after the line is thrown away: the shell would show it, keep it and run it.
+    let _ = tcsetattr(&stdin, OptionalActions::Flush, &before);
     let _ = writeln!(std::io::stderr());
     typed
 }
@@ -467,6 +490,8 @@ fn typed_line(from: impl BufRead) -> Result<String, Problem> {
     let mut typed = Vec::new();
     for byte in from.bytes().take(LONGEST_TOKEN as usize + 2) {
         match byte.map_err(|_| given_up())? {
+            // Such as the end of a line that was copied before the token. The token is still to come.
+            b'\r' | b'\n' if typed.is_empty() => {}
             b'\r' | b'\n' => break,
             // Ctrl-C and Ctrl-D.
             3 | 4 => return Err(given_up()),
@@ -604,6 +629,16 @@ async fn not_said(server: &Server, app: &str) -> Done {
     ))
 }
 
+fn to_which(kept: &str) -> Problem {
+    Problem::usage(
+        "address_not_said",
+        format!(
+            "A new token goes to an address, and this does not say which. The one that is kept is {kept}. Nothing was sent there or saved."
+        ),
+        "Where that is the one you mean, give it with --address.",
+    )
+}
+
 async fn preview(server: &Server, app: &str, last: bool) -> Done {
     let at = ["apps", app, "provisioning", "preview"];
     if !last {
@@ -739,9 +774,19 @@ fn numbers(look: &Value, app: &str) -> String {
             time(last, "/agreed_at")
         );
         if count(last, "delete") > 0 {
-            said.push_str(&format!(
-                " What is deleted for good takes its own yes: \"hallkeep provisioning agree {app} --preview {id} --deletions\" names them."
-            ));
+            if last
+                .pointer("/deletions_agreed_at")
+                .is_none_or(Value::is_null)
+            {
+                said.push_str(&format!(
+                    " What is deleted for good takes its own yes: \"hallkeep provisioning agree {app} --preview {id} --deletions\" names them."
+                ));
+            } else {
+                said.push_str(&format!(
+                    " A yes to its deletions was said at {}.",
+                    time(last, "/deletions_agreed_at")
+                ));
+            }
         }
         said
     });
@@ -772,9 +817,18 @@ async fn agree(
     deletions: bool,
     yes: bool,
 ) -> Done {
+    let looked = ["apps", app, "provisioning", "preview"];
     if let (true, Some(id)) = (yes, preview) {
         let part = if deletions { "deletions" } else { "usual" };
         let at = ["apps", app, "provisioning", "preview", named(id)?, "yes"];
+        // The server would only call the preview outdated, and a new one would lead back here.
+        if deletions {
+            let look = server.ask(Ask::get(&looked)).await?;
+            let last = look.pointer("/last").filter(|last| text(last, "/id") == id);
+            if let Some(no) = last.and_then(|last| no_yes_to_deletions(last, app)) {
+                return Err(no);
+            }
+        }
         let ask = Ask::post(&at, json!({ "part": part }));
         return Ok(Said::new(server.ask(ask).await?, |_| {
             format!(
@@ -786,9 +840,7 @@ async fn agree(
         Some(id) => named(id)?.to_owned(),
         None => last_preview(server, app).await?,
     };
-    let look = server
-        .ask(Ask::get(&["apps", app, "provisioning", "preview"]))
-        .await?;
+    let look = server.ask(Ask::get(&looked)).await?;
     let last = look.pointer("/last").filter(|last| text(last, "/id") == id);
     let Some(last) = last else {
         return Err(Problem::new(
@@ -798,6 +850,9 @@ async fn agree(
             "",
         ));
     };
+    if let Some(no) = deletions.then(|| no_yes_to_deletions(last, app)).flatten() {
+        return Err(no);
+    }
     let covers = if deletions {
         counted(last, &["delete"])
     } else {
@@ -830,9 +885,9 @@ async fn agree(
             ));
         }
         if count(last, "delete") > 0 {
-            below.push_str(&format!(
-                "\n\nWhat is deleted takes its own yes: \"hallkeep provisioning agree {app} --preview {id} --deletions\" names them."
-            ));
+            below.push_str(
+                "\n\nWhat is deleted takes a yes of its own, which can be said after this one.",
+            );
         }
     }
     let part = if deletions { " --deletions" } else { "" };
@@ -844,6 +899,40 @@ async fn agree(
         ),
     );
     Err(problem.naming("preview", vec![last.clone()], below))
+}
+
+/// Why a yes to what a preview deletes cannot be said now. `None` when it can.
+fn no_yes_to_deletions(last: &Value, app: &str) -> Option<Problem> {
+    let (code, why, what_now) = if count(last, "delete") == 0 {
+        (
+            "nothing_to_delete",
+            "Nothing in this preview is deleted for good. Nothing was changed.".to_owned(),
+            String::new(),
+        )
+    } else if last.pointer("/agreed_at").is_none_or(Value::is_null) {
+        let id = text(last, "/id");
+        (
+            "other_yes_first",
+            "What is deleted for good takes its own yes, after the yes to the rest, which has not been said. Nothing was changed."
+                .to_owned(),
+            format!(
+                "\"hallkeep provisioning agree {app} --preview {id}\" says what that one covers."
+            ),
+        )
+    } else if !last
+        .pointer("/deletions_agreed_at")
+        .is_none_or(Value::is_null)
+    {
+        let at = time(last, "/deletions_agreed_at");
+        (
+            "deletions_agreed",
+            format!("A yes to its deletions was said at {at}. Nothing was changed."),
+            String::new(),
+        )
+    } else {
+        return None;
+    };
+    Some(Problem::new(Exit::Conflict, code, why, what_now))
 }
 
 fn names(value: &Value, at: &str) -> String {
@@ -1098,8 +1187,55 @@ mod tests {
     fn a_typed_token_is_read_to_the_end_of_its_line() {
         assert_eq!(typed_line(&b"abc\x7fd\nmore"[..]).unwrap(), "abd");
         assert_eq!(typed_line(&b"abc\r"[..]).unwrap(), "abc");
-        for given_up in [&b"ab\x03"[..], b"\x04"] {
+        assert_eq!(typed_line(&b"\r\n\nabc\n"[..]).unwrap(), "abc");
+        for given_up in [&b"ab\x03"[..], b"\x04", b"\n\x03"] {
             assert!(typed_line(given_up).is_err());
         }
+    }
+
+    #[test]
+    fn a_secret_of_hallkeeps_own_is_never_the_token_of_an_app() {
+        for given in [
+            "hk_key_abc",
+            "Bearer hk_key_abc",
+            "HALLKEEP_KEY=hk_key_abc",
+            "a-token\nhk_app_abc",
+            "{\"token\":\"hk_session_abc\"}",
+        ] {
+            let said = of_the_app(given).unwrap_err();
+            assert_eq!(said.code(), "token_wrong", "{given}");
+            assert!(!format!("{said:?}").contains("_abc"), "{said:?}");
+        }
+        for given in ["a-token-of-the-app", "xoxp-thk_1", "ab/cd+ef=="] {
+            assert_eq!(of_the_app(given).unwrap(), given);
+        }
+    }
+
+    #[test]
+    fn a_yes_to_deletions_is_offered_only_when_it_can_be_said() {
+        let preview = |delete: u32, agreed: Value, deletions: Value| {
+            json!({
+                "id": "p1", "counts": { "delete": delete }, "unread": 0, "left_out": 0,
+                "made_at": "2026-01-01T10:00:00Z", "good_until": "2026-01-01T11:00:00Z",
+                "agreed_at": agreed, "deletions_agreed_at": deletions,
+            })
+        };
+        let said_at = || json!("2026-01-01T10:05:00Z");
+        let why = |last| no_yes_to_deletions(&last, "notes").map(|no| no.code().to_owned());
+        let early = preview(2, Value::Null, Value::Null);
+        assert_eq!(why(early).as_deref(), Some("other_yes_first"));
+        assert_eq!(why(preview(2, said_at(), Value::Null)), None);
+        let done = preview(2, said_at(), said_at());
+        assert_eq!(why(done.clone()).as_deref(), Some("deletions_agreed"));
+        let none = preview(0, said_at(), Value::Null);
+        assert_eq!(why(none).as_deref(), Some("nothing_to_delete"));
+
+        let shown =
+            |agreed, deletions| numbers(&json!({ "last": preview(2, agreed, deletions) }), "notes");
+        assert!(!shown(Value::Null, Value::Null).contains("--deletions"));
+        assert!(shown(said_at(), Value::Null).contains("--preview p1 --deletions"));
+        let after = shown(said_at(), said_at());
+        assert!(!after.contains("--deletions"), "{after}");
+        assert!(after.contains("A yes to its deletions was said"), "{after}");
     }
 }

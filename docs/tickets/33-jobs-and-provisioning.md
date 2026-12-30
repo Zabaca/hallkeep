@@ -599,6 +599,13 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **The command is an agent's, always,** since it has a key. It is shown no account: who, what kind and what a yes would mean, and the line "What the app says of an account is shown to people, and to no key". Its yes to a preview or to an account, and whose a workspace is, wait for a person.
 - **The command does not wait for what a yes leads to.** `preview` waits up to a minute for the app's list, since its numbers are what was asked for.
 
+**After its reading**
+
+- **A token with a secret of Hallkeep's own in it is refused** before anything is sent, such as a key from the file that keeps it.
+- **A new token says where it goes:** `change` with `--new-token` or `--token-file` takes `--address`, or `--if-version`, and else names the address that is kept, before it asks for the token.
+- **The deletions are offered after the other yes only.** `agree --deletions` before it says so. Once their yes is said, `preview` offers them no more: that reads `deletions_agreed_at`, which comes with 33e-3 and until then is never there.
+- At the prompt, an empty line is not the end, and whatever is typed after the line is thrown away.
+
 **Tried:** the command test runs connect to remove against an app on this machine, with a person allowing what waits. The prompt for the token was tried in a terminal: nothing shown, 3,000 bytes whole, Ctrl-C gives up, and the terminal is as it was.
 
 **Known**
