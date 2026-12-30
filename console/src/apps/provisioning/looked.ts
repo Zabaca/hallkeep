@@ -76,3 +76,25 @@ export const changesShown = ({
     ({ field, from, to }) =>
       field !== "external_id" && !(from === null && (to === person?.name || to === address)),
   );
+
+export type Waiting = Answer<"get", "/apps/{app}/provisioning/waiting">["items"][number];
+
+/** Nobody can say yes to these: the app did not do what it was asked, and says why. */
+export const isUndone = ({ answer, step }: Pick<Waiting, "answer" | "step">): boolean =>
+  answer === null && step?.trouble != null;
+
+/** The app was to make an account for them and did not. */
+export const hasNone = (one: Pick<Waiting, "answer" | "step">): boolean =>
+  isUndone(one) && one.step?.account == null;
+
+/** How many there are of each reason, the most frequent first. */
+export const troublesIn = (
+  all: readonly Pick<Waiting, "answer" | "step">[],
+): [string, number][] => {
+  const counted = new Map<string, number>();
+  for (const one of all.filter(isUndone)) {
+    const trouble = one.step?.trouble ?? "";
+    counted.set(trouble, (counted.get(trouble) ?? 0) + 1);
+  }
+  return [...counted].sort(([, a], [, b]) => b - a);
+};

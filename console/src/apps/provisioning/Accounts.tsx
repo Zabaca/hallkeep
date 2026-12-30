@@ -1,23 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { useApi } from "../../api/organization.ts";
+import { useApi, useOrganization } from "../../api/organization.ts";
 import { type Read, useRead } from "../../api/read.ts";
 import { Section } from "../../app/Page.tsx";
 import { ActionButton, Button } from "../../kit/Button.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { moment } from "../../people/moment.ts";
-import { useWasKept } from "../../save/use-kept.ts";
+import { useKept, useWasKept } from "../../save/use-kept.ts";
 import { words } from "./Accounts.words.ts";
 import { ConnectionForm, draftOf } from "./ConnectionForm.tsx";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
-import { useNowAndThen } from "./use-now-and-then.ts";
+import { Standing } from "./Standing.tsx";
+import { LATER, SOON, useNowAndThen } from "./use-now-and-then.ts";
 import "./Accounts.css";
 
-/** While a list is read, which takes from seconds to minutes. */
-const SOON = 2_000;
-/** While something is done that nobody waits for at the screen. */
-const LATER = 5_000;
 /** For how long after a yes the number of those that are known is looked at again. */
 const DOING = 10 * 60_000;
 
@@ -38,6 +35,8 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   const params = { app: is.app.id };
   const wasKept = useWasKept(draftOf(is.app.id));
   const [settingUp, setSettingUp] = useState(wasKept);
+  /** What the API says once, in the answer that forgets accounts. It stays until somebody has read it. */
+  const [stays, setStays] = useKept(`accounts-stay.${is.app.id}`);
   const form = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
@@ -52,8 +51,11 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
     was.current = state;
   }, [state]);
 
+  const own = useOrganization().title;
   const onKept = async (kept: Provisioning) => {
     pressed.current = true;
+    const stay = kept.notes.find((note) => note.code === "accounts_stay");
+    if (stay !== undefined) setStays(`${stay.detail} ${stay.fix}`);
     if (kept.state !== "setting_up") return;
     // It is kept whatever comes of this, and the page has a button for it too.
     await api.post("/apps/{app}/provisioning/preview", params, undefined).catch(() => undefined);
@@ -63,17 +65,27 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
       <ConnectionForm is={is} read={read} onKept={onKept} />
     </div>
   );
-  const stay = is.notes.find((note) => note.code === "accounts_stay");
-  const stays = stay !== undefined && (
-    <p>
-      {stay.detail} {stay.fix}
-    </p>
+  const left = stays !== "" && (
+    <>
+      <p>{stays}</p>
+      <div className="buttons">
+        <Button
+          onClick={() => {
+            setStays("");
+            moveFocus(top.current);
+          }}
+        >
+          {words.haveRead}
+        </Button>
+      </div>
+    </>
   );
   if (state === "not_connected") {
     return (
       <>
-        {stays}
+        {left}
         <p>{words.before(is.app.title)}</p>
+        <p>{words.closesNone(is.app.title, own)}</p>
         {settingUp ? (
           connecting
         ) : (
@@ -93,7 +105,7 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   }
   return (
     <div ref={top} tabIndex={-1} className="stack-tight">
-      {stays}
+      {left}
       {state === "stopped" ? (
         <>
           <Said is={is} code="app_provisioning_stopped" />
@@ -143,15 +155,16 @@ const Connected = ({
     Promise.all([read.fresh(), look.fresh()]),
   );
   const { title } = is.app;
+  const own = useOrganization().title;
   return (
     <>
-      {is.state !== "setting_up" && <p>{words.now(title, is.known)}</p>}
+      <Standing is={is} isDoing={isDoing} />
       <Said is={is} code="provisioning_new_token" />
       {is.being_done > 0 && <p>{words.beingDone(is.being_done)}</p>}
-      {is.waiting > 0 && <p>{words.waiting(is.waiting)}</p>}
       <Loaded of={look.load} what={words.preview} rows={2}>
         {(look_) => <Looked is={is} now={look_} look={look} ask={ask} onYes={onYes} />}
       </Loaded>
+      {!is.own_workspace && <p>{words.closesNone(title, own)}</p>}
     </>
   );
 };

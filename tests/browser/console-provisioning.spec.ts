@@ -42,6 +42,8 @@ test("an app is connected, shows what would be done, and does it after the yes a
   await page.goto(at);
   const here = section(page);
   await expect(here).toContainText("Nothing happens in Patient recall before you have seen it and said yes.");
+  // Said before anything is connected: until somebody has said whose the workspace is, nobody's account is closed.
+  await expect(here).toContainText("Hallkeep closes no account by itself before somebody has said that nobody outside Northwind Dental");
   await here.getByRole("button", { name: SET_UP }).click();
   await expect(address(page)).toBeFocused();
 
@@ -75,10 +77,10 @@ test("an app is connected, shows what would be done, and does it after the yes a
   expect(app.writes).toEqual([]);
 
   await here.getByRole("button", { name: "Yes, look after these 3 accounts" }).click();
-  await expect(here).toContainText("Hallkeep looks after the accounts in Patient recall.");
+  await expect(here).toContainText("Hallkeep looks after the accounts in Patient recall,");
   await expect(here).toContainText("Somebody said yes");
   await expect.poll(() => app.accounts.map((one) => one.userName)).toContain("sam.whitlock@example.com");
-  await expect(here).toContainText("It knows those of 3 people.", { timeout: 20_000 });
+  await expect(here).toContainText("in Patient recall, for 3 people.", { timeout: 20_000 });
   expect(app.accounts.find((one) => one.userName.startsWith("kiosk"))?.externalId).toBeUndefined();
   await expect(beside(page)).toContainText("where the accounts in it are and the token for the accounts in it");
   app.close();
@@ -262,6 +264,131 @@ test("the whole of it goes by keyboard alone on a phone", async ({ hallkeep, dev
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(wide).toBeLessThanOrEqual(360);
   app.close();
+});
+
+/** What only a test of its own brings about, at the two widths, where pictures are asked for. */
+async function shot(here: Locator, name: string) {
+  if (process.env.SHOTS === undefined) return;
+  const page = here.page();
+  const size = page.viewportSize();
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await here.screenshot({ path: `shots/console-accounts-${name}-${width}.png` });
+  }
+  if (size !== null) await page.setViewportSize(size);
+}
+
+/** Connected, read, and with the yes to what is usual, all as another admin did it before. */
+async function lookedAfter(page: Page, hallkeep: Hallkeep, path: string, app: AccountsApp, more: object = {}) {
+  app.token = "the-token";
+  await ask(page, hallkeep, "PATCH", path, { address: app.address, token: app.token, ...more });
+  await ask(page, hallkeep, "POST", `${path}/preview`);
+  const last = async () =>
+    (await ask<{ last: { id: string } | null }>(page, hallkeep, "GET", `${path}/preview`)).last?.id;
+  await expect.poll(last, { timeout: 20_000 }).toBeDefined();
+  await ask(page, hallkeep, "POST", `${path}/preview/${await last()}/yes`, { part: "usual" });
+}
+
+const nowOf = (page: Page, hallkeep: Hallkeep, path: string) =>
+  ask<{ known: number; waiting: number; state: string }>(page, hallkeep, "GET", path);
+
+test("that no account is closed yet is said for as long as nobody has said whose the workspace is", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path, groups, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(3);
+  await ask(page, hallkeep, "DELETE", `/groups/${groups.get("front-desk")}/members/${people.get("Ana Duarte")}`);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).waiting, { timeout: 20_000 }).toBe(1);
+  expect(app.accounts.find((one) => one.userName.startsWith("ana"))?.active).toBe(true);
+  await page.goto(at);
+  await expect(section(page)).toContainText("1 account waits for somebody's word.");
+  await expect(section(page)).toContainText("which stays open until somebody has answered");
+  app.close();
+});
+
+test("what the app refuses to make is said with its reason, and is not called an account", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  app.makesNone = true;
+  await lookedAfter(page, hallkeep, path, app);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).waiting, { timeout: 30_000 }).toBe(3);
+  await page.goto(at);
+  const here = section(page);
+  await expect(here).toContainText(
+    "3 accounts could not be made or changed in Patient recall: The app does not take what it was sent about this person.",
+  );
+  await expect(here).not.toContainText("wait for somebody's word");
+  // The API counts all three as known.
+  await expect(here).toContainText("and has none to look after yet");
+  await expect(here).not.toContainText("It is being done");
+  await shot(here, "refused");
+  // Of a list that goes on, nobody is told what the rest of it needs.
+  const waiting = "**/provisioning/waiting?*";
+  await page.route(waiting, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), next: "more" } });
+  });
+  await page.reload();
+  await expect(here).toContainText("3 accounts go no further by themselves");
+  await expect(here).toContainText("At least 3 accounts could not be made");
+  await page.unroute(waiting);
+  await page.reload();
+  // What the page says to do does it.
+  app.makesNone = false;
+  await here.getByRole("button", { name: "See what differs now" }).click();
+  await here.getByRole("button", { name: "Yes: make 3" }).click({ timeout: 20_000 });
+  await expect.poll(() => app.accounts.length, { timeout: 20_000 }).toBe(3);
+  await expect(here).not.toContainText("could not be made", { timeout: 20_000 });
+  app.close();
+});
+
+test("another address of a stopped app says first what is forgotten, and that stays until it is read", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  const other = await AccountsApp.open();
+  other.token = "their-token";
+  await lookedAfter(page, hallkeep, path, app);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(3);
+  app.token = "a-later-token";
+  await ask(page, hallkeep, "POST", `${path}/preview`);
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).state, { timeout: 30_000 }).toBe("stopped");
+  await page.goto(at);
+  const here = section(page);
+  const warned = here.getByText("At another address Hallkeep knows nothing any more");
+  await token(page).fill("their-token");
+  await expect(warned).toHaveCount(0);
+  await address(page).fill(other.address);
+  await expect(warned).toContainText("those of 3 people");
+  await shot(here, "forgets");
+  await here.getByRole("button", { name: TRY }).click();
+  const stays = here.getByText("stay as they are where they are");
+  await expect(stays).toBeVisible();
+  await expect(here.getByRole("heading", { name: "What would be done" })).toBeVisible({ timeout: 20_000 });
+  await page.reload();
+  await expect(stays).toBeVisible();
+  await shot(here, "stays");
+  await here.getByRole("button", { name: "I have read this" }).click();
+  await expect(stays).toHaveCount(0);
+  await page.reload();
+  await expect(here.getByRole("heading", { name: "What would be done" })).toBeVisible();
+  await expect(stays).toHaveCount(0);
+  app.close();
+  other.close();
 });
 
 test("whoever may not manage apps sees nothing of it", async ({ hallkeep, device: _, page }) => {

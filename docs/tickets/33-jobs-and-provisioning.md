@@ -691,6 +691,9 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
 - **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
 - **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
+- **That no account is closed yet is said** before "Set it up" and for as long as nobody has said that the workspace is this organization's alone.
+- **Another address says first what it forgets.** While another address stands in the form and accounts are known, the page says that those stay in the app and that nothing here closes them any more. The API says it once, in the answer to the change. The page keeps that sentence, also when it is loaded again, until "I have read this" is pressed. It is kept in the browser where it was changed, so nobody else sees it.
+- **What the app refused is not called a question.** It has the app's reason (`trouble`), and whoever got no account is not counted among those looked after, though the API's `known` counts them. Where more wait than one page of the list, the page says only what it has read ("At least").
 - **The page asks again** every 2 seconds while a list is read and every 5 while something is being done, and only while it is looked at.
 
 **Known**

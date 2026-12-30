@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { areFew, changesShown, isAsked, kindsIn, type Preview, yesTo } from "./looked.ts";
+import {
+  areFew,
+  changesShown,
+  isAsked,
+  kindsIn,
+  type Preview,
+  troublesIn,
+  yesTo,
+} from "./looked.ts";
 
 const none: Preview["counts"] = {
   asks: 0,
@@ -71,4 +79,18 @@ test("a change is left out only where the line says it already", () => {
   const step = { account: null, changes, strange: [], why: null, trouble: null };
   const line = { person: { id: "1", name: "Kim Vega" }, address: "kim@example.com", step };
   expect(changesShown(line).map((one) => one.field)).toEqual(["family_name", "address"]);
+});
+
+test("what the app refused is counted by its reason, and is nobody's question", () => {
+  const step = { account: null, changes: [], strange: [], why: null };
+  const one = (answer: "theirs" | "delete" | null, trouble: string | null) => ({
+    answer,
+    step: { ...step, trouble },
+  });
+  // A deletion that was refused can still have a yes.
+  const all = [one(null, "Full."), one(null, "Away."), one(null, "Away."), one("delete", "Away.")];
+  expect(troublesIn([...all, one("theirs", null), one(null, null)])).toEqual([
+    ["Away.", 2],
+    ["Full.", 1],
+  ]);
 });
