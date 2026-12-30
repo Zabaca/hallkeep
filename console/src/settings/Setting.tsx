@@ -4,6 +4,7 @@ import { Certificate } from "../apps/saml/certificate/Certificate.tsx";
 import { NotFound } from "../frame/States.tsx";
 import { OrganizationLook } from "../look/OrganizationLook.tsx";
 import { Agents } from "./Agents.tsx";
+import { Domains } from "./Domains.tsx";
 import { Kept } from "./Kept.tsx";
 import { Lasting } from "./Lasting.tsx";
 import { Mail } from "./Mail.tsx";
@@ -16,6 +17,7 @@ import "./Settings.css";
 /** One group of settings, beside the list of them. */
 export default function Setting({ id }: { id: string }) {
   if (id === "signin") return <SignInPage />;
+  if (id === "domains") return <Domains />;
   if (id === "lasting") return <LastingPage />;
   if (id === "agents") return <Agents />;
   if (id === "mail") return <Mail />;

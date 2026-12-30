@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Which one do you join?{% endblock %}
+{% block question %}Which one do you join?{% endblock %}
+{% block note %}You have not signed up yet.{% endblock %}
+{% block answer %}
+<p class="big">Your address is at a domain of each of these, so you can join one without being invited.</p>
+<div class="stack">
+{% for (title, to) in &choices %}<a class="b" href="{{ to }}">{{ title }}</a>
+{% endfor %}</div>
+{% endblock %}

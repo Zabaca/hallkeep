@@ -90,6 +90,7 @@ export const kinds: Record<string, Kind> = {
   domain_proven: told("A domain was proven", "DNS record"),
   domain_lost: told("A domain is not proven any more", "DNS record"),
   domain_removed: told("A domain was removed"),
+  domain_joins_changed: told("Joining by a domain was turned on or off", "without an invitation"),
   member_changed: sought(
     "A name or address was changed",
     "names and addresses",

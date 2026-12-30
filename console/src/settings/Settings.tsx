@@ -10,7 +10,7 @@ import { words as lookWords } from "../look/Look.words.ts";
 import { summary } from "../look/look.ts";
 import { words as outsideWords } from "../outside/area.words.ts";
 import { summary as outsideNow } from "../outside/outside.ts";
-import { lastingNow, signInNow } from "./summaries.ts";
+import { domainsNow, lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
 import "../kit/RuledList.css";
@@ -29,7 +29,8 @@ interface Line {
 
 export default function Settings() {
   const { open, show } = useOpen();
-  // A customer's admin has how people sign in here, and nothing else of the settings.
+  // A customer's admin has how people sign in here, the domains that bring people in among it, and nothing
+  // else of the settings.
   const customer = Boolean(useOrganization().customerOf);
   const title = customer ? words.signIn : words.title;
   const settings = useRead("", {});
@@ -38,6 +39,7 @@ export default function Settings() {
   const look = useRead("/look", {});
   const outside = useRead("/outside-logins", {});
   const saml = useRead("/saml", {});
+  const domains = useRead("/domains", {});
   // The others are shown without it where it does not come.
   const trusted = saml.load.state === "ready" ? certificateNow(saml.load.value) : undefined;
 
@@ -46,6 +48,7 @@ export default function Settings() {
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
+    domains.load.state === "ready" &&
     outside.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
@@ -67,6 +70,13 @@ export default function Settings() {
                 now: signInNow(rules.load.value),
                 unusual: counts.signIn > 0,
                 setBy: byRules,
+              },
+              {
+                id: "setting.domains",
+                title: words.groups.domains,
+                now: domainsNow(domains.load.value),
+                unusual: false,
+                setBy: null,
               },
               {
                 id: "outside-logins",
@@ -138,7 +148,7 @@ export default function Settings() {
             if (!customer) {
               return { lines, count: Object.values(counts).reduce((sum, one) => sum + one, 0) };
             }
-            const theirs = ["setting.signin", "setting.lasting"];
+            const theirs = ["setting.signin", "setting.domains", "setting.lasting"];
             return {
               lines: lines.filter((line) => theirs.includes(line.id)),
               count: counts.signIn + counts.lasting,
@@ -153,9 +163,11 @@ export default function Settings() {
             ? mail.load
             : look.load.state === "failed"
               ? look.load
-              : outside.load.state === "failed"
-                ? outside.load
-                : { state: "loading" };
+              : domains.load.state === "failed"
+                ? domains.load
+                : outside.load.state === "failed"
+                  ? outside.load
+                  : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

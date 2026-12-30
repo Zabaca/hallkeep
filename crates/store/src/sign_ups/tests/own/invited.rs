@@ -126,7 +126,7 @@ async fn whoever_is_invited_to_a_customer_chooses_between_that_and_their_own() {
         WantsInto::Invited(own.fixture.b.organization),
     ] {
         let may = there.may("Robin@Example.com", wants).await;
-        let MaySignUp::Choose { takes, offered } = may else {
+        let MaySignUp::Choose { takes, offered, .. } = may else {
             panic!("{may:?}")
         };
         assert_eq!(takes.into, GoesInto::TheirOwn);

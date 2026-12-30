@@ -1063,4 +1063,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It looks for that record, and sets nothing up.",
     ),
     ("remove_domain", "As for adding one."),
+    ("let_join_by_domain", "As for adding one."),
+    ("stop_join_by_domain", "As for adding one."),
 ];

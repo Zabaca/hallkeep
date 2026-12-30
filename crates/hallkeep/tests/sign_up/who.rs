@@ -14,7 +14,7 @@ const SOME: &str = "Only addresses at certain domains can sign up";
 
 impl Place {
     /// Signing up to the app, as the owner says it is.
-    async fn says(&mut self, body: &Value) -> Page {
+    pub(super) async fn says(&mut self, body: &Value) -> Page {
         let sign_up = format!("{HERE}/apps/notes/sign-up");
         self.owner.post(&sign_up, body).await
     }

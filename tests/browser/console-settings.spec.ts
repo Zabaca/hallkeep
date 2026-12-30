@@ -31,7 +31,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.goto(`${home}/settings`);
   await expect(title(page)).toHaveText("Everything here is as usual");
   const list = page.getByRole("list", { name: "Settings" });
-  await expect(list.getByRole("button")).toHaveCount(8);
+  await expect(list.getByRole("button")).toHaveCount(9);
   await expect(list).toContainText("With a passkey or a password, and a second step");
   await shown(page, "walk-settings");
 
@@ -311,7 +311,9 @@ test("a test letter that goes is said to have been taken", async ({ page, contex
     await expect(beside(page)).toContainText("Through localhost");
     await page.getByLabel("Send it to").fill("robin@example.com");
     await page.getByRole("button", { name: "Send a test letter" }).click();
-    await expect(beside(page)).toContainText("The mail server took the letter to robin@example.com.");
+    await expect(beside(page)).toContainText(
+      "The mail server took the letter to robin@example.com.",
+    );
     await expect.poll(() => own.to("robin@example.com").length).toBe(1);
     await shown(page, "letter-went");
   } finally {
@@ -326,13 +328,88 @@ pictures(async ({ look }) => {
   await look("settings-mail", "/settings?open=setting.mail");
 });
 
+test("a domain is added, proven, lets people join and is removed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings`);
+  const list = page.getByRole("list", { name: "Settings" });
+  await expect(list).toContainText("None added");
+  await list.getByRole("button", { name: /Your domains/ }).click();
+  await page.getByLabel("Domain", { exact: true }).fill("Lakeside.Example");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(beside(page)).toContainText("_hallkeep.lakeside.example");
+  const server = new URL(hallkeep.address).host;
+  await expect(beside(page)).toContainText(`hallkeep-domain=${server}/`);
+  await expect(beside(page)).toContainText(`set it only if ${server} is where you are signed in`);
+  await expect(beside(page)).toContainText("Not looked at yet.");
+  await expect(list).toContainText("1 added, none proven");
+  // The name is one that nobody holds, so whatever answers, it is not proven.
+  await page.getByRole("button", { name: "Check lakeside.example now" }).click();
+  await expect(beside(page)).toContainText("Not proven.");
+  await shown(page, "walk-domain-added");
+
+  await hallkeep.database`UPDATE domains SET found = 'here', seen_at = now(), told_proven = true`;
+  // Nobody joins by it unless the organization is a customer of an app.
+  await page.reload();
+  await expect(beside(page)).toContainText("You are a customer of none.");
+  await ask(page, hallkeep, "POST", "/apps/wiki/sign-up", { owner: "robin@example.com" });
+  // Said once, where an organization is made: here it is said afterwards.
+  await hallkeep.database.begin(async (database) => {
+    await database`SET LOCAL session_replication_role = replica`;
+    await database`UPDATE organizations o SET customer_of_organization = a.organization_id,
+      customer_of_app = a.id FROM apps a WHERE a.name = 'wiki' AND o.name = 'northwind-dental'`;
+  });
+  await page.reload();
+  // A customer's admin has it under "Sign-in", beside the two other groups that are theirs.
+  const theirs = page.getByRole("list", { name: "Sign-in" });
+  await expect(theirs.getByRole("button")).toHaveCount(3);
+  await expect(theirs.getByRole("button", { name: /Your domains/ })).toBeVisible();
+  await expect(beside(page)).toContainText("Proven. The record was there");
+  await expect(beside(page)).toContainText(
+    "Turned on, whoever can receive a letter at any address of lakeside.example can join, also former staff",
+  );
+  await expect(beside(page)).toContainText("and get Wiki.");
+  await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();
+  await expect(beside(page)).toContainText("Joining is on: whoever can receive a letter");
+  // The button that stands there next takes no key pressed at once, nor the second click of a double click.
+  const stop = page.getByRole("button", { name: "Stop letting people at lakeside.example join" });
+  const join = page.getByRole("button", { name: "Let people at lakeside.example join" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(700);
+  await stop.press("Enter");
+  await expect(join).toBeFocused();
+  await page.keyboard.press("Enter");
+  await join.dblclick();
+  await page.waitForTimeout(700);
+  await expect(join).toBeVisible();
+  await join.click();
+  await expect(stop).toBeVisible();
+  await shown(page, "walk-domain-joins");
+  await page.getByRole("button", { name: "Stop letting people at lakeside.example join" }).click();
+  await expect(
+    page.getByRole("button", { name: "Let people at lakeside.example join" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove lakeside.example" }).click();
+  const asked = page.getByRole("alertdialog");
+  await expect(asked).toContainText("Whoever joined by it stays.");
+  await asked.getByRole("button", { name: "Remove lakeside.example" }).click();
+  await expect(beside(page)).toContainText("No domain yet.");
+  await expect(theirs).toContainText("None added");
+});
+
 test("two admins at how long a sign-in lasts undo nothing of each other's", async ({
   hallkeep,
   device: _,
   page,
 }) => {
   const { home } = await northwind(hallkeep, page);
-  const now = () => ask<{ longest_hours: number; idle_minutes: number }>(page, hallkeep, "GET", "/rules");
+  const now = () =>
+    ask<{ longest_hours: number; idle_minutes: number }>(page, hallkeep, "GET", "/rules");
   const theirs = (rules: object) => ask(page, hallkeep, "PATCH", "/rules", rules);
   await page.goto(`${home}/settings?open=setting.lasting`);
   const longest = page.getByRole("textbox", { name: "Sign in again after at most" });
@@ -376,7 +453,8 @@ test("days of the log that are more here and fewer by now ask for the tick", asy
   page,
 }) => {
   const { home } = await northwind(hallkeep, page);
-  const kept = async () => (await ask<{ audit_kept_days: number }>(page, hallkeep, "GET", "")).audit_kept_days;
+  const kept = async () =>
+    (await ask<{ audit_kept_days: number }>(page, hallkeep, "GET", "")).audit_kept_days;
   await page.goto(`${home}/settings?open=setting.log`);
   const days = page.getByRole("textbox", { name: "Days that an entry is kept" });
   const save = page.getByRole("button", { name: "Save" });

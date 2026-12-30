@@ -6,6 +6,8 @@
 
 #[path = "sign_up/agreed.rs"]
 mod agreed;
+#[path = "sign_up/by_domain.rs"]
+mod by_domain;
 #[path = "sign_up/fakes.rs"]
 mod fakes;
 #[path = "sign_up/known.rs"]

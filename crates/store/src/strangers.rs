@@ -664,7 +664,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
-        "customers::app_to_sign_up_to",
+        "customers::app_of_a_customer",
         Not("someone who has shown that an address is theirs"),
     ),
     (
@@ -678,6 +678,15 @@ const HELD: &[(&str, Held)] = &[
     ("domains::domains_due", Not("the machine itself")),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
     ("sign_ups::as_who_they_are", Not("someone who is signed in")),
+    ("sign_ups::joins_by_domain", Not("someone who is signed in")),
+    (
+        "sign_ups::lets_in",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::app_by_domain",
+        Not("someone who has shown that an address is theirs"),
+    ),
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),

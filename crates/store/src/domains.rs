@@ -2,8 +2,9 @@
 //! begins a look, asks, and says what was found.
 
 use hallkeep_core::{
-    Acting, Actor, DomainFailure, DomainName, Domains, Event, Failure, Found, LOOKS_APART,
-    MOST_DOMAINS, MayTry, OrganizationId, OwnDomain, Permission, SEEN_WITHIN, Thing,
+    Acting, Actor, AppId, ByDomain, DomainFailure, DomainName, Domains, Event, Failure, Found,
+    LOOKS_APART, MOST_DOMAINS, MayTry, OrganizationId, OwnDomain, Permission, SEEN_WITHIN, Thing,
+    Through,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,7 +22,7 @@ pub const DOMAINS_DUE_AT_A_TIME: usize = 100;
 macro_rules! select_domains {
     ($($rest:expr),*) => {
         concat!(
-            "SELECT domain, value, added_at, looked_at, found, seen_at, told_proven
+            "SELECT domain, value, added_at, looked_at, found, seen_at, told_proven, joins
             FROM domains WHERE organization_id = $1 ",
             $($rest),*
         )
@@ -69,6 +70,7 @@ fn own_domain(row: &PgRow) -> Result<OwnDomain> {
         looked_at: row.try_get("looked_at")?,
         found: found.transpose()?,
         seen_at: row.try_get("seen_at")?,
+        joins: row.try_get("joins")?,
     })
 }
 
@@ -77,6 +79,42 @@ fn refused(why: DomainFailure) -> Error {
 }
 
 impl Tx<InOrganization> {
+    async fn turn_joining(
+        &mut self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
+        now: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        self.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
+            .await?;
+        let was = self.domain_row(domain).await?.0;
+        if was.joins == joins {
+            return Ok(was);
+        }
+        if joins {
+            if !was.is_proven(now) {
+                return Err(refused(DomainFailure::NotProven));
+            }
+            // It opens the organization to people, so whoever is signed in shows that it is them now.
+            if let Through::Session { person, session } = by.through() {
+                self.signed_in_lately(person, session, now).await??;
+            }
+        }
+        sqlx::query("UPDATE domains SET joins = $3 WHERE organization_id = $1 AND domain = $2")
+            .bind(self.organization())
+            .bind(domain.as_str())
+            .bind(joins)
+            .execute(self.connection())
+            .await?;
+        let event = Event::DomainJoinsChanged {
+            domain: domain.as_str().to_owned(),
+            joins,
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(self.domain_row(domain).await?.0)
+    }
+
     /// Held until the change is saved.
     async fn domain_row(&mut self, domain: &DomainName) -> Result<(OwnDomain, bool)> {
         let found = self.find_domain(domain).await?;
@@ -94,15 +132,21 @@ impl Tx<InOrganization> {
         Ok(Some((own_domain(&row)?, row.try_get("told_proven")?)))
     }
 
-    /// Keeps what a look found, and writes in the log when the domain begins to count and when it stops.
+    /// Keeps what a look for the value `asked` found, and writes in the log when the domain begins to count and
+    /// when it stops.
     async fn keep_found(
         &mut self,
         by: Actor,
         domain: &DomainName,
+        asked: &str,
         found: Found,
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
         let (was, told_proven) = self.domain_row(domain).await?;
+        // Removed and added again while it was asked about: what was found says nothing of the value it has now.
+        if was.value != asked {
+            return Ok(was);
+        }
         let seen_at = match found {
             Found::Here => Some(now),
             _ => was.seen_at,
@@ -130,6 +174,65 @@ impl Tx<InOrganization> {
             self.record(by, &event).await?;
         }
         Ok(self.domain_row(domain).await?.0)
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Whether this organization lets whoever has this address join without being invited (R73). The domain is held
+    /// until the change is saved, so that it is not taken back meanwhile.
+    pub(crate) async fn lets_join(&mut self, address: &str, now: OffsetDateTime) -> Result<bool> {
+        let Some(domain) = hallkeep_core::domain_of(address) else {
+            return Ok(false);
+        };
+        let lets = sqlx::query(
+            "SELECT FROM domains WHERE organization_id = $1 AND domain = $2 AND joins AND seen_at >= $3
+            FOR SHARE",
+        )
+        .bind(self.organization())
+        .bind(domain.as_str())
+        .bind(now - SEEN_WITHIN)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(lets.is_some())
+    }
+}
+
+/// How many customers of one app are offered to somebody, of those that let them in by one domain.
+const MOST_OFFERED: i64 = 20;
+
+impl Tx<System> {
+    /// Only in [`System::FindApp`]. The customers of the app that let whoever has this address join by its domain.
+    /// What else the app says of who signs up is not asked here.
+    pub(crate) async fn joins_by(
+        &mut self,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ByDomain>> {
+        let Some(domain) = hallkeep_core::domain_of(address) else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+            "SELECT o.served_organization_id, o.served_title::text
+            FROM domains d
+            JOIN app_organizations o ON o.served_organization_id = d.organization_id AND o.app_id = $1
+                AND o.made_for_app
+            WHERE d.domain = $2 AND d.joins AND d.seen_at >= $3
+                AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = d.organization_id AND e.taken_back_at IS NULL)
+            ORDER BY o.served_title, o.served_organization_id LIMIT $4",
+        )
+        .bind(app.as_uuid())
+        .bind(domain.as_str())
+        .bind(now - SEEN_WITHIN)
+        .bind(MOST_OFFERED)
+        .fetch_all(self.connection())
+        .await?;
+        let all = rows.into_iter().map(|(organization, title)| ByDomain {
+            organization: OrganizationId::from_uuid(organization),
+            title,
+        });
+        Ok(all.collect())
     }
 }
 
@@ -195,6 +298,10 @@ impl Domains for Store {
     ) -> Result<OwnDomain> {
         let begun = self
             .change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+                // A domain is of the whole organization, so a key that is for some apps has no say in it. Nothing
+                // here is written in the log, which would say so.
+                tx.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
+                    .await?;
                 let (was, _) = tx.domain_row(domain).await?;
                 if was.looked_at.is_some_and(|at| now - at < LOOKS_APART) {
                     return Err(refused(DomainFailure::LookedJustNow));
@@ -217,12 +324,15 @@ impl Domains for Store {
         // Nothing was asked, so it was not looked at.
         let before = begun.looked_at;
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            // Unless somebody has looked since.
             sqlx::query(
-                "UPDATE domains SET looked_at = $3 WHERE organization_id = $1 AND domain = $2",
+                "UPDATE domains SET looked_at = $3
+                WHERE organization_id = $1 AND domain = $2 AND looked_at = $4",
             )
             .bind(tx.organization())
             .bind(domain.as_str())
             .bind(before)
+            .bind(now)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -235,12 +345,36 @@ impl Domains for Store {
         &self,
         by: &Acting,
         domain: &DomainName,
+        asked: &str,
         found: Found,
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
-            let is = tx.keep_found(by.actor(), domain, found, now).await?;
+            let is = tx.keep_found(by.actor(), domain, asked, found, now).await?;
             Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn set_joins(
+        &self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
+        now: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        if joins {
+            return self
+                .change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+                    let is = tx.turn_joining(by, domain, true, now).await?;
+                    Ok((tx, is))
+                })
+                .await;
+        }
+        // It takes a way in, and so goes past a full line.
+        self.take_away(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            let is = tx.turn_joining(by, domain, false, now).await?;
+            Ok((tx, is, Ended::no_access()))
         })
         .await
     }
@@ -296,11 +430,17 @@ impl Store {
     }
 
     /// What the program's own daily look found.
-    pub async fn looked_daily(&self, due: &Due, found: Found, now: OffsetDateTime) -> Result<()> {
+    pub async fn looked_daily(
+        &self,
+        due: &Due,
+        asked: &str,
+        found: Found,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         self.change_in(due.organization, None, |mut tx| async move {
             // It may have been removed while it was asked about.
             if tx.find_domain(&due.domain).await?.is_some() {
-                tx.keep_found(Actor::System, &due.domain, found, now)
+                tx.keep_found(Actor::System, &due.domain, asked, found, now)
                     .await?;
             }
             Ok((tx, ()))
@@ -319,16 +459,18 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("add_domain", done.await).await;
     let done = store.begin_look(by, &domain, now).await;
     walk.did("begin_look", done).await;
-    let done = store.looked(by, &domain, Found::Here, now).await;
-    walk.did("looked", done).await;
+    let done = store.looked(by, &domain, "hallkeep-domain=1", Found::Here, now);
+    walk.did("looked", done.await).await;
+    let done = store.set_joins(by, &domain, true, now).await;
+    walk.did("set_joins", done).await;
     let due = Due {
         organization: by.organization(),
         domain: domain.clone(),
     };
     walk.did("domain_value", store.domain_value(&due).await)
         .await;
-    let done = store.looked_daily(&due, Found::NoRecord, now).await;
-    walk.did("looked_daily", done).await;
+    let done = store.looked_daily(&due, "hallkeep-domain=1", Found::NoRecord, now);
+    walk.did("looked_daily", done.await).await;
     // Where so many wait that it could not be added, it can still be removed.
     let there = format!(
         "INSERT INTO domains (organization_id, domain, value, added_at)
@@ -337,14 +479,21 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         domain.as_str(),
     );
     walk.prepare(there).await;
+    // Stopping goes past a full line, where turning it on did not.
+    let on = "UPDATE domains SET joins = true".to_owned();
+    walk.prepare(on).await;
+    let done = store.set_joins(by, &domain, false, now).await;
+    walk.did("set_joins", done).await;
     let done = store.remove_domain(by, &domain).await;
     walk.did("remove_domain", done).await;
 }
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::ApprovalFailure;
+
     use super::*;
-    use crate::manage::tests::inside;
+    use crate::manage::tests::{agent, inside};
     use crate::testing::Fixture;
 
     /// To the microsecond, which is what the database keeps.
@@ -362,6 +511,30 @@ mod tests {
 
     fn domain(name: &str) -> DomainName {
         DomainName::of(name).unwrap()
+    }
+
+    /// As whoever looked for the value that the domain has.
+    async fn looked(
+        store: &Store,
+        by: &Acting,
+        domain: &DomainName,
+        found: Found,
+        at: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        let all = store.domains(by).await?.into_iter();
+        let value = all.filter(|one| one.domain == *domain).map(|one| one.value);
+        let value: String = value.collect();
+        store.looked(by, domain, &value, found, at).await
+    }
+
+    async fn looked_daily(
+        store: &Store,
+        due: &Due,
+        found: Found,
+        at: OffsetDateTime,
+    ) -> Result<()> {
+        let value = store.domain_value(due).await?.unwrap_or_default();
+        store.looked_daily(due, &value, found, at).await
     }
 
     fn says<T: std::fmt::Debug>(got: Result<T>, why: DomainFailure) {
@@ -421,7 +594,7 @@ mod tests {
         let no_such = Err(missing(Thing::Domain));
         let look = store.begin_look(&other, &lakeside, now()).await;
         assert_eq!(look.map(|_| ()), no_such);
-        let looked = store.looked(&other, &lakeside, Found::Here, now()).await;
+        let looked = looked(store, &other, &lakeside, Found::Here, now()).await;
         assert_eq!(looked.map(|_| ()), no_such);
         let removed = store.remove_domain(&other, &lakeside).await;
         assert_eq!(removed.map(|_| ()), no_such);
@@ -448,7 +621,7 @@ mod tests {
             .await
             .unwrap();
         let day = time::Duration::days(1);
-        let look = |found, days: i32| store.looked(&admin, &lakeside, found, start + day * days);
+        let look = |found, days: i32| looked(store, &admin, &lakeside, found, start + day * days);
 
         let is = look(Found::NoRecord, 0).await.unwrap();
         assert!(!is.is_proven(start));
@@ -543,12 +716,10 @@ mod tests {
         // Neither has been looked at.
         assert_eq!(store.domains_due().await.unwrap().len(), 2);
         let long_ago = now() - time::Duration::hours(25);
-        store
-            .looked(&admin, &lakeside, Found::Here, long_ago)
+        looked(store, &admin, &lakeside, Found::Here, long_ago)
             .await
             .unwrap();
-        store
-            .looked(&other, &lakeside, Found::Here, now())
+        looked(store, &other, &lakeside, Found::Here, now())
             .await
             .unwrap();
         let due = store.domains_due().await.unwrap();
@@ -556,8 +727,7 @@ mod tests {
         assert_eq!(due[0].organization, a.organization);
         let value = store.domain_value(&due[0]).await.unwrap();
         assert_eq!(value.as_deref(), Some("one"));
-        store
-            .looked_daily(&due[0], Found::NoRecord, now())
+        looked_daily(store, &due[0], Found::NoRecord, now())
             .await
             .unwrap();
         assert!(store.domains_due().await.unwrap().is_empty());
@@ -565,8 +735,7 @@ mod tests {
         let is = store.domains(&admin).await.unwrap().remove(0);
         assert_eq!(is.found, Some(Found::NoRecord));
 
-        store
-            .looked(&admin, &lakeside, Found::Here, long_ago)
+        looked(store, &admin, &lakeside, Found::Here, long_ago)
             .await
             .unwrap();
         fixture
@@ -577,6 +746,161 @@ mod tests {
             ))
             .await;
         assert!(store.domains_due().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_turns_joining_on_only_with_a_yes_also_where_agents_need_none() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        looked(store, &admin, &lakeside, Found::Here, now())
+            .await
+            .unwrap();
+        let free = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(free).await;
+        let robot = agent(store, a, "robot", [91; 32]).await.0;
+        let on = store.set_joins(&robot, &lakeside, true, now()).await;
+        assert!(
+            matches!(
+                on,
+                Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::Waits(_)
+                )))
+            ),
+            "{on:?}"
+        );
+        assert!(!store.domains(&admin).await.unwrap()[0].joins);
+        // To stop it waits for nobody.
+        fixture
+            .database
+            .run("UPDATE domains SET joins = true")
+            .await;
+        let off = store.set_joins(&robot, &lakeside, false, now()).await;
+        assert!(!off.unwrap().joins);
+    }
+
+    #[tokio::test]
+    async fn joining_is_turned_on_for_a_proven_domain_by_somebody_who_just_signed_in() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let member = inside(store, a, &a.member).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        let on = || store.set_joins(&admin, &lakeside, true, now());
+        says(on().await, DomainFailure::NotProven);
+        looked(store, &admin, &lakeside, Found::Here, now())
+            .await
+            .unwrap();
+        assert!(
+            store
+                .set_joins(&member, &lakeside, true, now())
+                .await
+                .is_err()
+        );
+        let long_ago = "UPDATE session_proofs SET proven_at = now() - interval '1 hour'";
+        fixture.database.run(long_ago).await;
+        let again = Error::from(ApprovalFailure::SignInAgain);
+        assert_eq!(on().await.map(|_| ()), Err(again));
+        let just_now = "UPDATE session_proofs SET proven_at = now()";
+        fixture.database.run(just_now).await;
+        assert!(on().await.unwrap().joins);
+        on().await.unwrap();
+        assert_eq!(entries(&fixture, "domain_joins_changed").await, "1");
+
+        // Turning it off takes no new sign-in, and no proof.
+        fixture.database.run(long_ago).await;
+        let much_later = now() + time::Duration::days(30);
+        let off = store.set_joins(&admin, &lakeside, false, much_later).await;
+        assert!(!off.unwrap().joins);
+        assert_eq!(entries(&fixture, "domain_joins_changed").await, "2");
+    }
+
+    #[tokio::test]
+    async fn what_was_found_for_another_value_is_not_kept() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        let add = async |value| {
+            store
+                .add_domain(&admin, &lakeside, value, now())
+                .await
+                .unwrap()
+        };
+        add("one").await;
+        store.begin_look(&admin, &lakeside, now()).await.unwrap();
+        // Removed and added again while the name servers are asked.
+        store.remove_domain(&admin, &lakeside).await.unwrap();
+        add("two").await;
+        let is = store
+            .looked(&admin, &lakeside, "one", Found::Here, now())
+            .await
+            .unwrap();
+        assert_eq!((is.seen_at, is.found, is.looked_at), (None, None, None));
+        assert_eq!(entries(&fixture, "domain_proven").await, "0");
+        let due = store.domains_due().await.unwrap().remove(0);
+        store
+            .looked_daily(&due, "one", Found::Here, now())
+            .await
+            .unwrap();
+        assert_eq!(store.domains(&admin).await.unwrap()[0].seen_at, None);
+    }
+
+    #[tokio::test]
+    async fn a_look_that_had_no_answer_is_due_again_after_an_hour() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        let minutes = time::Duration::minutes;
+        for (found, ago, due) in [
+            (Found::NoAnswer, 59, 0),
+            (Found::NoAnswer, 61, 1),
+            (Found::NoRecord, 61, 0),
+            (Found::OtherValues, 23 * 60, 0),
+            (Found::Here, 25 * 60, 1),
+        ] {
+            looked(store, &admin, &lakeside, found, now() - minutes(ago))
+                .await
+                .unwrap();
+            let are = store.domains_due().await.unwrap().len();
+            assert_eq!(are, due, "{found:?} {ago}");
+        }
+    }
+
+    #[tokio::test]
+    async fn of_many_that_are_added_at_once_no_more_stay_than_may_be() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        for at in 1..MOST_DOMAINS {
+            let one = domain(&format!("d{at}.example"));
+            store.add_domain(&admin, &one, "v", now()).await.unwrap();
+        }
+        let mut both = tokio::task::JoinSet::new();
+        for at in 0..8 {
+            let (store, admin) = (store.clone(), admin.clone());
+            both.spawn(async move {
+                let one = domain(&format!("more{at}.example"));
+                store.add_domain(&admin, &one, "v", now()).await.is_ok()
+            });
+        }
+        let added = both.join_all().await.into_iter().filter(|added| *added);
+        assert_eq!(added.count(), 1);
+        assert_eq!(store.domains(&admin).await.unwrap().len(), MOST_DOMAINS);
     }
 
     #[tokio::test]
@@ -592,8 +916,7 @@ mod tests {
         let due = store.domains_due().await.unwrap();
         store.remove_domain(&admin, &lakeside).await.unwrap();
         assert_eq!(store.domain_value(&due[0]).await.unwrap(), None);
-        store
-            .looked_daily(&due[0], Found::Here, now())
+        looked_daily(store, &due[0], Found::Here, now())
             .await
             .unwrap();
         assert!(store.domains(&admin).await.unwrap().is_empty());

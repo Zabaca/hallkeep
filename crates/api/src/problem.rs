@@ -119,6 +119,7 @@ codes! {
     TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
     DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
     DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
+    DomainNotProven "domain_not_proven" CONFLICT "The domain is not proven",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",

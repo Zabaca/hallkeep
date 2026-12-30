@@ -13,6 +13,7 @@ export const words = {
   time,
   groups: {
     signin: "How people sign in",
+    domains: "Your domains",
     lasting: "How long a sign-in lasts",
     agents: "Risky changes by agents",
     mail: "Mail",
@@ -28,6 +29,10 @@ export const words = {
   } as Record<string, string>,
   signInNow: (ways: string, second: boolean) =>
     second ? `With ${ways}, and a second step` : `With ${ways}, one step`,
+  domainsNow: (added: number, proven: number) => {
+    if (added === 0) return "None added";
+    return proven === 0 ? `${added} added, none proven` : `${added} added, ${proven} proven`;
+  },
   lastingNow: (longest: string, idle: string) =>
     `For ${longest} at most, or until ${idle} without use`,
   mailNow: {

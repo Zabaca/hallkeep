@@ -1813,6 +1813,11 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        // Only a domain that is proven lets anybody join.
+        if route.id == "let_join_by_domain" {
+            let seen = "UPDATE domains SET seen_at = now()";
+            api.fixture.database.run(seen).await;
+        }
         if route.id == "turn_on_outside_login" {
             let version = api.can_be_turned_on(&ids["outside_login"]).await;
             right.version = Some(etag(version));

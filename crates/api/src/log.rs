@@ -240,9 +240,12 @@ pub struct Details {
     /// Of which domains an address has to be to sign up. Not there when each could.
     #[schema(nullable = false, example = json!(["northwind.example"]))]
     domains: Option<Vec<String>>,
-    /// The domain that the organization added, proved or removed (42g).
+    /// The domain that the organization added, proved or removed, or by which somebody joined (42g).
     #[schema(nullable = false, example = "northwind.example")]
     domain: Option<String>,
+    /// Whether people with an address at that domain can join without being invited.
+    #[schema(nullable = false)]
+    joins: Option<bool>,
     /// Whether whoever signs up waits for a yes. Not there when they did not.
     #[schema(nullable = false)]
     waits: Option<bool>,
@@ -1203,7 +1206,14 @@ pub fn did(event: &Event) -> String {
             format!("brought the organization {} back", organization.title)
         }
         // Whoever did it is who joined.
-        Event::SignedUp { app: one, .. } => format!("signed up to {} and joined", app(one)),
+        Event::SignedUp {
+            app: one, domain, ..
+        } => {
+            let by = domain
+                .as_ref()
+                .map_or_else(String::new, |domain| format!(" by the domain {domain}"));
+            format!("signed up to {} and joined{by}", app(one))
+        }
         Event::JoinedByOutsideLogin { login, .. } => {
             format!("came by the outside login {} and joined", login.name)
         }
@@ -1264,9 +1274,13 @@ pub fn did(event: &Event) -> String {
             format!("found the record of the domain {domain}, which is proven by it")
         }
         Event::DomainLost { domain } => format!(
-            "found that the record of the domain {domain} has not been there for three days, so it is not proven any more"
+            "has not seen the record of the domain {domain} for three days, so it is not proven any more"
         ),
         Event::DomainRemoved { domain } => format!("removed the domain {domain}"),
+        Event::DomainJoinsChanged { domain, joins } => {
+            let now = if *joins { "can" } else { "can no longer" };
+            format!("changed who joins: people with an address at {domain} {now} join without being invited")
+        }
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {
                 ", and what apps call them stays"
