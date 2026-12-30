@@ -8,7 +8,7 @@ use hallkeep_core::{
     InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
     MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once,
     OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
-    SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
+    SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, mailbox, waits_for_most,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -1220,8 +1220,13 @@ impl Tx<InOrganization> {
                 return Ok((tx, Some(SignedUp::WrongDomain)));
             }
         }
-        if app.by_domain && !tx.lets_join(address, now).await? {
-            return Ok((tx, Some(SignedUp::NotOpen)));
+        if app.by_domain {
+            if tx.ended_with_the_mailbox(address).await? {
+                return Ok((tx, Some(SignedUp::HasLeft)));
+            }
+            if !tx.lets_join(address, now).await? {
+                return Ok((tx, Some(SignedUp::NotOpen)));
+            }
         }
         if app.waits_for_a_yes() {
             let mut own = tx.as_person(person).await?;
@@ -1244,6 +1249,21 @@ impl Tx<InOrganization> {
             Some((_, Some(_))) => Some(SignedUp::HasLeft),
             None => None,
         })
+    }
+
+    /// Whether somebody was ended here, or left, whose address leads to the mailbox that this one does. By a domain
+    /// nobody is asked, so what stands behind a `+` makes nobody else of them.
+    pub(crate) async fn ended_with_the_mailbox(&mut self, address: &str) -> Result<bool> {
+        let there: Vec<String> = sqlx::query_scalar(
+            "SELECT address::text FROM memberships WHERE organization_id = $1 AND ended_at IS NOT NULL
+                AND split_part(address_key, '@', 2) = lower(split_part($2, '@', 2) COLLATE \"C\")",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_all(self.connection())
+        .await?;
+        let theirs = mailbox(address);
+        Ok(there.iter().any(|one| mailbox(one) == theirs))
     }
 
     /// What an address brings here that somebody new has shown to be theirs. Only they may be told.
@@ -1346,8 +1366,13 @@ impl Tx<InOrganization> {
                         return Ok((tx, SignedUp::WrongDomain));
                     }
                     ByAddress::Nobody => {
-                        if app.by_domain && !tx.lets_join(&address, now).await? {
-                            return Ok((tx, SignedUp::NotOpen));
+                        if app.by_domain {
+                            if tx.ended_with_the_mailbox(&address).await? {
+                                return Ok((tx, SignedUp::HasLeft));
+                            }
+                            if !tx.lets_join(&address, now).await? {
+                                return Ok((tx, SignedUp::NotOpen));
+                            }
                         }
                     }
                 }

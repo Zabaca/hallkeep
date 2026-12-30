@@ -521,6 +521,7 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
             | Self::CustomerMakingTurnedOn { .. }
+            | Self::DomainJoinsChanged { joins: true, .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment.

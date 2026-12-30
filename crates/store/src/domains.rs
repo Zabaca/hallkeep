@@ -454,7 +454,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manage::tests::inside;
+    use crate::manage::tests::{agent, inside};
     use crate::testing::Fixture;
 
     /// To the microsecond, which is what the database keeps.
@@ -707,6 +707,42 @@ mod tests {
             ))
             .await;
         assert!(store.domains_due().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_turns_joining_on_only_with_a_yes_also_where_agents_need_none() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        looked(store, &admin, &lakeside, Found::Here, now())
+            .await
+            .unwrap();
+        let free = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(free).await;
+        let robot = agent(store, a, "robot", [91; 32]).await.0;
+        let on = store.set_joins(&robot, &lakeside, true, now()).await;
+        assert!(
+            matches!(
+                on,
+                Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::Waits(_)
+                )))
+            ),
+            "{on:?}"
+        );
+        assert!(!store.domains(&admin).await.unwrap()[0].joins);
+        // To stop it waits for nobody.
+        fixture
+            .database
+            .run("UPDATE domains SET joins = true")
+            .await;
+        let off = store.set_joins(&robot, &lakeside, false, now()).await;
+        assert!(!off.unwrap().joins);
     }
 
     #[tokio::test]

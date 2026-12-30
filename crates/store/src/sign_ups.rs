@@ -166,7 +166,8 @@ impl SignUps for Store {
     ) -> Result<JoinsByDomain> {
         self.system(System::FindApp, |mut tx| async move {
             let mut found = tx.apps_that_take_people(&[app.as_uuid()]).await?;
-            if found.remove(&app.as_uuid()).is_none() {
+            let found = found.remove(&app.as_uuid());
+            if !found.is_some_and(|(_, rules)| rules.takes(address)) {
                 return Ok((tx.anywhere(), JoinsByDomain::Nowhere));
             }
             let mut to = Vec::new();
@@ -174,7 +175,7 @@ impl SignUps for Store {
                 let mut there = tx.in_organization(one.organization).await?;
                 // Whoever belongs there, or did, gains nothing.
                 if there.place_of(person).await?.is_none()
-                    && there.who_left(address).await?.is_none()
+                    && !there.ended_with_the_mailbox(address).await?
                 {
                     to.push(one);
                 }
@@ -356,8 +357,13 @@ impl Tx<InOrganization> {
         let mut lets_in = Vec::new();
         for one in finding.joins_by(app, address, now).await? {
             let there = finding.in_organization(one.organization).await?;
-            let (there, brought) = there.brought_by(address, now).await?;
-            if matches!(brought, ByAddress::Nobody | ByAddress::Invited(_)) {
+            let (mut there, brought) = there.brought_by(address, now).await?;
+            let may = match brought {
+                ByAddress::Invited(_) => true,
+                ByAddress::Nobody => !there.ended_with_the_mailbox(address).await?,
+                ByAddress::Known | ByAddress::WasThere => false,
+            };
+            if may {
                 lets_in.push(one);
             }
             finding = there.enter(System::FindApp).await?;

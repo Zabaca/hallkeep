@@ -68,8 +68,7 @@ impl std::fmt::Display for DomainName {
 
 /// The value that the record of one organization has. It is no secret: it stands in DNS for anybody to read.
 ///
-/// It names the server that asks for it, by the host of its address, so that whoever runs another cannot hand
-/// somebody the value of an organization there and have it count there.
+/// It names the server that asks for it, by the host of its address.
 pub fn record_value(server: &str, random: u128) -> String {
     let host = server.split_once("://").map_or(server, |(_, rest)| rest);
     let host = host.split('/').next().unwrap_or(host).to_ascii_lowercase();
