@@ -112,12 +112,6 @@ pub enum Fault {
     TheyRefused,
     #[error("The answer is not to a sign-in that waits here. Start again.")]
     AnotherRequest,
-    /// Not said by this crate, which keeps no time of a request: whoever asked for a new sign-in holds its time
-    /// against [`Said::signed_in_at`](super::Said::signed_in_at).
-    #[error(
-        "The other server did not sign you in anew, as it was asked to. Sign out there and try again, or sign in here another way."
-    )]
-    NotAsAsked,
 
     #[error(
         "The library for SAML failed. Try again, and tell whoever runs Hallkeep if it stays so."
@@ -198,7 +192,7 @@ impl Fault {
             | Self::TooOld { .. }
             | Self::NotYet { .. }
             | Self::NoTime => Whose::Theirs,
-            Self::TheyRefused | Self::AnotherRequest | Self::NotAsAsked => Whose::Person,
+            Self::TheyRefused | Self::AnotherRequest => Whose::Person,
             Self::UnfitOwn | Self::Library => Whose::Ours,
         }
     }
