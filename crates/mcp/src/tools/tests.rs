@@ -365,6 +365,8 @@ async fn a_change_that_waits_says_who_answers_and_not_to_try_again() {
         "https://login.example.com/approvals/0199a1b2-0000-7000-8000-000000000001/0199a1b2-0000-7000-8000-000000000001"
     );
     assert_eq!(said["secret"], "hk_key_once");
+    let works = said["when_the_secret_works"].as_str().unwrap();
+    assert!(works.starts_with("Only once a person has allowed it"));
     assert!(said.get("you_act_for").is_none(), "{said}");
     let next = said["next"].as_str().unwrap();
     assert!(

@@ -2064,12 +2064,13 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
             .map(|note| note["code"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(codes(&app), ["nobody_has_access", "secret_shown_once"]);
+    // There are people here who came from another login server, and it could be theirs.
+    let expected = ["nobody_has_access", "secret_shown_once", "ids_missing"];
+    assert_eq!(codes(&app), expected);
     // The secret is nowhere else.
     let again = api.get(&format!("{APPS}/notes"), &admin).await;
     assert!(!again.text.contains(secret));
     let again = again.good();
-    // There are people here who came from another login server, and it could be theirs.
     let expected = ["nobody_has_access", "secret_not_shown", "ids_missing"];
     assert_eq!(codes(&again), expected);
     assert_eq!(again["settings"]["client_secret"], Value::Null);
@@ -2090,7 +2091,7 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let public = api.post(APPS, public, &admin).await.good();
     assert_eq!(public["settings"]["client_secret"], Value::Null);
     assert_eq!(public["settings"]["client_authentication"], json!(["none"]));
-    assert_eq!(codes(&public), ["nobody_has_access"]);
+    assert_eq!(codes(&public), ["nobody_has_access", "ids_missing"]);
     let refused = api
         .post(&format!("{APPS}/phone/secret"), json!({}), &admin)
         .await;
@@ -2103,7 +2104,8 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let closed = json!({ "name": "closed", "oidc": { "public": true } });
     let closed = api.post(APPS, closed, &admin).await.good();
     assert_eq!(closed["oidc"]["front_check_address"], Value::Null);
-    assert_eq!(codes(&closed), ["nobody_has_access", "no_redirect_address"]);
+    let expected = ["nobody_has_access", "no_redirect_address", "ids_missing"];
+    assert_eq!(codes(&closed), expected);
     let said = api.post(APPS, json!({ "name": "b" }), &admin).await;
     assert_eq!(said.json()["field"], "oidc");
 

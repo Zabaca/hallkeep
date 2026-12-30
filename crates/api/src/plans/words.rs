@@ -385,7 +385,7 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
 }
 
 /// Before a new app has the secret that Hallkeep has of it.
-const IDS_FIRST: &str = "Was the app at the other login server? Then put the secret into it only after \"hallkeep import authentik people\" with --move was given once more, which keeps the ids by which it knows people, and \"hallkeep import authentik check\" says yes. Let nobody open it from here before.";
+const IDS_FIRST: &str = "Was the app at the other login server? Then put the secret into it only after \"hallkeep import authentik people\" with --move was given once more, which keeps the ids by which it knows people if it has the short name here that is in its file from there, and \"hallkeep import authentik check\" says yes. Let nobody open it from here before.";
 
 /// Where each who signs up makes an organization of their own by it, and which roles they can give themselves then.
 pub fn of_roles_to_take(all: &[ToTake]) -> Vec<Note> {

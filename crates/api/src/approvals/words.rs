@@ -1409,7 +1409,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             )
         }
         Event::AppSecretMade { app, without_ids } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one. The agent that asked has that already.{}",
             of(app),
             if *without_ids {
                 " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
@@ -1793,7 +1793,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             settings::say(changes)
         ),
         Event::ProxyKeyMade { app } => format!(
-            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one.",
+            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one. The agent that asked has that already.",
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),

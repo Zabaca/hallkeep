@@ -396,7 +396,7 @@ pub struct WaitsShown {
     fix: String,
     approval: ApprovalShown,
     /// What the change makes and shows once, such as a new key. It works from the moment that a person
-    /// allows the change, and is not shown again.
+    /// allows the change, and is not shown again. Until then the one that it takes the place of goes on working.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, example = "hk_key_...")]
     secret: Option<String>,
@@ -691,6 +691,18 @@ pub async fn keep<S: Storage>(
     } else {
         ""
     };
+    let made = made.filter(|_| first).and_then(|made| made.shown);
+    let in_place = |event: &Event| {
+        matches!(
+            event,
+            Event::AppSecretMade { .. } | Event::ProxyKeyMade { .. }
+        )
+    };
+    let until_then = if made.is_some() && asked.events.iter().any(in_place) {
+        " The secret in this answer is good only once a person has said yes, and until then the one before is. Keep it, and put it in the place of that one after the yes."
+    } else {
+        ""
+    };
     let path = format!(
         "/api/v1/organizations/{organization}/approvals/{}",
         shown.id
@@ -712,10 +724,10 @@ pub async fn keep<S: Storage>(
         code: Code::WaitsForApproval,
         detail,
         fix: format!(
-            "Tell a person to open {} and to answer there {within}. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
+            "Tell a person to open {} and to answer there {within}. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{until_then}{lost}",
             shown.page
         ),
-        secret: made.filter(|_| first).and_then(|made| made.shown),
+        secret: made,
         approval: shown,
     }))
 }

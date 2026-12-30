@@ -1028,7 +1028,7 @@ export interface paths {
         put?: never;
         /**
          * Makes a new secret for an app, in place of the one it has.
-         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and "notes" says how many. Needs the permission `manage_apps`.
+         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and "notes" says how many. When it waits for a person, `secret` in that answer is the new one: it is good only once they have said yes, and the one before is good until then. Needs the permission `manage_apps`.
          */
         post: operations["new_app_secret"];
         delete?: never;
@@ -3969,7 +3969,7 @@ export interface components {
             fix: string;
             /**
              * @description What the change makes and shows once, such as a new key. It works from the moment that a person
-             *     allows the change, and is not shown again.
+             *     allows the change, and is not shown again. Until then the one that it takes the place of goes on working.
              * @example hk_key_...
              */
             secret?: string;
