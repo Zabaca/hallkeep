@@ -1988,6 +1988,8 @@ async fn people_are_let_sign_up_and_stopped_with_the_command() {
     has(&said, "--keeps-apart");
     let said = says_yes("app sign-up notes --own --keeps-apart").await;
     has(&said, "Each makes an organization of their own then");
+    let said = owner.types("app-role add notes staff").good();
+    has(&said, "can give themselves this role too");
     let said = owner
         .types("app sign-up notes --wait")
         .bad(6, "nobody_says_yes");

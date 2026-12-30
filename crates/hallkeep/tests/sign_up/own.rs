@@ -156,6 +156,7 @@ async fn somebody_new_makes_an_organization_of_their_own() {
         "What are you and your organization called?",
         "You make an organization of your own, and can invite others to it.",
         "Northwind Dental sees what it is called, and who there uses Notes.",
+        "Invited by a colleague? Open the link in that letter instead.",
     ] {
         assert!(page.body.contains(says), "{says}: {}", page.body);
     }

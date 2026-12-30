@@ -382,15 +382,17 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 
 - **It takes the maker's word** that the app keeps its customers apart by the claim `organization`. Without it the refusal `has_to_keep_apart` says why and what to do. The word is asked for each time that this begins to hold, also when signing up is turned on again, and is not kept. It is asked for by nothing else that changes who can sign up.
 - **An agent waits for a person,** whatever its organization lets agents do, and the page of the yes shows the word and what comes of it when it is not true.
+- **Whoever signs up owns their organization, so they can give themselves every role that the app has.** The refusal and the page of the yes say so and name the roles, up to ten with how many more there are, and `GET` of the same address has them as `roles` and `more_roles`. A role that is added between asking and the yes makes the page be read again. While this is on, the answer that adds a role or changes one says that it is for the taking too (`role_for_the_taking`), and so does the page of the yes to a file with one. A role that only the app's own organization can give is not there: an app with roles for its own staff looks at the organization as well.
+- **`keeps_apart` as false is refused while each makes their own,** with the two ways to turn that off. It would go on otherwise.
 - **It does not go together with waiting for a yes** (`nobody_says_yes`), and an organization that somebody made by signing up cannot turn it on (`made_by_signing_up`).
 - **No owner is asked for,** since whoever signs up is one. Going back with `own` false asks for one, where no organization for all is there yet.
 - [The guide for makers](../apps/README.md#customers-who-sign-up-by-themselves) says what the app has to do for it.
-- **What the pages say:** where the app named an organization, whoever is invited already is sent to the letter. Whoever has made ten is told that one that has ended counts for 30 days more. A page that says that nobody can sign up, or not with that address, no longer offers "Go to my apps", also not to somebody who has some.
+- **What the pages say:** where the app named an organization, whoever is invited already is sent to the letter. Whoever has made ten is told that one that has ended counts for 30 days more. Where somebody names an organization of their own, they read that a colleague's invitation opens by the link in its letter: only one by the app's key, or to a customer's first owner, is offered there. A page that says that nobody can sign up, or not with that address, no longer offers "Go to my apps", also not to somebody who has some.
 - **Once an invitation is chosen,** the last page says again that nobody has checked the name. A long name without a space no longer pushes the other buttons out of sight.
 
-**Checked with:** the tests at R57, and seven deciding lines broken by hand, each of which turns a test red.
+**Checked with:** the tests at R57, and fifteen deciding lines broken by hand, each of which turns a test red.
 
-**Not checked:** an app made with the library that signs people up like this, from end to end. A file (`hallkeep apply`) cannot say it yet, nor can the console: part 5.
+**Not checked:** an app made with the library that signs people up like this, from end to end. A file (`hallkeep apply`) cannot say it yet, nor can the console: part 5. The answer to a plan that adds a role does not say that it is for the taking, only the page of the yes does.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
