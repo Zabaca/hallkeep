@@ -20,7 +20,7 @@ use crate::{Result, Store};
 
 /// Read while the person's scope is set beside the organization's: the organization by itself sees no account.
 const ACCOUNTS: &str =
-    "SELECT p.id, p.login_id, l.title::text AS title, p.issuer, p.address, p.connected_at
+    "SELECT p.id, p.login_id, p.login_removed, l.title::text AS title, p.issuer, p.address, p.connected_at
     FROM outside_people p
     LEFT JOIN outside_logins l ON l.organization_id = p.organization_id AND l.id = p.login_id
     WHERE p.organization_id = $1 AND p.person_id = $2 ORDER BY p.connected_at, p.id";
@@ -34,6 +34,7 @@ fn account(row: &PgRow) -> Result<MemberAccount> {
             id: OutsideLoginId::from_uuid(id),
             name,
         }),
+        login_removed: row.try_get("login_removed")?,
         issuer: row.try_get("issuer")?,
         address: row.try_get("address")?,
         connected_at: row.try_get("connected_at")?,
@@ -288,11 +289,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((had.len(), had[0].login.clone()), (1, None));
+        assert!(!had[0].login_removed, "they took it off");
         let gone = store
             .remove_outside_account(&by, a.member.membership, had[0].id, now())
             .await;
         assert!(gone.is_ok());
         assert_eq!(rows(&fixture).await, 0);
+    }
+
+    /// Whoever reads them is told why one has no login: nobody took it off where the login was removed.
+    #[tokio::test]
+    async fn one_whose_login_was_removed_says_so() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let owner = Acting::operator(a.organization);
+        connect(&fixture, a, &a.member, a.outside).await;
+        let off = store.turn_off_outside_login(&owner, a.outside.id, &[], now());
+        assert!(!off.await.unwrap().on);
+        store
+            .remove_outside_login(&owner, a.outside.id, None)
+            .await
+            .unwrap();
+        let had = store
+            .outside_accounts_of(&by, a.member.membership)
+            .await
+            .unwrap();
+        assert_eq!((had[0].login.clone(), had[0].login_removed), (None, true));
     }
 
     #[tokio::test]

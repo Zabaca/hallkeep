@@ -136,6 +136,14 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OutsideLoginTurnedOff { login, .. } => {
             format!("Turn off the outside login {}", short(&login.name))
         }
+        Event::OutsideLoginRemoved { login, .. } => {
+            format!("Remove the outside login {}", short(&login.name))
+        }
+        Event::OutsideAccountRemoved { member: one, login } => {
+            let at = login.as_ref();
+            let at = at.map_or_else(String::new, |login| format!(" at {}", short(&login.name)));
+            format!("Remove an account{at} from {}", member(one))
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -470,6 +478,9 @@ pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
             Event::OutsideLoginTurnedOff {
                 let_in: Some(_),
                 ..
+            } | Event::OutsideLoginRemoved {
+                let_in: Some(_),
+                ..
             }
         )
     };
@@ -478,7 +489,9 @@ pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
     }
     let mut asked = asked.clone();
     for event in &mut asked.events {
-        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
+        if let Event::OutsideLoginTurnedOff { let_in, .. }
+        | Event::OutsideLoginRemoved { let_in, .. } = event
+        {
             *let_in = None;
         }
     }
@@ -1442,6 +1455,38 @@ fn will(event: &Event, known: &[Known]) -> String {
                 it_let_in,
             );
             [vec![whole], let_in].concat().join(" ")
+        }
+        Event::OutsideLoginRemoved {
+            login,
+            set_up,
+            let_in,
+        } => {
+            let whole = format!(
+                "Remove the outside login {}, which leads to {}, with its settings and its secret.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            );
+            let mut says = vec![whole];
+            if let Some(let_in) = let_in {
+                if let_in.people > 0 {
+                    says.push("Whoever is connected to it loses this way in.".to_owned());
+                }
+                says.extend(it_let_in(let_in));
+                if let_in.agents > 0 {
+                    says.push("No agent that it let in can be found by it any more.".to_owned());
+                }
+            } else {
+                says.push("How many come in by it is told to an admin.".to_owned());
+            }
+            says.join(" ")
+        }
+        Event::OutsideAccountRemoved { member, login } => {
+            let at = login.as_ref();
+            let at = at.map_or_else(String::new, |login| format!(" at {}", quoted(&login.name)));
+            let who = person(member);
+            format!(
+                "Remove an account{at} from {who}, as it was not theirs. Whoever had signed in by it as them is signed out of Hallkeep, their sign-ins to apps end, and the account is free for another to connect."
+            )
         }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
@@ -2875,6 +2920,45 @@ mod tests {
             title(&asked),
             "Turn off the outside login \"Work\", and 1 more thing"
         );
+    }
+
+    /// Either removal says what goes with it, in the question and in the button that says yes to it.
+    #[test]
+    fn a_removal_says_what_goes_with_it() {
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Work".to_owned(),
+        };
+        let removed = Event::OutsideLoginRemoved {
+            login: login(),
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "open_id", "issuer": "https://login.northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            let_in: Some(OutsideLetIn {
+                people: 4,
+                no_way: 1,
+                agents: 2,
+                ..OutsideLetIn::default()
+            }),
+        };
+        assert_eq!(
+            will(&removed, &[]),
+            "Remove the outside login \"Work\", which leads to \"https://login.northwind.example\", with its settings and its secret. Whoever is connected to it loses this way in. 4 people here are connected to it. 1 of them has nothing else that gets them in, and needs a recovery. 2 agents have a key that was made by somebody who had come in by it, and go on. No agent that it let in can be found by it any more."
+        );
+        let mut of_it = asked(vec![removed]);
+        of_it.risks = [Risk::ChangesSignInRules].into();
+        assert_eq!(title(&of_it), "Remove the outside login \"Work\"");
+        let account = Event::OutsideAccountRemoved {
+            member: Named {
+                id: hallkeep_core::MembershipId::new(),
+                name: "Jonas".to_owned(),
+            },
+            login: Some(login()),
+        };
+        let mut of_it = asked(vec![account]);
+        of_it.risks = [Risk::ChangesWhoIsWho].into();
+        assert_eq!(title(&of_it), "Remove an account at \"Work\" from \"Jonas\"");
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

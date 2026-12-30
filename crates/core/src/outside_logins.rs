@@ -570,6 +570,8 @@ pub struct MemberAccount {
     pub id: Uuid,
     /// None once they took it off, or the login was removed. It lets nobody in then, and nobody else can connect it.
     pub login: Option<Named<OutsideLoginId>>,
+    /// It has no login because that was removed, and not because they took it off.
+    pub login_removed: bool,
     pub issuer: String,
     pub address: Option<String>,
     pub connected_at: OffsetDateTime,

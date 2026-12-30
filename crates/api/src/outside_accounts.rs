@@ -41,7 +41,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideAccountShown>(),
             remove,
         )
-        .more("The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in."),
+        .more("The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out of Hallkeep, and every sign-in of this person to an app ends, also one that would outlast signing out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in."),
     ]
 }
 
@@ -61,6 +61,8 @@ struct OutsideAccountShown {
     /// The outside login that it comes in by. `null` when the person has taken it off, or the login was removed.
     #[schema(required)]
     login: Option<AccountLoginShown>,
+    /// There is no login because that was removed, and not because the person took the account off.
+    login_removed: bool,
     /// What the other server calls itself.
     #[schema(example = "https://accounts.google.com")]
     issuer: String,
@@ -89,6 +91,7 @@ fn shown(account: MemberAccount) -> OutsideAccountShown {
             id: login.id.as_uuid(),
             title: login.name,
         }),
+        login_removed: account.login_removed,
         issuer: account.issuer,
         address: account.address,
         connected_at: account.connected_at,
