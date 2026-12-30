@@ -144,6 +144,16 @@ Where this differs from what is above, this is newer.
 8. **The library: `hickory-resolver` 0.26.4** (MIT or Apache-2.0), without its defaults: no DNSSEC, no DNS over HTTPS or QUIC, no cache. It brings 13 crates that are not here yet, about 75,000 lines. `simple-dns` (MIT, one crate) only reads and writes messages, so ids, ports, TCP and time limits would be our own code: not that.
 9. **Kept:** one table (0090) by organization and domain: the value, when last seen, whether it lets join. It is removed with its organization. R73: nobody comes in by a domain that is not proven now, is another organization's, another app's, or where the organization did not say so.
 
+**In two parts, each of which can go to `main` alone.** **42g-1 proves a domain:** 0090 with the whole table, the four routes (list, add, check, remove), the daily look, and the log's words in the API and the console. Nothing is let in by it, so nothing of point 4 or R73 is there yet, and the lock of point 3 has nothing to lock. **42g-2 joins through it:** point 3's setting, the sign-up page that asks which one, the console's "Your domains", and R73.
+
+##### Result of 42g-1 (2026-12-29)
+
+- An owner or an admin adds a domain, sets the record it names, and checks it; a helper and an auditor see the list. Hallkeep looks by itself once a day. The log says when a domain begins to count and when it stops.
+- Refused: what is not a domain, a domain that anybody can have an address at, the same one twice, an eleventh, a look within a minute of the last, the 31st in an hour. Another organization's domain is not there for whoever asks.
+- A configuration file cannot set a domain up: its value is given when it is added, and the record is set by hand.
+- The path says `{own_domain}`, because the list of requests for access has a filter named `domain`.
+- There is no command for it: the program's commands are for whoever runs the machine, and an admin of a customer is not that.
+
 ### 6. The cut
 
 Lines are a guess, with tests. Each can go to `main` alone.
