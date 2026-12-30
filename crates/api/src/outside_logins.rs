@@ -97,7 +97,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. While the login is on, `If-Match` has to be there for it, since the list takes the place of what is there. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. None goes if no owner could come in afterwards: nobody came in by one that stays, no owner tried it, and none has another way in. Another address signs everybody out who came in by the login.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. While the login is on, `If-Match` has to be there for it, since the list takes the place of what is there. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. None goes if no owner could come in afterwards: nobody came in by one that stays, no owner tried it, and none has another way in. Another address signs everybody out who came in by the login, and so does a key that somebody else may have. Apps are told nothing: somebody who is in one stays there until it asks again.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -605,7 +605,7 @@ enum TakenBecauseSent {
     /// on.
     Replaced,
     /// Somebody else may have its key. Each certificate with that key goes with it, and whoever came in by the login
-    /// has to sign in again.
+    /// has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.
     KeyMayBeKnown,
 }
 
@@ -1040,7 +1040,7 @@ fn by_saml(
 }
 
 const TAKEN_BECAUSE: &str = "taken_because";
-const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes, and whoever came in by the login signs in again.";
+const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes, and whoever came in by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
 
 /// Says of each field that only another kind of login has it.
 fn not_of_this_kind(body: &mut Fields, kind: &OutsideKind) {
@@ -1378,9 +1378,9 @@ fn after_one_went(
         return vec![Note::new(
             "key_was_known",
             format!(
-                "Each certificate with that key is gone. {signs_in} The agents that it let in go on, and apps are told nothing."
+                "Each certificate with that key is gone. {signs_in} The agents that it let in go on. Apps are told nothing: somebody who is in one stays there until it asks again."
             ),
-            "Look at whom it let in: \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\". Whoever had the key may have come in as any of them.",
+            "Look at whom it let in: \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
         )];
     }
     let is_there = |one: &TheirCertificate| {
@@ -1988,7 +1988,12 @@ mod tests {
         for (is_on, says) in [(true, "has to sign in again"), (false, "while it is off")] {
             let known = after(TakenBecause::KeyMayBeKnown, &sso(vec![one(2, 2)]), is_on);
             assert_eq!(codes(&known), ["key_was_known"]);
-            assert!(known[0]["detail"].as_str().unwrap().contains(says));
+            let detail = known[0]["detail"].as_str().unwrap();
+            assert!(detail.contains(says), "{detail}");
+            // Whoever took the key can still be in an app that keeps a session of its own.
+            assert!(detail.contains("Apps are told nothing"), "{detail}");
+            let fix = known[0]["fix"].as_str().unwrap();
+            assert!(fix.ends_with("in the apps themselves."), "{fix}");
         }
     }
 

@@ -58,7 +58,8 @@ pub enum OutsideCommand {
     },
     /// Change what is given, and leave the rest as it is. While people sign in by it, only the title changes, and
     /// with saml also the attributes, the sign-in address and the certificates. Another sign-in address signs
-    /// everybody out who came in by the login, and nobody has tried it: try it on its page right after.
+    /// everybody out who came in by the login. Apps are told nothing: somebody who is in one stays there until it asks
+    /// again. Nobody has tried the new address: try it on its page right after.
     Set {
         /// Its id, from "hallkeep outside-login list"
         login: String,
@@ -114,7 +115,8 @@ pub enum OutsideCommand {
         /// The certificate's fingerprint, from "show"
         fingerprint: String,
         /// replaced signs nobody out. key-may-be-known takes each certificate with that key, and everybody who came
-        /// by the login signs in again
+        /// by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.
+        /// "hallkeep outside-login let-in" says whom it let in: end their sessions in the apps themselves
         #[arg(long, value_name = "WHY")]
         because: Because,
     },

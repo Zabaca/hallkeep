@@ -2209,7 +2209,7 @@ fn to_one_in_use(
         ),
         (
             set_up.on && has("sign_in_address"),
-            "Whoever is signed in by it alone is asked to sign in again.",
+            "Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
         ),
         (
             does.is_some() && set_up.none_signed,
@@ -3329,13 +3329,13 @@ mod tests {
                 &address[..],
                 &on,
                 "Send people to another address",
-                "owners too. Whoever is signed in by it alone is asked to sign in again.",
+                "owners too. Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
             ),
             (
                 &known[..],
                 &on,
                 "Take a certificate away from",
-                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again.",
+                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again. Whoever had the key may have come in as anybody who is connected, so see afterwards whom it let in, and end their sessions in the apps themselves.",
             ),
             (
                 &replaced[..],

@@ -142,7 +142,7 @@ jq '{saml: {certificates: [.saml.certificates[].fingerprint | select(. != "THE O
 | `taken_because` | What it does |
 |---|---|
 | `replaced` | The server uses another one now. Nobody is signed out. Nothing that the old one signs counts from then on |
-| `key_may_be_known` | Somebody else may have its key. Every certificate with that key goes, and everybody who came in by the login signs in again. Then look at `api "$logins/ID/let-in"`: whom it let in, and which agents go on |
+| `key_may_be_known` | Somebody else may have its key. Every certificate with that key goes, and everybody who came in by the login signs in again. **Apps are told nothing: somebody who is in one stays there until it asks again.** Then look at `api "$logins/ID/let-in"`: whom it let in, and which agents go on. Whoever had the key may have come in as any of them, so end their sessions in the apps themselves |
 
 **If the key was stolen and the owners have no other way in,** both are refused, taking its certificate away and turning the login off, for as long as nobody has come in by the server's other certificate: no owner would be left who can sign in. One sign-in by the other certificate opens it. Where the server cannot do that at once, whoever is at the machine gives an owner another way in with `hallkeep recover-owner --organization NAME`. So have each owner add a passkey before you need it.
 

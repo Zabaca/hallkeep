@@ -363,7 +363,7 @@ fn one(change: &Change) -> (String, Option<String>) {
         "certificates" => "The certificates that its answers are taken by",
         "taken_because" if to == TakenBecause::KeyMayBeKnown.as_str() => {
             return alone(
-                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again.",
+                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again. Whoever had the key may have come in as anybody who is connected, so see afterwards whom it let in, and end their sessions in the apps themselves.",
             );
         }
         "taken_because" => {

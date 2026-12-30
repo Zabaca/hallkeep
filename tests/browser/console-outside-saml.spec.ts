@@ -230,6 +230,13 @@ test("who is signed out or shut out by a change is said before it is made", asyn
   const signed = list.getByRole("listitem").filter({ hasText: "Last signed" });
   await signed.getByRole("button", { name: /^Take away / }).click();
   await expect(signed).toContainText("Nobody may come in by this login until your server uses it.");
+  // Whoever took a key can still be in an app, and that is said before it is done.
+  const stays = "somebody who is in one stays there until it asks again";
+  await expect(signed).not.toContainText(stays);
+  await signed.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await expect(signed).toContainText(stays);
+  await expect(signed).toContainText("end their sessions in the apps themselves");
+  await shown(page, "saml-known");
   await signed.getByRole("button", { name: "Keep it" }).click();
 
   // Another address while it is on: said before the press, and the page then has the try.
@@ -238,6 +245,7 @@ test("who is signed out or shut out by a change is said before it is made", asyn
     .getByRole("textbox", { name: "Where people sign in" })
     .fill("https://other.example/in");
   await expect(panel).toContainText("is signed out when you save this address");
+  await expect(panel).toContainText(stays);
   await shown(page, "saml-moves");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(panel).toContainText("nobody has tried it as it is now");

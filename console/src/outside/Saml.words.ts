@@ -128,7 +128,7 @@ export const words = {
     known: "Somebody else may have its key",
     replacedNote: "Nobody is signed out.",
     knownNote:
-      "Every certificate with that key goes. Everybody who came by this login signs in again. Then see whom it let in.",
+      "Every certificate with that key goes. Everybody who came by this login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again. Then see whom it let in, and end their sessions in the apps themselves.",
     noWhy: "Say why.",
     takeIt: "Take it away",
     taking: "Taking away…",
@@ -151,7 +151,7 @@ export const words = {
     name: "The attribute that holds their name",
     ownerSignIn: "While somebody is connected by it, only an owner changes where people sign in.",
     moves:
-      "Everybody who came in by this login is signed out when you save this address, and nobody has tried it. Try it on this page right after.",
+      "Everybody who came in by this login is signed out when you save this address. Apps are told nothing: somebody who is in one stays there until it asks again. Nobody has tried the address: try it on this page right after.",
     issuer: "What it calls itself",
     host: "Where people sign in",
   },
