@@ -1,4 +1,4 @@
-import { type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useInLists } from "../api/read.ts";
@@ -12,46 +12,12 @@ import { When } from "../kit/When.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
 import { words } from "./Offers.words.ts";
+import { usePressedAnew } from "./provisioning/use-pressed-anew.ts";
 import "../kit/Requests.css";
 import "../kit/Waiting.css";
 import "./apps.css";
 
 type Offer = Answer<"get", "/offers">["items"][number];
-
-/** For how long the list has to have stood as it is before a press can be meant for what is where. */
-const MOMENT = 500;
-
-/**
- * An offer that was answered goes, and the next one moves to where its buttons were. The second click of a
- * double click would answer that one. What is pressed in a dialog of the list comes through here too.
- */
-const useStandsStill = (list: string | undefined) => {
-  const before = useRef(list);
-  const changed = useRef(Number.NEGATIVE_INFINITY);
-  const isMeant = useRef(true);
-  useEffect(() => {
-    const last = before.current;
-    before.current = list;
-    // Where nothing stood before, nothing was pressed.
-    if (last === undefined || last === list) return;
-    changed.current = performance.now();
-  }, [list]);
-  const standsStill = () => performance.now() - changed.current >= MOMENT;
-  return {
-    onPointerDownCapture: (event: PointerEvent) => {
-      isMeant.current = standsStill();
-      if (!isMeant.current) event.stopPropagation();
-    },
-    onClickCapture: (event: MouseEvent) => {
-      const counts = isMeant.current && standsStill();
-      // Each press by itself: a key or a screen reader presses without a pointer.
-      isMeant.current = true;
-      if (counts) return;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-  };
-};
 
 /** What became of the last one, as an object, so that the same words twice are said twice. */
 interface Said {
@@ -62,9 +28,8 @@ interface Said {
 export const Offers = ({ of }: { of: Load<Offer[]> }) => {
   const [said, setSaid] = useState<Said>();
   const line = useRef<HTMLParagraphElement>(null);
-  const still = useStandsStill(
-    of.state === "ready" ? of.value.map((offer) => offer.id).join() : undefined,
-  );
+  /** How many were answered here. The rest move up then, to where the pointer still is. */
+  const [answered, setAnswered] = useState(0);
   useEffect(() => {
     // The button that was pressed is gone with the offer.
     if (said !== undefined) moveFocus(line.current);
@@ -81,9 +46,19 @@ export const Offers = ({ of }: { of: Load<Offer[]> }) => {
       {!none && (
         <Loaded of={of} what={words.what} empty={{ title: words.title }} rows={1}>
           {(offers) => (
-            <ul className="asks" aria-label={words.title} {...still}>
+            <ul className="asks" aria-label={words.title}>
               {offers.map((offer) => (
-                <One key={offer.id} offer={offer} all={offers} say={setSaid} />
+                <One
+                  key={`${answered} ${offer.id}`}
+                  offer={offer}
+                  all={offers}
+                  isInPlace={answered > 0}
+                  onAnswered={(what) => {
+                    setSaid(what);
+                    setAnswered((before) => before + 1);
+                  }}
+                  onGone={setSaid}
+                />
               ))}
             </ul>
           )}
@@ -96,26 +71,33 @@ export const Offers = ({ of }: { of: Load<Offer[]> }) => {
 interface Answered {
   offer: Offer;
   all: Offer[];
-  say: (said: Said | undefined) => void;
+  /** With what is said of it, where nothing else shows that it was. */
+  onAnswered: (said?: Said) => void;
+  onGone: (said: Said) => void;
 }
 
-const One = ({ offer, all, say }: Answered) => {
+const One = ({ isInPlace, ...answered }: Answered & { isInPlace: boolean }) => {
+  const sentence = useRef<HTMLParagraphElement>(null);
+  const anew = usePressedAnew(isInPlace, sentence);
   const may = useOrganization().may("manage_apps");
+  const { offer } = answered;
   const { app, from } = offer;
   return (
-    <li className={may ? "ask waiting" : "ask others"}>
-      <p className="ask-sentence">{words.offers(from, app.title)}</p>
+    <li className={may ? "ask waiting" : "ask others"} {...anew}>
+      <p ref={sentence} className="ask-sentence">
+        {words.offers(from, app.title)}
+      </p>
       {may && <p>{words.comes(from, app.title)}</p>}
       <p>{may ? words.names : words.others}</p>
       <p className="soft">
         {words.since} <When at={offer.created_at} />
       </p>
-      {may && <Choice offer={offer} all={all} say={say} />}
+      {may && <Choice {...answered} />}
     </li>
   );
 };
 
-const Choice = ({ offer, all, say }: Answered) => {
+const Choice = ({ offer, all, onAnswered, onGone }: Answered) => {
   const api = useApi();
   const inLists = useInLists();
   const { show } = useOpen();
@@ -135,7 +117,7 @@ const Choice = ({ offer, all, say }: Answered) => {
           value,
         ]);
         gone();
-        say(undefined);
+        onAnswered();
         show(thingId("app-from-other", value.id));
         readAgain();
       }}
@@ -160,13 +142,13 @@ const Choice = ({ offer, all, say }: Answered) => {
           busyLabel: text.busy,
           action: async () => {
             await api.remove("/offers/{offer}", { offer: offer.id });
-            say({ words: text.done(from, app.title) });
             gone();
+            onAnswered({ words: text.done(from, app.title) });
             readAgain();
           },
         }}
         no={text.no}
-        onGone={() => say({ words: text.gone(from, app.title) })}
+        onGone={() => onGone({ words: text.gone(from, app.title) })}
       />
     </ActionButton>
   );

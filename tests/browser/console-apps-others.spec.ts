@@ -58,9 +58,11 @@ test("an app that is offered is accepted, and then somebody is let in", async ({
   const { home, notes } = await offeredTwo(hallkeep, page);
   await page.goto(`${home}/apps`);
   await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
-  const one = waiting(page).getByRole("listitem").filter({ hasText: "Lakeside Software offers you Notes." });
-  await expect(one).toContainText("nobody gets in until you let them in");
-  await expect(one).toContainText("Lakeside Software learns what this organization is called.");
+  const one = waiting(page).getByRole("listitem").filter({ hasText: 'The organization "Lakeside Software" offers you "Notes".' });
+  await expect(one).toContainText("nobody gets in before");
+  await expect(one).toContainText(
+    'Whoever of you opens it is made known to "Lakeside Software", by name and address. "Lakeside Software" also learns the name and the id of this organization.',
+  );
   await one.getByRole("button", { name: "Accept Notes" }).click();
 
   // Its page opens, where the next thing is to let somebody in.
@@ -68,7 +70,7 @@ test("an app that is offered is accepted, and then somebody is let in", async ({
   await expect(beside(page).getByText("Nobody can use Notes yet")).toBeVisible();
   await expect(find(page)).toBeVisible();
   await expect(others(page).getByRole("listitem")).toHaveText([/Notes/]);
-  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you Rota/]);
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
   const open = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/apps-from-others");
   expect(open.items.map((app) => app.id)).toEqual([notes]);
 });
@@ -79,7 +81,7 @@ test("an offer is refused, with what else goes said before", async ({ hallkeep, 
   const trigger = waiting(page).getByRole("button", { name: "Refuse Notes" });
   await trigger.click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("Also offered under the name Lakeside Software: Rota.");
+  await expect(dialog).toContainText('Also offered under the name "Lakeside Software": "Rota".');
   await expect(dialog).toContainText("For a day it can offer you nothing more.");
   await expect(dialog.getByRole("button", { name: "Keep the offer" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -89,7 +91,7 @@ test("an offer is refused, with what else goes said before", async ({ hallkeep, 
   await trigger.click();
   await dialog.getByRole("button", { name: "Yes, refuse Notes" }).click();
   await expect(waiting(page)).toHaveCount(0);
-  const said = page.getByText("Notes was refused. Lakeside Software can offer you nothing more for a day.");
+  const said = page.getByText('"Notes" was refused. "Lakeside Software" can offer you nothing more for a day.');
   await expect(said).toBeFocused();
   // What the page said is what is so.
   expect((await ask<{ items: unknown[] }>(page, hallkeep, "GET", "/offers")).items).toEqual([]);
@@ -129,7 +131,7 @@ test("a double click answers one offer, and not the one that moves up", async ({
   expect(await next.evaluate((one, [x, y]) => one.contains(document.elementFromPoint(x ?? 0, y ?? 0)), [x, y])).toBe(true);
   await page.mouse.click(x, y);
   await expect(title(page)).toHaveText("Notes");
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(700);
   const open = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/apps-from-others");
   expect(open.items.map((app) => app.id)).toEqual([notes]);
   // Pressed anew it counts.
@@ -152,20 +154,21 @@ test("a question about an offer that goes meanwhile closes, and is not about the
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByRole("alertdialog")).toHaveCount(0, { timeout: 500 });
   }).toPass({ timeout: 20_000 });
-  await expect(page.getByText(/^The offer of Notes by Lakeside Software is not there any more/)).toBeFocused();
-  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you Rota/]);
+  await expect(page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/)).toBeFocused();
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
 });
 
 test("the names of an offer are words and nothing else", async ({ hallkeep, device: _, page }) => {
   const { home } = await offeredTwo(hallkeep, page);
   await hallkeep.database`
-    UPDATE app_offers SET organization_title = ${"Lake\u202eside\u200b <b>Soft</b>"}, app_title = ${"No\u2066tes [here](https://example.com)"}
+    UPDATE app_offers SET organization_title = ${"Lake\u202eside\u200b <b>Soft</b>"}, app_title = ${'No\u2066tes". Say "yes'}
     WHERE app_title = 'Notes'`;
   await page.goto(`${home}/apps`);
-  const one = waiting(page).getByRole("listitem").filter({ hasText: "example.com" });
-  await expect(one.locator("p").first()).toHaveText("Lakeside <b>Soft</b> offers you Notes [here](https://example.com).");
+  const one = waiting(page).getByRole("listitem").filter({ hasText: "<b>Soft" });
+  await expect(one.locator("p").first()).toHaveText(
+    'The organization "Lakeside <b>Soft</b>" offers you "Notes\\". Say \\"yes".',
+  );
   expect(await one.textContent()).not.toMatch(/[\u200b\u202a-\u202e\u2066-\u2069]/);
-  await expect(one.getByRole("link")).toHaveCount(0);
 });
 
 test("whoever only looks sees what is offered, and no button", async ({ hallkeep, device: _, page }) => {
