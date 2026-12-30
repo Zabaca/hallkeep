@@ -703,11 +703,16 @@ pub async fn keep<S: Storage>(
             " A person said no to the same request before. It is asked again all the same.",
         );
     }
+    // What is agreed to there is shown for no longer.
+    let within = match request.route.as_str() {
+        "agree_to_preview" => "within an hour of when the app's accounts were read",
+        _ => "within a day",
+    };
     Ok(Answer::waits(&WaitsShown {
         code: Code::WaitsForApproval,
         detail,
         fix: format!(
-            "Tell a person to open {} and to answer there within a day. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
+            "Tell a person to open {} and to answer there {within}. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
             shown.page
         ),
         secret: made.filter(|_| first).and_then(|made| made.shown),
@@ -721,6 +726,12 @@ fn for_a_person(problem: &Problem) -> Option<String> {
     let why = match problem.code {
         _ if problem.approval.is_some() => return None,
         Code::PlanOutdated => return Some(problem.detail.clone()),
+        Code::PreviewOutdated => {
+            "The app's accounts were read more than an hour ago, or something about them has changed since. The agent has to have them read again, and ask once more."
+        }
+        Code::AccountStays => {
+            "Somebody whose account this is or can be still has the app in another way, so it stays as it is."
+        }
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
         // The fault is in who says yes, so it waits for somebody else.

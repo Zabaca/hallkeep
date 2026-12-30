@@ -1646,6 +1646,17 @@ fn about_a_person(
             )),
             json!({ "their_id": "guess@example.com" }),
         )],
+        ("post", "/apps/{app}/provisioning/workspace") => {
+            vec![(None, json!({ "own": false }))]
+        }
+        // Whom an app may be told of goes by what they have said here.
+        ("post", "/apps/{app}/provisioning/preview/{preview}/yes") => {
+            vec![(None, json!({ "part": "usual" }))]
+        }
+        ("post", "/apps/{app}/provisioning/waiting/yes") => vec![(
+            None,
+            json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }

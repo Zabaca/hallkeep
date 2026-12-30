@@ -875,7 +875,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who may read who asks for access, or the program itself"),
     ),
     (
-        "settling::still_used_by_others",
+        "settling::or_used_by_an_address",
         Not("someone who manages the app, or the program itself"),
     ),
     ("signing::check_key_ring", Not("the program itself")),

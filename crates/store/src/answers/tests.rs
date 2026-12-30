@@ -223,12 +223,18 @@ async fn an_owners_account_goes_to_nobody_without_an_owner() {
         let what = format!("{answer:?} {step}");
         let asked = asks(&fixture, a, step.clone()).await;
         assert_eq!(asked.answer, Some(answer), "{what}");
+        assert_eq!(asked.needs, Role::Admin, "{what}");
         let whom = [(member, asked.read)];
         // As long as neither is an owner, an admin says it.
         let needs = waits_for(store.agree_to_accounts(&low, &app, &whom, now()).await).needs;
         assert_eq!(needs, Role::Admin, "{what}");
 
         gives(&fixture, a, owner, a.roles.owner).await;
+        // Whoever reads the question is told what the yes will need.
+        let told = store.accounts_that_wait(&admin, &app, None, 100).await;
+        let mut told = told.unwrap().into_iter();
+        let told = told.find(|one| one.member.id == member).unwrap();
+        assert_eq!(told.needs, Role::Owner, "{what}");
         for by in [&admin, &low] {
             let said = store.agree_to_accounts(by, &app, &whom, now()).await;
             assert_eq!(said, above(), "{what}");
@@ -294,6 +300,8 @@ async fn the_account_of_an_owner_who_left_goes_to_nobody_without_an_owner() {
     assert_eq!(fixture.database.value(&held).await, "0");
     let whom = [(member, asked.read)];
     let is_for_an_owner = async || {
+        let told = store.accounts_that_wait(&admin, &app, None, 100).await;
+        assert_eq!(told.unwrap()[0].needs, Role::Owner);
         let said = store.agree_to_accounts(&admin, &app, &whom, now()).await;
         assert_eq!(said, above());
         let asks_for = store.agree_to_accounts(&high, &app, &whom, now()).await;
@@ -482,7 +490,7 @@ async fn a_deletion_that_was_not_done_says_which_account_it_is() {
         let waits = json!({ why: { "why": "The app said no.", "step": { "close": close } } });
         let asked = waits_with(&fixture, a, &waits).await;
         assert_eq!((asked.answer, asked.is_alone), (Some(YesTo::Delete), true));
-        assert_eq!(asked.beside[0].id, shared);
+        assert_eq!(asked.others[0].id, shared);
         let whom = [(asked.member.id, asked.read)];
         let asked = waits_for(store.agree_to_accounts(&agent, &app, &whom, now()).await);
         assert_eq!(asked.accounts[0].id, "7", "{why}");

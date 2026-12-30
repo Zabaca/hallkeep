@@ -13,7 +13,7 @@ mod of_nobody;
 mod organization;
 mod outside_logins;
 mod plans;
-mod provisioning;
+pub mod provisioning;
 mod saml_keys;
 
 pub struct Part {

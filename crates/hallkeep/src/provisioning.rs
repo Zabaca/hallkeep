@@ -187,14 +187,20 @@ fn waits_of(kept: Option<&str>) -> Option<Waits> {
     serde_json::from_str(kept?).ok()
 }
 
-/// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
-fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
+/// `before` is what it waited for the last time, with `only_off` where the last yes was to no more than turning it off, and
+/// `said` whoever leaves with the account that a yes gave them.
+fn is_waiting(
+    step: &Step,
+    (before, only_off): (Option<&Waits>, bool),
+    said: Option<&Person>,
+) -> bool {
     let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
         || deletes(step)
-            && before.is_some_and(|before| {
-                before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
-            });
+            && (only_off
+                || before.is_some_and(|before| {
+                    before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
+                }));
     waits && !leaving::is_said(step, said)
 }
 
@@ -616,6 +622,9 @@ impl<S: Sends> Accounts<'_, S> {
         // Of an account that cannot be told from that of whoever had their address before.
         let mut is_unsure;
         (found, is_unsure) = Box::pin(self.or_turned_off(person.id, found)).await?;
+        if let Some(off) = agreed.and_then(|yes| leaving::only_turned_off(yes, &found)) {
+            (found, is_unsure) = (off, true);
+        }
         let mut others = Vec::new();
         for one in &asked {
             let step = Box::pin(app.look_at(self.sends, one, &among, now())).await?;
@@ -627,7 +636,9 @@ impl<S: Sends> Accounts<'_, S> {
         }
         // Whatever can be done without a word is done first, and then it is looked at once more.
         let is_asked = !others.is_empty()
-            && (found == Step::Nothing || is_unsure || is_waiting(&found, before, said.as_ref()));
+            && (found == Step::Nothing
+                || is_unsure
+                || is_waiting(&found, (before, to.only_off), said.as_ref()));
         if is_asked {
             let is_only = found == Step::Nothing && others.len() == 1;
             found = leaving::beside_others(&found, person.account.as_ref(), &others);
@@ -682,8 +693,9 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(Some(&Box::pin(taken).await?), None);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let is_waiting =
-            |step: &Step| is_asked || is_unsure || is_waiting(step, before, said.as_ref());
+        let is_waiting = |step: &Step| {
+            is_asked || is_unsure || is_waiting(step, (before, to.only_off), said.as_ref())
+        };
         let agreed = agreed.filter(|_| is_waiting(&found));
         // It is turned off for now, and once more when somebody has turned it on again.
         let turns_off = |step: &Step| {

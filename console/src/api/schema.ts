@@ -801,6 +801,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/yes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says yes to what a preview shows. From the first yes on, Hallkeep looks after the accounts in the app.
+         * @description `usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were. When an agent asks, a person has to allow it within that hour. Needs the permission `manage_apps`.
+         */
+        post: operations["agree_to_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists whose accounts in an app wait for a person, and what a yes would mean.
+         * @description Those who have waited longest come first. An agent gets who it is and what a yes would mean, and nothing of what the app says. Needs the permission `manage_apps`.
+         */
+        get: operations["list_waiting_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says yes to the accounts of some people, each as it was read.
+         * @description All of them or none. Several go together when `answer` is the same for all and none is `alone`. A yes counts for a day, and only as long as the account is as it was read. It takes a role that reaches everybody whom it names. When an agent asks, a person has to allow it, and is shown the account. Needs the permission `manage_apps`.
+         */
+        post: operations["agree_to_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says that nobody outside the organization uses the workspace at the app, or takes that back.
+         * @description Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.
+         */
+        post: operations["say_whose_workspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/roles": {
         parameters: {
             query?: never;
@@ -2395,14 +2475,38 @@ export interface components {
          * @enum {string}
          */
         AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
-        /** @description What would be done with an account. */
+        /** @description What would be done with an account, or what is asked about it. */
         AccountStep: {
             account: components["schemas"]["AccountInApp"] | null;
             /** @description What the app would have in another way than now. */
             changes: components["schemas"]["AccountChange"][];
             /** @description The addresses in the account that are not known as this person's. */
             strange: components["schemas"]["StrangeAddress"][];
+            /**
+             * @description What went wrong the last time. Null when nothing did.
+             * @example null
+             */
+            trouble: string | null;
             why: components["schemas"]["Note"] | null;
+        };
+        AccountToAgree: {
+            /** Format: uuid */
+            person: string;
+            /** @description As the list of those who wait has it. */
+            read: string;
+        };
+        /**
+         * @description What a yes to somebody's account means.
+         * @example take_over
+         * @enum {string}
+         */
+        AccountYes: "theirs" | "take_over" | "hand_over" | "turn_off" | "delete";
+        AccountsAgreed: {
+            /**
+             * @description To how many accounts it was.
+             * @example 3
+             */
+            agreed: number;
         };
         /** @description The last look at the accounts in an app. */
         AccountsLook: {
@@ -2454,6 +2558,20 @@ export interface components {
              * @example 0
              */
             unread: number;
+        };
+        /**
+         * @example {
+         *       "accounts": [
+         *         {
+         *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *           "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+         *         }
+         *       ]
+         *     }
+         */
+        AccountsToAgree: {
+            /** @description Up to 100. */
+            accounts: components["schemas"]["AccountToAgree"][];
         };
         /** @description Who did something. */
         Actor: {
@@ -4918,6 +5036,32 @@ export interface components {
              */
             trouble: string | null;
         };
+        /** @description What took an app from somebody. */
+        LostApp: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string;
+            /**
+             * @description Who did it, by the name they had then.
+             * @example Kim Lee
+             */
+            by: string | null;
+            /**
+             * Format: uuid
+             * @description The entry of the audit log that says it.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            entry: string;
+            /**
+             * @description The group that led them to the app, where it was by one.
+             * @example Staff
+             */
+            group: string | null;
+            /** @example group_member_removed */
+            kind: string;
+        };
         /**
          * @description How what is sent is kept from others on the way.
          * @example tls
@@ -5844,6 +5988,16 @@ export interface components {
             /** @example Robin Vega */
             name: string;
         };
+        /**
+         * @description Which part of a preview somebody says yes to.
+         * @example {
+         *       "part": "usual"
+         *     }
+         */
+        PartToAgree: {
+            /** @description `usual`, or `deletions`. */
+            part: string;
+        };
         /** @description How many people get in by some rules. Each who did not join lately is in one of these four. */
         PeopleByRules: {
             /**
@@ -6513,6 +6667,18 @@ export interface components {
         /** @description How Hallkeep looks after the accounts in an app. */
         Provisioning: {
             app: components["schemas"]["Short"];
+            /**
+             * Format: int32
+             * @description How many have a yes that is not carried out yet.
+             * @example 0
+             */
+            being_done: number;
+            /**
+             * Format: int32
+             * @description How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.
+             * @example 4
+             */
+            closed_when_said: number;
             connection: components["schemas"]["ProvisioningConnection"] | null;
             /**
              * Format: int64
@@ -6528,6 +6694,12 @@ export interface components {
             known: number;
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
+            /**
+             * @description Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is
+             *     asked about the account of whoever loses the app, and it is not deleted.
+             * @example false
+             */
+            own_workspace: boolean;
             state: components["schemas"]["ProvisioningState"];
             /**
              * Format: int64
@@ -6536,6 +6708,13 @@ export interface components {
              * @example 2
              */
             version: number;
+            /**
+             * Format: int32
+             * @description How many accounts wait for somebody's word by name. The list of them can be a few shorter: where one account was
+             *     asked about for two people and one has got it, the other is in no list until that is done.
+             * @example 6
+             */
+            waiting: number;
         };
         /** @description How an app is connected, without its token. */
         ProvisioningConnection: {
@@ -7639,6 +7818,53 @@ export interface components {
              */
             sign_in_name?: string;
         };
+        /** @description Somebody whose account waits for a person. */
+        WaitingAccount: {
+            /**
+             * @description Theirs here.
+             * @example robin@example.com
+             */
+            address: string | null;
+            /**
+             * @description Whether it names somebody else here, so that it takes a yes by itself.
+             * @example false
+             */
+            alone: boolean;
+            answer: components["schemas"]["AccountYes"] | null;
+            had_by: components["schemas"]["Who"] | null;
+            lost: components["schemas"]["LostApp"] | null;
+            /**
+             * @description Whether the caller's role reaches everybody whom it names, and there is something to say yes to. A yes that is
+             *     sent without that is refused. An agent's waits for a person all the same.
+             * @example true
+             */
+            may_answer: boolean;
+            /** @description The lowest role that can say yes. */
+            needs_role: components["schemas"]["Role"];
+            /** @description Others here whom it has to do with, such as those who have an address that is in it. */
+            others: components["schemas"]["Who"][];
+            person: components["schemas"]["Who"];
+            /**
+             * @description Which question this is. Send it with a yes, which is then to this one and to no later one.
+             * @example n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg
+             */
+            read: string;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            since: string;
+            step: components["schemas"]["AccountStep"] | null;
+        };
+        /** @description Part of a list. */
+        WaitingAccountList: {
+            items: components["schemas"]["WaitingAccount"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
         WasCalled: {
             /** Format: uuid */
             id: string;
@@ -7706,6 +7932,22 @@ export interface components {
         WhomToWrite: {
             /** @description Their ids, from the list of those who have not come yet. Whoever is named twice gets one letter. */
             people: string[];
+        };
+        /**
+         * @description Whose the workspace at an app is.
+         * @example {
+         *       "closes": 4,
+         *       "own": true
+         *     }
+         */
+        WhoseWorkspace: {
+            /**
+             * Format: int32
+             * @description With `true`: what the connection has under `closed_when_said`, as you have read it.
+             */
+            closes?: number;
+            /** @description True when nobody outside the organization uses it, and false to take that back. */
+            own: boolean;
         };
         /**
          * @description `changed`: nobody of this organization got in since the app was set in another way, which is usual.
@@ -13600,6 +13842,8 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "being_done": 0,
+                     *       "closed_when_said": 4,
                      *       "connection": {
                      *         "address": "https://app.example.com/scim/v2",
                      *         "closing": "deactivate",
@@ -13624,8 +13868,10 @@ export interface operations {
                      *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                      *         }
                      *       ],
+                     *       "own_workspace": false,
                      *       "state": "on",
-                     *       "version": 2
+                     *       "version": 2,
+                     *       "waiting": 6
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -13672,6 +13918,8 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "being_done": 0,
+                     *       "closed_when_said": 4,
                      *       "connection": {
                      *         "address": "https://app.example.com/scim/v2",
                      *         "closing": "deactivate",
@@ -13696,8 +13944,10 @@ export interface operations {
                      *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                      *         }
                      *       ],
+                     *       "own_workspace": false,
                      *       "state": "on",
-                     *       "version": 2
+                     *       "version": 2,
+                     *       "waiting": 6
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -13824,6 +14074,8 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "being_done": 0,
+                     *       "closed_when_said": 4,
                      *       "connection": {
                      *         "address": "https://app.example.com/scim/v2",
                      *         "closing": "deactivate",
@@ -13848,8 +14100,10 @@ export interface operations {
                      *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
                      *         }
                      *       ],
+                     *       "own_workspace": false,
                      *       "state": "on",
-                     *       "version": 2
+                     *       "version": 2,
+                     *       "waiting": 6
                      *     }
                      */
                     "application/json": components["schemas"]["Provisioning"];
@@ -14194,6 +14448,7 @@ export interface operations {
                      *                 ]
                      *               }
                      *             ],
+                     *             "trouble": null,
                      *             "why": {
                      *               "code": "nobody_has_access",
                      *               "detail": "Nobody can open this app yet.",
@@ -14206,6 +14461,523 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["PreviewLineList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    agree_to_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of a preview of the accounts in an app. */
+                preview: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "part": "usual"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PartToAgree"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "last": {
+                     *         "agreed_at": null,
+                     *         "asked_for": true,
+                     *         "counts": {
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
+                     *         "good_until": "2027-01-10T10:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "left_out": 0,
+                     *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "unread": 0
+                     *       },
+                     *       "under_way": {
+                     *         "since": "2027-01-10T09:30:00Z",
+                     *         "trouble": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsLook"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_waiting_accounts: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "address": "robin@example.com",
+                     *           "alone": false,
+                     *           "answer": "take_over",
+                     *           "had_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "lost": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": "Kim Lee",
+                     *             "entry": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "group": "Staff",
+                     *             "kind": "group_member_removed"
+                     *           },
+                     *           "may_answer": true,
+                     *           "needs_role": "admin",
+                     *           "others": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ],
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                     *           "since": "2027-01-10T09:30:00Z",
+                     *           "step": {
+                     *             "account": {
+                     *               "addresses": [
+                     *                 "robin@example.com"
+                     *               ],
+                     *               "external_id": null,
+                     *               "id": "2819c223",
+                     *               "name": "Robin Vega",
+                     *               "open": true,
+                     *               "user_name": "robin@example.com"
+                     *             },
+                     *             "changes": [
+                     *               {
+                     *                 "field": "address",
+                     *                 "from": "robin.vega@example.com",
+                     *                 "to": "robin@example.com"
+                     *               }
+                     *             ],
+                     *             "strange": [
+                     *               {
+                     *                 "address": "office@example.com",
+                     *                 "invited": false,
+                     *                 "of": [
+                     *                   {
+                     *                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                     "name": "Robin Vega"
+                     *                   }
+                     *                 ]
+                     *               }
+                     *             ],
+                     *             "trouble": null,
+                     *             "why": {
+                     *               "code": "nobody_has_access",
+                     *               "detail": "Nobody can open this app yet.",
+                     *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           }
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["WaitingAccountList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    agree_to_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "accounts": [
+                 *         {
+                 *           "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                 *           "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AccountsToAgree"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "agreed": 3
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AccountsAgreed"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    say_whose_workspace: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "closes": 4,
+                 *       "own": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["WhoseWorkspace"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "being_done": 0,
+                     *       "closed_when_said": 4,
+                     *       "connection": {
+                     *         "address": "https://app.example.com/scim/v2",
+                     *         "closing": "deactivate",
+                     *         "puts_right": false,
+                     *         "ways": {
+                     *           "changes": "patch",
+                     *           "closed_holds_address": true,
+                     *           "external_ids": "kept",
+                     *           "finds_by_address": "standard",
+                     *           "finds_by_external_id": true,
+                     *           "groups": true,
+                     *           "keeps_user_name": true,
+                     *           "plain_json": false
+                     *         }
+                     *       },
+                     *       "deletions_in_a_day": 8,
+                     *       "known": 41,
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_workspace": false,
+                     *       "state": "on",
+                     *       "version": 2,
+                     *       "waiting": 6
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Provisioning"];
+                };
+            };
+            /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "approval": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "answered_at": null,
+                     *         "answered_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "expires_at": "2027-01-11T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "needs_role": "admin",
+                     *         "on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "plan": null,
+                     *         "reason": null,
+                     *         "risks": [
+                     *           "makes_admin"
+                     *         ],
+                     *         "said_no_before": {
+                     *           "at": "2027-01-10T09:30:00Z",
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "or_more": false,
+                     *           "reason": "Not before everyone has a passkey.",
+                     *           "times": 1
+                     *         },
+                     *         "says": [
+                     *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                     *         ],
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
+                     *       },
+                     *       "code": "waits_for_approval",
+                     *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                     *       "fix": "Tell a person to open the page, and go on with something else.",
+                     *       "secret": "hk_key_..."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ChangeWaits"];
                 };
             };
             default: components["responses"]["Problem"];

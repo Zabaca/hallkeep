@@ -746,7 +746,19 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "remove_provisioning",
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
+    (
+        "say_whose_workspace",
+        "It is said by somebody who has looked in the app, and closes accounts that wait for it.",
+    ),
     ("preview_accounts", "It only looks."),
+    (
+        "agree_to_preview",
+        "It is a yes to what somebody has read, once.",
+    ),
+    (
+        "agree_to_accounts",
+        "It is a yes to what somebody has read, once.",
+    ),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (
