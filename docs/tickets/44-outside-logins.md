@@ -689,6 +689,7 @@ Built 2026-12-29 from 720406496, with no migration. `[outside_logins."Google"]` 
 - **Removing** takes only what this file set before, with `--allow-remove`. One that is on is turned off and removed by one plan, which says each.
 - **Whoever loses their way in** is told by the login's name, with the way to see who that is. A plan names none of the people. The page of an agent's yes has the counts, as for a change by hand.
 - **The rules go along.** With the last login that is on, `outside_login` leaves the ways to sign in, and the plan says so. A file whose rules do not fit the logins that are on is refused in the plan.
+- **Another title given by hand** does not make a login a new one: where this file set one of the same kind, at no other server, that it does not name now, the plan is refused and names the title of now. The warning at the change by hand says so.
 - **An export put in again changes nothing,** also with a certificate that has ended since.
 
 **With parts 5 and 6:**

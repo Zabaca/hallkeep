@@ -1079,6 +1079,11 @@ pub async fn warning<S: Storage>(
                 as_it_is.into_iter().chain(escaped.into_iter().flatten())
             })
             .collect();
+        if route == "change_outside_login" && call.body.peek("title").is_some() {
+            return format!(
+                "The configuration file {file} sets this. If it names the login by its title and that is another one now, change it there as well: until then the next plan of that file is refused. It changes back what else it says otherwise, and leaves what it says nothing of."
+            );
+        }
         format!(
             "The configuration file {file} sets this. If it says anything of what was changed, change it there as well: the next plan of that file changes that back, leaves what it says nothing of, and lists what is more than it says."
         )

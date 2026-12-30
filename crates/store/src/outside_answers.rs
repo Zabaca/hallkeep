@@ -294,7 +294,6 @@ mod tests {
         }
     }
 
-    /// Signed with the certificate that the fixture gives every login.
     /// Of the certificate that the login of the fixture has.
     const FINGERPRINT: [u8; 32] = [
         0xfc, 0x62, 0x29, 0xdb, 0xb3, 0x1d, 0xc8, 0x12, 0x22, 0x81, 0xb2, 0xe1, 0xdc, 0x61, 0x65,
@@ -302,6 +301,7 @@ mod tests {
         0x3a, 0x84,
     ];
 
+    /// Signed with the certificate that the fixture gives every login.
     fn counts(assertion: u8) -> SamlCounts {
         SamlCounts {
             assertion: [assertion; 32],

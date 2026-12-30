@@ -2037,3 +2037,41 @@ async fn a_file_is_refused_with_the_code_that_the_same_has_by_hand() {
     }
     assert_eq!(login(&api, "Google", &owner).await["enabled"], true);
 }
+
+/// Refusal R51: whoever gives a login another title by hand is told what the file's next plan does, and it does that: it
+/// is refused, and what it says to write keeps the login with all who are connected to it.
+#[tokio::test]
+async fn a_login_with_another_title_by_hand_stays_the_files() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let id = login(&api, "Google", &owner).await["id"].clone();
+    let path = format!("{LOGINS}/{}", id.as_str().unwrap());
+    let text = "[outside_logins.Google]\nkind = \"google\"\n";
+    api.have("a.toml", text, json!({}), &owner).await;
+    let said = api
+        .patch(&path, json!({ "title": "Our staff" }), &owner)
+        .await;
+    let warns = said.header("hallkeep-warning");
+    assert!(
+        warns.contains("the next plan of that file is refused"),
+        "{warns}"
+    );
+    said.good();
+
+    for how in [json!({}), json!({ "allow_remove": true })] {
+        let refused = api.plan("a.toml", text, how, &owner).await;
+        let fault = &refused.json()["faults"][0];
+        assert_eq!(fault["code"], "outside_login_renamed", "{}", refused.text);
+        assert_eq!(fault["line"], 1);
+        for part in [
+            "[outside_logins.\"Our staff\"]",
+            "renamed_from = \"Our staff\"",
+        ] {
+            assert!(fault["fix"].as_str().unwrap().contains(part), "{fault}");
+        }
+    }
+    let again = format!("{text}renamed_from = \"Our staff\"\n");
+    api.have("a.toml", &again, json!({ "allow_remove": true }), &owner)
+        .await;
+    assert_eq!(login(&api, "Google", &owner).await["id"], id);
+}

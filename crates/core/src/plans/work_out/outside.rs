@@ -192,6 +192,20 @@ impl Work<'_> {
             self.fault(wanted.spot, &at, Misfit::NoOutsideLogin);
             return None;
         }
+        if (is, before) == (None, None) {
+            let renamed = self.renamed_by_hand(wanted);
+            if !renamed.is_empty() {
+                let marks = renamed.iter().map(|id| Mark::OutsideLogin(*id));
+                // Nothing more is said of them, as if the file named them.
+                self.marks.extend(marks);
+                let there = renamed
+                    .iter()
+                    .filter_map(|id| self.was.outside_logins.get(id));
+                let renamed = there.map(|login| self.was.login_called(login)).collect();
+                self.fault(wanted.spot, &at, Misfit::LoginRenamed(renamed));
+                return None;
+            }
+        }
         let found = self.found(
             &at,
             before.map(|one| one.spot),
@@ -207,6 +221,34 @@ impl Work<'_> {
         self.look_at_login(id, at.clone());
         self.mark(Mark::OutsideLogin(id), wanted.spot, &at);
         Some(found)
+    }
+
+    /// What this file set and names nowhere now, where this entry can be it: of its kind, and at no other server.
+    fn renamed_by_hand(&self, wanted: &WantedOutsideLogin) -> Vec<OutsideLoginId> {
+        let is_called = |called: &LoginCalled, login: &OutsideLoginSettings| match called {
+            LoginCalled::Title(title) => *title == login.title,
+            LoginCalled::Id(id) => *id == login.id,
+        };
+        let is_named = |login: &OutsideLoginSettings| {
+            self.wanted.outside_logins.iter().any(|one| {
+                let before = one.renamed_from.iter().map(|before| &before.is);
+                let mut names = before.chain([&one.called]);
+                names.any(|called| is_called(called, login))
+            })
+        };
+        let can_be = |login: &OutsideLoginSettings| {
+            let says = wanted.issuer.as_ref().map(|issuer| issuer.is.as_str());
+            let is_other =
+                matches!((says, login.kind.issuer()), (Some(says), Some(is)) if says != is);
+            login.kind.as_str() == wanted.kind.is.as_str() && !is_other
+        };
+        let set = self.was.marks.iter().filter_map(|(mark, file)| match mark {
+            Mark::OutsideLogin(id) if self.is_ours(file) => self.was.outside_logins.get(id),
+            _ => None,
+        });
+        set.filter(|login| can_be(login) && !is_named(login))
+            .map(|login| login.id)
+            .collect()
     }
 
     /// The one that is called so, if there is one. None outside when several are.

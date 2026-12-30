@@ -2313,8 +2313,11 @@ fn an_outside_login_that_does_not_fit_is_told_where_it_stands() {
             failure(OutsideLoginFailure::AnotherServer),
         ),
         (
-            format!("[outside_logins.New]\n{}", of("open_id", "")),
-            1,
+            format!(
+                "[outside_logins.Work]\n{0}[outside_logins.New]\n{0}",
+                of("open_id", "")
+            ),
+            3,
             "outside_logins.New.issuer".into(),
             Misfit::NeededForLogin,
         ),
@@ -2367,16 +2370,16 @@ fn the_logins_are_judged_together() {
         faults(&nothing(), &wanted(two)),
         [(6, "outside_logins.B.issuer".into(), same)]
     );
-    // One takes the place of another in one plan.
-    let was = applied(
-        &nothing(),
-        "[outside_logins.A]\nkind = \"saml\"\nissuer = \"urn:one\"\n",
+    // One takes the place of another in one plan, where there is no room for both.
+    let full: String = (0..20)
+        .map(|at| format!("[outside_logins.L{at}]\nkind = \"github\"\n"))
+        .collect();
+    let was = applied(&nothing(), &full);
+    let other = full.replace(
+        "[outside_logins.L19]\nkind = \"github\"",
+        "[outside_logins.Google]\nkind = \"google\"",
     );
-    let is = apply(
-        &was,
-        &removing("[outside_logins.B]\nkind = \"saml\"\nissuer = \"urn:one\"\n"),
-    );
-    assert_eq!(is.outside_logins.len(), 1);
+    assert_eq!(apply(&was, &removing(&other)).outside_logins.len(), 20);
 }
 
 /// What a plan rests on is all that is set, and not when somebody last came by it or tried it.
@@ -2538,4 +2541,82 @@ fn a_file_removes_no_login_that_is_open_to_customers() {
     );
     assert!(!apply(&is, &removing(&off)).outside_logins[&id].on);
     assert!(!apply(&is, &removing("")).outside_logins.contains_key(&id));
+}
+
+/// Refusal R51: somebody gave a login another title by hand, and the file has the one before. The login that people are
+/// connected to is not listed for removal beside an empty one of its name.
+#[test]
+fn a_login_with_another_title_by_hand_is_not_added_again() {
+    let mut is = applied(&nothing(), LOGINS);
+    let (google, work) = (login(&is, "Google"), login(&is, "Work"));
+    let title = |is: &mut Setup, id, title: &str| {
+        is.outside_logins.get_mut(&id).unwrap().title = title.into();
+    };
+    title(&mut is, google, "Staff");
+    let renamed = |all: &[&str]| {
+        Misfit::LoginRenamed(
+            all.iter()
+                .map(|one| LoginCalled::Title((*one).into()))
+                .collect(),
+        )
+    };
+    let told = [(4, "outside_logins.Google".into(), renamed(&["Staff"]))];
+    // Whether it may remove anything or not, and under another name of the file.
+    assert_eq!(faults(&is, &wanted(LOGINS)), told);
+    assert_eq!(faults(&is, &removing(LOGINS)), told);
+    let moved = Wanted {
+        file: "b.toml".into(),
+        takes_over: Some(wanted(LOGINS).file),
+        ..wanted(LOGINS)
+    };
+    assert_eq!(faults(&is, &moved), told);
+
+    // Both things that it says to do keep the login.
+    let kept = login_with("\"Google\"", "\"Staff\"");
+    assert!(plan(&is, &removing(&kept)).tells.is_empty());
+    let back = login_with("\"Google\"]", "\"Google\"]\nrenamed_from = \"Staff\"");
+    assert_eq!(login(&apply(&is, &removing(&back)), "Google"), google);
+    // And the third is for another one: first what was goes.
+    let without = login_with(
+        "[outside_logins.\"Google\"]\nkind = \"google\"\nclient_id = \"one\"\n",
+        "",
+    );
+    let then = apply(&is, &removing(&without));
+    assert_ne!(login(&apply(&then, &removing(LOGINS)), "Google"), google);
+
+    // One that this file did not set is another one, as is one of another kind or at another server.
+    let mark = Mark::OutsideLogin(google);
+    for file in [None, Some("b.toml")] {
+        let mut is = is.clone();
+        is.marks.remove(&mark);
+        is.marks.extend(file.map(|file| (mark, file.to_owned())));
+        assert_eq!(apply(&is, &wanted(LOGINS)).outside_logins.len(), 3);
+    }
+    // Here Google was given its title in the file as well, and so was the other, under which it was not set up.
+    let staff = "[outside_logins.Staff]\nkind = \"google\"\n";
+    for other in [
+        "[outside_logins.Work]\nkind = \"github\"\n",
+        "[outside_logins.New]\nkind = \"open_id\"\nissuer = \"https://other.example.com\"\n",
+    ] {
+        let mut is = is.clone();
+        title(&mut is, work, "Old");
+        let then = apply(&is, &wanted(&format!("{staff}{other}")));
+        assert_eq!(then.outside_logins.len(), 3, "{other}");
+        assert_eq!(then.outside_logins[&work].title, "Old");
+    }
+
+    // Of two nobody but they can say which it was, and none is added either.
+    let two = LOGINS.replace(
+        "[outside_logins.\"Work\"]\n",
+        "[outside_logins.\"Third\"]\nkind = \"google\"\n[outside_logins.\"Work\"]\n",
+    );
+    let mut is = applied(&nothing(), &two);
+    for (was, now) in [("Google", "One"), ("Third", "Two")] {
+        let id = login(&is, was);
+        title(&mut is, id, now);
+    }
+    let told = faults(&is, &wanted(&two));
+    let places: Vec<_> = told.iter().map(|one| one.1.as_str()).collect();
+    assert_eq!(places, ["outside_logins.Google", "outside_logins.Third"]);
+    assert_eq!(told[0].2, renamed(&["One", "Two"]));
 }

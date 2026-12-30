@@ -755,6 +755,19 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             format!("Several outside logins here are called {}, so it does not say which one is meant.", quoted(&title)),
             "Name it by its id in place of the title. \"GET /api/v1/organizations/{organization}/outside-logins\" lists them with their ids.".to_owned(),
         ),
+        Misfit::LoginRenamed(all) => {
+            let called: Vec<_> = all.iter().map(|one| quoted(&one.text())).collect();
+            // Of several it is for them to say which one it was.
+            let one = match called.as_slice() {
+                [one] => one,
+                _ => "\"TITLE\"",
+            };
+            (
+                Code::OutsideLoginRenamed,
+                format!("No outside login has this title. This file set {}, of the same kind, and does not name it any more, so somebody has given it another title. A new one would be another login, to which nobody is connected.", first_of(&called)),
+                format!("To keep the title that it has now, write [outside_logins.{one}] here. To give it this title again, add renamed_from = {one}. If this is another login, take it out here, plan the file with \"allow_remove\" and apply that, and then add it."),
+            )
+        }
         Misfit::LoginTwice => (
             Code::NamedTwice,
             "This outside login is in the file before, by its title or by its id.".to_owned(),
