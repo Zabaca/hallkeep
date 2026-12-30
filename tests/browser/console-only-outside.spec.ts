@@ -2,7 +2,7 @@
 // read above the button, at a phone's width and at a desk's, light and dark, held to the rules.
 
 import type { Page } from "@playwright/test";
-import { beside, held, northwind } from "./console.ts";
+import { beside, held, northwind, pressedAsSoonAs } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 async function shown(page: Page, name: string) {
@@ -119,9 +119,8 @@ test("everybody comes through the outside login, but for the owners who are name
     if (one.method() === "PATCH") sent += 1;
   });
   await save.click();
-  await expect(page5).toContainText("It was changed since you read it.");
+  await pressedAsSoonAs(page, "It was changed since you read it.", "Save who gets in without it");
   await expect(sam).toBeChecked();
-  await save.click();
   expect(sent).toBe(1);
   await page.waitForTimeout(700);
   await save.click();
