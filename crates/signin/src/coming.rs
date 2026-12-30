@@ -97,6 +97,11 @@ impl Going {
     fn another_way(&self, here: &Here) -> String {
         here.link(&self.asked.at(SIGN_IN))
     }
+
+    /// Whether they were on the way to an app that asks for a new sign-in.
+    pub fn asks_anew(&self) -> bool {
+        self.asked.asks_anew().is_some()
+    }
 }
 
 pub fn way_to(login: OutsideLoginId) -> String {
