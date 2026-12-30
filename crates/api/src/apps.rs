@@ -781,13 +781,20 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 /// has another id there by now. `app` where the answer is about several.
 pub(crate) fn ids_missing(app: Option<&str>, ids: IdsMissing) -> Note {
     let app = app.map_or_else(|| "this app".to_owned(), named);
+    let none = match ids.missing {
+        0 => String::new(),
+        missing => {
+            format!(
+                " No id is kept for {missing}, and it would take each of these for somebody new."
+            )
+        }
+    };
     Note::new(
         "ids_missing",
         format!(
-            "Of {} from another login server and can open {app}, it would know {} again. No id is kept for {}, whom it would take for somebody new.{}",
+            "Of {} from another login server and can open {app}, it would know {} again.{none}{}",
             count(ids.of, "person who came", "people who came"),
             ids.known(),
-            ids.missing,
             told(ids),
         ),
         "If the app was there, do not switch it, and let nobody open it from here, before \"hallkeep import authentik check\" says yes: it names them, with what to do for each. If it never was there, there is nothing to keep.",

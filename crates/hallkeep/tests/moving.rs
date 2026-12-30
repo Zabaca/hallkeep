@@ -1465,12 +1465,13 @@ async fn a_name_that_an_app_was_told_stays_and_is_put_right_there() {
     let (exit, said, _) = there.tries_elsewhere(&key, &secret);
     assert_eq!(exit, 0, "{said}");
     assert!(
-        said.contains("Of 2 people who came") && said.contains("no id is kept for 1 by which"),
+        said.contains("Of 2 people who came")
+            && said.contains("it would know 1 again. No id is kept for 1"),
         "{said}"
     );
     there.brings(&id, "");
     let (_, said, _) = there.tries_elsewhere(&key, &secret);
-    assert!(!said.contains("no id is kept"), "{said}");
+    assert!(!said.contains("came from another login"), "{said}");
 
     let told = "UPDATE app_person_ids SET told_at = now();
         INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
