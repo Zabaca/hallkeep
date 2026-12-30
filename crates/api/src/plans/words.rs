@@ -801,14 +801,14 @@ pub fn of_fault(fault: PlanFault) -> Fault {
         Misfit::LoginRenamed(all) => {
             let called: Vec<_> = all.iter().map(|one| quoted(&one.text())).collect();
             // Of several it is for them to say which one it was.
-            let one = match called.as_slice() {
-                [one] => one,
-                _ => "\"TITLE\"",
+            let (one, that_one, both) = match called.as_slice() {
+                [one] => (one.as_str(), "that one", "both"),
+                _ => ("\"TITLE\"", "each of those", "all"),
             };
             (
                 Code::OutsideLoginRenamed,
-                format!("No outside login has this title. This file set {}, of the same kind, and does not name it any more, so somebody has given it another title. A new one would be another login, to which nobody is connected.", first_of(&called)),
-                format!("To keep the title that it has now, write [outside_logins.{one}] here. To give it this title again, add renamed_from = {one}. If this is another login, take it out here, plan the file with \"allow_remove\" and apply that, and then add it."),
+                format!("No outside login has this title. This file set {}, of the same kind, and does not name it any more: somebody gave it another title, or it was left out of the file. A new one would be another login, to which nobody is connected.", first_of(&called)),
+                format!("To keep the title that it has now, write [outside_logins.{one}] here. To give it this title again, add renamed_from = {one}. If this is another login, name {that_one} here too, [outside_logins.{one}], and {both} stay. Only to have {that_one} removed, with everybody's connection to it, take this one out, plan the file with \"allow_remove\", apply that, and then add it."),
             )
         }
         Misfit::LoginTwice => (

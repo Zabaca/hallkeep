@@ -2181,3 +2181,56 @@ async fn what_is_renamed_by_hand_is_new_to_the_file() {
         change(now, json!({ "name": before })).await;
     }
 }
+
+/// Refusal R51: a login was left out of a file and stayed, and another one of its kind is added. Nobody gave it another
+/// title, so the refusal does not say that somebody did, and what it says to write keeps both and who is connected. After
+/// `let_go` the file has nothing more to say of it.
+#[tokio::test]
+async fn a_login_that_was_left_out_stays_beside_a_new_one() {
+    let google = "[outside_logins.\"Google\"]\nkind = \"google\"\n";
+    let partners = "[outside_logins.Partners]\nkind = \"google\"\n";
+    let may = json!({ "allow_remove": true });
+    for lets_go in [false, true] {
+        let api = Api::start().await;
+        let owner = api.owner().await;
+        let id = login(&api, "Google", &owner).await["id"].clone();
+        let connected = async || {
+            let id = id.as_str().unwrap();
+            let count =
+                format!("SELECT count(*)::text FROM outside_people WHERE login_id = '{id}'");
+            api.fixture.database.value(&count).await
+        };
+        let before = connected().await;
+        assert_ne!(before, "0");
+        api.have("a.toml", google, json!({}), &owner).await;
+        let left_out = json!({ "let_go": lets_go });
+        api.have("a.toml", "[groups.one]\n", left_out, &owner).await;
+
+        let mut text = format!("[groups.one]\n{partners}");
+        if !lets_go {
+            let refused = api.plan("a.toml", &text, may.clone(), &owner).await;
+            let fault = &refused.json()["faults"][0];
+            assert_eq!(fault["code"], "outside_login_renamed", "{}", refused.text);
+            let detail = fault["detail"].as_str().unwrap();
+            assert!(
+                detail.contains("or it was left out of the file"),
+                "{detail}"
+            );
+            let fix = fault["fix"].as_str().unwrap();
+            let both = "name that one here too, [outside_logins.\"Google\"], and both stay";
+            assert!(fix.contains(both), "{fix}");
+            // Removing it comes last, with what goes with it.
+            let removes = fix.find("allow_remove").unwrap();
+            assert!(fix.find(both).unwrap() < removes, "{fix}");
+            assert!(
+                fix[..removes].contains("everybody's connection to it"),
+                "{fix}"
+            );
+            text.push_str(google);
+        }
+        api.have("a.toml", &text, may.clone(), &owner).await;
+        assert_eq!(login(&api, "Google", &owner).await["id"], id);
+        assert_ne!(login(&api, "Partners", &owner).await["id"], id);
+        assert_eq!(connected().await, before);
+    }
+}

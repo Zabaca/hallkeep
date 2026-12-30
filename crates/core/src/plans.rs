@@ -1384,7 +1384,7 @@ pub enum Misfit {
     /// Several outside logins here are called so.
     SeveralLogins(String),
     /// There is none with this title, and this file set these, of the same kind, which it does not name now: somebody
-    /// gave one another title. A new one would be empty, and whoever is connected would lose the old one.
+    /// gave one another title, or it was left out. Which of them it was is for people to say.
     LoginRenamed(Vec<LoginCalled>),
     /// The file has this outside login before, by its title or by its id.
     LoginTwice,

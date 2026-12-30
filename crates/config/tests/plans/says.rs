@@ -2747,3 +2747,23 @@ fn a_login_with_another_title_by_hand_is_not_added_again() {
     assert_eq!(places, ["outside_logins.Google", "outside_logins.Third"]);
     assert_eq!(told[0].2, renamed(&["One", "Two"]));
 }
+
+/// A file that gives one login another title names it by that, so another one of its kind can come in the same plan.
+#[test]
+fn a_login_is_renamed_beside_a_new_one_of_its_kind() {
+    let is = applied(&nothing(), LOGINS);
+    let google = login(&is, "Google");
+    let title = "[outside_logins.\"Google\"]\n";
+    for (now, before) in [
+        ("Staff", "Google".to_owned()),
+        ("Staff", google.to_string()),
+    ] {
+        let both = format!(
+            "[outside_logins.Partners]\nkind = \"google\"\n[outside_logins.{now}]\nrenamed_from = \"{before}\"\n"
+        );
+        let then = apply(&is, &removing(&login_with(title, &both)));
+        assert_eq!(then.outside_logins.len(), 3);
+        assert_eq!(login(&then, now), google);
+        assert_ne!(login(&then, "Partners"), google);
+    }
+}
