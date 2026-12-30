@@ -1001,7 +1001,13 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             &["You are signed in as", "Sign in as someone else"],
         );
         let body = page_at(&mut through_outside, from).await;
-        has(&body, &[ONCE_MORE, BY_PASSWORD, "I cannot get in"], &told);
+        // With no app on the way, the page asks for something of their own.
+        let says = if from == GO {
+            "That does not count for this: sign in by something of your own."
+        } else {
+            ONCE_MORE
+        };
+        has(&body, &[says, BY_PASSWORD, "I cannot get in"], &told);
         has(&halves(&body).0, &["Use your passkey"], &[BY_PASSWORD]);
     }
 

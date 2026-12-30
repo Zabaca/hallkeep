@@ -702,8 +702,11 @@ impl Tx<AsPerson> {
         proven: Proven,
         now: OffsetDateTime,
     ) -> Result<ProofRow> {
-        let mut proof = ProofRow::new(proven, now);
-        proof.is_anew = shown.is_anew;
+        // An answer can lie in its tab for minutes, and an app that asked meanwhile is not to be told that they signed
+        // in since.
+        let at = shown.anew_at.map_or(now, |at| at.min(now));
+        let mut proof = ProofRow::new(proven, at);
+        proof.is_anew = shown.anew_at.is_some();
         if let Some(passkey) = &shown.passkey {
             proof.passkey = sqlx::query_scalar(
                 "SELECT id FROM passkeys WHERE person_id = $1 AND credential_id = $2

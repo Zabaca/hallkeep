@@ -666,7 +666,7 @@ impl From<NotAllowed> for Problem {
                 Code::LastOwner,
                 "This is the last owner who counts as able to sign in by the organization's rules, and there is always one.",
                 format!(
-                    "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey. {AN_OWNER_CAN_SAY_SO}"
+                    "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey. Where everybody comes through the outside login, it has to be an owner who is named in these rules and has a passkey. {AN_OWNER_CAN_SAY_SO}"
                 ),
             ),
             NotAllowed::OwnRecovery => Self::new(

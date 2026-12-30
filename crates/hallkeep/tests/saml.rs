@@ -937,6 +937,11 @@ async fn an_outside_login_is_a_new_sign_in_where_its_server_says_so() {
     let anew = "UPDATE session_proofs SET is_anew = true WHERE method = 'outside_login'";
     server.database.run(anew).await;
     app.answer(&browser.get(&begun[0].0).await);
+    // An app that asks after they signed in there asks for another.
+    let asks = app.asking("ForceAuthn=\"true\"", "");
+    let later = browser.get(&asks).await.onward();
+    let back = later.replace("/sign-in", "/saml/continue");
+    assert_eq!(browser.get(&back).await.onward(), later);
     server.came_by_anothers().await;
     assert_eq!(browser.get(&begun[1].0).await.onward(), begun[1].1);
 }

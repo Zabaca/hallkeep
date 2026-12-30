@@ -1868,6 +1868,11 @@ async fn an_outside_login_is_no_sign_in_from_just_now() {
     server.database.run(anew).await;
     app.code(&browser.get(&back).await);
     app.code(&browser.get(&quiet).await);
+    // An app that asks after they signed in there asks for another.
+    let later = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let later = later.onward();
+    let back = later.replace("/sign-in", "/oauth/continue");
+    assert_eq!(browser.get(&back).await.onward(), later);
     // Whoever runs another organization's server says it for that one alone.
     server.came_by_anothers().await;
     let page = browser.get(&quiet).await;

@@ -136,9 +136,10 @@ impl Tx<AsPerson> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Changed, Decision, Failure, Means, MeansChange, Method, Missing, NotAllowed, Organizations,
-        OutsideLogins, Proven, Reason, Role, RulesChange, SessionId, Sessions, SignedInBy, Through,
-        decide_access, decide_fully_signed_in, decide_inside,
+        Changed, Decision, Failure, JustShown, LeaveDates, Means, MeansChange, MeansVersion,
+        Method, Missing, NotAllowed, Organizations, OutsideLogins, Proven, Reason, Role,
+        RulesChange, SessionId, Sessions, SignedInBy, Through, decide_access,
+        decide_fully_signed_in, decide_inside,
     };
 
     use super::*;
@@ -187,10 +188,16 @@ mod tests {
             let both = [*one.as_bytes(), *other.as_bytes()].concat();
             <[u8; 32]>::try_from(both).unwrap()
         };
-        let session = store.start_session(member.person, by[0], hash(), now());
+        let version = format!(
+            "SELECT means_version FROM people WHERE id = '{}'",
+            member.person.as_uuid()
+        );
+        let version = fixture.database.value(version).await.parse().unwrap();
+        let shown = |by| JustShown::new(by, MeansVersion::from_i64(version));
+        let session = store.start_session(member.person, shown(by[0]), hash(), now());
         let mut session = session.await.unwrap().unwrap();
         for more in &by[1..] {
-            let proven = Proven::SignIn(*more);
+            let proven = shown(*more).map(Proven::SignIn);
             let more = store.step_up(member.person, session, proven, hash(), now());
             session = more.await.unwrap().unwrap();
         }
@@ -434,6 +441,15 @@ mod tests {
         };
         assert_eq!(taken().await, last);
         assert_eq!(end_membership(store, &operator, me).await, last);
+        // Whoever does it may be an owner who is here, by the login: that is not one who gets in without it.
+        let by_login = [SignedInBy::OutsideLogin(a.outside)];
+        let another = inside(&fixture, a, &a.shared, &by_login).await;
+        let role = store.take_role(&another, me, Role::Owner).await;
+        assert_eq!(role.map(drop), last);
+        assert_eq!(end_membership(store, &another, me).await, last);
+        let date = now() + time::Duration::DAY;
+        let date = store.set_leave_date(&another, me, date).await;
+        assert_eq!(date.map(drop), last);
         // Nor does their last passkey go, though a password and a second step open another organization of theirs, and
         // another owner has a passkey.
         let elsewhere = format!(
@@ -461,9 +477,21 @@ mod tests {
             fixture.database.until_one_sleeps().await;
             removes(&a.shared).await
         };
-        let (first, second) = tokio::join!(removes(&a.admin), second);
+        // The other's role and membership wait for it too.
+        let other = a.shared.membership;
+        let role = async {
+            fixture.database.until_one_sleeps().await;
+            store.take_role(&operator, other, Role::Owner).await
+        };
+        let end = async {
+            fixture.database.until_one_sleeps().await;
+            end_membership(store, &operator, other).await
+        };
+        let (first, second, role, end) = tokio::join!(removes(&a.admin), second, role, end);
         assert!(matches!(first, Changed::Done(_)), "{first:?}");
         assert_eq!(second, Changed::LastNamedOwner);
+        assert_eq!(role.map(drop), last);
+        assert_eq!(end, last);
         fixture.database.run("DROP FUNCTION slow() CASCADE").await;
         let gone = format!(
             "SELECT count(DISTINCT person_id) FROM passkeys WHERE person_id IN ('{}', '{}')",
@@ -471,6 +499,11 @@ mod tests {
             a.shared.person.as_uuid()
         );
         assert_eq!(fixture.database.value(gone).await, "1");
+        // Whoever has none left does not take away the one who has, though they are named themselves.
+        let first = inside(&fixture, a, &a.admin, &by_login).await;
+        let role = store.take_role(&first, other, Role::Owner).await;
+        assert_eq!(role.map(drop), last);
+        assert_eq!(end_membership(store, &first, other).await, last);
         let again = format!(
             "DELETE FROM passkeys WHERE person_id = '{0}';
             INSERT INTO passkeys (id, person_id, credential_id, credential, passkey_domain, name)
