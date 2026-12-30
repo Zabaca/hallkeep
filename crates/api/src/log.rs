@@ -10,11 +10,11 @@ use futures_util::stream;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
-    NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount,
-    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp, day_and_time,
-    decide_inside, host_in,
+    Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId,
+    Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page,
+    Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS,
+    SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp,
+    day_and_time, decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1381,8 +1381,11 @@ pub fn did(event: &Event) -> String {
             why,
             brought_by_browser,
         } => {
-            let fault = hallkeep_outside::Fault::named(why);
-            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let says = match why.strip_prefix(FAULT_BY_SAML) {
+                Some(why) => hallkeep_saml::outside::Fault::named(why).map(|fault| fault.to_string()),
+                None => hallkeep_outside::Fault::named(why).map(|fault| fault.to_string()),
+            };
+            let why = says.unwrap_or_else(|| why.clone());
             let login = &login.name;
             if *brought_by_browser {
                 format!(
@@ -2157,6 +2160,35 @@ mod tests {
     use hallkeep_core::{AgentId, SamlNameHeld};
 
     use super::*;
+
+    /// Two crates have a fault of this name, and each says something else.
+    #[test]
+    fn why_nobody_came_in_is_told_in_the_words_of_the_way_they_came() {
+        let told = |why: &str| {
+            let login =
+                json!({ "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "name": "Northwind" });
+            let details = json!({ "login": login, "why": why });
+            did(&event("outside_login_failed", &details).unwrap())
+        };
+        for (why, says) in [
+            (
+                "saml_not_signed",
+                "The answer is not signed as Hallkeep needs it",
+            ),
+            ("saml_too_old-437", "The answer counted until 7 minutes ago"),
+            (
+                "not_signed",
+                &hallkeep_outside::Fault::NotSigned.to_string(),
+            ),
+            // Of a later version.
+            ("saml_of_a_later_version", "saml_of_a_later_version"),
+            ("another_of_a_later_version", "another_of_a_later_version"),
+        ] {
+            let told = told(why);
+            let begins = format!("could not come in by the outside login Northwind. {says}");
+            assert!(told.starts_with(&begins), "{told}");
+        }
+    }
 
     /// What was written down before the log had whom it is about, or by a later version, is still told.
     #[test]

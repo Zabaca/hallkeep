@@ -373,7 +373,7 @@ async fn may_join<S: Storage>(
     app.may_try(attempt).await?;
     let by = joins_by(app, is, code).await?;
     let now = OffsetDateTime::now_utc();
-    let account = is.came.account();
+    let account = is.came.account(&is.way);
     let may = app
         .storage
         .may_join_by_account(&is.unknown, &account, by, now);
@@ -480,7 +480,7 @@ async fn joins<S: Storage>(
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
     };
     let person = PersonId::new();
-    let account = is.came.account();
+    let account = is.came.account(&is.way);
     let new = NewByAccount {
         person,
         name: name.clone(),

@@ -1422,6 +1422,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-look",
  "hallkeep-outside",
+ "hallkeep-saml",
  "hallkeep-sign-up",
  "serde",
  "serde_json",

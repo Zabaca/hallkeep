@@ -141,7 +141,7 @@ Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, ch
 
 ## Result of 45e-1, the try
 
-Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to their own server and comes back, and is shown who came, what kind of name, which certificate signed and which others never did. Nobody is signed in, connected or let in by it, and nobody can sign in by such a login yet: that is 45e-2.
+Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to their own server and comes back, and is shown who came, what kind of name, which certificate signed and which others never did. Nobody is signed in, connected or let in by it.
 
 | What 45e-2 and 45g have to know | |
 |---|---|
@@ -155,11 +155,43 @@ Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to 
 
 - **A try is taken out and its assertion written down in one transaction,** and that it was tried in the next. If the program ends in between, somebody tries once more.
 - **The time of the post is kept to the second,** and both readings use that same time, so the clock alone never makes the second one say something else than the first.
-- **Why an answer was refused is told only while something waits at the login,** and only to somebody who may try it. Everybody else, and an admin afterwards, reads that the sign-in is over.
 - **A certificate that a change names by its fingerprint and that somebody took away meanwhile** refuses the change as too old, and does not come back by it.
 - **An issuer with `{` in it is refused:** it is the one from a file for everybody, with a place to fill in.
 
-**Not done, or not checked:** the memory of two readings in a container of 256 MB, which 45e-2 measures, when strangers can make somebody wait. No real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+
+## Result of 45e-2, the sign-in
+
+Built 2026-12-29. Whoever goes on with a login by SAML comes back signed in for that one organization, connects an account, or reads what came of it, on 44's pages. Such a login still cannot be turned on but by SQL.
+
+| What 45f to 45i have to know | |
+|---|---|
+| One walk from "who came" on | `coming::came_in` takes an account and what is known of it, whichever way the server speaks. `coming::not_in` says why nobody came in, `FaultOf` of which kind the fault is |
+| An account | Has `by_saml` as a part of who it is, so a server that speaks both ways can call two people the same |
+| In the audit log | A fault by SAML has `saml_` before its name, since the crates `outside` and `saml` call some of theirs the same. `api` uses `hallkeep-saml` to tell it in words |
+| In the store | `begin_saml_sign_in`, `saml_begun` (read only). `saml_waits` and `keep_saml_answer` take a sign-in only while its login stands as it did when it was begun |
+
+**Decided here**
+
+- **Why an answer was refused is told in the browser that set off with its request, to whoever set off, and to nobody else.** Anybody can post an answer that is refused, and send an admin the address that says why; "turn encryption off" would then be a stranger's word on our page. The reason goes sealed in the address, for ten minutes, with the request that the answer named. An answer that names none is told only of the faults that ask for no change here: it cannot be read, or its times are wrong. Everybody else reads "One more step", where the login is on.
+- **So where they were going is known again after a refusal,** other than section 1 says. Only of an answer that names no request is it lost.
+- **An assertion is remembered for ten minutes at the least,** also when it counts for less: another answer with it can be kept already, and its browser can come back as late as the request waits.
+- **A name of more than 255 bytes is refused** by the crate, before the store would.
+- **A sign-in by SAML takes three of what a network may begin** (leaving, the answer, the way back or the refusal), where one by OpenID Connect takes one. Kept: a network has 1,000 at once and five more each second.
+
+**Somebody new,** 44's part 3, goes the same way by SAML: tried with an invitation. With digits and "everybody" it was not tried by SAML; it is the same code from the account on.
+
+**Measured, in a release build,** with answers of 192 KB that take the longest to refuse:
+
+| | |
+|---|---|
+| An honest answer beside 0, 1, 4, 20 and 60 networks that post three at a time without end, on a Mac | at most 38, 172, 51, 164 and 503 ms; none of 25 was told to come again |
+| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted |
+| One such answer | 18 ms of a processor, the worst kind |
+
+Each network has one place in the line, so the wait grows with the networks: 3 seconds, after which somebody is told that many are signing in, would take some 350 of them at that speed.
+
+**Not done, or not checked:** no real server and no real browser; that is 45f's. Memory while passwords are checked too was not measured. Whether networks of IPv6, of which one machine can have many, need a tighter limit was not looked at.
 
 ## On paper (2026-12-29), agreed
 

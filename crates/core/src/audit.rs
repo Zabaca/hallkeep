@@ -928,7 +928,7 @@ pub enum Event {
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
     OutsideLoginFailed {
         login: Named<OutsideLoginId>,
-        /// The name of the fault in the crate for outside logins.
+        /// As [`NobodyCame::fault`](crate::NobodyCame) has it.
         why: String,
         /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
