@@ -105,7 +105,8 @@ pub fn field(body: &str, name: &str) -> String {
 pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &str) -> Page {
     let mut form = format!("form={}", field(body, "form"));
     if button == "connect" {
-        form += &format!("&session={}", field(body, "session"));
+        let [session, place] = ["session", "place"].map(|name| field(body, name));
+        form += &format!("&session={session}&place={place}");
     }
     all.asks(browser, &format!("{at}/{button}"), Some(form))
         .await

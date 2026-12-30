@@ -50,7 +50,7 @@ async fn sends(all: &All, browser: &Browser, at: &str, address: &str) -> Page {
 }
 
 /// What the letter says.
-async fn digits(all: &All, code: &str) -> String {
+pub async fn digits(all: &All, code: &str) -> String {
     let sealed = format!("SELECT encode(sealed, 'hex') FROM email_codes WHERE id = '{code}'");
     let sealed = all.fixture.database.value(sealed).await;
     let sealed = (0..sealed.len())

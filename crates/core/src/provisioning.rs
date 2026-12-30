@@ -15,11 +15,14 @@ use uuid::Uuid;
 
 use crate::manage::Setter;
 use crate::saml::words;
-use crate::{Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId, Ref, Storage};
+use crate::{
+    Acting, AppId, Change, MayTry, MembershipId, Mention, OrganizationId, Ref, Role, Storage,
+};
 
 mod answers;
 mod deletions;
 mod everybody;
+mod not_theirs;
 mod previews;
 mod settling;
 mod setup;
@@ -27,6 +30,7 @@ mod setup;
 pub use answers::{ANSWERED_AT_ONCE, AccountShown, AsksPeople, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
+pub use not_theirs::{NotTheirs, points_to};
 pub use previews::{
     AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
     ToRead, UnderWay,
@@ -192,6 +196,8 @@ mod field {
     pub const PUTS_RIGHT: &str = "provisioning.puts_right";
     pub const OWN_WORKSPACE: &str = "provisioning.own_workspace";
     pub const CLOSES: &str = "provisioning.closes";
+    /// The same in an app where accounts are deleted.
+    pub const DELETES: &str = "provisioning.deletes";
     pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
     pub const KEEPS_USER_NAME: &str = "provisioning.keeps_user_name";
     pub const FINDS_BY_EXTERNAL_ID: &str = "provisioning.finds_by_external_id";
@@ -395,7 +401,7 @@ pub fn forgotten(known: u32) -> Option<Change> {
 
 /// How it is written down that somebody has said that the workspace at an app is the organization's alone, by which so many
 /// accounts are closed that waited for nothing else, or that nobody says so any more.
-pub fn whose_workspace(closes: Option<u32>) -> Vec<Change> {
+pub fn whose_workspace(closes: Option<u32>, closing: Closing) -> Vec<Change> {
     let is_own = closes.is_some();
     let mut changes = vec![Change {
         field: field::OWN_WORKSPACE.to_owned(),
@@ -403,10 +409,16 @@ pub fn whose_workspace(closes: Option<u32>) -> Vec<Change> {
         to: is_own.to_string(),
     }];
     let closes = closes.filter(|many| *many > 0);
-    changes.extend(closes.map(|many| Change {
-        field: field::CLOSES.to_owned(),
-        from: "0".to_owned(),
-        to: many.to_string(),
+    changes.extend(closes.map(|many| {
+        Change {
+            field: match closing {
+                Closing::Deactivate => field::CLOSES,
+                Closing::Delete => field::DELETES,
+            }
+            .to_owned(),
+            from: "0".to_owned(),
+            to: many.to_string(),
+        }
     }));
     changes
 }
@@ -478,8 +490,14 @@ pub struct ProvisionedApp {
     pub forgotten: u32,
     /// [`OwnConnection::own_workspace`].
     pub own_workspace: bool,
-    /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them.
+    /// [`OwnConnection::said_by_owner`].
+    pub said_by_owner: bool,
+    /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them. Once
+    /// somebody has who is no owner, those are the ones of owners.
     pub closed_when_said: u32,
+    /// How many accounts of owners wait for that. For them only an owner's word counts, so they wait on after anybody
+    /// else's.
+    pub of_owners: u32,
 }
 
 /// The connection with what it takes to be let in, for whatever asks the app.
@@ -498,6 +516,20 @@ pub struct OwnConnection {
     /// then whoever loses the app is asked about ([`StillUsed::Perhaps`]). It is of this address and this token: with
     /// another one nobody has said so.
     pub own_workspace: bool,
+    /// Whether an owner has said it. Anybody else's word goes for no account of an owner, about which a person is asked still.
+    pub said_by_owner: bool,
+}
+
+impl ProvisionedApp {
+    /// How many are closed when somebody with this role says whose the workspace is.
+    pub fn closed_by_word_of(&self, role: Role) -> u32 {
+        let of_others = if role.reaches(Role::Owner) {
+            0
+        } else {
+            self.of_owners
+        };
+        self.closed_when_said.saturating_sub(of_others)
+    }
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.
@@ -511,6 +543,8 @@ pub struct KnownAccount {
     pub known_as: Vec<String>,
     /// The id from somewhere else that is in it, where a person said yes to that.
     pub other_id: Option<String>,
+    /// Accounts of which somebody has said that they are not theirs.
+    pub not_theirs: Vec<NotTheirs>,
 }
 
 impl fmt::Debug for KnownAccount {
@@ -706,6 +740,7 @@ mod tests {
             id: Some("robin@example.com".to_owned()),
             known_as: vec!["robin@example.com".to_owned()],
             other_id: Some("robin".to_owned()),
+            not_theirs: Vec::new(),
         };
         assert!(!format!("{known:?}").contains("robin"));
     }

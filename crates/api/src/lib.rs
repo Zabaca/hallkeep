@@ -22,10 +22,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, AsksPeople, Previews, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Domains,
-    DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks,
-    Mailing, Management, Means, Organizations, OutsideLogins, Plans, Postbox, ReadsRecords,
-    SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, Answers, Approvals, Arrivals, Asking, CustomerLogins, Customers, Departures,
+    Domains, DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage,
+    LeaveDates, Looks, Mailing, Management, Means, Organizations, OutsideLogins, Plans, Postbox,
+    ReadsRecords, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -95,6 +95,7 @@ pub trait Storage:
     + Organizations
     + SignUps
     + Customers
+    + CustomerLogins
     + Domains
     + FrontChecks
     + Looks
@@ -130,6 +131,7 @@ impl<S> Storage for S where
         + Organizations
         + SignUps
         + Customers
+        + CustomerLogins
         + Domains
         + FrontChecks
         + Looks

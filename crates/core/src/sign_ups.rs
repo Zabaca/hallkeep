@@ -10,13 +10,15 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
     Acting, AppId, Change, FullySignedIn, Look, MeansVersion, Mention, NewCustomer, OrganizationId,
-    PersonId, Ref, Role, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage, title,
+    PersonId, Ref, Role, RoleId, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage,
+    title,
 };
 
 /// So many domains an app can name.
@@ -47,13 +49,53 @@ pub struct SignUpRules {
     pub own: bool,
 }
 
+/// So many roles of an app are named where somebody reads what whoever signs up can give themselves.
+pub const MOST_ROLES_TOLD: usize = 10;
+
+/// The roles that an app has. Whoever makes an organization of their own by signing up to it owns that one, and can
+/// give themselves each of them there, also one that is meant for the people of whoever made the app.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolesToTake {
+    /// The first that were added.
+    pub first: Vec<Mention<RoleId>>,
+    pub more: usize,
+}
+
+impl RolesToTake {
+    /// The same of all that an app has, in this order.
+    pub fn of(mut all: Vec<Mention<RoleId>>) -> Self {
+        let more = all.len().saturating_sub(MOST_ROLES_TOLD);
+        all.truncate(MOST_ROLES_TOLD);
+        Self { first: all, more }
+    }
+
+    /// What people read of them.
+    pub fn told(&self) -> RolesTold {
+        RolesTold {
+            titles: self.first.iter().map(|role| role.title.clone()).collect(),
+            more: self.more,
+        }
+    }
+}
+
+/// The titles of the first of them, and how many more there are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolesTold {
+    pub titles: Vec<String>,
+    pub more: usize,
+}
+
 /// Why sign-up is not set as it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignUpFailure {
     /// Each would make an organization of their own, and nobody has said that the app keeps its customers apart. The
     /// app knows a person by the same id in all of them. So one that does not look at the organization gives
-    /// whoever was ended at one customer back what they had, once they have made another.
-    HasToKeepApart,
+    /// whoever was ended at one customer back what they had, once they have made another. With the
+    /// roles that there are for the taking.
+    HasToKeepApart(Box<(Mention<AppId>, RolesToTake)>),
+    /// Each does so already, and now somebody says that the app does not keep its customers apart. It goes on until it
+    /// is turned off, so they are not told that all is well.
+    DoesNotKeepApart,
     /// Each would make an organization of their own and wait there for a yes, which nobody but they could give.
     NobodySaysYes,
     /// The organization that the app belongs to was made by somebody who signed up, or by such an organization. Whoever
@@ -109,26 +151,41 @@ pub struct SignUpRulesChange {
     pub own: Option<bool>,
     /// The word of whoever sets it that the app keeps its customers apart, by the organization that it is told with
     /// each person. It is needed each time that `own` begins to hold.
-    pub keeps_apart: bool,
+    pub keeps_apart: Option<bool>,
     /// Of the app, as whoever says this has read it. With another one nothing is changed.
     pub version: Option<i64>,
 }
 
 impl SignUpRulesChange {
+    /// What comes of these with it.
+    pub fn rules(&self, was: &SignUpRules) -> SignUpRules {
+        let domains = self.domains.as_ref().unwrap_or(&was.domains);
+        SignUpRules {
+            domains: domains.clone(),
+            waits: self.waits.unwrap_or(was.waits),
+            own: self.own.unwrap_or(was.own),
+        }
+    }
+
+    /// Whether each makes an organization of their own by it, and nobody has said that the app keeps its customers
+    /// apart. A file can set that while nobody can sign up, and says it then already: it goes on for whoever turns it on.
+    pub fn lacks_word(&self, was: &SignUpRules, was_on: bool, is_on: bool) -> bool {
+        let holds_already = was.own && (was_on || !is_on);
+        self.rules(was).own && !holds_already && self.keeps_apart != Some(true)
+    }
+
     /// What holds from then on, of an app that is set like this.
     pub fn of(&self, set: &SignUpSet) -> Result<SignUpRules, SignUpFailure> {
-        let domains = self.domains.as_ref().unwrap_or(&set.rules.domains);
-        let rules = SignUpRules {
-            domains: domains.clone(),
-            waits: self.waits.unwrap_or(set.rules.waits),
-            own: self.own.unwrap_or(set.rules.own),
-        };
-        let holds_already = set.rules.own && set.on_since.is_some();
+        let rules = self.rules(&set.rules);
         if rules.own && self.waits == Some(true) {
             return Err(SignUpFailure::NobodySaysYes);
         }
-        if rules.own && !holds_already && !self.keeps_apart {
-            return Err(SignUpFailure::HasToKeepApart);
+        if self.lacks_word(&set.rules, set.on_since.is_some(), true) {
+            let of = (set.app.clone(), set.roles.clone());
+            return Err(SignUpFailure::HasToKeepApart(Box::new(of)));
+        }
+        if rules.own && self.keeps_apart == Some(false) {
+            return Err(SignUpFailure::DoesNotKeepApart);
         }
         Ok(rules)
     }
@@ -209,6 +266,8 @@ pub struct SignUpSet {
     pub into: Option<Mention<OrganizationId>>,
     /// These stay as well.
     pub rules: SignUpRules,
+    /// Those of the app.
+    pub roles: RolesToTake,
     /// How many have signed up there and wait for a yes, also when nobody new does.
     pub waiting: u64,
     /// The app's, which goes up with each change of this as well.
@@ -470,7 +529,17 @@ mod tests {
     /// said before it was turned off.
     #[test]
     fn nobody_makes_a_customer_of_their_own_of_an_app_that_mixes_them_up() {
-        use SignUpFailure::{HasToKeepApart, NobodySaysYes};
+        use SignUpFailure::{DoesNotKeepApart, NobodySaysYes};
+        let roles = RolesToTake {
+            first: Vec::new(),
+            more: 3,
+        };
+        let app = wiki();
+        let needs_it = || {
+            let of = (app.clone(), roles.clone());
+            Err(SignUpFailure::HasToKeepApart(Box::new(of)))
+        };
+        let (yes, no) = (Some(true), Some(false));
         let one = || rules(&["a.example"], false);
         let said = |own, keeps_apart| SignUpRulesChange {
             own,
@@ -478,31 +547,40 @@ mod tests {
             ..SignUpRulesChange::default()
         };
         for (is_on, is, change, comes) in [
-            (false, one(), said(Some(true), false), Err(HasToKeepApart)),
-            (true, one(), said(Some(true), false), Err(HasToKeepApart)),
-            (false, one(), said(Some(true), true), Ok(own(one()))),
-            (true, one(), said(Some(true), true), Ok(own(one()))),
-            (true, own(one()), said(None, false), Ok(own(one()))),
-            (true, own(one()), said(Some(true), false), Ok(own(one()))),
-            (false, own(one()), said(None, false), Err(HasToKeepApart)),
-            (false, own(one()), said(None, true), Ok(own(one()))),
-            (true, own(one()), said(Some(false), false), Ok(one())),
+            (false, one(), said(yes, None), needs_it()),
+            (true, one(), said(yes, None), needs_it()),
+            (false, one(), said(yes, yes), Ok(own(one()))),
+            (true, one(), said(yes, yes), Ok(own(one()))),
+            (true, own(one()), said(None, None), Ok(own(one()))),
+            (true, own(one()), said(yes, None), Ok(own(one()))),
+            (false, own(one()), said(None, None), needs_it()),
+            (false, own(one()), said(None, yes), Ok(own(one()))),
+            (true, own(one()), said(no, None), Ok(one())),
+            // Whoever says that it does not is told how it is turned off, and turns it off with that or without.
+            (false, one(), said(yes, no), needs_it()),
+            (false, own(one()), said(None, no), needs_it()),
+            (true, own(one()), said(None, no), Err(DoesNotKeepApart)),
+            (true, own(one()), said(yes, no), Err(DoesNotKeepApart)),
+            (true, own(one()), said(None, yes), Ok(own(one()))),
+            (true, own(one()), said(no, no), Ok(one())),
+            (true, one(), said(None, no), Ok(one())),
             (
                 true,
                 rules(&[], true),
-                said(Some(true), true),
+                said(yes, yes),
                 Ok(own(rules(&[], true))),
             ),
             (
                 true,
                 own(rules(&[], true)),
-                said(Some(false), false),
+                said(no, None),
                 Ok(rules(&[], true)),
             ),
-            (true, one(), said(None, true), Ok(one())),
+            (true, one(), said(None, yes), Ok(one())),
         ] {
             let set = SignUpSet {
-                app: wiki(),
+                app: app.clone(),
+                roles: roles.clone(),
                 on_since: is_on.then_some(OffsetDateTime::UNIX_EPOCH),
                 into: None,
                 rules: is,
@@ -516,7 +594,8 @@ mod tests {
             ..SignUpRulesChange::default()
         };
         let set = SignUpSet {
-            app: wiki(),
+            app: app.clone(),
+            roles: roles.clone(),
             on_since: Some(OffsetDateTime::UNIX_EPOCH),
             into: None,
             rules: own(one()),

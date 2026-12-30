@@ -5,9 +5,10 @@
 mod common;
 
 use common::*;
+use hallkeep_core::provisioning::{Kind, NotTheirs, points_to};
 use hallkeep_scim::{
     Answer, AppAccount, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Listing,
-    Method, NotSent, Person, Request, Sends, Step, StrangeAddress, Unclear, Ways,
+    Method, NotSent, Person, Request, Sends, Should, Step, StrangeAddress, Unclear, Ways,
 };
 use serde_json::{Value, json};
 
@@ -1447,6 +1448,111 @@ async fn an_account_with_kims_address_is_not_made_robins_by_itself() {
             assert!(is_held, "{:?} {step:?}", ways.external_ids);
         }
     }
+}
+
+/// The person once somebody has said that this account is not theirs.
+fn denied(person: &Person, account: &AppAccount) -> Person {
+    let Should::Have(profile) = &person.should else {
+        panic!("they should have none")
+    };
+    let own = person.known_as.iter().chain([&profile.address]);
+    let there = account.addresses.iter().chain([&account.user_name]);
+    let pointed = points_to(
+        person.id,
+        own.map(String::as_str),
+        account.external_id.as_deref(),
+        there.map(String::as_str),
+    );
+    let id = account.id.as_str().to_owned();
+    Person {
+        account: None,
+        not_theirs: vec![NotTheirs { id, pointed }],
+        ..person.clone()
+    }
+}
+
+/// Refusal R40. Somebody has said that an account is not Robin's. It is Robin's by nothing that was in it then: none is made
+/// beside it, nothing in it is changed, and it is not closed when Robin leaves. Our id, or another address of Robin's, asks
+/// a person anew, and does nothing by itself.
+#[tokio::test]
+async fn an_account_that_is_not_theirs_is_asked_about_only_when_something_new_points_to_them() {
+    let kept = (STRICT, Ways::default());
+    for (quirks, ways) in never_take_ours().into_iter().chain([kept]) {
+        let what = format!("{:?}", ways.external_ids);
+        let peer = StandIn::new(quirks);
+        let app = app(&peer, &ways, Closing::Delete);
+        let at = peer.put_there(account(ROBIN, "Another Robin")).await;
+        let robin = has(ROBIN, "Robin Vega");
+        let first = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+        let robin = denied(&robin, first.account().unwrap());
+        let writes = peer.writes();
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+        assert!(
+            matches!(&step, Step::NotTheirs(one) if one.id.as_str() == at),
+            "{what} {step:?}"
+        );
+        assert_eq!(take(&app, &peer, &robin, &step).await, Ok(None));
+        let shown = preview(&app, &peer, std::slice::from_ref(&robin)).await;
+        assert_eq!(
+            (&shown.steps[0].1, step.kind()),
+            (&step, Kind::AddressTaken)
+        );
+        assert_eq!(shown.not_known, []);
+        // Also when it is said beside it that it was theirs when the app was connected before.
+        let mut gone = left(&robin);
+        for before in [None, step.asks_about().map(|one| one.id.clone())] {
+            gone.account = before;
+            let step = app.look_at(&peer, &gone, &nobody(), NOW).await.unwrap();
+            assert_eq!(step, Step::Nothing, "{what}");
+        }
+        // Nor does it make a question for Kim, whose address is in it too.
+        peer.alter(
+            &at,
+            json!({ "emails": [{ "value": ROBIN }, { "value": KIM }] }),
+        )
+        .await;
+        let kim = has(KIM, "Kim Lee");
+        let here = here(&[robin.clone(), kim.clone()]);
+        let step = app.look_up(&peer, &kim, &here, NOW).await.unwrap();
+        assert!(!matches!(step, Step::Unclear(_)), "{what} {step:?}");
+        assert_eq!(peer.writes(), writes, "{what}");
+
+        // An address that is Robin's by now, and was not when it was said.
+        let mut other = robin.clone();
+        other.known_as.push(KIM.to_owned());
+        let step = app.look_up(&peer, &other, &nobody(), NOW).await.unwrap();
+        assert!(step.waits_for_a_person(), "{what} {step:?}");
+        if ways.external_ids == ExternalIds::NotKept {
+            continue;
+        }
+        peer.alter(
+            &at,
+            json!({ "externalId": id(&robin), "emails": [{ "value": ROBIN }] }),
+        )
+        .await;
+        for person in [&robin, &left(&robin)] {
+            let step = app.look_up(&peer, person, &nobody(), NOW).await.unwrap();
+            assert!(step.waits_for_a_person(), "{what} {step:?}");
+        }
+    }
+}
+
+/// Where a closed account does not hold its address, a second one with that address is no doubled one.
+#[tokio::test]
+async fn an_account_that_is_not_theirs_is_in_nobodys_way_once_its_address_is_free() {
+    let peer = StandIn::new(STRICT);
+    let ways = Ways {
+        closed_holds_address: false,
+        ..Ways::default()
+    };
+    let app = app(&peer, &ways, Closing::Deactivate);
+    let at = peer.put_there(account(ROBIN, "Another Robin")).await;
+    let robin = has(ROBIN, "Robin Vega");
+    let first = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+    let robin = denied(&robin, first.account().unwrap());
+    peer.alter(&at, json!({ "active": false })).await;
+    let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+    assert!(matches!(step, Step::Make(_)), "{step:?}");
 }
 
 fn field_of(step: &Step) -> Vec<Field> {

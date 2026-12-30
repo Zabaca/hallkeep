@@ -7,15 +7,30 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role, Thing,
+    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, IdsMissing, KeyRefused, LETTERS_TO_ONE_IN_A_DAY,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role,
+    Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
+use crate::plans::words::{called, count};
 use crate::route::Parameter;
+
+/// What to do before an app gets a secret with which it would know nobody again.
+const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more: it keeps the ids of each app that has the short name here that is in its file from there. For an app with another one it keeps none and says nothing: give it that short name first, with \"hallkeep app change\" and --name, or add it from that file.";
+/// The same where somebody opened it from here already.
+const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
+
+/// Of those whom an app would not know again, who opened it from here before an id was kept.
+pub(crate) fn told(ids: IdsMissing) -> String {
+    match ids.told {
+        0 => String::new(),
+        told => format!(" {told} of them opened it from here already, as somebody new."),
+    }
+}
 
 /// Declares [`Code`] with what each one answers.
 macro_rules! codes {
@@ -275,6 +290,10 @@ codes! {
     OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
     OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginIsOpen "outside_login_is_open" CONFLICT "This outside login is open to customers",
+    OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
+    OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",
+    OutsideLoginKindNotTried "outside_login_kind_not_tried" UNPROCESSABLE_ENTITY "This kind of outside login is not opened to customers yet",
     OutsideLoginByOwner "outside_login_by_owner" FORBIDDEN "Only an owner turns an outside login on",
     OutsideLoginNotTried "outside_login_not_tried" CONFLICT "Nobody has tried this outside login as it is now",
     OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
@@ -891,17 +910,23 @@ impl From<Failure> for Problem {
                     crate::log::kinds_of(&goes)
                 ),
             ),
-            Failure::IdsNotKept(of) => Self::new(
+            Failure::IdsNotKept(app, ids) => Self::new(
                 Code::IdsNotKept,
                 format!(
-                    "{} from another login server and can open this app, and no id is kept by which it knows them. With a new login it would take each of them for somebody new, or let nobody in. No secret was made.",
-                    if of == 1 {
-                        "1 person came".to_owned()
-                    } else {
-                        format!("{of} people came")
-                    }
+                    "{} from another login server{}, and no id is kept by which it knows them.{} With a new login it would take each of them for somebody new, or let nobody in. No secret was made or changed.",
+                    count(ids.of, "person came", "people came"),
+                    match (ids.before_access, called(&app.title, &app.name)) {
+                        (true, app) => format!(". Nobody has access to {app} yet"),
+                        (false, app) if ids.of == 1 => format!(" and has access to {app}"),
+                        (false, app) => format!(" and have access to {app}"),
+                    },
+                    told(ids),
                 ),
-                "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids=true\".",
+                if ids.told == 0 {
+                    KEEP_THE_IDS.to_owned()
+                } else {
+                    format!("{KEEP_THE_IDS} {TOLD_LAST}")
+                },
             ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,

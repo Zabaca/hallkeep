@@ -6,7 +6,7 @@ use hallkeep_core::provisioning::{
 };
 use hallkeep_core::{
     Acting, ApprovalFailure, Doing, Failure, Invitations, Jobs, Management, MemberChange, Met,
-    NotAllowed, Organizations, Ref, Risk, Thing, Whose, Work,
+    NotAllowed, Organizations, Ref, Risk, Role, Thing, Whose, Work,
 };
 use time::Duration;
 
@@ -83,7 +83,8 @@ impl Setup {
     }
 
     async fn said_whose(&self, is_said: bool) {
-        let say = format!("UPDATE provisioning SET own_workspace = {is_said}");
+        let say =
+            format!("UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said}");
         self.fixture.database.run(say).await;
     }
 
@@ -208,6 +209,7 @@ impl Setup {
             id: Some(id.to_owned()),
             known_as: Vec::new(),
             other_id: other_id.map(str::to_owned),
+            not_theirs: Vec::new(),
         };
         let kept = self.store().keep_account(own, app, &at, &is);
         kept.await.unwrap();
@@ -553,10 +555,23 @@ async fn an_id_that_is_given_out_again_goes_to_whom_it_was_made_for() {
     let (robin, kim) = (setup.a().member.membership, setup.a().admin.membership);
     setup.keep_said(robin, "7", None).await;
     setup.found().await;
+    // Of the one that had it somebody has said that it is not Kim's. What was read before that is not done.
+    let before = setup.read(kim).await;
+    let not_kims = r#"UPDATE app_accounts SET not_theirs = '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'"#;
+    setup.fixture.database.run(not_kims).await;
+    assert!(!setup.keep(&before, Found::Made("7")).await);
     let kims = setup.read(kim).await;
     assert!(!setup.keep(&kims, Found::There("7")).await);
     assert!(setup.keep(&kims, Found::Made("7")).await);
     assert_eq!(setup.has("7").await, "admin");
+    let not_theirs = setup.read(kim).await.known.not_theirs;
+    assert_eq!(
+        not_theirs
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["8"]
+    );
     assert_eq!(setup.read(robin).await.known.id, None);
 }
 
@@ -922,6 +937,7 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
         id: Some("7".to_owned()),
         known_as: Vec::new(),
         other_id: None,
+        not_theirs: Vec::new(),
     };
     let kept = store.keep_account(own, app, &is.with, &known).await;
     kept.unwrap();
@@ -1373,6 +1389,91 @@ async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
     assert_eq!(database.value(open).await, "0");
 }
 
+/// Refusal R40. An admin's word on whose the workspace is goes for nobody who is an owner, or was one when they left. It is said
+/// with how many it closes, and theirs are not among those. An owner says it for everybody.
+#[tokio::test]
+async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, kim) = (a.member.membership, a.shared.membership);
+    let (store, app) = (setup.store(), Ref::Id(a.app));
+    setup.said_whose(false).await;
+    setup.fixture.database.run(format!(
+        r#"INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{kim}', '{2}');
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+            SELECT '{0}', '{1}', one, 1, '{{ "should": "have_none" }}', now(), '{{ "step": {{ "close": {{
+                "account": {{ "id": "7", "is_open": true }}, "by": "external_id", "how": "deactivate", "strange": [] }} }} }}', now()
+            FROM unnest('{{{robin}, {kim}}}'::uuid[]) one"#,
+        a.organization, a.app, a.roles.owner
+    ))
+    .await;
+    let used = async || {
+        let account = AccountThere {
+            id: Some("7"),
+            addresses: &[],
+        };
+        let mut both = Vec::new();
+        for one in [robin, kim] {
+            let whom = [one];
+            let is = store.still_used(a.organization, a.app, one, &whom, &account);
+            both.push(is.await.unwrap());
+        }
+        both
+    };
+    let is = store.provisioning(&setup.by, &app).await.unwrap().unwrap();
+    assert_eq!((is.closed_when_said, is.of_owners), (2, 1));
+    let closed = [Role::Admin, Role::Owner].map(|role| is.closed_by_word_of(role));
+    assert_eq!(closed, [1, 2]);
+    assert_eq!(used().await, [StillUsed::Perhaps; 2]);
+
+    let owner = Acting::operator(a.organization);
+    let says = async |by: &Acting, closes| {
+        let said = store.say_whose_workspace(by, &app, None, closes).await;
+        said.map(|is| is.own_workspace)
+    };
+    let closes = |many| Err(ProvisioningFailure::ClosesOthers(many).into());
+    assert_eq!(says(&setup.by, Some(2)).await, closes(1));
+    assert_eq!(says(&setup.by, Some(1)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+    let wait = async || {
+        let is = store.provisioning(&setup.by, &app).await.unwrap().unwrap();
+        (is.closed_when_said, is.of_owners)
+    };
+    assert_eq!(wait().await, (1, 1));
+    // Nor when they have left.
+    let left = format!(
+        "SET session_replication_role = replica; DELETE FROM membership_roles WHERE membership_id = '{kim}';
+        UPDATE memberships SET ended_at = now() WHERE id = '{kim}'"
+    );
+    setup.fixture.database.run(left).await;
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+
+    // An owner says it on top, once, and it is written down as the first time.
+    let log =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.own_workspace%'
+        AND details::text LIKE '%provisioning.closes%'";
+    assert_eq!(setup.value(log).await, "1");
+    assert_eq!(says(&owner, Some(0)).await, closes(1));
+    for _ in 0..2 {
+        assert_eq!(says(&owner, Some(1)).await, Ok(true));
+        assert_eq!(used().await, [StillUsed::No; 2]);
+        assert_eq!(setup.value(log).await, "2");
+    }
+    // An admin's word on top of that takes nothing from it.
+    assert_eq!(says(&setup.by, Some(0)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No; 2]);
+
+    assert_eq!(says(&setup.by, None).await, Ok(false));
+    assert_eq!(says(&owner, Some(1)).await, closes(2));
+    assert_eq!(says(&owner, Some(2)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No; 2]);
+    assert_eq!(wait().await, (0, 0));
+    // What an owner said before does not count for another word.
+    assert_eq!(says(&setup.by, None).await, Ok(false));
+    assert_eq!(says(&setup.by, Some(1)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+}
+
 /// Refusal R40. Whether somebody outside the organization uses the same workspace of an app is not looked for. For as long
 /// as nobody has said that nobody does, the answer is that it cannot be told, and what another organization is connected to,
 /// and knows, changes nothing about it. Whoever still has the app is known to use it all the same.
@@ -1423,7 +1524,7 @@ async fn whose_a_workspace_is_nobody_but_a_person_says() {
         }
         for (is_said, is) in [(false, Perhaps), (true, No)] {
             run(format!(
-                "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+                "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said} WHERE organization_id = '{}'",
                 a.organization
             ))
             .await;
@@ -1706,6 +1807,18 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     assert_eq!(setup.value(log).await, "2");
     let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
     assert_eq!(setup.value(agreed).await, "0");
+    // Where accounts are deleted, whoever is asked and whoever reads the log is told that.
+    let deletes = "UPDATE provisioning SET closing = 'delete'";
+    setup.fixture.database.run(deletes).await;
+    let closes = Some(read().await.closed_when_said);
+    assert_ne!(closes, Some(0));
+    let said = store.say_whose_workspace(&setup.by, &app, None, closes);
+    said.await.unwrap();
+    let deleted =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.deletes%'";
+    assert_eq!(setup.value(deleted).await, "1");
+    let back = store.say_whose_workspace(&setup.by, &app, None, None);
+    back.await.unwrap();
 
     setup.said_whose(true).await;
     let another = token(2);

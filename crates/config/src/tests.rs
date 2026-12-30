@@ -1,5 +1,8 @@
 //! What a file is read as, and what is said of one that is wrong.
 
+use hallkeep_core::provisioning::{
+    Changes, Closing, Connection, ExternalIds, FindsByAddress, Ways,
+};
 use hallkeep_core::{
     At, Holder, Method, Role, SamlAddress, SamlCertificate, SamlNameFormat, SamlNameFrom,
     SamlSigned, SamlSource, Spot, WantedApp, WantedSaml, Who,
@@ -187,6 +190,85 @@ fn how_an_app_uses_saml_is_read() {
     assert_eq!(certificates(&wanted.apps[1]), None);
 }
 
+/// Refusal R40. The token of an app is told by its place alone, and stands in no answer.
+#[test]
+fn how_accounts_are_looked_after_is_read_and_no_token() {
+    let file = good(EXAMPLE);
+    let mut apps = file.wanted.apps.iter();
+    let wanted = apps.find_map(|app| app.provisioning.as_deref()).unwrap();
+    assert_eq!(wanted.closing, Some(Closing::Deactivate));
+    assert_eq!(wanted.changes, Some(Changes::Patch));
+    // The example is as most apps are.
+    let other = Connection {
+        address: String::new(),
+        ways: Ways {
+            external_ids: ExternalIds::NotKept,
+            keeps_user_name: false,
+            finds_by_external_id: false,
+            finds_by_address: FindsByAddress::Never,
+            changes: Changes::Put,
+            closed_holds_address: false,
+            groups: false,
+            plain_json: true,
+        },
+        closing: Closing::Delete,
+        puts_right: true,
+    };
+    let change = wanted.change(&other);
+    assert_eq!(change.ways, Some(Ways::default()));
+    assert_eq!((change.address, change.token), (None, None));
+
+    let file = good("[apps.a.provisioning]\n");
+    let wanted = file.wanted.apps[0].provisioning.as_deref().unwrap();
+    assert_eq!(wanted.change(&other).ways, Some(other.ways));
+
+    let at = |name: &str| format!("apps.a.provisioning.{name}");
+    for (text, name, code) in [
+        ("token = \"not-for-anybody\"", "token", Code::SecretInFile),
+        ("token = { variable = \"A\" }", "token", Code::SecretInFile),
+        ("closing = \"keep\"", "closing", Code::ValueWrong),
+        ("external_ids = true", "external_ids", Code::ValueWrong),
+        (
+            "finds_by_address = \"\"",
+            "finds_by_address",
+            Code::ValueWrong,
+        ),
+        ("changes = \"post\"", "changes", Code::ValueWrong),
+        ("puts_right = \"true\"", "puts_right", Code::ValueWrong),
+        ("address = 7", "address", Code::ValueWrong),
+        (
+            "own_workspace = true",
+            "own_workspace",
+            Code::SettingUnknown,
+        ),
+    ] {
+        let told = read(&format!("[apps.a.provisioning]\n{text}"), "a.toml", None);
+        let told = told.unwrap_err();
+        assert!(!format!("{told:?}").contains("not-for-anybody"));
+        let [one] = &told.first[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!((&one.at, one.code, one.spot.line), (&at(name), code, 2));
+    }
+}
+
+#[test]
+fn the_schema_has_every_word_that_there_is_for_accounts() {
+    fn words<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> Vec<&'static str> {
+        all.iter().map(|one| as_str(*one)).collect()
+    }
+    assert_eq!(shape::CLOSINGS, words(Closing::ALL, Closing::as_str));
+    assert_eq!(
+        shape::EXTERNAL_IDS,
+        words(ExternalIds::ALL, ExternalIds::as_str)
+    );
+    assert_eq!(
+        shape::FINDS_BY_ADDRESS,
+        words(FindsByAddress::ALL, FindsByAddress::as_str)
+    );
+    assert_eq!(shape::CHANGES, words(Changes::ALL, Changes::as_str));
+}
+
 #[test]
 fn the_schema_has_every_word_that_there_is_for_saml() {
     fn words<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> Vec<&'static str> {
@@ -319,6 +401,7 @@ fn what_does_not_go_with_saml_is_told_where_it_stands() {
         "look",
         "sign_up",
         "saml",
+        "provisioning",
         // What a template is by decides it, and is told at "template" when it does not fit.
         "template",
         "blanks",
@@ -869,6 +952,7 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         "roles.helper",
         "roles.auditor",
         // Tables, whose own settings are looked at by themselves.
+        "apps.*.provisioning",
         "apps.*.saml",
         "apps.*.saml.naming",
         "organization.look",

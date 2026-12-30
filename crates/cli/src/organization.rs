@@ -90,8 +90,8 @@ pub enum RulesCommand {
     /// Change what is given, and leave the rest as it is. They count at once, also for those who are
     /// signed in.
     Change {
-        /// A way to sign in that counts: passkey, password, email_code or outside_login. Repeat it
-        /// for more. These take the place of all that are there
+        /// A way to sign in that counts: passkey, password, email_code, outside_login or
+        /// outside_login_of_app. Repeat it for more. These take the place of all that are there
         #[arg(long = "method", value_name = "WAY")]
         methods: Vec<String>,
         /// Whether a second step is asked for. A passkey is one by itself
@@ -349,7 +349,8 @@ async fn app_role(server: &Server, command: &AppRoleCommand) -> Done {
             Ok(Said::new(server.ask(ask).await?, |role| {
                 let name = text(role, "/name");
                 format!(
-                    "The role {name} is there. Give access with it: \"hallkeep access grant --app {app} --role {name} --group GROUP\"."
+                    "The role {name} is there. Give access with it: \"hallkeep access grant --app {app} --role {name} --group GROUP\".{}",
+                    notes(role)
                 )
             }))
         }
@@ -366,7 +367,10 @@ async fn app_role(server: &Server, command: &AppRoleCommand) -> Done {
             Ok(Said::new(server.ask(ask).await?, |role| {
                 let about = ["/name", "/title", "/version"].map(|at| text(role, at));
                 let [name, title, version] = about;
-                format!("The role is {name} now, with the title {title}, at version {version}.")
+                format!(
+                    "The role is {name} now, with the title {title}, at version {version}.{}",
+                    notes(role)
+                )
             }))
         }
         AppRoleCommand::Remove { app, role, version } => {

@@ -10,8 +10,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    AppId, BegunTry, CameFrom, FullySignedIn, MeansVersion, MembershipId, Named, OrganizationId,
-    OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
+    AppId, BegunTry, CameFrom, FullySignedIn, KnownServer, MeansVersion, MembershipId, Named,
+    OrganizationId, OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
 };
 
 /// How long an account that nobody knows waits for whoever says that it is theirs.
@@ -37,6 +37,9 @@ pub struct OutsideButton {
     /// The host of the server that it leads to. Many organizations can share one. None for Google and GitHub: no other login
     /// is called that.
     pub host: Option<String>,
+    /// Which one it is where it is open to the customers that the page is for. They bring an account of their own, and
+    /// what the login is called at its organization is not told.
+    pub for_customers: Option<KnownServer>,
 }
 
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
@@ -48,6 +51,15 @@ pub struct OutsideWay {
     /// The login as it is set up now. After every change it is another one.
     pub edition: Uuid,
     pub login: OutsideLoginToTry,
+}
+
+impl OutsideWay {
+    /// Which server it is at the customers of this app, if it is open to them.
+    pub fn for_customers_of(&self, app: AppId) -> Option<KnownServer> {
+        let settings = &self.login.settings;
+        let is_open = settings.customers_of.iter().any(|one| one.id == app);
+        KnownServer::from_kind(settings.kind.as_str()).filter(|_| is_open)
+    }
 }
 
 impl OutsideWay {

@@ -30,6 +30,7 @@ GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{pre
 POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/yes manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting manage_apps
 POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/not-theirs manage_apps
 ",
     // The host of the example, so that no token is given for another one, and everybody who can open the app in the
     // preview. The member's account waits, since it has an address that is not known as theirs.
@@ -48,7 +49,7 @@ POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes 
         "preview",
         "SELECT id FROM provisioning_previews WHERE organization_id = '{organization}'",
     )],
-    held: 10,
+    held: 11,
     headers: &[
         "change_provisioning If-Match",
         "remove_provisioning If-Match",

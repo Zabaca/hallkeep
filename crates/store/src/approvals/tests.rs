@@ -80,6 +80,7 @@ pub(crate) fn asked_for(risk: Risk) -> Asked {
         about: BTreeSet::new(),
         names_given: Vec::new(),
         accounts: Vec::new(),
+        to_take: BTreeMap::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),

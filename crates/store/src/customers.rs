@@ -6,9 +6,10 @@ use hallkeep_core::{
     AppPerson, Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen,
     Customers, Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
     InvitationId, InvitedInto, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
-    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Offered, Once,
-    OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
-    SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, mailbox, waits_for_most,
+    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Method, Named, NewCustomer, NotAllowed,
+    Offered, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode,
+    SignUpRules, SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, mailbox,
+    waits_for_most,
 };
 use serde_json::json;
 use sqlx::Row;
@@ -376,6 +377,9 @@ impl Customers for Store {
                             return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
                         }
                         (tx, invited) = tx.invited_at(address, brings, now).await?;
+                        if tx.had_before(address, invited.as_ref()).await? {
+                            return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                        }
                         if invited.is_none() && brings.is_none() {
                             let why_not;
                             (tx, why_not) =
@@ -577,7 +581,13 @@ impl<S> Tx<S> {
         title: &str,
         their_id: Option<&str>,
     ) -> Result<(Tx<InOrganization>, Mention<OrganizationId>, RoleId)> {
-        let mut tx = self.enter(System::NewCustomer).await?;
+        let mut maker = self.in_organization(app.owner).await?;
+        let takes_login = maker.opens_a_login_to(app.app.id).await?;
+        let mut rules = Rules::of_new_customer();
+        if takes_login {
+            rules.methods.insert(Method::OutsideLoginOfApp);
+        }
+        let mut tx = maker.enter(System::NewCustomer).await?;
         let customer = Mention {
             id,
             name: short_name_of(id),
@@ -590,7 +600,7 @@ impl<S> Tx<S> {
         .bind(id.as_uuid())
         .bind(&customer.name)
         .bind(&customer.title)
-        .bind(Json(Rules::of_new_customer()))
+        .bind(Json(rules))
         .bind(app.owner.as_uuid())
         .bind(app.app.id.as_uuid())
         .execute(tx.connection())
@@ -737,10 +747,11 @@ impl Tx<Anywhere> {
                     Some(person) => {
                         let stays_out = inside.stays_out(person).await?.is_some()
                             || inside.who_left(address).await?.is_some();
-                        match stays_out {
-                            true => (inside, None),
-                            false => inside.invited_at(address, Some(app), now).await?,
-                        }
+                        let found;
+                        (inside, found) = inside.invited_at(address, Some(app), now).await?;
+                        let is_out =
+                            stays_out || inside.had_before(address, found.as_ref()).await?;
+                        (inside, found.filter(|_| !is_out))
                     }
                 };
             }
@@ -1378,21 +1389,14 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, ByAddress)> {
         let here = OrganizationId::from_uuid(self.organization());
-        let (is_here, mut left): (Option<bool>, Option<OffsetDateTime>) = sqlx::query_as(
-            "SELECT bool_or(ended_at IS NULL), max(greatest(ended_at, last_ended_at))
-            FROM memberships WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")",
-        )
-        .bind(self.organization())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await?;
+        let (is_here, mut left) = self.had_here(address).await?;
         let finding = self.enter(System::FindPerson).await?;
         let (finding, holder) = finding.holder(address).await?;
         let mut tx = finding.in_organization(here).await?;
         match holder {
             AddressOf::Stays => return Ok((tx, ByAddress::Known)),
             // Whoever joined by a link that was given by hand has not shown it.
-            _ if is_here == Some(true) => return Ok((tx, ByAddress::WasThere)),
+            _ if is_here => return Ok((tx, ByAddress::WasThere)),
             AddressOf::Left(person) => {
                 if let Some((_, ended)) = tx.place_of(person).await? {
                     left = left.max(ended);
@@ -1454,6 +1458,7 @@ impl Tx<InOrganization> {
                 person,
                 means,
                 shown,
+                account,
             } => {
                 let (tx, address) = self.takes_shown(*shown, new.app, now).await?;
                 let Some(address) = address else {
@@ -1492,7 +1497,17 @@ impl Tx<InOrganization> {
                 let Some(member) = member else {
                     return Ok((tx, SignedUp::Not(Accepted::IsKnown)));
                 };
-                (tx, member)
+                match account {
+                    None => (tx, member),
+                    Some(account) => {
+                        let (tx, why_not) =
+                            tx.brings_account(*person, member.id, *account, now).await?;
+                        if let Some(why_not) = why_not {
+                            return Ok((tx, why_not));
+                        }
+                        (tx, member)
+                    }
+                }
             }
             WhoSignsUp::Known {
                 by,
@@ -1529,6 +1544,9 @@ impl Tx<InOrganization> {
                     return Ok((inside, SignedUp::HasLeft));
                 }
                 (inside, invited) = inside.invited_at(address, brings, now).await?;
+                if inside.had_before(address, invited.as_ref()).await? {
+                    return Ok((inside, SignedUp::HasLeft));
+                }
                 if invited.is_none() && brings.is_some() {
                     return Ok((inside, SignedUp::NotOpen));
                 }
@@ -1989,6 +2007,7 @@ pub(crate) mod tests {
             person: PersonId::new(),
             means: None,
             shown,
+            account: None,
         };
         store.sign_up(&signs(app, to, who), now()).await.unwrap()
     }
@@ -2099,6 +2118,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_customer_is_made_with_an_invitation_for_its_owner() {
         let fixture = Fixture::create().await;
+        // While one is open, it takes that as well: see `customer_logins`.
+        fixture.database.run("DELETE FROM customer_logins").await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
         let new = customer(a.app, 1);
@@ -2818,6 +2839,7 @@ pub(crate) mod tests {
                     person: PersonId::new(),
                     means: None,
                     shown: shown(&store, app, &address).await,
+                    account: None,
                 };
                 let new = signs(app, &SignsUpTo::Customer(id), who);
                 store.sign_up(&new, now()).await

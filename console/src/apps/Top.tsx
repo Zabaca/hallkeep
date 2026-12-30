@@ -12,7 +12,7 @@ import { ready } from "../lib/load.ts";
 import { hostOf } from "./address.ts";
 import { Explained, type Explanation, MayMiss, offers } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
-import { fresh, keep, unseen } from "./made.ts";
+import { fresh, keep, lacksIds, unseen } from "./made.ts";
 import { Open } from "./Open.tsx";
 import { Stopped } from "./Stopped.tsx";
 import type { Stage } from "./stage.ts";
@@ -105,6 +105,15 @@ export const Top = ({
       case "nowhere":
         return <Nowhere read={read} app={app} onConnect={parts.onConnect} />;
       case "new":
+        // Whoever tries it now is somebody new to it, and stays that.
+        if (lacksIds(app.notes) !== undefined) {
+          return (
+            <div className="stack-tight">
+              <Says>{words.knowsNobody(app.title)}</Says>
+              <p>{words.idsFirst(app.title)}</p>
+            </div>
+          );
+        }
         return parts.just && !stage.tried ? (
           <Says>{words.added(app.title)}</Says>
         ) : (
@@ -232,7 +241,8 @@ const Nowhere = ({
         if (app.oidc?.public === false && app.sign_ins?.ever_worked === false) {
           const path = "/apps/{app}/secret";
           const made = await api.post(path, params, undefined, { version: changed.version });
-          keep(app.id, "secret", made.value.settings?.client_secret ?? null);
+          const { settings, notes } = made.value;
+          keep(app.id, "secret", settings?.client_secret ?? null, lacksIds(notes));
         }
       } finally {
         readAgain();

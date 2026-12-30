@@ -17,9 +17,9 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Asks, Customers, Invitations, LetsAgentsIn, Means, Moves,
-    OutsideLogins, OutsideNew, OutsidePeople, OutsideSaml, Sessions, SignIns, SignUps, Tries,
-    Waiting,
+    AccessStorage, Approvals, Approves, Asks, CustomerLogins, Customers, Invitations, LetsAgentsIn,
+    Means, Moves, OutsideLogins, OutsideNew, OutsidePeople, OutsideSaml, Sessions, SignIns,
+    SignUps, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_outside::Sends;
@@ -81,6 +81,7 @@ pub trait Storage:
     + Means
     + Invitations
     + Customers
+    + CustomerLogins
     + SignUps
     + Approvals
     + Moves
@@ -103,6 +104,7 @@ impl<S> Storage for S where
         + Means
         + Invitations
         + Customers
+        + CustomerLogins
         + SignUps
         + Approvals
         + Moves

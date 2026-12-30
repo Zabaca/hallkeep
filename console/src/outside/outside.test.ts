@@ -17,6 +17,7 @@ const login = (over: Partial<Login>): Login => ({
   enabled: false,
   who_could_come: "Everybody with a Google account.",
   tried_at: null,
+  customers_of: [],
   version: 1,
   notes: [],
   ...over,

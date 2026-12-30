@@ -13,6 +13,8 @@ cd "$(dirname "$0")/.."
 hallkeep_port="${HALLKEEP_PORT:-8480}"
 grafana_port="${GRAFANA_PORT:-3480}"
 postgres_port="${POSTGRES_PORT:-5480}"
+# For examples/app/try, which takes Hallkeep's letters on this port. Without it, the demo has no mail server.
+mail_port="${DEMO_MAIL_PORT:-}"
 # Whatever this terminal says of another Hallkeep is not for this one.
 for name in $(compgen -e | grep '^HALLKEEP_' || true); do unset "$name"; done
 here="${TMPDIR:-/tmp}"
@@ -227,6 +229,12 @@ until_so Postgres docker exec "$database_container" \
   psql --host 127.0.0.1 --username postgres --dbname hallkeep --command "SELECT 1"
 
 "$program" key-ring new "$here/key-ring" >/dev/null
+mail=()
+if [ -n "$mail_port" ]; then
+  echo "$mail_port" >"$here/mail-port"
+  mail=(HALLKEEP_MAIL_HOST=127.0.0.1 "HALLKEEP_MAIL_PORT=$mail_port" HALLKEEP_MAIL_SECURITY=none
+    HALLKEEP_MAIL_SENDER=login@example.com)
+fi
 # In a process group of its own: Ctrl-C there is for what the terminal runs, such as examples/app/try.
 set -m
 env HALLKEEP_DATABASE_URL="$(database)" \
@@ -234,6 +242,7 @@ env HALLKEEP_DATABASE_URL="$(database)" \
   HALLKEEP_LISTEN="127.0.0.1:$hallkeep_port" \
   HALLKEEP_PUBLIC_ADDRESS="$address" \
   HALLKEEP_OUTGOING_NETWORKS=127.0.0.0/8 \
+  ${mail[@]+"${mail[@]}"} \
   nohup "$program" serve >"$here/printed.log" 2>"$here/hallkeep.log" </dev/null &
 set +m
 began "$!" >"$here/began"

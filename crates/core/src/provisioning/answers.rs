@@ -28,6 +28,9 @@ words!(
         TurnOff = "turn_off",
         /// It is theirs, and is deleted for good.
         Delete = "delete",
+        /// It is not theirs, and nothing is done in the app. This is said instead of a yes, and no question has it as what a
+        /// yes would mean.
+        NotTheirs = "not_theirs",
     }
 );
 
@@ -59,6 +62,8 @@ pub struct Waiting {
     pub answer: Option<YesTo>,
     /// Somebody else here is asked whether the same account is theirs, and until that is answered nobody has it deleted.
     pub comes_after: bool,
+    /// Whether it is about one account. Then somebody can say that it is not theirs, also where no yes is taken.
+    pub names_one: bool,
     /// Whether it names somebody else here. Then it is answered by itself, by whoever has read both names.
     pub is_alone: bool,
     /// The lowest role that can say the yes: it reaches everybody whom the question names, also as they were when they left.
@@ -124,6 +129,20 @@ pub trait AsksPeople: Storage {
         by: &Acting,
         app: &Ref<AppId>,
         whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Somebody's word that the one account in this question is not this person's, as it was read. The question is over and
+    /// nothing is done in the app. Whatever says that it is known as theirs goes, and the same is asked anew only when
+    /// something in the account points to them that did not ([`NotTheirs`](super::NotTheirs)).
+    ///
+    /// It takes the role that a yes to the question takes, and is refused as that is, but for
+    /// [`StillUsed`](super::ProvisioningFailure::StillUsed): whoever uses the account keeps it.
+    fn say_not_theirs(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: (MembershipId, Read),
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

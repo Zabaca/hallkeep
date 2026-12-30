@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Role, Spot, Tells, TemplateLeft, There, as_seen, by_others, is_unseen,
+    PlanFault, Role, Spot, Tells, TemplateLeft, There, ToTake, as_seen, by_others, is_unseen,
 };
 
 use crate::problem::{Code, Fault};
 use crate::saml::STAY_IN;
+use crate::settings;
 use crate::shown::Note;
 
 /// How many are named in a sentence. The entry itself has all of them.
@@ -383,6 +384,37 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
     }
 }
 
+/// Before a new app has the secret that Hallkeep has of it.
+const IDS_FIRST: &str = "Was the app at the other login server? Then put the secret into it only after \"hallkeep import authentik people\" with --move was given once more, which keeps the ids by which it knows people if it has the short name here that is in its file from there, and \"hallkeep import authentik check\" says yes. Let nobody open it from here before.";
+
+/// Where each who signs up makes an organization of their own by it, and which roles they can give themselves then.
+pub fn of_roles_to_take(all: &[ToTake]) -> Vec<Note> {
+    let begins = all.iter().filter(|one| one.begins).map(|one| {
+        Note::new(
+            "each_makes_their_own",
+            format!(
+                "Whoever signs up to {} makes an organization of their own and owns it.{} {}",
+                quoted(&one.app),
+                settings::APART,
+                settings::every_role(&one.app, &one.roles)
+            ),
+            "Look at it in the app before this is applied. Without that, leave \"own\" out.",
+        )
+    });
+    let more = all.iter().filter(|one| !one.begins).map(|one| {
+        Note::new(
+            "role_for_the_taking",
+            format!(
+                "Whoever signs up to {} owns their organization, and can give themselves these roles too: {}.",
+                quoted(&one.app),
+                listed(&settings::named_roles(&one.roles))
+            ),
+            settings::NO_ROLE_OF_OTHERS,
+        )
+    });
+    begins.chain(more).collect()
+}
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -429,9 +461,25 @@ pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
                 first_named(secret)
             ),
             format!(
-                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied, or refer to one in the file.",
-                app(secret)
+                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied{}",
+                app(secret),
+                // One in the file goes to the app before any id can be kept.
+                if tells.some_came {
+                    format!(". {IDS_FIRST}")
+                } else {
+                    ", or refer to one in the file.".to_owned()
+                }
             ),
+        ));
+    }
+    if tells.some_came && !tells.with_secret.is_empty() {
+        notes.push(Note::new(
+            "secret_before_ids",
+            format!(
+                "These new apps get the secret in the file, and know nobody yet who came from another login server: {}.",
+                first_named(&tells.with_secret)
+            ),
+            IDS_FIRST,
         ));
     }
     if !key.is_empty() {
@@ -464,12 +512,39 @@ pub fn of_saml(tells: &Tells, is_done: bool) -> Vec<Note> {
     about.chain(anyway).collect()
 }
 
+/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is.
+pub fn of_accounts(tells: &Tells) -> Option<Note> {
+    let deletes = tells.changes.iter().filter(|entry| {
+        let mut changes = entry.changes.iter();
+        entry.kind == Kind::App
+            && changes.any(|one| one.field == "provisioning.closing" && one.to == "delete")
+    });
+    let apps: Vec<_> = deletes
+        .map(|entry| called(&entry.title, &entry.name))
+        .collect();
+    (!apps.is_empty()).then(|| {
+        Note::new(
+            "accounts_deleted",
+            format!(
+                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back.",
+                first_of(&apps)
+            ),
+            "To have them turned off, which can be undone, write closing = \"deactivate\".",
+        )
+    })
+}
+
 fn names(names: &[String]) -> String {
     if names.is_empty() {
         "There are none yet.".to_owned()
     } else {
         format!("There are: {}.", each_named(names).join(", "))
     }
+}
+
+/// The short name of the app that a place such as `apps.wiki.provisioning` is about. No short name has a dot.
+fn app_of(at: &str) -> &str {
+    at.split('.').nth(1).unwrap_or_default()
 }
 
 /// Something in the file that does not fit what is there.
@@ -630,6 +705,22 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "An app without a secret has nothing but PKCE to show that it is the one that asked.".to_owned(),
             "Leave pkce_required out, or make it true.".to_owned(),
         ),
+        Misfit::NotProvisioned => {
+            let app = app_of(&fault.at);
+            (
+                Code::AppNotProvisioned,
+                "Hallkeep does not look after the accounts in this app yet. A file cannot begin it: that takes a token, which goes into no file.".to_owned(),
+                format!("First plan and apply the file without [{}]. Then connect the app with \"PATCH /api/v1/organizations/{{organization}}/apps/{app}/provisioning\", with the address and a token that the app gives for SCIM. Then plan and apply the file with that table.", fault.at),
+            )
+        }
+        Misfit::ProvisionedElsewhere(is) => {
+            let app = app_of(&fault.at);
+            (
+                Code::ValueWrong,
+                format!("The app is connected at {}. A file cannot move it to another address: that takes the token once more, and what is known of the accounts there is forgotten.", quoted(&is)),
+                format!("Write the address that is there, or leave the line out. To move the app, use \"PATCH /api/v1/organizations/{{organization}}/apps/{app}/provisioning\" with the address and the token, and then write that address here."),
+            )
+        }
         Misfit::NotOpenHere => (
             Code::NotOpenHere,
             "The app is closed to its own organization, so nobody here can be given access.".to_owned(),
@@ -645,15 +736,25 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "The first time, turning this on makes an organization for whoever signs up and invites its owner. A file does not do that.".to_owned(),
             format!("Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on once by hand, with \"POST /api/v1/organizations/{{organization}}/apps/{app}/sign-up\" and an \"owner\", or \"hallkeep app sign-up {app} --owner ADDRESS\". After that \"open = true\" fits."),
         ),
-        Misfit::SignUpOwnByHand => (
-            Code::SignUpByHand,
-            "Whoever signs up to this app makes an organization of their own. Turning that on takes somebody's word each time that the app keeps its customers apart, and a file does not give it.".to_owned(),
-            "Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on by hand. After that \"open = true\" fits.".to_owned(),
+        Misfit::HasToKeepApart(of) => (
+            Code::HasToKeepApart,
+            settings::has_to_keep_apart(&of.0, &of.1),
+            "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so with keeps_apart = true beside this.".to_owned(),
+        ),
+        Misfit::DoesNotKeepApart => (
+            Code::HasToKeepApart,
+            "Whoever signs up makes an organization of their own now, and goes on doing so: saying that the app does not keep its customers apart does not stop it.".to_owned(),
+            "Write open = false, and nobody new signs up. Or write own = false, and whoever signs up from then on goes into one organization with all others.".to_owned(),
+        ),
+        Misfit::MadeBySigningUp => (
+            Code::MadeBySigningUp,
+            "This organization was made by somebody who signed up, or as a customer of such an organization. Whoever signs up to one of its apps cannot make an organization of their own.".to_owned(),
+            "Leave \"own\" out. Whoever signs up goes into one organization then.".to_owned(),
         ),
         Misfit::NobodySaysYes => (
             Code::NobodySaysYes,
             "Whoever signs up to this app makes an organization of their own, and nobody else is there to say yes to them.".to_owned(),
-            "Leave this out, or have everybody go into one organization first.".to_owned(),
+            "Leave this out, or write own = false to have everybody go into one organization.".to_owned(),
         ),
         Misfit::NoHost => (
             Code::SettingMissing,

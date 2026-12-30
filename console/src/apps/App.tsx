@@ -15,8 +15,9 @@ import FromOther from "./FromOther.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
-import { fresh, useMade } from "./made.ts";
+import { fresh, lacksIds, useMade } from "./made.ts";
 import { type OidcApp, usesOidc } from "./oidc.ts";
+import { Accounts } from "./provisioning/Accounts.tsx";
 import { Settings } from "./Settings.tsx";
 import { SignUpLine } from "./SignUp.tsx";
 import { Stopped } from "./Stopped.tsx";
@@ -176,7 +177,7 @@ const All = ({ read, app, front }: Parts) => {
       }}
       watch={watch}
       onOpen={watch.start}
-      waits={isNew && app.grants > 0 && !unsaved}
+      waits={isNew && app.grants > 0 && !unsaved && lacksIds(app.notes) === undefined}
     />
   );
   const step = stepOf("connect");
@@ -262,6 +263,7 @@ const All = ({ read, app, front }: Parts) => {
       )}
       {shown.map((part) => parts[part])}
       <SignUpLine app={app.id} />
+      {may && <Accounts app={app} />}
       {may && <AppLookLine app={app.id} />}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>

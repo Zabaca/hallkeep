@@ -588,13 +588,14 @@ mod tests {
     use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref, Thing};
     use hallkeep_core::{AccessRequestId, Answer, Answers};
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, Whose, Work};
+    use hallkeep_core::{Keeps, SignedUp, SignsUpTo, WhoSignsUp};
     use hallkeep_core::{NameParts, NewMeans, NewPasskey, NewPerson, NotAllowed, PersonId};
     use sqlx::{AssertSqlSafe, Executor};
     use uuid::Uuid;
 
     use super::*;
     use crate::customers::ByAddress;
-    use crate::customers::tests::{customer, full, key};
+    use crate::customers::tests::{customer, full, key, opens_to, shown, signs, with};
     use crate::invitations::tests::joins;
     use crate::testing::{Fixture, open, patient, until};
 
@@ -1190,6 +1191,109 @@ mod tests {
         }
     }
 
+    /// Refusal R58: nor by an address that the customer had written down for them before, and that they never showed. The
+    /// app still knows them by it. Not when the log is gone either, only when an owner has taken out their name.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_takes_in_nobody_who_was_ended_by_an_earlier_address() {
+        for (meanwhile, expected) in [
+            ("nothing", Accepted::LinkOver),
+            ("the log is gone", Accepted::LinkOver),
+            ("another change", Accepted::LinkOver),
+            ("an admin sends it again", Accepted::Joined),
+            ("the name is taken out", Accepted::Joined),
+        ] {
+            let there = there().await;
+            let (store, database) = (&there.fixture.store, &there.fixture.database);
+            let address = "Kim@example.com";
+            let link = |hash: u8| NewLink {
+                hash: [hash; 32],
+                letter: None,
+                handed: false,
+            };
+            let kim = |id: u8| NewPerson {
+                id: PersonId::new(),
+                name: "Kim".to_owned(),
+                parts: NameParts::default(),
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![id; 16],
+                    credential: r#"{"counter": 1}"#.to_owned(),
+                    name: "First".to_owned(),
+                }),
+            };
+            // By a link that was passed on by hand, or sent by the customer's own mail server.
+            let new = NewInvitation {
+                address: address.to_owned(),
+                name: None,
+                role: Role::Member,
+                groups: Vec::new(),
+                link: link(51),
+            };
+            store.invite(&there.admin, &new, None, now()).await.unwrap();
+            let joined = store.join_as_new([51; 32], &kim(61), now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+            let place = format!("SELECT id FROM memberships WHERE address = '{address}'");
+            let place = database.value(place).await;
+            let place = MembershipId::from_uuid(place.parse().unwrap());
+            let becomes = async |address: &str| {
+                let change = hallkeep_core::MemberChange {
+                    address: Some(address.to_owned()),
+                    ..Default::default()
+                };
+                let changed = store.change_person(&there.admin, place, None, &change);
+                changed.await.unwrap();
+            };
+            becomes("kim.lind@example.com").await;
+            if meanwhile == "another change" {
+                becomes("kim@elsewhere.example").await;
+            }
+            let ended = store.end_membership(&there.admin, place, now()).await;
+            ended.unwrap();
+            match meanwhile {
+                "the log is gone" => {
+                    let gone = "SET session_replication_role = replica; DELETE FROM audit_log_about; DELETE FROM audit_log";
+                    database.run(gone).await;
+                }
+                "the name is taken out" => {
+                    let gone = format!(
+                        "UPDATE memberships SET name = 'somebody who left', address = 'removed@invalid',
+                            name_removed_at = now() WHERE id = '{}'",
+                        place.as_uuid()
+                    );
+                    database.run(gone).await;
+                }
+                _ => {}
+            }
+            let new = InvitesToApp {
+                address: address.to_lowercase(),
+                link: link(52),
+                ..there.invitation()
+            };
+            // The key is not told.
+            store.invite_to_app(&there.key, &new, now()).await.unwrap();
+            let mut hash = 52;
+            if meanwhile == "an admin sends it again" {
+                let id = format!(
+                    "SELECT id FROM invitations WHERE organization_id = '{}' AND used_at IS NULL
+                        AND address = 'kim@example.com'",
+                    there.id
+                );
+                let id = database.value(id).await;
+                let id = InvitationId::from_uuid(id.parse().unwrap());
+                let sent = store.invite_again(&there.admin, id, &link(53), now()).await;
+                sent.unwrap();
+                hash = 53;
+            }
+            let other = &there.fixture.b.admin;
+            if expected == Accepted::LinkOver {
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, [hash; 32], &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{meanwhile}");
+            }
+            let joined = store.join_as_new([hash; 32], &kim(62), now()).await;
+            assert_eq!(joined, Ok(expected), "{meanwhile}");
+        }
+    }
+
     /// The key is ended, the app closed there, the app turned off or the customer ended while a change of the key
     /// waits for its turn: the change is asked again and does nothing.
     #[tokio::test]
@@ -1512,6 +1616,102 @@ mod tests {
                 there.robin.as_uuid()
             );
             assert_eq!(database.value(has).await, "0", "{no_first}");
+        }
+    }
+
+    /// Refusals R57 and R58: nor by signing up, whatever invitation from before is open for it. One that an admin has made
+    /// since brings them in.
+    #[tokio::test]
+    async fn nobody_who_was_ended_signs_up_by_an_earlier_address() {
+        for (invited, expected) in [
+            ("not", SignedUp::HasLeft),
+            ("by the key", SignedUp::HasLeft),
+            ("before, as an owner", SignedUp::HasLeft),
+            (
+                "since",
+                SignedUp::Joined(OrganizationId::from_uuid(Uuid::nil())),
+            ),
+        ] {
+            let there = there().await;
+            let (store, database) = (&there.fixture.store, &there.fixture.database);
+            let (app, address) = (there.fixture.a.app, "robin.first@example.com");
+            for address in [address, ADDRESS] {
+                let robin = there.robin.as_uuid();
+                let becomes =
+                    format!("UPDATE memberships SET address = '{address}' WHERE id = '{robin}'");
+                database.run(becomes).await;
+            }
+            let invites = async |role: Role| {
+                let new = NewInvitation {
+                    address: address.to_owned(),
+                    name: None,
+                    role,
+                    groups: Vec::new(),
+                    link: there.invitation().link,
+                };
+                let made = store.invite(&there.admin, &new, None, now()).await;
+                made.unwrap();
+            };
+            if invited.starts_with("before") {
+                invites(Role::Owner).await;
+            }
+            let ended = store.end_membership(&there.admin, there.robin, now()).await;
+            ended.unwrap();
+            match invited {
+                "by the key" => {
+                    let new = InvitesToApp {
+                        address: address.to_owned(),
+                        ..there.invitation()
+                    };
+                    store.invite_to_app(&there.key, &new, now()).await.unwrap();
+                }
+                "since" => invites(Role::Member).await,
+                _ => {}
+            }
+            let to = SignsUpTo::Customer(there.id);
+            opens_to(&there.fixture, app, &to).await;
+            // Somebody who is signed in here and has shown it is told the same, on the page and by the button.
+            let other = &there.fixture.b.admin;
+            let theirs = format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{}', '{address}', now())",
+                other.person.as_uuid()
+            );
+            let expected = match expected {
+                SignedUp::Joined(_) => SignedUp::Joined(there.id),
+                other => other,
+            };
+            if expected == SignedUp::HasLeft {
+                let by = full(store, other.person, other.session).await;
+                // What of their own opens this, as the page says it while the address is not theirs yet.
+                let page = store.asked_at_sign_up(&by, app, &to, address, [7; 32], now());
+                let opens = page.await.unwrap().unwrap().joins.opens;
+                let all: Vec<_> = opens.iter().map(|one| one.key()).collect();
+                let keeps = Keeps {
+                    shown: all.iter().cloned().collect(),
+                    mine: all.into_iter().collect(),
+                };
+                database.run(theirs).await;
+                let asked = store.asked_at_sign_up(&by, app, &to, address, [7; 32], now());
+                let asked = asked.await.unwrap().err();
+                assert_eq!(asked, Some(SignedUp::HasLeft), "{invited}");
+                let who = WhoSignsUp::Known {
+                    by: &by,
+                    address,
+                    browser: [7; 32],
+                    keeps: &keeps,
+                    passkey: None,
+                };
+                let done = store.sign_up(&signs(app, &to, who), now()).await;
+                assert_eq!(done, Ok(SignedUp::HasLeft), "{invited}");
+                database
+                    .run(format!(
+                        "DELETE FROM person_emails WHERE address = '{address}'"
+                    ))
+                    .await;
+            }
+            let shown = shown(store, app, address).await;
+            assert_eq!(with(store, app, &to, shown).await, expected, "{invited}");
         }
     }
 }

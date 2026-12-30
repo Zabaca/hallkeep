@@ -496,9 +496,13 @@ fn refused(why_not: SignedUp) -> Problem {
         SignedUp::WrongDomain | SignedUp::ShowAgain => &NONE_AT_THE_DOMAINS,
         SignedUp::WaitsForMost => &WAITS_FOR_MOST,
         SignedUp::MadeMost => &MADE_MOST,
-        SignedUp::NotOpen | SignedUp::GoesByOwner | SignedUp::NotShown | SignedUp::Joined(_) => {
-            &NOT_OPEN
-        }
+        // Whoever is signed in connects an account and brings none.
+        SignedUp::NotOpen
+        | SignedUp::GoesByOwner
+        | SignedUp::NotShown
+        | SignedUp::AccountOver
+        | SignedUp::AccountTaken
+        | SignedUp::Joined(_) => &NOT_OPEN,
     })
 }
 
@@ -746,6 +750,7 @@ pub async fn start<S: Storage>(
         address: known.address.address,
         is_invited: known.asks.invited.is_some(),
         keeps,
+        account: None,
         agreed,
     };
     app.ask(&here, &step, options).await
@@ -767,6 +772,7 @@ pub async fn finish<S: Storage>(
         address,
         is_invited,
         keeps,
+        account: None,
         agreed,
     } = app.step(&here, answer.step).await?
     else {

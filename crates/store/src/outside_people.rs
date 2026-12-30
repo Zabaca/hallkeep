@@ -5,10 +5,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, Connected, ConnectedAccount, Event,
-    FullySignedIn, Granted, MeansVersion, MembershipId, Named, NobodyCame, OrganizationId,
-    OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginFailure, OutsideLoginId,
-    OutsidePeople, OutsideWay, PersonId, Place, Proven, SignedInBy, UNKNOWN_LASTS, UnknownAccount,
-    WAITING_OF_A_NETWORK, WhoseLogins,
+    FullySignedIn, Granted, KnownServer, MeansVersion, MembershipId, Named, NobodyCame,
+    OrganizationId, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginFailure,
+    OutsideLoginId, OutsidePeople, OutsideWay, PersonId, Place, Proven, SignedInBy, UNKNOWN_LASTS,
+    UnknownAccount, WAITING_OF_A_NETWORK, WhoseLogins,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::called::Called;
+use crate::customer_logins::called as taken_as;
 use crate::error::{Error, Result};
 use crate::means::nobody;
 use crate::scope::{AsPerson, System, Tx};
@@ -85,28 +86,61 @@ impl Store {
             };
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
+                // To whom one is open is asked only for an app, and which it takes only of whoever is named.
+                let of_app = asked.iter().any(|of| matches!(of, WhoseLogins::App(_)) && whose(of) == Some(id));
+                let open_to = if of_app {
+                    "ARRAY(SELECT c.app_id FROM customer_logins c WHERE c.login_id = l.id)"
+                } else {
+                    "'{}'::uuid[]"
+                };
+                let named = asked.contains(&WhoseLogins::Organization(OrganizationId::from_uuid(id)));
+                // Of another's logins it reads those alone that are open to it. What they are called is not read here.
+                let takes = format!(
+                    "UNION SELECT o.id, c.login_id, '', c.kind, NULL, NULL, NULL, NULL, NULL, o.title::text, '{{}}'::uuid[], true
+                    FROM organizations o JOIN customer_logins c ON c.organization_id <> o.id
+                    JOIN outside_editions e ON e.login_id = c.login_id
+                    WHERE o.id = '{id}' AND o.rules->'methods' ? 'outside_login_of_app'"
+                );
+                let takes = if named { takes.as_str() } else { "" };
                 format!(
                     "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, l.sign_in,
-                        l.sign_in_set_at, l.address_in, l.name_in, o.title::text AS place
+                        l.sign_in_set_at, l.address_in, l.name_in, o.title::text AS place,
+                        {open_to} AS open_to, false AS taken
                     FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
-                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL {takes} ORDER BY 2"
                 )
             };
-            let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();
+            let mut buttons: HashMap<Uuid, Vec<(OutsideButton, bool, Vec<Uuid>)>> = HashMap::new();
             for row in tx.of_each_organization(&organizations, shown).await? {
                 let (Called(title), Called(place)) = (row.try_get("title")?, row.try_get("place")?);
                 let login = OutsideLoginId::from_uuid(row.try_get("id")?);
                 let kind = crate::outside_settings::kind(&row)?;
                 let of = buttons.entry(row.try_get("organization_id")?);
+                let (is_taken, open_to): (bool, Vec<Uuid>) =
+                    (row.try_get("taken")?, row.try_get("open_to")?);
                 let button = OutsideButton {
                     login,
                     title,
                     place,
                     host: kind.host().map(str::to_owned),
+                    for_customers: KnownServer::from_kind(kind.as_str()),
                 };
-                of.or_default().push(button);
+                of.or_default().push((button, is_taken, open_to));
             }
-            let of = |of: &WhoseLogins| Some((*of, buttons.get(&whose(of)?)?.clone()));
+            let of = |of: &WhoseLogins| {
+                let all = buttons.get(&whose(of)?)?.iter().cloned();
+                let shown = all.map(|(button, is_taken, open_to)| {
+                    let is_open =
+                        matches!(of, WhoseLogins::App(app) if open_to.contains(&app.as_uuid()));
+                    let server = button.for_customers.filter(|_| is_taken || is_open);
+                    OutsideButton {
+                        for_customers: server,
+                        title: server.map_or(button.title, |server| server.name().to_owned()),
+                        ..button
+                    }
+                });
+                Some((*of, shown.collect()))
+            };
             let found = asked.iter().filter_map(of).collect();
             Ok((tx, found))
         })
@@ -519,8 +553,9 @@ impl Tx<AsPerson> {
                 Proven::SignIn(SignedInBy::OutsideLogin(login)) => Some(login),
                 _ => None,
             });
-        match by {
-            Some(login) => self.called(organization, login.id).await,
+        match by.map(|login| (login, login.taken_from())) {
+            Some((login, Some(server))) => Ok((self, Some(taken_as(login, server)))),
+            Some((login, None)) => self.called(organization, login.id).await,
             None => Ok((self, None)),
         }
     }
@@ -603,7 +638,7 @@ impl Tx<AsPerson> {
         let organizations = rows.iter().map(|row| row.try_get("organization_id"));
         let organizations: BTreeSet<Uuid> = organizations.collect::<Result<_, _>>()?;
         if organizations.is_empty() {
-            return Ok(Vec::new());
+            return self.taken_accounts().await;
         }
         // What a login is called is its organization's, and a person reads none of it.
         let named = |id: Uuid| {
@@ -641,20 +676,30 @@ impl Tx<AsPerson> {
                 lets_in: is_on && row.try_get("belongs")?,
             });
         }
+        accounts.extend(self.taken_accounts().await?);
+        accounts.sort_by_key(|one| (one.connected_at, one.id));
         Ok(accounts)
     }
 
     /// From here on the account gets nobody in, behind [`hold`]. The row stays, so that whoever is ended later is
-    /// known by it still. What the login proved in a session that goes on is gone too, as with a password.
+    /// known by it still. What the login proved in a session that goes on is gone too, as with a password. The sign-ins
+    /// to that organization's apps end, also those that outlast signing out, as when an admin removes it: ADR 0007.
     pub(crate) async fn take_account_off(&mut self, account: &ConnectedAccount) -> Result<()> {
-        sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1 AND id = $2")
-            .bind(self.person())
-            .bind(account.id)
-            .execute(self.connection())
-            .await?;
+        for sql in [
+            "UPDATE outside_people SET login_id = NULL WHERE person_id = $1 AND id = $2",
+            "UPDATE taken_accounts SET is_off = true WHERE person_id = $1 AND id = $2",
+        ] {
+            let off = sqlx::query(sql).bind(self.person()).bind(account.id);
+            off.execute(self.connection()).await?;
+        }
         sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND outside_login_id = $2")
             .bind(self.person())
             .bind(account.login.id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        sqlx::query("SELECT end_admissions_of($1, $2)")
+            .bind(self.person())
+            .bind(account.membership.as_uuid())
             .execute(self.connection())
             .await?;
         let event = Event::OutsideLoginDisconnected {
@@ -670,10 +715,13 @@ impl Tx<AsPerson> {
             self.take_account_off(&account).await?;
         }
         // Also at an organization that has ended, and can be brought back.
-        sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1")
-            .bind(self.person())
-            .execute(self.connection())
-            .await?;
+        for sql in [
+            "UPDATE outside_people SET login_id = NULL WHERE person_id = $1",
+            "UPDATE taken_accounts SET is_off = true WHERE person_id = $1",
+        ] {
+            let off = sqlx::query(sql).bind(self.person());
+            off.execute(self.connection()).await?;
+        }
         Ok(())
     }
 }

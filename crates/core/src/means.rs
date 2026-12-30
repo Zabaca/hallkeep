@@ -53,10 +53,10 @@ impl Rules {
         self.unread || self.second_step || !one.iter().any(|one| self.methods.contains(one))
     }
 
-    /// Whether they take nothing but the organization's own outside login, which no means of a
-    /// person's opens.
+    /// Whether they take nothing but outside logins, which no means of a person's opens.
     pub fn take_only_outside(&self) -> bool {
-        self.methods == BTreeSet::from([Method::OutsideLogin])
+        let outside = [Method::OutsideLogin, Method::OutsideLoginOfApp];
+        !self.methods.is_empty() && self.methods.iter().all(|method| outside.contains(method))
     }
 }
 
@@ -1631,6 +1631,7 @@ mod tests {
             Just(Method::Password),
             Just(Method::EmailCode),
             Just(Method::OutsideLogin),
+            Just(Method::OutsideLoginOfApp),
         ]
     }
 
