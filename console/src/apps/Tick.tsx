@@ -7,8 +7,14 @@ export const Tick = ({
   note,
   value,
   onChange,
-}: FieldOf<boolean> & { label: string; note: string }) => (
-  <label className="check">
+  under = false,
+}: FieldOf<boolean> & {
+  label: string;
+  note: string;
+  /** The note stands under the label also where there is room beside it, as one of a few sentences does. */
+  under?: boolean;
+}) => (
+  <label className={under ? "check under" : "check"}>
     <input
       type="checkbox"
       name={name}

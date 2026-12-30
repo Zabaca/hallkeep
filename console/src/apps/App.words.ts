@@ -19,6 +19,8 @@ export const words = {
     /** Of one that uses SAML. */
     staysIn: (app: string) =>
       `Nobody can sign in to ${app} any more. Whoever is in it now stays in until it ends that itself, or somebody ends it there: ${app} is told nothing.`,
+    accounts: (app: string) =>
+      `The accounts that people have in ${app} stay as they are there. Hallkeep goes on looking after them while it is off.`,
     kept: "Nothing else is lost: you can turn it on again at any time.",
     yes: (app: string) => `Yes, turn ${app} off`,
     busy: "Turning off…",

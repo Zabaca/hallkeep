@@ -144,10 +144,12 @@ const All = ({ read, app, front }: Parts) => {
   };
   /** To Advanced, open, with a new line for an address and the cursor in it. */
   const onType = () => {
-    const advanced = document.querySelector<HTMLDetailsElement>("details.advanced");
-    if (advanced === null) return;
+    const add = document.querySelector<HTMLElement>('[data-add="oidc.redirect_addresses"]');
+    // The accounts in the app have an Advanced of their own.
+    const advanced = add?.closest<HTMLDetailsElement>("details.advanced");
+    if (advanced == null) return;
     advanced.open = true;
-    advanced.querySelector<HTMLElement>('[data-add="oidc.redirect_addresses"]')?.click();
+    add?.click();
   };
 
   /**

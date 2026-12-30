@@ -47,7 +47,12 @@ export const Ends = ({
           trigger={words.off.trigger(title)}
           tone="plain"
           title={words.off.title(title)}
-          lost={[...who, bySaml ? words.off.staysIn(title) : words.off.ends(title), words.off.kept]}
+          lost={[
+            ...who,
+            bySaml ? words.off.staysIn(title) : words.off.ends(title),
+            ...(app.for_good.accounts > 0 ? [words.off.accounts(title)] : []),
+            words.off.kept,
+          ]}
           waits={waits}
           yes={{
             label: words.off.yes(title),

@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../../api/organization.ts";
-import { type Read, useRead } from "../../api/read.ts";
+import { type Read, readAgain, useRead } from "../../api/read.ts";
 import { Section } from "../../app/Page.tsx";
 import { ActionButton, Button } from "../../kit/Button.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
@@ -10,6 +10,8 @@ import { useKept, useWasKept } from "../../save/use-kept.ts";
 import { words } from "./Accounts.words.ts";
 import { ConnectionForm, draftOf } from "./ConnectionForm.tsx";
 import { Deletions } from "./Deletions.tsx";
+import { More, Night, waysDraft } from "./Differs.tsx";
+import { words as differs } from "./Differs.words.ts";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
 import { Questions } from "./Questions.tsx";
@@ -37,6 +39,9 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   const api = useApi();
   const params = { app: is.app.id };
   const wasKept = useWasKept(draftOf(is.app.id));
+  const waysWereKept = useWasKept(waysDraft(is.app.id));
+  /** What was begun when the page was left. What is typed since then opens nothing by itself. */
+  const [begun] = useState(is.connection !== null && (wasKept || waysWereKept));
   const [settingUp, setSettingUp] = useState(wasKept);
   /** What the API says once, in the answer that forgets accounts. It stays until somebody has read it. */
   const [stays, setStays] = useKept(`accounts-stay.${is.app.id}`);
@@ -48,17 +53,26 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   }, [settingUp]);
   // The form goes when it has done its work, and the focus with it.
   const { state } = is;
+  const { title } = is.app;
   const was = useRef(state);
   useEffect(() => {
-    if (was.current !== state && pressed.current) moveFocus(top.current);
+    const isEnded = was.current !== state && state === "not_connected";
+    if (isEnded) {
+      // Whoever ended it, and also when the answer to that was lost.
+      setSettingUp(false);
+      setStays(differs.stop.gone(title));
+    }
+    if (isEnded || (was.current !== state && pressed.current)) moveFocus(top.current);
     was.current = state;
-  }, [state]);
+  }, [state, title, setStays]);
 
   const own = useOrganization().title;
   const onKept = async (kept: Provisioning) => {
     pressed.current = true;
     const stay = kept.notes.find((note) => note.code === "accounts_stay");
     if (stay !== undefined) setStays(`${stay.detail} ${stay.fix}`);
+    // What was read of the accounts was read with what was there before.
+    readAgain();
     if (kept.state !== "setting_up") return;
     // It is kept whatever comes of this, and the page has a button for it too.
     await api.post("/apps/{app}/provisioning/preview", params, undefined).catch(() => undefined);
@@ -85,7 +99,7 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   );
   if (state === "not_connected") {
     return (
-      <>
+      <div ref={top} tabIndex={-1} className="stack-tight">
         {left}
         <p>{words.before(is.app.title)}</p>
         <p>{words.closesNone(is.app.title, own)}</p>
@@ -103,13 +117,14 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
             </Button>
           </div>
         )}
-      </>
+      </div>
     );
   }
+  const isStopped = state === "stopped";
   return (
     <div ref={top} tabIndex={-1} className="stack-tight">
       {left}
-      {state === "stopped" ? (
+      {isStopped ? (
         <>
           <Said is={is} code="app_provisioning_stopped" />
           <p>{words.stopped(is.app.title)}</p>
@@ -118,6 +133,7 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
       ) : (
         <Connected is={is} read={read} onYes={() => moveFocus(top.current)} />
       )}
+      <More is={is} read={read} open={begun} connecting={!isStopped && connecting} />
     </div>
   );
 };
@@ -251,6 +267,7 @@ const Looked = ({
         </>
       )}
       {isNew && <p>{words.nothingRead(title)}</p>}
+      {last !== null && last.agreed_at === null && <Night is={is} last={last} />}
       <ActionButton
         tone={isNew ? "main" : "plain"}
         label={isNew ? words.read(title) : words.differs}
