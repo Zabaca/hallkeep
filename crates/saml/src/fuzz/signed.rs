@@ -57,6 +57,10 @@ static SERVER: LazyLock<Option<Server>> = LazyLock::new(|| {
     })
 });
 
+/// How many lines say what is signed.
+#[cfg(test)]
+pub(super) const SAYS: usize = 13;
+
 /// What the server signs, a line for each. An empty line, or none, is what an honest one says.
 struct Says<'a> {
     /// Its first letter says whether all of the answer is signed, as Keycloak does it, or the assertion alone.
@@ -234,6 +238,11 @@ fn carried<'a>(
 /// An answer that is made up and signed. What comes out is what was signed, whatever was done to it on the way. Says
 /// whether anybody came out.
 pub fn signed(sent: &str) -> bool {
+    taken(sent).is_some()
+}
+
+/// The answer itself when it is taken, and the login that took it.
+pub(super) fn taken(sent: &str) -> Option<(String, &'static Login, Said)> {
     let server = SERVER.as_ref();
     assert!(server.is_some());
     let mut lines = sent.split('\n');
@@ -242,18 +251,19 @@ pub fn signed(sent: &str) -> bool {
     assert!(document.is_some());
     let read = |document: String| {
         let server = server?;
-        let returned = Returned::read(&STANDARD.encode(document), &server.login, NOW).ok()?;
+        let returned = Returned::read(&STANDARD.encode(&document), &server.login, NOW).ok()?;
         let waits = Begun {
             login: server.id,
             request: returned.asked().to_owned(),
         };
-        returned.of(&waits).ok()
+        let said = returned.of(&waits).ok()?;
+        Some((document, &server.login, said))
     };
-    let said = document.and_then(read);
-    if let Some(said) = &said {
+    let taken = document.and_then(read);
+    if let Some((_, _, said)) = &taken {
         holds(said, &says);
     }
-    said.is_some()
+    taken
 }
 
 fn holds(said: &Said, says: &Says<'_>) {

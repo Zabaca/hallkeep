@@ -242,6 +242,7 @@ gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer s
 - **What a target took is counted,** without what it was given to begin with. One that took nothing is red, in a usual night too. A round that finds something is red whatever the next ones do, and so is a round that is missing.
 - **`saml_signed`.** Its lines say what the server signs, and what whoever carries the answer puts in the place of what: a forged assertion, the signed one again, its signature, a comment inside a name. Either the assertion is signed, or all of the answer. The name, the IDs, the address and the kind of name have to come out letter for letter, and nothing may come out that was signed for another app or address, or is too old.
 - What is found is sealed by the same steps as in a usual night.
+- **All that 45g and 45h need of `crates/saml` is in already,** so that the eight hours count for what will be switched on: a certificate says whether it is an authority's (`CA:TRUE`).
 
 **Tried on a Mac:** four rounds of 20 seconds each, with the real fuzzer.
 
@@ -256,8 +257,7 @@ gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer s
 **Not done, or not checked**
 
 - The workflow has not run on GitHub. `actionlint` takes it.
-- Section 7 says four targets and names three. Three it is.
-- **The bytes of a few hundred that were taken, against `xmlsec1`.** That belongs to "it has shown enough", and is still to be done with what the eight hours keep. CI does it for the answers that are in the repository.
+- **The bytes of a few hundred that were taken, against `xmlsec1`:** by hand after the eight hours, with `scripts/compare-saml-nights`. Whoever has the key opens what the run kept, and the script writes down each answer that is taken, mixes more out of those, and wants 300 at least. After fourteen minutes of the fuzzer on a Mac it had 332, and `xmlsec1` had hashed the very bytes of each.
 - What `saml_signed` makes up is text. It signs no assertion with two names or a second statement in it.
 
 ## On paper (2026-12-29), agreed
@@ -421,7 +421,7 @@ PR 233 shares 180 minutes between all targets. There are 12, so **`saml_answer` 
 - **`saml_signed`, a new target.** A fuzzer cannot sign, so altered answers seldom come past the signature. This one makes up what an assertion says and what stands around it, signs it with a key that is thrown away, and holds what comes out against what was signed. A reader's trial of that kind (45b, four million) found nothing and is not in the repository.
 - **`saml_their_metadata`** (45c), since an admin pastes what somebody else sent.
 
-It has shown enough when all four targets went through without a find, each took some, and the bytes of a few hundred that were taken are those that `xmlsec1` hashed. What it cannot show is that a person is who they say: that is for the readers and for 50.
+It has shown enough when all three targets went through without a find, each took some, and the bytes of a few hundred that were taken are those that `xmlsec1` hashed. What it cannot show is that a person is who they say: that is for the readers and for 50.
 
 **The weekly job** reads `samael`'s open issues and those closed since it last ran, and turns red for one that it has not seen. It cannot tell which are about reading, so somebody looks and enters the number. What an issue says stays out of the public log: only its number is printed.
 
