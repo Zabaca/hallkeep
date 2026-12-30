@@ -490,7 +490,7 @@ pub struct ToSeeTo {
     pub app: Mention<AppId>,
     /// Nothing more is asked of the app until somebody changes how it is connected.
     pub stopped: Option<Stopped>,
-    /// How many accounts wait for a person.
+    /// How many accounts wait for a person. Whoever has yet to show their address is not among them.
     pub waiting: u32,
     /// Of those, how many the app has refused, or were tried for a day.
     pub not_done: u32,
@@ -508,7 +508,8 @@ pub struct ProvisionedApp {
     /// it is when the connection is removed, and nothing here can close it after that.
     pub known: u32,
     /// How many wait for somebody's word. It can be a few more than are listed: whoever is asked about the same account as
-    /// somebody who got a yes is in no list while that yes counts.
+    /// somebody who got a yes is in no list while that yes counts. Whoever is listed as `not_told` waits for nobody's word
+    /// and is not counted.
     pub waiting: u32,
     /// For how many somebody has said yes, and nobody got to it yet.
     pub being_done: u32,

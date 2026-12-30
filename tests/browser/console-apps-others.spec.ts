@@ -326,6 +326,7 @@ test("one of one's own asks as what, and by the keyboard alone", async ({ hallke
   if (!(await offered(page).getByRole("button", { name: "Let in as Editor" }).evaluate((one) => one === document.activeElement))) {
     await page.keyboard.press("Tab");
   }
+  await expect(letIn(page, "Mina Okafor", "Let in as Editor")).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect(users(page)).toContainText("Mina Okafor as Editor");
 

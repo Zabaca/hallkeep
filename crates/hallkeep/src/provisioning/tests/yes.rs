@@ -646,6 +646,8 @@ async fn a_yes_for_thousands_is_one_yes() {
         INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
         INSERT INTO memberships (id, organization_id, person_id, name, address_said, address)
             SELECT member, '{org}', person, 'Many ' || n, true, 'many-' || n || '@example.com' FROM public.many;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), person, 'many-' || n || '@example.com', now() FROM public.many;
         INSERT INTO group_members (organization_id, group_id, membership_id)
             SELECT '{org}', '{group}', member FROM public.many;
         ANALYZE"
@@ -1269,4 +1271,63 @@ async fn whoever_may_have_one_is_not_shown_as_right() {
         let of_robin: Vec<_> = says.iter().filter(|(name, _)| name == "member").collect();
         assert_eq!(of_robin, [&("member".to_owned(), kind)], "{says:?}");
     }
+}
+
+/// Refusal R40. Whoever has not shown that their address is theirs is offered no account and gets none. Where that is found
+/// only after a yes, their line says why, and once they have shown it their account is made with nothing pressed.
+#[tokio::test]
+async fn no_account_is_offered_or_made_before_an_address_is_shown() {
+    let peer = StandIn::new(STRICT);
+    let world = World::before(&STRICT).await;
+    let shown = |at: &str| {
+        format!(
+            "UPDATE person_emails SET verified_at = {at} WHERE person_id = '{}'",
+            world.robin().person.as_uuid()
+        )
+    };
+    let is = async || {
+        let read = world.store().provisioning(&world.by, &world.app()).await;
+        let read = read.unwrap().unwrap();
+        (read.waiting, read.being_done)
+    };
+    let robins = |all: Vec<(String, Kind)>| {
+        let found = all.into_iter().find(|(name, _)| name == "member");
+        found.map(|(_, kind)| kind)
+    };
+
+    world.run(&shown("NULL")).await;
+    let preview = world.reads(&peer).await;
+    assert_eq!(robins(world.says(preview).await), Some(Kind::NotTold));
+
+    // Shown as it was read, and no more by the time of the doing.
+    world.run(&shown("now()")).await;
+    let preview = world.reads(&peer).await;
+    assert_eq!(robins(world.says(preview).await), Some(Kind::Make));
+    world.run(&shown("NULL")).await;
+    world.agrees(preview, Part::Usual).await;
+    assert_eq!(is().await, (0, 3));
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 2);
+    // It is no question to anybody: it counts for nothing that waits, and the app is in nobody's list of work.
+    assert_eq!(is().await, (0, 0));
+    let to_see_to = world.store().provisioning_to_see_to(&world.by).await;
+    assert!(to_see_to.unwrap().is_empty());
+    let line = world.waits_with("member").await;
+    assert!(
+        matches!(line, Some(Waits::NotTold { step: Some(_) })),
+        "{line:?}"
+    );
+    let writes = peer.writes();
+    world.looks().await;
+    world.works(&peer).await;
+    assert_eq!(peer.writes(), writes);
+    assert_eq!(is().await, (0, 0));
+
+    // The look of each hour takes them up, so whatever it was that showed it need tell of nothing.
+    world.run(&shown("now()")).await;
+    world.looks().await;
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 3);
+    assert_eq!(is().await, (0, 0));
+    assert!(world.waits().await.is_empty());
 }

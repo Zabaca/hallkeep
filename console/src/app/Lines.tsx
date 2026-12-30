@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
 import type { Act } from "../kit/Button.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { RestingList, useRest } from "../kit/RestingList.tsx";
 import { useAction } from "../lib/use-action.ts";
 import "./Lines.css";
 
 /** A short list in ruled lines inside a page about something else. */
 export const Lines = ({ label, children }: { label: string; children: ReactNode }) => (
-  <ul className="lines" aria-label={label}>
+  <RestingList className="lines" aria-label={label}>
     {children}
-  </ul>
+  </RestingList>
 );
 
 /** One line, and the one thing that can be done with it. */
@@ -21,6 +22,7 @@ export const Line = ({
   children: ReactNode;
 }) => {
   const { busy, problem, run } = useAction();
+  const { waits, presses } = useRest();
   return (
     <li>
       <span className="line-what">{children}</span>
@@ -28,9 +30,10 @@ export const Line = ({
         <button
           type="button"
           className="link-button"
-          aria-disabled={busy || undefined}
+          {...presses}
+          aria-disabled={busy || waits || undefined}
           aria-label={busy ? undefined : act.said}
-          onClick={() => run(act.action)}
+          onClick={() => !waits && run(act.action)}
         >
           {busy ? act.busyLabel : act.label}
         </button>
