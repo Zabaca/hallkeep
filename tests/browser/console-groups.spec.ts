@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
@@ -213,4 +214,82 @@ test("a group that is there already is named, with the way to it", async ({
   await expect(beside(page)).toContainText("There is a group called front-desk already.");
   await beside(page).getByRole("button", { name: /Front desk/ }).click();
   await expect(page).toHaveURL(new RegExp(`open=group\\.${groups.get("front-desk")}`));
+});
+
+test.describe("when a line goes, the next one comes to lie under the pointer", () => {
+  test.use({ hasTouch: true, viewport: { width: 1280, height: 900 } });
+
+  const people = (page: Page) => beside(page).getByRole("list", { name: "Who is in it" }).getByRole("listitem");
+  const out = (page: Page) => people(page).getByRole("button", { name: /^Take / });
+  /** The first line's button and where it lies. The next one lies there too once that line has gone. */
+  const frontDesk = async (page: Page, at: string) => {
+    await page.goto(at);
+    await expect(people(page)).toHaveText([/Ana Duarte/, /Jonas Weber/, /Sam Whitlock/]);
+    await expect(out(page).first()).toBeEnabled();
+    await out(page).first().scrollIntoViewIfNeeded();
+    const place = await out(page).first().boundingBox();
+    if (place === null) throw new Error("nobody can be taken out");
+    return [place.x + place.width / 2, place.y + place.height / 2] as const;
+  };
+  /** Does `press` and waits until that line is gone, looking at each frame: `expect` can come a whole second later. */
+  const untilGone = async (page: Page, press: () => Promise<void>) => {
+    const line = await people(page).first().elementHandle();
+    await press();
+    await page.waitForFunction((one) => one?.isConnected === false, line);
+  };
+  const presses = {
+    "four clicks in a row": async (page: Page, x: number, y: number) => {
+      for (let times = 0; times < 4; times++) {
+        await page.mouse.click(x, y);
+        await page.waitForTimeout(100);
+      }
+    },
+    "two taps": async (page: Page, x: number, y: number) => {
+      await untilGone(page, () => page.touchscreen.tap(x, y));
+      await page.touchscreen.tap(x, y);
+    },
+    "a second press that is held until the buttons take one": async (page: Page, x: number, y: number) => {
+      await untilGone(page, () => page.mouse.click(x, y));
+      await page.mouse.down();
+      await expect(out(page).first()).toBeEnabled();
+      await page.mouse.up();
+    },
+    "Enter, and Enter again": async (page: Page) => {
+      await out(page).first().focus();
+      await untilGone(page, () => page.keyboard.press("Enter"));
+      await page.keyboard.press("Enter");
+      await expect(people(page).first()).toBeFocused();
+      await expect(out(page).first()).toBeEnabled();
+      await page.keyboard.press("Enter");
+    },
+  };
+  for (const [what, press] of Object.entries(presses)) {
+    test(`${what}: one is taken out and nobody else`, async ({ hallkeep, device: _, page }) => {
+      const { home, groups } = await northwind(hallkeep, page);
+      const [x, y] = await frontDesk(page, `${home}/groups?open=group.${groups.get("front-desk")}`);
+      const asked: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "DELETE") asked.push(request.url());
+      });
+      await press(page, x, y);
+      // Long enough for a second one to be asked for: the list shows that only once it is done.
+      await page.waitForTimeout(400);
+      expect(asked).toHaveLength(1);
+      await expect(people(page)).toHaveText([/Jonas Weber/, /Sam Whitlock/]);
+    });
+  }
+
+  test("whoever takes out one after the other, a second for each, is not held up", async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    const { home, groups } = await northwind(hallkeep, page);
+    const [x, y] = await frontDesk(page, `${home}/groups?open=group.${groups.get("front-desk")}`);
+    for (const left of [2, 1, 0]) {
+      await page.mouse.click(x, y);
+      await expect(people(page)).toHaveCount(left);
+      await page.waitForTimeout(800);
+    }
+  });
 });

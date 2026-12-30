@@ -150,6 +150,8 @@ test.describe("the parts", () => {
     const first = page.locator("#requests .ask").first();
     const yes = first.getByRole("button", { name: "Yes, make Tom an admin" });
     await tabTo(page, yes, 10);
+    // The buttons of a list that has just come wait for a moment too.
+    await expect(yes).toBeEnabled();
     await hold(page);
     await page.keyboard.press("Enter");
     const waiting = first.getByRole("button", { name: "Making Tom an admin…" });
@@ -165,14 +167,19 @@ test.describe("the parts", () => {
     await expect(first).toContainText("You said yes. Tom Okafor is an admin.");
     await expect(first).toContainText("Mara Lindqvist");
 
-    await tabTo(page, first.getByRole("button", { name: "Undo" }), 4);
+    const undo = first.getByRole("button", { name: "Undo" });
+    await tabTo(page, undo, 4);
+    // The answer changed the height of the line, so its buttons wait for a moment.
+    await expect(undo).toBeEnabled();
     await page.keyboard.press("Enter");
     await expect(yes).toBeFocused();
   });
 
   test("a request that fails stays waiting and says why", async ({ page }) => {
     const second = page.locator("#requests .ask").nth(1);
-    await second.getByRole("button", { name: "Yes, add it" }).focus();
+    const yes = second.getByRole("button", { name: "Yes, add it" });
+    await expect(yes).toBeEnabled();
+    await yes.focus();
     await page.keyboard.press("Enter");
     await expect(second.getByRole("alert")).toContainText("Load the page again");
     await expect(second.getByRole("button", { name: "Yes, add it" })).toBeVisible();

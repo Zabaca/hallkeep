@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useRef } from "react";
 
 /** For how long something has to have been in view before a press can be meant for it. */
-const MOMENT = 500;
+export const MOMENT = 500;
 
 /**
  * For what takes the place of something that was just pressed. The second click of a double click, or a key that is held,
@@ -14,8 +14,6 @@ export const usePressedAnew = (
   onTakes?: (takes: true) => void,
 ) => {
   const takes = useRef(!isInPlace);
-  /** Whether the last press began when it could be meant. Nothing began where a program presses, as a screen reader does. */
-  const isMeant = useRef(true);
   useEffect(() => {
     if (takes.current || seen?.current === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,6 +37,13 @@ export const usePressedAnew = (
       clearTimeout(timer);
     };
   }, [seen, onTakes]);
+  return usePresses(takes);
+};
+
+/** Lets a press through only when `takes` was so as it began, and still is. */
+export const usePresses = (takes: RefObject<boolean>) => {
+  /** Whether the last press began when it could be meant. Nothing began where a program presses, as a screen reader does. */
+  const isMeant = useRef(true);
   return {
     onPointerDownCapture: () => {
       isMeant.current = takes.current;
