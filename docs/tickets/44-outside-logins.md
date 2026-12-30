@@ -467,7 +467,7 @@ Said again and more closely than under "What an admin sets", from the code as it
 8. **When that server is away:** a named owner comes in with the passkey, and can let everybody have other ways again, with one change of the rules or by turning the login off. That is an admin's word, as it is for every rule. An agent's request to go back waits for a yes, also where agents need none.
 9. **When nobody named is left all the same,** the link made at the machine for another owner adds a passkey to the rules, and takes the names out.
 10. **Whatever else is added to the methods, or the last login turned off, takes the names out** in the same change, and the log says so.
-11. **Where it is kept:** with the rules, as the ids of memberships, and written only where there are any. A version of Hallkeep from before does not know the word and lets nobody in there, which is what it does with every rule that it cannot read. No migration for the rule. During an update an older copy lets nobody in there who has come by the login, and that is right: it would not know whom the rule lets in without.
+11. **Where it is kept:** with the rules, as the ids of memberships, and written only where there are any. A version of Hallkeep from before does not know the word and lets nobody in there, which is what it does with every rule that it cannot read. No migration for the rule. So during an update the older copies let nobody into such an organization, which is right: they cannot say who needs the login and who does not.
 12. **Hallkeep's own second step after it.** The rule "a second step" then holds for whoever comes by an outside login as well: the digits, or a passkey of theirs, which is two things by itself. Where it is off, that server's word is enough. So there is no switch "I trust its second step" beside it. Whoever has neither gets a passkey by the way of 2b-3: a link to their address. **This comes with its page, and until then a login and a second step go on refusing each other:** whoever came by an outside login alone is told nothing of what they have, since whoever runs that server may be the one who reads it. So the page has to offer the digits, a passkey and the way to one to everybody alike.
 13. **A new sign-in for an app that asks for one** (`prompt=login`, `max_age`, `ForceAuthn`): their server is asked to sign them in anew, and says when it did. See the result.
 14. **Not in it:** another answer for each of two logins, naming a group in place of owners.
@@ -504,6 +504,10 @@ Built 2026-12-29, on 2b-3, in `core`, the store, the API and the pages of the si
 - "Everybody must come through Google", for owners alone, and under it the owners with a tick each, one's own name ticked and fast, with what is said in point 1. `PATCH /rules` with `methods` and `owners_with_passkey`; `only_outside_not_ready` says which condition is missing.
 - Beside it how many have never come by it (`POST /rules/touches`), and that a second step has to be off.
 - What happens when that server is away, and, for Google and GitHub, that an app which asks for a new sign-in opens only to those who are named.
+
+**Checked with** fourteen of the lines that decide broken by hand, each seen by a test, and a real Keycloak (`scripts/test-outside`), which has somebody type their password again when both words are sent.
+
+**Not checked:** Entra ID, Okta and other servers, on whether they heed `prompt=login` or `max_age=0` and send `auth_time`; and the two new sentences on the sign-in page in a browser.
 
 **Not there yet:** the page (1), and who was signed in by means of their own when the rule came is not told beforehand by name.
 
