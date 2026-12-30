@@ -72,7 +72,8 @@ export const Certificates = ({
   const before = (one: Certificate, why: Why): string | undefined => {
     const after = afterTaking(login, one, why);
     if (after.isEmpty) return ownerAdds ? words.onlyOwnerAdds : undefined;
-    return after.isUnsigned ? words.staysUnsigned : undefined;
+    if (after.isUnsigned) return words.staysUnsigned;
+    return after.isOlder ? words.staysOlder : undefined;
   };
   return (
     <div ref={box}>
