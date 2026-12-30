@@ -1719,6 +1719,24 @@ async fn the_last_way_in_stays_also_when_two_are_removed_at_once() {
     assert!(last.body.contains("Add another way first"), "{}", last.body);
     assert!(last.body.contains("href=\"/ways-in\""), "{}", last.body);
     assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "1");
+
+    // Refusal R19: where everybody else has to come through the outside login, they read what to do for the others.
+    let named = "UPDATE organizations SET rules = jsonb_build_object('methods', '[\"outside_login\"]'::jsonb,
+        'owners_with_passkey', (SELECT jsonb_agg(id) FROM memberships))";
+    place.server.database.run(named).await;
+    let id = place.value("SELECT id FROM passkeys").await;
+    let form = place.browser.get("/ways-in").await.form_token();
+    let path = format!("/ways-in/passkeys/{id}/remove");
+    let last = place.browser.send_in(&path, &form, &[]).await;
+    assert_eq!(last.status, 409, "{}", last.body);
+    for told in [
+        "Add another passkey first",
+        "name another owner",
+        "href=\"/ways-in\"",
+    ] {
+        assert!(last.body.contains(told), "{told}: {}", last.body);
+    }
+    assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "1");
 }
 
 /// Whoever loads a page again sends its form again.

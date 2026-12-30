@@ -30,6 +30,7 @@ use crate::manage::{
 };
 use crate::people::{Looked, is_called};
 use crate::scope::{InOrganization, Tx};
+use crate::sessions::hold;
 use crate::tokens::{Ended, Gives};
 
 /// How many people or apps are read at once to look who can open what. Those who cannot are passed
@@ -1012,6 +1013,10 @@ impl Tx<InOrganization> {
         let (rules, changes) = was.rules.changed(change)?;
         if changes.is_empty() {
             return Ok((self, was));
+        }
+        // Or an owner could name themselves and remove their only passkey at the same moment.
+        if let (true, Through::Session { person, .. }) = (rules.take_only_outside(), by.through()) {
+            self.ask_as(person, hold(person)).await?;
         }
         let mut tx = self.leaves_someone_in(by, &was.rules, &rules, now).await?;
         tx.go_with_outside(&was.rules, &rules).await?;

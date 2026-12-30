@@ -494,6 +494,41 @@ mod tests {
         assert!(rules.owners_with_passkey.is_empty() && !rules.take_only_outside());
     }
 
+    /// An owner removes their only passkey, and names themselves in another tab. Whoever is second sees what the first did.
+    #[tokio::test]
+    async fn nobody_is_named_by_a_passkey_that_is_going() {
+        let fixture = begin().await;
+        let a = &fixture.a;
+        let both = [SignedInBy::OutsideLogin(a.outside), SignedInBy::Passkey];
+        let owner = inside(&fixture, a, &a.admin, &both).await;
+        let person = a.admin.person.as_uuid();
+        let mut other = fixture.database.superuser().await;
+        for sql in [
+            "BEGIN".to_owned(),
+            format!("SELECT FROM people WHERE id = '{person}' FOR UPDATE"),
+            format!("DELETE FROM passkeys WHERE person_id = '{person}'"),
+        ] {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&mut other)
+                .await
+                .unwrap();
+        }
+        let is_done = std::sync::atomic::AtomicBool::new(false);
+        let change = only(&[&a.admin]);
+        let names = async {
+            let said = sets(&fixture, &owner, &change).await;
+            is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+            said
+        };
+        let goes = async {
+            let done = || is_done.load(std::sync::atomic::Ordering::Relaxed);
+            fixture.database.until_waiting(1, done).await;
+            sqlx::raw_sql("COMMIT").execute(&mut other).await.unwrap();
+        };
+        let (said, ()) = tokio::join!(names, goes);
+        assert_eq!(said, refused(OnlyOutside::NoPasskey));
+    }
+
     /// The other server is away: a named owner comes in with the passkey alone, says who else may, and gives everybody
     /// another way again. An agent's word for that waits. No name is left then.
     #[tokio::test]

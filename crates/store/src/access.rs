@@ -215,12 +215,16 @@ impl Tx<AsPerson> {
     }
 
     /// The organizations the person belongs to now, with their rules as they hold for them.
+    ///
+    /// Every sign-in asks this. Behind the walls a role is found by all that somebody may see, so whether they are an
+    /// owner is looked up only where owners are named.
     pub(crate) async fn belongs_to(&mut self) -> Result<Vec<RulesRow>> {
         let rows: Vec<(Uuid, Value, Uuid, bool)> = sqlx::query_as(
-            "SELECT o.id, o.rules, m.id, EXISTS (SELECT FROM membership_roles h
+            "SELECT o.id, o.rules, m.id, CASE WHEN o.rules ? 'owners_with_passkey' THEN EXISTS (
+                SELECT FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                 WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
-                    AND r.app_id IS NULL AND r.key = 'owner')
+                    AND r.app_id IS NULL AND r.key = 'owner') ELSE false END
             FROM organizations o
             JOIN memberships m ON m.organization_id = o.id
             WHERE m.person_id = $1 AND m.ended_at IS NULL",

@@ -196,8 +196,16 @@ impl Login {
                 // It only saves them a wrong choice. What counts is the claim that comes back.
                 query.append_pair("hd", &only.is);
             }
-            if asked.choose {
-                query.append_pair("prompt", "select_account");
+            // The two mean the same for zero, and not every server heeds both.
+            let is_anew = asked.no_longer_ago == Some(Duration::ZERO);
+            let prompt = match (is_anew, asked.choose) {
+                (true, true) => Some("login select_account"),
+                (true, false) => Some("login"),
+                (false, true) => Some("select_account"),
+                (false, false) => None,
+            };
+            if let Some(prompt) = prompt {
+                query.append_pair("prompt", prompt);
             }
             if let Some(ago) = asked.no_longer_ago {
                 query.append_pair("max_age", &ago.whole_seconds().to_string());

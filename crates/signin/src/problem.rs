@@ -210,6 +210,7 @@ impl ProblemPage<'_> {
             self.shown.code,
             "sign_in_again"
                 | "last_way_in"
+                | "last_named_owner"
                 | "means_gone"
                 | "address_not_shown"
                 | "address_taken"

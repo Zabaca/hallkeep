@@ -846,6 +846,41 @@ async fn what_was_asked_for_has_to_come_back() {
     assert!(sent.contains("max_age=300&acr_values=two+three"), "{sent}");
 }
 
+/// Whoever is asked to sign in anew there may take their time over it, before or after they did. Whoever was signed in
+/// there before they left has not done so.
+#[tokio::test]
+async fn a_new_sign_in_is_one_from_after_they_left() {
+    let anew = Asked {
+        no_longer_ago: Some(Duration::ZERO),
+        ..Asked::default()
+    };
+    let after = Duration::minutes(8);
+    for (at, is_one) in [
+        (Duration::ZERO, true),
+        (Duration::minutes(4), true),
+        (after, true),
+        // As far as clocks may be apart.
+        (-Duration::MINUTE, true),
+        (-Duration::seconds(61), false),
+    ] {
+        let mut fake = Fake::honest();
+        fake.claims["iat"] = json!(seconds(NOW + after));
+        fake.claims["exp"] = json!(seconds(NOW + after + Duration::minutes(5)));
+        fake.claims["auth_time"] = json!(seconds(NOW + at));
+        let login = Fake::login();
+        let mut trip = fake.sets_off(&login, anew.clone()).await.unwrap();
+        let returned = Returned::read(&trip.query()).unwrap();
+        let back = trip
+            .begun
+            .back(returned, &login, &trip.server, *BROWSER, NOW + after);
+        let said = back
+            .unwrap()
+            .finish(&fake, &mut trip.server, NOW + after)
+            .await;
+        assert_eq!(said.err(), (!is_one).then_some(Fault::NotAsAsked), "{at}");
+    }
+}
+
 /// Lie 18.
 #[tokio::test]
 async fn somebody_has_one_id_that_can_be_kept() {
