@@ -118,6 +118,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Removing somebody's account at an outside login ends every sign-in of theirs to this organization's apps, also those by their own passkey | They sign in once more | 44 |
 | An account at Google or GitHub that its person took off stays theirs and lets nobody in: whoever holds somebody's account there for a minute can keep it out of this app's customers for good, and no admin can free it | They connect another account, or sign in by something else | 44 |
 | Once an owner takes out somebody's name, their earlier addresses go too, and an app's own key can bring them in as somebody new | What nobody keeps, nobody can ask for | 44 |
+| Where an organization takes only its own outside login, whoever belongs there and has nothing but a password needs a second step before they can change how they sign in | One step more for them, once; without it the other server's holder could give themselves a way in that stays | 44 |
+| In a list of the console, for half a second after a line goes, no button takes a press | Whoever presses very fast presses twice; without it a double press took the next person's account | 33 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 
