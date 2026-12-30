@@ -15,7 +15,7 @@ use crate::description::Shape;
 use crate::fields::{each, flag};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
-use crate::settings::every_role;
+use crate::settings::has_to_keep_apart;
 use crate::shown::{Note, Short};
 use crate::{Storage, rules};
 
@@ -192,8 +192,8 @@ impl From<SignUpFailure> for Problem {
                 "keeps_apart",
                 Code::HasToKeepApart,
                 format!(
-                    "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it does not keep them apart, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. {} Nothing was changed.",
-                    every_role(&of.0.title, Some(&of.1))
+                    "{} Nothing was changed.",
+                    has_to_keep_apart(&of.0.title, &of.1.told())
                 ),
                 "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so with \"keeps_apart\".",
             )

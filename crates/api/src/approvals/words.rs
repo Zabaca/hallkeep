@@ -8,9 +8,9 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SIGN_UP_OWN,
-    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others,
-    day_and_time, host_in, saml_place,
+    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, RolesToTake,
+    SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp,
+    by_others, day_and_time, host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -1102,22 +1102,22 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 /// What whoever signs up can give themselves by it, where each makes an organization of their own.
 fn to_take(event: &Event, asked: &Asked) -> Option<String> {
     let of = |app: &Mention<AppId>| asked.to_take.get(&app.id);
+    let all = |app: &Mention<AppId>| {
+        let roles = of(app).map(RolesToTake::told).unwrap_or_default();
+        settings::every_role(&app.title, &roles)
+    };
     match event {
         Event::SignUpTurnedOn {
             app, into: None, ..
-        } => Some(settings::every_role(&app.title, of(app))),
+        } => Some(all(app)),
         Event::SignUpChanged { app, changes } => {
             let own = |one: &Change| one.field == SIGN_UP_OWN && one.to == "true";
             let each = changes.iter().any(own);
-            each.then(|| settings::every_role(&app.title, of(app)))
+            each.then(|| all(app))
         }
-        Event::AppRoleAdded { app, .. } => {
+        // Called something else it may be meant for somebody else, whatever the app is told of it.
+        Event::AppRoleAdded { app, .. } | Event::AppRoleChanged { app, .. } => {
             of(app).map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
-        }
-        Event::AppRoleChanged { app, changes, .. } => {
-            let is_another = changes.iter().any(|one| one.field == "name");
-            let of = of(app).filter(|_| is_another);
-            of.map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
         }
         _ => None,
     }
@@ -2424,8 +2424,8 @@ mod tests {
         }
     }
 
-    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Only one that is new
-    /// to the app, by its name, and only where whoever signs up can take it.
+    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Also one
+    /// that is only called something else, and only where whoever signs up can take it.
     #[test]
     fn a_role_that_whoever_signs_up_can_take_is_told_as_one() {
         let wiki = app("Wiki");
@@ -2442,7 +2442,7 @@ mod tests {
             app: wiki.clone(),
             role: "staff".to_owned(),
         };
-        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), false)] {
+        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), true)] {
             let mut asked = asked(vec![event]);
             asked.risks = [Risk::SendsElsewhere].into();
             let says_so = |asked: &Asked| says(asked, &ops()).concat().contains(TAKES_THIS_ROLE);

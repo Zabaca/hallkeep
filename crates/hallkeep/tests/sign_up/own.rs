@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::known::{ROBIN, press, send, sent_by};
+use super::set::{does, plans};
 use crate::support::{Browser, ISSUER, Page, Passkey, SCRIPT_LOST, field};
 use crate::{HERE, KIM, Place};
 
@@ -72,6 +73,16 @@ impl Place {
         let page = asked.json()["approval"]["page"].clone();
         let page = page.as_str().unwrap().strip_prefix(ISSUER).unwrap();
         (page.to_owned(), self.owner.get(page).await)
+    }
+
+    /// Plans this file and applies it.
+    async fn applies(&self, by: &mut Browser, file: &str, text: &str) -> Page {
+        let sent = json!({ "file": file, "text": text });
+        let plan = by.post(&format!("{HERE}/plans"), &sent).await;
+        assert_eq!(plan.status, 200, "{}", plan.body);
+        let id = plan.json()["id"].as_str().unwrap().to_owned();
+        let apply = format!("{HERE}/plans/{id}/apply");
+        by.post(&apply, &json!({})).await
     }
 
     /// What a person reads whom an agent asks, who says yes to it then.
@@ -783,6 +794,175 @@ async fn an_agent_has_each_make_their_own_only_with_a_persons_yes() {
     assert_eq!(place.value(IS_ON).await, "1 t t f {}");
 }
 
+/// Refusal: a file has each make their own only with the word on the app, each time that it turns it on, and says then
+/// what the refusal by hand says. No owner is asked for. Whoever signed up themselves has nobody do so by a file.
+#[tokio::test]
+async fn a_file_has_each_make_their_own_with_the_word_on_the_app() {
+    let mut place = Place::new().await;
+    assert!(place.adds_role("staff", STAFF).await.is_empty());
+    let roles = format!("In \"Notes\" these are: \"{STAFF}\".");
+    let refused = async |place: &mut Place, says: &str, code: &str, at: &str| {
+        let was = place.value(IS_ON).await;
+        let answer = plans(&mut place.owner, says).await;
+        assert_eq!(answer.code(), "file_wrong", "{says}: {}", answer.body);
+        let fault = answer.json()["faults"][0].take();
+        let at = format!("apps.notes.sign_up.{at}");
+        assert_eq!(
+            (&fault["code"], &fault["field"]),
+            (&json!(code), &json!(at))
+        );
+        assert_eq!(place.value(IS_ON).await, was);
+        fault["detail"].as_str().unwrap().to_owned()
+    };
+    let word = "has_to_keep_apart";
+    let own = "own = true\nopen = true";
+    let detail = refused(&mut place, own, word, "own").await;
+    for says in [
+        "whoever was ended gets back what they had",
+        TAKES_EVERY_ROLE,
+        NO_ROLE_OF_OTHERS,
+        &roles,
+    ] {
+        assert!(detail.contains(says), "{says}: {detail}");
+    }
+    let waiting = format!("{own}\nkeeps_apart = true\nwaits = true");
+    refused(&mut place, &waiting, "nobody_says_yes", "waits").await;
+
+    let says = format!("{own}\nkeeps_apart = true");
+    let (plan, done) = does(&mut place.owner, &says).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(place.value(IS_ON).await, "1 t t f {}");
+    let notes = plan["notes"].as_array().unwrap();
+    let mut notes = notes.iter();
+    let note = notes.find(|one| one["code"] == "each_makes_their_own");
+    let note = note.unwrap()["detail"].as_str().unwrap();
+    for says in [
+        "keeps its customers apart",
+        TAKES_EVERY_ROLE,
+        NO_ROLE_OF_OTHERS,
+        &roles,
+    ] {
+        assert!(note.contains(says), "{says}: {note}");
+    }
+    assert_eq!(place.value("SELECT count(*) FROM invitations").await, "0");
+    let mut kim = place.kim_makes_hillside().await;
+
+    // What is written of it changes nothing, and says it again to nobody.
+    let export = place.owner.get(&format!("{HERE}/export")).await.json();
+    let text = export["text"].as_str().unwrap();
+    assert!(
+        text.contains("own = true\n") && !text.contains("keeps_apart ="),
+        "{text}"
+    );
+    let sent = json!({ "file": "hallkeep.toml", "text": text });
+    let same = place
+        .owner
+        .post(&format!("{HERE}/plans"), &sent)
+        .await
+        .json();
+    assert_eq!(same["changes"], json!([]), "{same}");
+    assert!(!same["notes"].to_string().contains("their_own"), "{same}");
+
+    // Off nobody has said it, whatever was said before.
+    let (_, done) = does(&mut place.owner, "open = false").await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    refused(&mut place, own, word, "open").await;
+    let (_, done) = does(&mut place.owner, &says).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    refused(&mut place, "keeps_apart = false", word, "keeps_apart").await;
+    // One for all takes an owner, whom no file names.
+    refused(&mut place, "own = false", "sign_up_by_hand", "own").await;
+
+    let hillside = format!("SELECT name FROM organizations WHERE title = '{HILLSIDE}'");
+    let at = format!(
+        "/api/v1/organizations/{}/plans",
+        place.value(&hillside).await
+    );
+    let text = format!(
+        "[apps.bills]\nredirect_addresses = [\"https://bills.example.com/callback\"]\n[apps.bills.sign_up]\n{says}"
+    );
+    let sent = json!({ "file": "hallkeep.toml", "text": text });
+    let theirs = kim.post(&at, &sent).await;
+    let code = theirs.json()["faults"][0]["code"].take();
+    assert_eq!(code, "made_by_signing_up", "{}", theirs.body);
+}
+
+/// A file that turns it off and says one organization for all in one go is done, whether there is one to go into, one
+/// that has ended or none: each plan that is taken fits what is there by its turn. And so is the way there.
+#[tokio::test]
+async fn a_file_goes_back_from_each_their_own_in_one_go() {
+    let into = "INSERT INTO organization_ends (organization_id, ended_at)
+        SELECT into_organization_id, now() FROM sign_ups WHERE into_organization_id IS NOT NULL";
+    for (name, has_one, ended) in [
+        ("none", false, false),
+        ("ended", true, true),
+        ("there", true, false),
+    ] {
+        let mut place = Place::new().await;
+        if has_one {
+            let at = format!("{HERE}/apps/notes/sign-up");
+            let on = place.owner.post(&at, &json!({ "owner": KIM })).await;
+            assert_eq!(on.status, 200, "{}", on.body);
+        }
+        let says = "own = true\nopen = true\nkeeps_apart = true";
+        let (_, done) = does(&mut place.owner, says).await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        if ended {
+            place.run(into).await;
+        }
+        let back = "open = false\nown = false\nwaits = true\ndomains = [\"a.example\"]";
+        let (plan, done) = does(&mut place.owner, back).await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        assert_eq!(plan["takes_away"], true, "{name}");
+        let is = "SELECT concat_ws(' ', on_since IS NOT NULL, own, waits, domains) FROM sign_ups";
+        assert_eq!(place.value(is).await, "f f t {a.example}", "{name}");
+        // Set while it is turned off, it turns nothing on.
+        let (_, done) = does(
+            &mut place.owner,
+            "open = false\nown = true\nwaits = false\nkeeps_apart = true",
+        )
+        .await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        assert_eq!(place.value(is).await, "f t f {a.example}", "{name}");
+    }
+}
+
+/// Refusal R26: by an agent's file as well, whatever its organization lets agents do. The page of the yes says what it
+/// says by hand, and a role that comes with the same file is among those that it names.
+#[tokio::test]
+async fn an_agents_file_has_each_make_their_own_only_with_a_persons_yes() {
+    let mut place = Place::new().await;
+    let mut agent = place.agent().await;
+    let says = format!(
+        "own = true\nopen = true\nkeeps_apart = true\n[apps.notes.roles]\nstaff = \"{STAFF}\""
+    );
+    let (_, asked) = does(&mut agent, &says).await;
+    assert_eq!(place.value(IS_ON).await, "1 none");
+    let text = place.says_yes(&asked).await;
+    let roles = format!("In \"Notes\" these are: \"{STAFF}\".");
+    for said in [
+        "Whoever asks for this says that the app keeps its customers apart by",
+        "whoever was ended gets back what they had.",
+        TAKES_EVERY_ROLE,
+        &roles,
+        NO_ROLE_OF_OTHERS,
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    assert_eq!(place.value(IS_ON).await, "1 t t f {}");
+
+    // The same for an app that is not there yet.
+    let text = format!(
+        "[apps.bills]\nredirect_addresses = [\"https://bills.example.com/callback\"]\nroles = {{ staff = \"{STAFF}\" }}\n[apps.bills.sign_up]\nown = true\nopen = true\nkeeps_apart = true\n"
+    );
+    let asked = place.applies(&mut agent, "bills.toml", &text).await;
+    let text = place.says_yes(&asked).await;
+    let roles = format!("In \"bills\" these are: \"{STAFF}\".");
+    assert!(text.contains(&roles), "{text}");
+    let both = "SELECT count(*) FROM sign_ups WHERE own AND on_since IS NOT NULL";
+    assert_eq!(place.value(both).await, "2");
+}
+
 /// Refusal: a role of the maker's own staff that whoever signs up has for the taking, and that nobody was told of. The
 /// refusal and the page of the yes name all that there are, and one that is added in between is no part of that yes.
 #[tokio::test]
@@ -883,7 +1063,16 @@ async fn a_role_that_is_added_later_is_said_to_be_for_the_taking() {
         .await;
     assert_eq!(codes(&renamed), ["role_for_the_taking"]);
 
-    // In a file it is one of many changes, and stands with those that wait all the same.
+    // In a file it is one of many changes. Whoever applies it by their own word reads it in the plan.
+    let text = "[apps.notes.roles]\neditor = \"Can edit\"\nstaff = \"Staff\"\n";
+    let file = json!({ "file": "roles.toml", "text": text });
+    let plan = place.owner.post(&format!("{HERE}/plans"), &file).await;
+    assert_eq!(codes(&plan), ["file_takes_up", "role_for_the_taking"]);
+    let detail = plan.json()["notes"][1]["detail"].take();
+    let said = "Whoever signs up to \"Notes\" owns their organization, and can give themselves these roles too: \"Staff\".";
+    assert_eq!(detail, said);
+
+    // It stands with those that wait all the same.
     place.kim_makes_hillside().await;
     let mut agent = place.agent().await;
     place
@@ -892,13 +1081,7 @@ async fn a_role_that_is_added_later_is_said_to_be_for_the_taking() {
     let text = format!(
         "[apps.notes]\nredirect_addresses = [\"https://notes.example.com/callback\", \"https://new.example.com/back\"]\nroles = {{ editor = \"Can edit\", staff = \"{STAFF}\" }}\n"
     );
-    let file = json!({ "file": "hallkeep.toml", "text": text });
-    let plan = agent.post(&format!("{HERE}/plans"), &file).await;
-    assert_eq!(plan.status, 200, "{}", plan.body);
-    let id = plan.json()["id"].as_str().unwrap().to_owned();
-    let apply = format!("{HERE}/plans/{id}/apply");
-    let asked = agent.post(&apply, &json!({})).await;
-    // Said yes to, it is done: a role that the file makes is no other one each time that it is looked at.
+    let asked = place.applies(&mut agent, "hallkeep.toml", &text).await;
     let text = place.says_yes(&asked).await;
     let has = "SELECT string_agg(key, ' ' ORDER BY key) FROM roles WHERE app_id IS NOT NULL";
     assert_eq!(place.value(has).await, "editor staff");

@@ -409,7 +409,7 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 
 **Checked with:** the tests at R57, and fifteen deciding lines broken by hand, each of which turns a test red.
 
-**Not checked:** an app made with the library that signs people up like this, from end to end. A file (`hallkeep apply`) cannot say it yet, nor can the console: part 5. The answer to a plan that adds a role does not say that it is for the taking, only the page of the yes does.
+**Not checked:** an app made with the library that signs people up like this, from end to end. A file and the console came with part 4b-3.
 
 ## Part 5 on paper (2026-12-29)
 
@@ -445,7 +445,7 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 
 **Broken by hand, and red:** the store's look at the version, and the page's guard against turning it on again (without it the form did just that).
 
-**The first time with a file** goes: `open = false` with the domains and applied, turned on once by hand, then `open = true` (first round). The refusal said to turn it on by hand first, which opened the app to every address until the file was applied. The same is said now where each makes their own.
+**The first time with a file** goes: `open = false` with the domains and applied, turned on once by hand, then `open = true` (first round). The refusal said to turn it on by hand first, which opened the app to every address until the file was applied.
 
 **Taking off the last domain** while people can sign up says above "Save" that anybody can from then on.
 
@@ -453,10 +453,26 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 
 - The line on the app's page asks for itself. In the app's own answer it would be no small thing: whether sign-up is on rests on the customers' organization too, which is there, made for this app and not ended, and that would be worked out for every app in every list.
 - A command, or a call without `If-Match`, is held to nothing, as everywhere.
-- "Each makes their own" is said on the page as soon as the API has `own`, and the page then asks for no owner. Turning it on or off there comes with part 4b.
 - An operator's limits are not on the page: the API does not say them.
 
 **Not checked:** the page with a screen reader, and the console against a server without a mail server (its answer was put in by the test; the API's own is tested by itself).
+
+## Result of part 4b-3
+
+**A file and the console can say now that each makes an organization of their own,** by the same rules as the API and the command. Points 5 and 8 on the paper of part 5 are other than they stand there: a file does change it.
+
+- **The file:** `own` and `keeps_apart` in `[apps.wiki.sign_up]`. Without the word it is refused each time that `own` would begin to hold (`has_to_keep_apart`, with the app's roles by name), and `keeps_apart = false` is refused while it holds. Nothing is to be done by hand first, since nobody has to own anything. `own = false` where there is no organization for all is refused as `sign_up_by_hand`. With `open = false` beside it that is done: a plan stops signing up before it changes the rules (first round). An organization that somebody made by signing up has it refused at the plan (`made_by_signing_up`).
+- **The word stays in the file for as long as somebody leaves it there,** and so it is given again when that file turns it on once more. An export leaves it out.
+- **The plan** says to whoever applies it by their own word what the page of a yes says to a person whom an agent asks: `each_makes_their_own` with the roles by name, and `role_for_the_taking` for each role that it adds or calls something else while this is on.
+- **The yes to an agent's file** counts also for a role or an app that is new by the same file. A role that is only called something else is told there too.
+- **The console:** "Where they go" stands above the owner, with one organization for all or one for each. For each it shows the roles and a box for the word, asks for no owner and hides waiting for a yes. Without the box ticked nothing is sent as said, and the refusal stands at it. Back to one for all it asks who owns that, where there is none.
+- **The command** prints the roles and what follows from them each time that it shows this to be on.
+
+**Broken by hand, and red:** fourteen lines. In the file: the word, the word again when it is turned on, whoever signed up, `keeps_apart = false`, no owner, waiting for a yes, a role with another title. Under the lock: the word, a place to go into, and that a rule alone turns nothing on. Where the organization came from. In the console: the word as it was ticked, waiting that goes out with it, and a tick that outlives the choice.
+
+**Left as it is:** a role that somebody adds while a person has the console's page open does not make them read again, since a role does not move the app's version. The answer to whoever adds a role after it says so.
+
+**Not checked:** the page with a screen reader.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 

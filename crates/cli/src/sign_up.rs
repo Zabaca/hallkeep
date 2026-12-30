@@ -44,9 +44,10 @@ fn said(set: &Value) -> String {
     let into = into.map(|into| text(into, "/title"));
     let mut said = match (flag(set, "/open"), into) {
         (true, _) if flag(set, "/own") => format!(
-            "{} can sign up to {app} by themselves, since {}. Each makes an organization of their own then, and is its owner.",
+            "{} can sign up to {app} by themselves, since {}. Each makes an organization of their own then. {}",
             whose(set),
             time(set, "/since"),
+            to_take(set, &app),
         ),
         (true, into) => format!(
             "{} can sign up to {app} by themselves, since {}. They belong to {} then{}.",
@@ -74,6 +75,23 @@ fn said(set: &Value) -> String {
     }
     said.push_str(&notes(set));
     said
+}
+
+/// What whoever turns it on by the word at once has read nowhere else.
+fn to_take(set: &Value, app: &str) -> String {
+    let titles = items(set, "/roles").iter().map(|role| text(role, "/title"));
+    let mut roles: Vec<_> = titles.map(|title| format!("\"{title}\"")).collect();
+    let more = set.pointer("/more_roles").and_then(Value::as_u64);
+    if let Some(more @ 1..) = more {
+        roles.push(format!("{more} more"));
+    }
+    let these = match roles.as_slice() {
+        [] => String::new(),
+        all => format!(" In {app} these are: {}.", all.join(", ")),
+    };
+    format!(
+        "Whoever signs up owns their organization, and can give themselves every role that the app has.{these} So no role may open anything of another customer, or of yours. Your own people are those of your organization's id."
+    )
 }
 
 fn whose(set: &Value) -> String {

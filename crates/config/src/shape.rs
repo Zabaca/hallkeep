@@ -359,6 +359,16 @@ pub const SECTIONS: &[Section] = &[
                 Takes::Flag,
                 "Whether whoever signs up waits until somebody there gives them access.",
             ),
+            setting(
+                "own",
+                Takes::Flag,
+                "Whether each who signs up makes an organization of their own, as its owner, with the app open to it. Nobody waits then, and nobody has to turn it on by hand first. It takes keeps_apart = true.",
+            ),
+            setting(
+                "keeps_apart",
+                Takes::Flag,
+                "Your word that the app keeps its customers apart by \"organization\". If it does not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. Whoever signs up owns their organization, and can give themselves every role that the app has. So no role may open anything of another customer, or of yours. Your own people are those of your organization's id. It has to stand here each time that this is turned on.",
+            ),
         ],
     },
     Section {
@@ -704,6 +714,11 @@ pub const COVERED: &[(&str, &str)] = &[
     ),
     ("let_people_sign_up.domains", "apps.*.sign_up.domains"),
     ("let_people_sign_up.waits", "apps.*.sign_up.waits"),
+    ("let_people_sign_up.own", "apps.*.sign_up.own"),
+    (
+        "let_people_sign_up.keeps_apart",
+        "apps.*.sign_up.keeps_apart",
+    ),
     ("stop_sign_up", "apps.*.sign_up.open"),
     ("change_person.given_name", "people.*.given_name"),
     ("change_person.family_name", "people.*.family_name"),
@@ -797,14 +812,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "let_people_sign_up.owner",
         "The first time it makes an organization and invites its owner, which no file does. After that a file says whether people can sign up.",
-    ),
-    (
-        "let_people_sign_up.own",
-        "What it takes is somebody's word on the app, given each time that it is turned on. So it is turned on by hand.",
-    ),
-    (
-        "let_people_sign_up.keeps_apart",
-        "It is somebody's word on the app, given each time, and nothing that stays.",
     ),
     (
         "make_customer",

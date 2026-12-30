@@ -1071,6 +1071,8 @@ impl<'t> Reader<'t> {
             open: self.flag(&mut part, "open"),
             domains: domains.map(|list| list.is.into_iter().collect()),
             waits: self.flag(&mut part, "waits"),
+            own: self.flag(&mut part, "own"),
+            keeps_apart: self.flag(&mut part, "keeps_apart"),
         };
         self.done(part);
         Some(wanted)

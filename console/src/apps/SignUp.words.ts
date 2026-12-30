@@ -1,5 +1,5 @@
-const listed = (all: readonly string[]) =>
-  all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} or ${all.at(-1)}`;
+const listed = (all: readonly string[], last = "or") =>
+  all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} ${last} ${all.at(-1)}`;
 
 /** Who can sign up to an app by themselves. */
 export const words = {
@@ -18,6 +18,8 @@ export const words = {
   goesInto: (into: string, own: string) =>
     `They belong to ${into}, which is made for them, and not to ${own}.`,
   own: "Each makes an organization of their own and owns it.",
+  takes: (app: string, roles: readonly string[]) =>
+    `Whoever signs up owns their organization, and can give themselves every role that the app has.${roles.length === 0 ? "" : ` In ${app} these are: ${listed(roles, "and")}.`} So no role may open anything of another customer, or of yours. Your own people are those of your organization’s id.`,
   atOnce: (app: string) => `${app} opens to them at once.`,
   afterYes: (app: string) => `${app} opens to them once somebody there says yes.`,
   invited: "Whoever is invited there gets in all the same.",
@@ -32,11 +34,20 @@ export const words = {
     owner: "Who owns the organization that is made for them",
     domains: "Only addresses at these domains",
     waits: "New people wait for a yes",
+    own: "Each makes an organization of their own",
+    keeps_apart: "This app keeps its customers apart by “organization”",
   },
+  where: "Where they go",
+  one: "All go into one organization",
   help: {
     owner: "They get a letter with an invitation, and look after everybody who signs up.",
     domains:
       "What stands after the @, such as northwind.example. Each is meant exactly, and nothing below it. With none, every address counts.",
+    own: "For an app whose customers are companies or teams. Nobody waits for a yes.",
+    one: "For an app that people use by themselves. Somebody looks after all of them.",
+    oneAgain: "Whoever has made an organization of their own keeps it.",
+    keeps_apart:
+      "Your word on the app. If it does not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.",
     waits:
       "They belong there, and the app stays shut to them until somebody there gives them access.",
   },
@@ -49,6 +60,8 @@ export const words = {
   stopping: "Stopping it…",
   stopped:
     "This stops new people and touches nobody who has signed up. Turned on again, people go into the same organization as before.",
+  stoppedOwn:
+    "This stops new people and touches nobody who has signed up. To turn it on again you say once more that the app keeps its customers apart.",
   meanwhile: {
     code: "changed_meanwhile",
     detail: "",

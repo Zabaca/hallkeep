@@ -82,6 +82,9 @@ privacy_address = ""
 open = false                       # Apply it so first, then once "hallkeep app sign-up grafana --owner ADDRESS". Then true fits.
 domains = ["example.com"]          # Only addresses there. [] for every address.
 waits = true                       # Whether they wait until somebody gives them access.
+own = false                        # Whether each makes an organization of their own instead. Then nobody waits, and it takes the next.
+keeps_apart = false                # Your word that the app keeps its customers apart by "organization", and has no role for your own
+                                   # staff that opens more than one of them: whoever signs up can give themselves every role.
 
 [apps.grafana.roles]               # What the app knows people as, and what each is called.
 admin = "Admin"

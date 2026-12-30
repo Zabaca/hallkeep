@@ -6,7 +6,8 @@ use hallkeep_core::{
     Customers, FEW_LETTERS_OF_OWN_CUSTOMER, Failure, FullySignedIn, InvitationFailure, Keeps,
     LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_OF_OWN_CUSTOMERS, Letter, MOST_OWN_CUSTOMERS, Made,
     MailRoute, Management, MembershipId, NewApp, NewAppRole, NewLink, Opens, Organizations,
-    SIGN_UP_OWN, Sessions, SignUpFailure, SignedInBy, Through, WhoSignsUp, decide_inside,
+    PlanFailure, SIGN_UP_OWN, Sessions, SignUpFailure, SignedInBy, Through, WhoSignsUp,
+    decide_inside,
 };
 
 mod invited;
@@ -512,6 +513,86 @@ async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
         // To go back it takes an owner for another one.
         assert_eq!(own.set(&one).await, Ok(None));
     }
+}
+
+/// Refusal: what a plan rested on is over by the time that it is done. Where each makes their own they do so by no step
+/// that has not the word with it, and all go into one only where there is one.
+#[tokio::test]
+async fn a_file_sets_nothing_that_rests_on_what_is_over() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let step = async |change: SignUpRulesChange, opens: bool| {
+        let app = store
+            .sign_up_set(&admin, &Ref::Id(a.app))
+            .await
+            .unwrap()
+            .app;
+        store
+            .in_organization(admin.organization(), async |mut tx| {
+                tx.sign_up_by_file(&admin, app.clone(), &change, opens, now())
+                    .await?;
+                Ok((tx, ()))
+            })
+            .await
+    };
+    let is =
+        "SELECT concat_ws(' ', on_since IS NOT NULL, own) FROM sign_ups WHERE app_id = '{app}'";
+    let over = || Err(PlanFailure::Changed(Vec::new()).into());
+    let without = SignUpRulesChange {
+        keeps_apart: None,
+        ..OWN
+    };
+    let one = SignUpRulesChange {
+        own: Some(false),
+        ..AS_IT_IS
+    };
+    let before = own.value(is).await;
+    assert!(!before.contains('t'), "{before}");
+    assert_eq!(step(AS_IT_IS, true).await, over());
+    assert_eq!(step(without.clone(), true).await, over());
+    assert_eq!(step(without.clone(), false).await, over());
+    assert_eq!(own.value(is).await, before);
+
+    // While it is off the rule alone turns nothing on.
+    step(OWN, false).await.unwrap();
+    assert_eq!(own.value(is).await, "f t");
+    assert_eq!(step(AS_IT_IS, true).await, over());
+    step(OWN, true).await.unwrap();
+    assert_eq!(own.value(is).await, "t t");
+    step(AS_IT_IS, false).await.unwrap();
+    assert_eq!(step(one, false).await, over());
+    assert_eq!(own.value(is).await, "t t");
+}
+
+/// Refusal: a file that has each make their own while the organization for all has ended, and it is off by that alone,
+/// turns nothing on.
+#[tokio::test]
+async fn what_is_off_by_an_end_is_not_on_by_a_rule_of_a_file() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let (app, new) = (Ref::Id(a.app), customer(a.app, 1));
+    let set = store.let_people_sign_up(&admin, &app, Some(&new), &AS_IT_IS, now());
+    assert!(set.await.unwrap().unwrap().on_since.is_some());
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        new.id
+    );
+    own.fixture.database.run(ends).await;
+    let mention = store.sign_up_set(&admin, &app).await.unwrap().app;
+    let step = store.in_organization(admin.organization(), async |mut tx| {
+        tx.sign_up_by_file(&admin, mention.clone(), &OWN, false, now())
+            .await?;
+        Ok((tx, ()))
+    });
+    step.await.unwrap();
+    let set = store.sign_up_set(&admin, &app).await.unwrap();
+    assert!(set.rules.own && set.on_since.is_none());
 }
 
 /// Refusal: one person makes only so many of them for an app, also when two are made at once and when they ended those

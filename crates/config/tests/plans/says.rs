@@ -1935,41 +1935,13 @@ fn a_file_says_who_can_sign_up_and_leaves_the_rest() {
 }
 
 #[test]
-fn a_file_neither_makes_the_organization_nor_gives_somebodys_word() {
+fn a_file_does_not_make_the_organization() {
     let text = "[apps.wiki.sign_up]\nopen = true";
     let at = "apps.wiki.sign_up.open".to_owned();
     let by_hand = Misfit::SignUpBegunByHand("wiki".to_owned());
     assert_eq!(fault(text), (2, at.clone(), by_hand));
     let new = "[apps.new]\nredirect_addresses = [\"https://new.example.com\"]\n[apps.new.sign_up]\nopen = true";
     assert_eq!(fault(new).2, Misfit::SignUpBegunByHand("new".to_owned()));
-
-    // Where each makes their own, the file changes the rest and leaves that as it is.
-    let mut there = sign_up(false, &[], false);
-    there.rules.own = true;
-    let off = signed_up_to(there.clone());
-    assert_eq!(
-        faults(&off, &wanted(text)),
-        [(2, at, Misfit::SignUpOwnByHand)]
-    );
-    // What its refusal says to do first: whom it lets in is so before anybody turns it on.
-    let first = "[apps.wiki.sign_up]\nopen = false\ndomains = [\"a.example\"]";
-    let is = of(&apply(&off, &wanted(first)), "wiki").sign_up.clone();
-    assert!(is.rules.own && !is.is_on && is.rules.domains.contains("a.example"));
-    let on = signed_up_to(SignUpThere {
-        is_on: true,
-        ..there
-    });
-    let is = apply(
-        &on,
-        &wanted("[apps.wiki.sign_up]\nopen = true\ndomains = [\"a.example\"]"),
-    );
-    assert!(of(&is, "wiki").sign_up.rules.own && of(&is, "wiki").sign_up.is_on);
-    let waits = faults(&on, &wanted("[apps.wiki.sign_up]\nwaits = true"));
-    let at = "apps.wiki.sign_up.waits".to_owned();
-    assert_eq!(waits, [(2, at, Misfit::NobodySaysYes)]);
-    let written = hallkeep_config::write(&on);
-    assert!(written.contains("# Each who signs up makes an organization of their own."));
-    assert!(plan(&on, &wanted(&written)).tells.changes.is_empty());
 
     for (domains, why) in [
         ("\"com\"", "no domain"),
@@ -1978,5 +1950,136 @@ fn a_file_neither_makes_the_organization_nor_gives_somebodys_word() {
         let faults =
             try_wanted(&format!("[apps.wiki.sign_up]\ndomains = [{domains}]")).unwrap_err();
         assert!(faults.first[0].detail.contains(why), "{faults:?}");
+    }
+}
+
+fn owning(is_on: bool, has_organization: bool) -> SignUpThere {
+    let mut there = sign_up(is_on, &[], false);
+    there.has_organization = has_organization;
+    there.rules.own = true;
+    there
+}
+
+/// Refusal: each makes their own by a file that does not say that the app keeps its customers apart, each time that it
+/// begins to hold, or that says that it does not.
+#[test]
+fn a_file_has_each_make_their_own_only_with_the_word_on_the_app() {
+    let told = || {
+        let roles = RolesTold {
+            titles: ["Admin", "Reader"].map(str::to_owned).to_vec(),
+            more: 0,
+        };
+        Misfit::HasToKeepApart(Box::new(("Wiki".to_owned(), roles)))
+    };
+    let on = || signed_up_to(sign_up(true, &[], false));
+    let off = || signed_up_to(sign_up(false, &[], false));
+    let own = |is_on| signed_up_to(owning(is_on, false));
+    let word = "keeps_apart = true";
+    for (is, says, at) in [
+        (on(), "own = true", "own"),
+        (off(), "own = true", "own"),
+        (small(), "own = true\nopen = true", "own"),
+        (on(), "own = true\nkeeps_apart = false", "own"),
+        (own(false), "open = true", "open"),
+        (own(false), "own = true\nopen = true", "open"),
+    ] {
+        let line = 2 + says.lines().position(|one| one.starts_with(at)).unwrap() as u32;
+        let text = |more: &str| wanted(&format!("[apps.wiki.sign_up]\n{says}{more}"));
+        let place = format!("apps.wiki.sign_up.{at}");
+        assert_eq!(faults(&is, &text("")), [(line, place, told())], "{says}");
+        if !says.contains("keeps_apart") {
+            let is = apply(&is, &text(&format!("\n{word}")));
+            assert!(of(&is, "wiki").sign_up.rules.own, "{says}");
+        }
+    }
+    let on = own(true);
+    let at = |part: &str| format!("apps.wiki.sign_up.{part}");
+    let says = |text: &str| faults(&on, &wanted(&format!("[apps.wiki.sign_up]\n{text}")));
+    let not = [(2, at("keeps_apart"), Misfit::DoesNotKeepApart)];
+    assert_eq!(says("keeps_apart = false"), not);
+    assert_eq!(
+        says("waits = true"),
+        [(2, at("waits"), Misfit::NobodySaysYes)]
+    );
+    // All of them into one takes an owner for it, which no file names.
+    let by_hand = Misfit::SignUpBegunByHand("wiki".to_owned());
+    assert_eq!(says("own = false"), [(2, at("own"), by_hand)]);
+    // Turned off nothing has to be said, nor of the rest while it holds.
+    for text in [
+        "open = false",
+        "own = false\nopen = false",
+        "open = false\nkeeps_apart = false",
+        "own = true\ndomains = [\"a.example\"]",
+    ] {
+        apply(&on, &wanted(&format!("[apps.wiki.sign_up]\n{text}")));
+    }
+    let mut theirs = small();
+    theirs.made_by_signing_up = true;
+    let text = format!("[apps.wiki.sign_up]\nown = true\nopen = true\n{word}");
+    let why = Misfit::MadeBySigningUp;
+    assert_eq!(faults(&theirs, &wanted(&text)), [(2, at("own"), why)]);
+}
+
+/// What is written of it asks for nothing, and says to whoever applies it elsewhere what else it takes.
+#[test]
+fn each_their_own_is_written_down_without_the_word() {
+    for is_on in [true, false] {
+        let mut there = owning(is_on, true);
+        // It waits again only once all go into one.
+        there.rules.waits = true;
+        let is = signed_up_to(there);
+        let written = hallkeep_config::write(&is);
+        let table = "own = true\n";
+        assert!(
+            written.contains(table) && written.contains("say \"keeps_apart\" too"),
+            "{written}"
+        );
+        assert!(!written.contains("waits") && !written.contains("keeps_apart ="));
+        assert!(plan(&is, &wanted(&written)).tells.changes.is_empty());
+    }
+}
+
+/// Whoever applies a plan by their own word has no page of a yes to read, so the plan names the roles.
+#[test]
+fn a_plan_names_the_roles_that_whoever_signs_up_can_take() {
+    let taken = |setup: &Setup, text: &str| {
+        let tells = plan(setup, &wanted(text)).tells;
+        let one = |one: ToTake| (one.app, one.begins, one.roles.titles, one.roles.more);
+        tells.to_take.into_iter().map(one).collect::<Vec<_>>()
+    };
+    let own = "[apps.wiki.sign_up]\nown = true\nopen = true\nkeeps_apart = true\n";
+    let with = |more: &[&str]| {
+        let all = ["Admin", "Reader"].iter().chain(more);
+        all.map(|one| (*one).to_owned()).collect::<Vec<_>>()
+    };
+    let wiki = "Wiki".to_owned();
+    assert_eq!(taken(&small(), own), [(wiki.clone(), true, with(&[]), 0)]);
+    let more = "[apps.wiki.roles]\nadmin = \"Admin\"\nreader = \"Reader\"\nstaff = \"Staff\"\n";
+    let both = format!("{own}{more}");
+    assert_eq!(
+        taken(&small(), &both),
+        [(wiki.clone(), true, with(&["Staff"]), 0)]
+    );
+    let on = signed_up_to(owning(true, false));
+    assert_eq!(
+        taken(&on, more),
+        [(wiki, false, vec!["Staff".to_owned()], 0)]
+    );
+    // Called something else it may be meant for somebody else.
+    let other = "[apps.wiki.roles]\nadmin = \"Our staff\"\nreader = \"Reader\"\n";
+    assert_eq!(
+        taken(&on, other),
+        [("Wiki".to_owned(), false, vec!["Our staff".to_owned()], 0)]
+    );
+    assert_eq!(
+        taken(&on, "[apps.wiki.sign_up]\ndomains = [\"a.example\"]"),
+        []
+    );
+    for off in [
+        small(),
+        signed_up_to(sign_up(true, &[], false)),
+        signed_up_to(owning(false, true)),
+    ] {
+        assert_eq!(taken(&off, more), []);
     }
 }
