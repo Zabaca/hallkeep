@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -26,6 +26,7 @@ export const Confirm = ({
   yes,
   no,
   waits = false,
+  onGone,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
   note?: string | undefined;
@@ -40,9 +41,14 @@ export const Confirm = ({
   no: string;
   /** While what goes is still being read: the yes waits for it, or it would be given blind. */
   waits?: boolean;
+  /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
+  onGone?: () => void;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const gone = useRef<() => void>(undefined);
+  gone.current = open && !busy ? onGone : undefined;
+  useEffect(() => () => gone.current?.(), []);
   return (
     <DialogTrigger
       isOpen={open}

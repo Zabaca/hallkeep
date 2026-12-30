@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import type { Waiting } from "./looked.ts";
-import { alikeTo, askedOf, byName, placeOf, questionOf, rowOf, yesOf } from "./questions.ts";
+import {
+  alikeTo,
+  askedOf,
+  byName,
+  placeOf,
+  questionOf,
+  rowOf,
+  strangeIn,
+  yesOf,
+} from "./questions.ts";
 
 const who = (name: string) => ({ id: name.toLowerCase(), name });
 const why = (code: string) => ({ code, detail: "", fix: "" });
@@ -34,10 +43,13 @@ test("each question says what a yes to it does", () => {
     "This was Robin's account. Is it Kim's now?",
     "Yes, it is Kim's now",
   ]);
-  expect(says({ answer: "hand_over", had_by: who("Robin") })).toEqual([
-    "This is known as Robin's account. Is it Kim's now?",
-    "Yes, take it from Robin",
-  ]);
+  const step = (code: string) => ({ ...one("Kim").step, why: why(code) }) as Waiting["step"];
+  expect(says({ answer: "hand_over", had_by: who("Robin"), step: step("somebody_elses") })).toEqual(
+    ["This is known as Robin's account. Is it Kim's now?", "Yes, take it from Robin"],
+  );
+  expect(says({ answer: "hand_over", had_by: who("Robin"), step: step("several_people") })).toEqual(
+    ["This account fits both Kim and Robin. Is it Kim's?", "Yes, it is Kim's"],
+  );
   expect(says({ answer: "turn_off" })[1]).toBe("Yes, turn it off");
   expect(says({ answer: "delete" })[0]).toBe("Delete Kim's account in Notion for good?");
   expect(says({ answer: null })).toEqual([
@@ -81,10 +93,20 @@ test("a row names each address that is not known as theirs, and whose it is", ()
   expect(rowOf(one("Kim", { step }), "Notion")).toBe(
     "In Notion: K. Vega, kim@example.com, desk@example.com (not known as Kim's, it is Robin's)",
   );
-  expect(askedOf({ answer: "hand_over", had_by: null })).toBe("theirs");
+  expect(askedOf({ answer: "hand_over", had_by: null, step: null })).toBe("theirs");
 });
 
 test("a refusal names people, and not their ids", () => {
   const problem = { code: "account_stays", title: "", detail: "It stays for: kim, ana." };
   expect(byName(problem, [one("Kim"), one("Ana")]).detail).toBe("It stays for: Kim, Ana.");
+});
+
+test("in an account that changes hands each address is marked that is not theirs here", () => {
+  const kim = one("Kim", { answer: "hand_over", had_by: who("Robin") });
+  const robin = { name: "Robin", address: "robin@example.com" };
+  expect(strangeIn(kim, "Kim@example.com", robin)).toBeUndefined();
+  expect(strangeIn(kim, "robin@example.com", robin)).toBe("not known as Kim's, it is Robin's");
+  expect(strangeIn(kim, "desk@example.org", robin)).toBe("not known as Kim's");
+  // Of any other the API says itself what is not theirs, and an address of before is theirs.
+  expect(strangeIn(one("Kim"), "kim.before@example.com")).toBeUndefined();
 });

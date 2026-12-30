@@ -67,6 +67,9 @@ export const words = {
   readAt: (at: string) => `Read ${at}.`,
   until: (at: string) => `You can say yes until ${at}.`,
   old: "That is too long ago to say yes to it.",
+  replaced:
+    "The accounts were read again meanwhile, so what stood here is not what would be done any more.",
+  seeNew: "See what would be done now",
   outdated: "It is not what would be done any more.",
   saidYes: (at: string) => `Somebody said yes ${at} to what would be done.`,
   none: "Nobody here has the app, and there is no account in it.",

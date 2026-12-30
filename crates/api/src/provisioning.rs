@@ -1512,7 +1512,7 @@ fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
         Puzzle::SomebodyElses => (
             "somebody_elses",
             "The account is known as somebody else's here.",
-            "Look whose it is. With a yes it is this person's, and the other has none any more.",
+            "Look whose it is. With a yes it is this person's. The other loses it, and gets a new, empty one if they still have the app.",
         ),
         Puzzle::AnotherId => (
             "another_id",

@@ -1,0 +1,47 @@
+import { type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useRef } from "react";
+
+/** For how long something has to have been in view before a press can be meant for it. */
+const MOMENT = 500;
+
+/**
+ * For what takes the place of something that was just pressed. The second click of a double click, or a key that is held,
+ * would press the button that stands there by then. So a button in here takes only a press that began after `seen` was in
+ * view for a moment.
+ */
+export const usePressedAnew = (isInPlace: boolean, seen: RefObject<HTMLElement | null>) => {
+  const takes = useRef(!isInPlace);
+  /** Whether the last press began when it could be meant. Nothing began where a program presses, as a screen reader does. */
+  const isMeant = useRef(true);
+  useEffect(() => {
+    if (takes.current || seen.current === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const looks = new IntersectionObserver((all) => {
+      if (timer !== undefined || !all.some((one) => one.isIntersecting)) return;
+      timer = setTimeout(() => {
+        takes.current = true;
+      }, MOMENT);
+    });
+    looks.observe(seen.current);
+    return () => {
+      looks.disconnect();
+      clearTimeout(timer);
+    };
+  }, [seen]);
+  return {
+    onPointerDownCapture: () => {
+      isMeant.current = takes.current;
+    },
+    onKeyDownCapture: ({ repeat }: KeyboardEvent) => {
+      isMeant.current = takes.current && !repeat;
+    },
+    onClickCapture: (event: MouseEvent) => {
+      const isButton = event.target instanceof Element && event.target.closest("button") !== null;
+      const counts = takes.current && isMeant.current;
+      // Each press by itself: the next one can come without a pointer or a key.
+      isMeant.current = true;
+      if (!isButton || counts) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
+};

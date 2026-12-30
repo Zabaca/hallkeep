@@ -3,7 +3,7 @@ import { useApi } from "../../api/organization.ts";
 import { type Read, readAgain, useList } from "../../api/read.ts";
 import { Lines } from "../../app/Lines.tsx";
 import { Handle } from "../../app/Page.tsx";
-import { ActionButton } from "../../kit/Button.tsx";
+import { ActionButton, Button } from "../../kit/Button.tsx";
 import { Checks } from "../../kit/Form.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
@@ -25,9 +25,12 @@ import {
 } from "./looked.ts";
 
 /** How many of a kind are read at once. */
-const PAGE = 50;
+export const PAGE = 50;
 
-/** What would be done, in numbers that open, and the one yes to it. */
+/**
+ * What would be done, in numbers that open, and the one yes to it. When the accounts were read again, the new ones do not
+ * take its place by themselves: whoever has read it would say yes to others.
+ */
 export const Preview = ({
   is,
   last,
@@ -46,12 +49,15 @@ export const Preview = ({
 }) => {
   const api = useApi();
   const app = is.app;
+  /** The one that they have before them. The API keeps no older one. */
+  const [read, setRead] = useState(last.id);
   const [ticked, setTicked] = useState(false);
   /** By its id: the API has said that it is not what would be done any more. */
   const [outdated, setOutdated] = useState<string>();
   const isOver = useIsOver(last.good_until);
   const isOld = isOver || outdated === last.id;
   const says = useRef<HTMLParagraphElement>(null);
+  const top = useRef<HTMLHeadingElement>(null);
   // The button that said yes is gone by then, and the focus with it.
   useEffect(() => {
     if (outdated !== undefined) moveFocus(says.current);
@@ -79,9 +85,34 @@ export const Preview = ({
     readAgain();
   };
 
+  const title = (
+    <h3 ref={top} tabIndex={-1}>
+      {words.preview}
+    </h3>
+  );
+  if (read !== last.id) {
+    return (
+      <div className="stack-tight">
+        {title}
+        <p role="status">{words.replaced}</p>
+        <div className="buttons">
+          <Button
+            tone="main"
+            onClick={() => {
+              setTicked(false);
+              setRead(last.id);
+              moveFocus(top.current);
+            }}
+          >
+            {words.seeNew}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="stack-tight">
-      <h3>{words.preview}</h3>
+      {title}
       <p>
         {words.readAt(moment(last.made_at))} {!isOld && words.until(until(last.good_until))}
       </p>

@@ -21,6 +21,8 @@ export const words = {
       `This was ${whose(had)} account. Is it ${whose(name)} now?`,
     hand_over: (name: string, _: string, had: string) =>
       `This is known as ${whose(had)} account. Is it ${whose(name)} now?`,
+    of_both: (name: string, _: string, had: string) =>
+      `This account fits both ${name} and ${had}. Is it ${whose(name)}?`,
     turn_off: (name: string, app: string) => `Turn off ${whose(name)} account in ${app}?`,
     delete: (name: string, app: string) => `Delete ${whose(name)} account in ${app} for good?`,
     none: (name: string, app: string) => `${whose(name)} account in ${app} has to be put right`,
@@ -30,6 +32,7 @@ export const words = {
     from_elsewhere: (name: string) => `Yes, it is ${whose(name)}, look after it from here`,
     of_before: (name: string) => `Yes, it is ${whose(name)} now`,
     hand_over: (_: string, had: string) => `Yes, take it from ${had}`,
+    of_both: (name: string) => `Yes, it is ${whose(name)}`,
     turn_off: () => "Yes, turn it off",
     delete: () => "Yes, delete it for good",
   },
@@ -99,7 +102,19 @@ export const words = {
       n === 1
         ? `Delete 1 account in ${app} for good?`
         : `Delete ${count.format(n)} accounts in ${app} for good?`,
-    lost: "Whatever is in them goes with them, and nothing brings it back.",
+    whose: (name: string, address: string | null) =>
+      address === null ? name : `${name}, ${address}`,
+    nobody: "An account without a name",
+    more: (n: number) =>
+      n === 1
+        ? "1 more, who stands in the list behind this"
+        : `${count.format(n)} more, who stand in the list behind this`,
+    lost: (n: number) =>
+      n === 1
+        ? "Whatever is in it goes with it, and nothing brings it back."
+        : "Whatever is in them goes with them, and nothing brings it back.",
+    unread: "Whose they are could not be read. Close this and try it again.",
+    gone: "What would be deleted has changed, so the question about it was closed. Nothing was deleted by it.",
     yes: "Yes, delete for good",
     no: "Delete nothing",
     said: "Somebody said yes to deleting these. It is being done.",
@@ -121,8 +136,8 @@ export const words = {
     yes: (own: string) => `Yes, only ${own} uses it`,
     no: "Go on asking",
     busy: "Saying so…",
-    said: (own: string, app: string) =>
-      `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is closed without asking.`,
+    said: (own: string, app: string, deletes: boolean) =>
+      `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking.`,
     back: "Ask about each again",
     takingBack: "Taking it back…",
   },
