@@ -58,14 +58,14 @@ const NOT_ENOUGH: Told = Told {
     status: StatusCode::FORBIDDEN,
     code: "means_not_enough",
     title: "You need someone's help to go on",
-    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email. If nobody there can, or no mail is sent here, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you.",
+    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you, and if you belong to several, an admin of each. You then get a link by email. If nobody there can, or no mail is sent here, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you.",
 };
 
 const LAST_WAY_IN: Told = Told {
     status: StatusCode::CONFLICT,
     code: "last_way_in",
     title: "This is your last way in",
-    detail: "Nothing was removed. Without it you could not sign in any more. Add another way first, such as a passkey, and then remove this one.",
+    detail: "Nothing was removed. Without it you could not sign in any more, or not to every organization of yours. Add another way first, such as a passkey, and then remove this one.",
 };
 
 const LAST_NAMED_OWNER: Told = Told {
