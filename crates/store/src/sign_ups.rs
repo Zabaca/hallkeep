@@ -1,13 +1,13 @@
 //! Open sign-up: which apps take people, what digits that came back are good for, and the switch (refusal R57).
 //! Who gets in is decided in [`crate::customers`], under the lock of the organization that they go into.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, Look, MaySignUp,
-    Mention, NewCustomer, Offered, OrganizationId, Permission, PersonId, PlanFailure, Ref,
-    ShownCode, SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUpThere, SignUps,
-    TakesPeople, WantsInto,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, Look,
+    MOST_ROLES_TOLD, MaySignUp, Mention, NewCustomer, Offered, OrganizationId, Permission,
+    PersonId, PlanFailure, Ref, RoleId, RolesToTake, ShownCode, SignUpFailure, SignUpRules,
+    SignUpRulesChange, SignUpSet, SignUpThere, SignUps, TakesPeople, WantsInto,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -19,7 +19,7 @@ use crate::called::name_in;
 use crate::customers::ByAddress;
 use crate::error::Result;
 use crate::invitations::Holder;
-use crate::manage::mention;
+use crate::manage::{each, mention};
 use crate::scope::{Anywhere, InOrganization, System, Tx};
 use crate::tokens::Ended;
 
@@ -493,6 +493,8 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await?;
         let there = there_in(&row)?;
+        let mut roles = self.roles_to_take(&[app.id]).await?;
+        let roles = roles.remove(&app.id).unwrap_or_default();
         let of_into = ["served_organization_id", "served_name", "served_title"];
         let into = there
             .has_organization
@@ -506,9 +508,75 @@ impl Tx<InOrganization> {
             },
             into: into.transpose()?,
             rules: there.rules,
+            roles,
             waiting: 0,
             version: row.try_get("version")?,
         })
+    }
+
+    /// Of these apps those where each who signs up makes an organization of their own now, with the roles that they can
+    /// give themselves there.
+    pub(crate) async fn whoever_signs_up_can_take(
+        &mut self,
+        apps: &[AppId],
+    ) -> Result<BTreeMap<AppId, RolesToTake>> {
+        if apps.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let of: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT app_id FROM sign_ups
+            WHERE organization_id = $1 AND app_id = ANY($2) AND own AND on_since IS NOT NULL",
+        )
+        .bind(self.organization())
+        .bind(each(apps, |app| app.as_uuid()))
+        .fetch_all(self.connection())
+        .await?;
+        let of: Vec<_> = of.into_iter().map(AppId::from_uuid).collect();
+        self.roles_to_take(&of).await
+    }
+
+    /// The roles of each of these apps, for those that have any.
+    async fn roles_to_take(&mut self, apps: &[AppId]) -> Result<BTreeMap<AppId, RolesToTake>> {
+        let rows = sqlx::query(
+            "SELECT * FROM (SELECT r.app_id, r.id, r.key::text AS name, r.title::text AS title,
+                    row_number() OVER (PARTITION BY r.app_id ORDER BY r.id) AS place,
+                    count(*) OVER (PARTITION BY r.app_id) AS of_the_app
+                FROM roles r WHERE r.organization_id = $1 AND r.app_id = ANY($2)) one
+            WHERE place <= $3 ORDER BY app_id, place",
+        )
+        .bind(self.organization())
+        .bind(each(apps, |app| app.as_uuid()))
+        .bind(MOST_ROLES_TOLD as i64)
+        .fetch_all(self.connection())
+        .await?;
+        let mut all = BTreeMap::<_, RolesToTake>::new();
+        for row in &rows {
+            let of = all.entry(AppId::from_uuid(row.try_get("app_id")?));
+            let of = of.or_default();
+            of.first
+                .push(mention(row, ["id", "name", "title"], RoleId::from_uuid)?);
+            let has: i64 = row.try_get("of_the_app")?;
+            of.more = usize::try_from(has).unwrap_or(usize::MAX) - of.first.len();
+        }
+        Ok(all)
+    }
+
+    /// What all roles of these apps are called, by app. A role that somebody adds or calls something else is one that
+    /// nobody has read of who said yes before, also where the page has only counted it.
+    pub(crate) async fn names_of_roles(
+        &mut self,
+        apps: impl Iterator<Item = AppId>,
+    ) -> Result<Vec<(Uuid, String, String)>> {
+        let apps: Vec<Uuid> = apps.map(|app| app.as_uuid()).collect();
+        if apps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all = sqlx::query_as(
+            "SELECT app_id, key::text, title::text FROM roles
+            WHERE organization_id = $1 AND app_id = ANY($2) ORDER BY app_id, key",
+        );
+        let all = all.bind(self.organization()).bind(apps);
+        Ok(all.fetch_all(self.connection()).await?)
     }
 
     async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
@@ -627,7 +695,7 @@ mod tests {
         domains: None,
         waits: None,
         own: None,
-        keeps_apart: false,
+        keeps_apart: None,
         version: None,
     };
     const ROBIN: &str = "robin@example.com";

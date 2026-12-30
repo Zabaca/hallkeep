@@ -321,6 +321,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             owner,
             only,
             all_domains,
+            own,
+            keeps_apart,
+            one_for_all,
             wait,
             no_wait,
             off,
@@ -329,6 +332,8 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 owner: owner.as_deref(),
                 domains: (*all_domains || !only.is_empty()).then_some(only),
                 waits: (*wait || *no_wait).then_some(*wait),
+                own: (*own || *one_for_all).then_some(*own),
+                keeps_apart: *keeps_apart,
             };
             sign_up::set(server, app, &to, *off).await
         }

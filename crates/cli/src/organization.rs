@@ -349,7 +349,8 @@ async fn app_role(server: &Server, command: &AppRoleCommand) -> Done {
             Ok(Said::new(server.ask(ask).await?, |role| {
                 let name = text(role, "/name");
                 format!(
-                    "The role {name} is there. Give access with it: \"hallkeep access grant --app {app} --role {name} --group GROUP\"."
+                    "The role {name} is there. Give access with it: \"hallkeep access grant --app {app} --role {name} --group GROUP\".{}",
+                    notes(role)
                 )
             }))
         }
@@ -366,7 +367,10 @@ async fn app_role(server: &Server, command: &AppRoleCommand) -> Done {
             Ok(Said::new(server.ask(ask).await?, |role| {
                 let about = ["/name", "/title", "/version"].map(|at| text(role, at));
                 let [name, title, version] = about;
-                format!("The role is {name} now, with the title {title}, at version {version}.")
+                format!(
+                    "The role is {name} now, with the title {title}, at version {version}.{}",
+                    notes(role)
+                )
             }))
         }
         AppRoleCommand::Remove { app, role, version } => {

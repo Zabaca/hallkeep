@@ -799,6 +799,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "The first time it makes an organization and invites its owner, which no file does. After that a file says whether people can sign up.",
     ),
     (
+        "let_people_sign_up.own",
+        "What it takes is somebody's word on the app, given each time that it is turned on. So it is turned on by hand.",
+    ),
+    (
+        "let_people_sign_up.keeps_apart",
+        "It is somebody's word on the app, given each time, and nothing that stays.",
+    ),
+    (
         "make_customer",
         "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
     ),

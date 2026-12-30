@@ -325,6 +325,7 @@ async fn nobody_gets_in_by_what_was_so_a_moment_ago() {
     let refused = there.send_in(&name, &form, &sent).await;
     assert_eq!(refused.status, 404);
     assert!(refused.body.contains(NOT_OPEN), "{}", refused.body);
+    assert!(!refused.body.contains("Go to my apps"), "{}", refused.body);
     // Nor is there a way in to begin with, by the link or without it.
     let sign_in = place.opens_notes(&mut there).await;
     let page = there.get(&sign_in).await;

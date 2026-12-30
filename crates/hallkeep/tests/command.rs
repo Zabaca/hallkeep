@@ -2032,6 +2032,38 @@ async fn people_are_let_sign_up_and_stopped_with_the_command() {
     assert!(!said.contains("once somebody"), "{said}");
     let both = "app sign-up notes --only a.example --all-domains";
     assert_eq!(owner.types(both).exit, 2);
+    // Each their own takes a word on the app, and says how it is given.
+    let said = owner
+        .types("app sign-up notes --own")
+        .bad(6, "has_to_keep_apart");
+    has(&said, "--keeps-apart");
+    let said = says_yes("app sign-up notes --own --keeps-apart").await;
+    has(&said, "Each makes an organization of their own then");
+    let said = owner.types("app-role add notes staff").good();
+    has(&said, "can give themselves this role too");
+    let said = owner
+        .types("app sign-up notes --wait")
+        .bad(6, "nobody_says_yes");
+    has(&said, "leave \"--wait\" out");
+    let said = owner.types("app sign-up notes --off").good();
+    has(
+        &said,
+        "Nobody new can sign up to Notes. Whoever has signed up stays where they are.",
+    );
+    owner
+        .types("app sign-up notes --own")
+        .bad(6, "has_to_keep_apart");
+    let said = says_yes("app sign-up notes --one-for-all").await;
+    has(&said, "They belong to Customers of Notes then.");
+    for both in [
+        "--own --one-for-all",
+        "--own --wait",
+        "--off --own",
+        "--off --keeps-apart",
+    ] {
+        let both = format!("app sign-up notes {both}");
+        assert_eq!(owner.types(&both).exit, 2, "{both}");
+    }
     let invited = "SELECT string_agg(address, ' ') FROM invitations";
     assert_eq!(server.database.value(invited).await, "ops@example.com");
 }

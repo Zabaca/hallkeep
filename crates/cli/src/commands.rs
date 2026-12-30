@@ -313,7 +313,7 @@ pub enum AppCommand {
     /// Whoever signs up belongs to an organization that is made for them the first time, called "Customers
     /// of" and the app's title, and can open this app. Whoever has signed up stays when it is stopped. Whom it lets
     /// sign up and whether they wait stays as it is until something else is said, also when it is stopped and
-    /// started again.
+    /// started again. With "--own" each makes an organization of their own instead, as its owner.
     SignUp {
         /// Its short name or its id
         app: String,
@@ -328,6 +328,20 @@ pub enum AppCommand {
         /// Let every address sign up again
         #[arg(long)]
         all_domains: bool,
+        /// Have each who signs up make an organization of their own. It takes "--keeps-apart", also each time that it is
+        /// started again
+        #[arg(long, conflicts_with_all = ["one_for_all", "wait"])]
+        own: bool,
+        /// Say that the app keeps its customers apart: it keeps all that it has by the "organization" that it is told
+        /// with each sign-in. If it does not, whoever signs up can see or change what other customers have there, and
+        /// whoever was ended gets back what they had. Whoever signs up owns their organization, and can give themselves
+        /// every role that the app has. So no role may open anything of another customer, or of yours. Your own people
+        /// are those of your organization's id
+        #[arg(long)]
+        keeps_apart: bool,
+        /// Have whoever signs up go into one organization with all others again
+        #[arg(long)]
+        one_for_all: bool,
         /// Have whoever signs up wait until somebody there gives them access
         #[arg(long, conflicts_with = "no_wait")]
         wait: bool,
@@ -335,7 +349,7 @@ pub enum AppCommand {
         #[arg(long)]
         no_wait: bool,
         /// Let nobody new sign up
-        #[arg(long, conflicts_with_all = ["owner", "only", "all_domains", "wait", "no_wait"])]
+        #[arg(long, conflicts_with_all = ["owner", "only", "all_domains", "own", "keeps_apart", "one_for_all", "wait", "no_wait"])]
         off: bool,
     },
     /// List the organizations that an app is open or offered to. "hallkeep offer make" offers it.

@@ -24,6 +24,7 @@ use crate::outside_logins::WITHOUT_A_SECOND_STEP;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, an_id, page, search};
+use crate::settings::{NO_ROLE_OF_OTHERS, TAKES_THIS_ROLE};
 use crate::shown::{List, Note, RoleShown, Short, Who};
 use crate::{Storage, rules};
 
@@ -176,7 +177,7 @@ fn of_roles<S: Storage>() -> Vec<Route<S>> {
             "add_app_role",
             "Adds a role to an app, which access to it can then be given with.",
             Permission::ManageApps,
-            Shape::of::<AppRoleShown>(),
+            Shape::of::<AppRoleSet>(),
             add_app_role,
         )
         .more("The app is told the short name, so give the one that the app knows. An app has at most 1000 roles.")
@@ -199,7 +200,7 @@ fn of_roles<S: Storage>() -> Vec<Route<S>> {
             "change_app_role",
             "Changes what is sent of a role in an app, and leaves the rest as it is.",
             Permission::ManageApps,
-            Shape::of::<AppRoleShown>(),
+            Shape::of::<AppRoleSet>(),
             change_app_role,
         )
         .takes::<AppRoleToChange>()
@@ -692,6 +693,39 @@ impl From<AppRole> for AppRoleShown {
             version: role.version,
             created_at: role.created_at,
         }
+    }
+}
+
+/// The role as it is from now on, and what that means.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AppRoleSet)]
+pub struct AppRoleSet {
+    #[serde(flatten)]
+    role: AppRoleShown,
+    notes: Vec<Note>,
+}
+
+impl AppRoleSet {
+    /// Where each who signs up to the app makes an organization of their own, they have the role for the taking.
+    async fn of<S: Storage>(
+        call: &Call<S>,
+        app: &Ref<AppId>,
+        role: AppRole,
+    ) -> Result<Self, Problem> {
+        let set = call.storage.sign_up_set(&call.by, app).await;
+        let set = set.map_err(failed)?;
+        let notes = match set.on_since.is_some() && set.rules.own {
+            true => vec![Note::new(
+                "role_for_the_taking",
+                TAKES_THIS_ROLE,
+                NO_ROLE_OF_OTHERS,
+            )],
+            false => Vec::new(),
+        };
+        Ok(Self {
+            role: role.into(),
+            notes,
+        })
     }
 }
 
@@ -1225,7 +1259,8 @@ async fn add_app_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
     let before = matches!(made, Made::Before(_));
     let role = made.into_inner();
     let version = role.version;
-    Ok(Answer::made(&AppRoleShown::from(role), before).at_version(version))
+    let shown = AppRoleSet::of(&call, &app, role).await?;
+    Ok(Answer::made(&shown, before).at_version(version))
 }
 
 async fn change_app_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1242,7 +1277,8 @@ async fn change_app_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
         .await;
     let role = role.map_err(failed)?;
     let version = role.version;
-    Ok(Answer::of(&AppRoleShown::from(role)).at_version(version))
+    let shown = AppRoleSet::of(&call, &app, role).await?;
+    Ok(Answer::of(&shown).at_version(version))
 }
 
 async fn remove_app_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

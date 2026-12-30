@@ -50,6 +50,28 @@ June says who else of hers has the app, and as what, in her console: Apps, "From
 
 An organization that is there already takes your app by an offer. You run `hallkeep offer make notes --to <its id>`, which `hallkeep organization show` says to somebody there, and they run `hallkeep offer accept <the offer's id>`. At both of these an agent's key waits for a person.
 
+## Customers who sign up by themselves
+
+```sh
+hallkeep app sign-up notes --own --keeps-apart
+```
+
+From then on whoever is new types their address and the digits of a letter, says what their organization is called, and owns it. Your app is open to it at once. It is a customer like the one above, and stands in the same list. In your app, lead to `hallkeep.signUpPath()`.
+
+**`--keeps-apart` is your word that the app keeps its customers apart by the claim `organization`,** which is the second and the third of [what the app does](#what-the-app-does). Hallkeep cannot see whether that is so, and refuses without the word. If it is not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had: they sign up again and make one of their own. The word is asked for again each time that this is turned on.
+
+**Whoever signs up owns their organization, and can give themselves every role that the app has.** So no role may open anything of another customer, or of yours. Your own people are those of your organization's id. An app with roles for its own staff looks at the organization as well as at the role. `hallkeep app-role list notes` says which roles there are. The refusal and the page of a yes name them, and Hallkeep says so again when you add one.
+
+- **Whoever a colleague invited opens the link in that letter.** Only an invitation by your app's key, or to a customer's first owner, is offered to somebody who signs up instead.
+- **Sign up from your first page,** with no organization named. Where your app names one that is there already, nobody makes another: Hallkeep says that somebody there can invite them.
+- **What they call it is theirs to choose,** and two can have the same name. Nobody has looked at it.
+- **One person makes ten at most** for one app. One that has ended counts for 30 days more.
+- **Nobody waits for a yes,** so it does not go together with `--wait`. `--only northwind.example` holds here too.
+- **An organization that somebody made by signing up** has nobody make customers of their own by an app of its own.
+- **An agent waits for a person,** who reads that word too before they say yes.
+
+`hallkeep app sign-up notes --off` ends it for whoever comes next, and those who are there stay.
+
 ## Before it is for real
 
 - **The data from before, moved once,** to the id that `hallkeep organization show` says at the real Hallkeep. Where it is of several customers already, each of them is an organization there first, and its data goes to its own id. Each Hallkeep has ids of its own, so what was moved to that of one to try on belongs to nobody in the real one, and nobody sees it. Try the move on a copy, throw the copy away, and never go on with a database that was filled in a trial.

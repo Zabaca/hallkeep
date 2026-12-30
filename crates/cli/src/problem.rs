@@ -451,6 +451,8 @@ fn given(field: &str) -> String {
         "end_agents" => "--end-agent",
         "sender" => "--sender",
         "sender_name" => "--sender-name",
+        "keeps_apart" => "--keeps-apart",
+        "waits" => "--wait",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
         "apps" => "--app",
@@ -596,6 +598,8 @@ fn command_for(request: &str) -> Option<String> {
             | "login"
             | "password"
             | "sender"
+            | "keeps_apart"
+            | "waits"
     ) {
         return Some(given(request));
     }

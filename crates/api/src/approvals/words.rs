@@ -8,9 +8,9 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
-    host_in, saml_place,
+    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SIGN_UP_OWN,
+    SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others,
+    day_and_time, host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -20,7 +20,7 @@ use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::saml::STAY_IN;
 use crate::saml_keys::these;
-use crate::settings;
+use crate::settings::{self, NO_ROLE_OF_OTHERS, TAKES_THIS_ROLE};
 
 /// Who had set the date that a change is about.
 fn which_was_set(by: &Maker, named: fn(&str) -> String) -> String {
@@ -1099,6 +1099,30 @@ fn apps(apps: &[Mention<AppId>]) -> String {
     }
 }
 
+/// What whoever signs up can give themselves by it, where each makes an organization of their own.
+fn to_take(event: &Event, asked: &Asked) -> Option<String> {
+    let of = |app: &Mention<AppId>| asked.to_take.get(&app.id);
+    match event {
+        Event::SignUpTurnedOn {
+            app, into: None, ..
+        } => Some(settings::every_role(&app.title, of(app))),
+        Event::SignUpChanged { app, changes } => {
+            let own = |one: &Change| one.field == SIGN_UP_OWN && one.to == "true";
+            let each = changes.iter().any(own);
+            each.then(|| settings::every_role(&app.title, of(app)))
+        }
+        Event::AppRoleAdded { app, .. } => {
+            of(app).map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
+        }
+        Event::AppRoleChanged { app, changes, .. } => {
+            let is_another = changes.iter().any(|one| one.field == "name");
+            let of = of(app).filter(|_| is_another);
+            of.map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
+        }
+        _ => None,
+    }
+}
+
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
     // Whoever signs up can open the app, and no owner has to say so first.
@@ -1118,6 +1142,9 @@ fn shall(event: &Event, asked: &Asked) -> String {
         );
     }
     let will = will(event, &asked.known);
+    if let Some(to_take) = to_take(event, asked) {
+        return format!("{will} {to_take}");
+    }
     if let Event::AccountAnswered { member, .. } = event {
         let mut accounts = asked.accounts.iter();
         return match accounts.find(|account| account.member == member.id) {
@@ -2028,8 +2055,10 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use hallkeep_core::provisioning::Kind;
-    use hallkeep_core::{KeyId, SamlGiven, without_marks};
+    use hallkeep_core::{KeyId, RolesToTake, SamlGiven, without_marks};
     use time::macros::datetime;
 
     use super::*;
@@ -2090,6 +2119,7 @@ mod tests {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -2341,17 +2371,31 @@ mod tests {
         );
     }
 
+    fn to_take(app: &Mention<AppId>) -> BTreeMap<AppId, RolesToTake> {
+        let role = |title: &str| Mention {
+            id: hallkeep_core::RoleId::new(),
+            name: "staff".to_owned(),
+            title: title.to_owned(),
+        };
+        let roles = RolesToTake {
+            first: vec![role("Staff of Northwind Dental"), role("Editor")],
+            more: 3,
+        };
+        [(app.id, roles)].into()
+    }
+
     /// All of it rests on the word of whoever asks, so whoever says yes reads it, however it is turned on.
     #[test]
     fn whoever_says_yes_to_customers_of_their_own_reads_what_was_said_of_the_app() {
+        let wiki = app("Wiki");
         let on = Event::SignUpTurnedOn {
-            app: app("Wiki"),
+            app: wiki.clone(),
             into: None,
             domains: vec!["a.example".to_owned()],
             waits: false,
         };
         let changed = Event::SignUpChanged {
-            app: app("Wiki"),
+            app: wiki.clone(),
             changes: vec![Change {
                 field: hallkeep_core::SIGN_UP_OWN.to_owned(),
                 from: "false".to_owned(),
@@ -2361,14 +2405,50 @@ mod tests {
         for event in [on, changed] {
             let mut asked = asked(vec![event]);
             asked.risks = [Risk::OpensToOthers].into();
+            asked.to_take = to_take(&wiki);
             let said = says(&asked, &ops()).concat();
             for part in [
                 "makes an organization of their own",
                 "Whoever asks for this says that the app keeps its customers apart by \"organization\".",
-                "whoever was ended at one customer gets back what they had",
+                "whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.",
+                "Whoever signs up owns their organization, and can give themselves every role that the app has. In \"Wiki\" these are: \"Staff of Northwind Dental\", \"Editor\" and 3 more. So no role may open anything of another customer, or of yours. Your own people are those of your organization's id.",
             ] {
                 assert!(said.contains(part), "{part}: {said}");
             }
+            asked.to_take.clear();
+            let said = says(&asked, &ops()).concat();
+            assert!(
+                said.contains("every role that the app has. So no role may"),
+                "{said}"
+            );
+        }
+    }
+
+    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Only one that is new
+    /// to the app, by its name, and only where whoever signs up can take it.
+    #[test]
+    fn a_role_that_whoever_signs_up_can_take_is_told_as_one() {
+        let wiki = app("Wiki");
+        let role = |field: &str| Event::AppRoleChanged {
+            app: wiki.clone(),
+            role: "staff".to_owned(),
+            changes: vec![Change {
+                field: field.to_owned(),
+                from: "a".to_owned(),
+                to: "b".to_owned(),
+            }],
+        };
+        let added = Event::AppRoleAdded {
+            app: wiki.clone(),
+            role: "staff".to_owned(),
+        };
+        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), false)] {
+            let mut asked = asked(vec![event]);
+            asked.risks = [Risk::SendsElsewhere].into();
+            let says_so = |asked: &Asked| says(asked, &ops()).concat().contains(TAKES_THIS_ROLE);
+            assert!(!says_so(&asked));
+            asked.to_take = to_take(&wiki);
+            assert_eq!(says_so(&asked), is_told, "{:?}", asked.events);
         }
     }
 
