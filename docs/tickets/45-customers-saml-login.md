@@ -193,6 +193,40 @@ Each network has one place in the line, so the wait grows with the networks: 3 s
 
 **Not done, or not checked:** no real server and no real browser; that is 45f's. Memory while passwords are checked too was not measured. Whether networks of IPv6, of which one machine can have many, need a tighter limit was not looked at.
 
+## Result of 45f-1, real servers and the guide
+
+Built 2026-12-29. Somebody signs in from a real Keycloak, SimpleSAMLphp and authentik, in a real browser, with each set up as [docs/saml-login](../saml-login/README.md) says. The nights are cut off as 45f-2, below.
+
+| What is here | |
+|---|---|
+| The walk in three browsers | `tests/browser/journeys/outside-saml.spec.ts`, over https, from another site and from one under our own domain: the try, a refusal, a stranger's page, the sign-in |
+| Real servers | `scripts/test-saml-servers`, by hand or as the last part of `scripts/test-saml`; `tests/browser/saml-servers` |
+| The guide | [docs/saml-login](../saml-login/README.md), one page with a part for each of seven servers, in place of a page for each: the steps are the same for all of them |
+| The words of the API | A login says which of three things is missing, then that nobody tried it |
+
+**What the three did**
+
+| Server | As it comes, once it has our metadata | What an admin has to do |
+|---|---|---|
+| Keycloak 26.8.4 | It turns people away ("Invalid requester"): it wants signed requests from whatever is imported, though our metadata says that we do not sign | Turn "Client signature required" off. Then the name is a persistent one |
+| SimpleSAMLphp 2.5.6 | A new name at each sign-in, though our metadata asks for one that stays. Refused, and the page says what to set | A persistent name, two settings |
+| authentik 2026.11.1 | It works, with a persistent name | Nothing |
+
+- Keycloak's new key is refused until its certificate is here, then taken. Its encrypted answer is refused with what to turn off, and a name that is an address is taken with the sentence of section 8.
+- authentik's three ways of signing all work. Its tile ends at "One more step", and one press later somebody is in without typing anything.
+- A persistent name of SimpleSAMLphp has a qualifier with our ID in it, which no real answer had before: it is in `tests/saml/sent` as the ninth.
+
+**Known now, which the paper did not know:** Entra ID gives the kind of name that its admin set when a request names none (Microsoft's page on claims). Its metadata without `?appid=` is the whole directory's.
+
+**Not done, or not checked**
+
+- Nobody has signed in from Entra ID, Okta, Google or AD FS. The guide says so beside each.
+- A certificate that changes while the login is on: nothing but the title can change then, so that is 45g's.
+- `ForceAuthn` at a real server, and one Keycloak realm by OpenID Connect and by SAML at once.
+- The new scripts have run on a Mac only. The time limit of the job `saml` went from 30 to 45 minutes unmeasured.
+
+**45f-2, still to be built:** section 7 (the names of targets as an input, the count of answers taken, `saml_signed`, the eight hours), the weekly job on `samael`'s issues, and the one try of Shibboleth.
+
 ## On paper (2026-12-29), agreed
 
 Agreed in its parts, with the answers of section 10 and three conditions, which stand in sections 4, 7 and 8. By reading alone: nothing here is built, tried or measured. "Northwind" is the organization whose login it is, "theirs" is its own server. A SAML login is one more kind of outside login, and 44's words, pages and rules hold for it wherever this says nothing else.

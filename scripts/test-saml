@@ -3,8 +3,8 @@
 # python3-saml and node-saml. They get the odd names and a few hundred random ones, and for each an
 # altered copy that they have to refuse. Then what is read of a customer's answer is compared with what xmlsec1
 # hashed of it (ADR 0010). None of the three has a network while it reads. Then somebody signs in to an app that
-# python3-saml makes, and to whole programs with a real browser (scripts/test-saml-apps). Needs bun, Docker,
-# openssl, and Postgres like scripts/check.
+# python3-saml makes, and to whole programs with a real browser (scripts/test-saml-apps), and comes in from login
+# servers that others wrote (scripts/test-saml-servers). Needs bun, Docker, openssl, and Postgres like scripts/check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -63,3 +63,4 @@ HALLKEEP_SAML_APP="http://$app" \
 # The same app, added in the console by each of the ways there.
 HALLKEEP_SAML_APP="http://$app" scripts/test-browser console-saml-real
 scripts/test-saml-apps
+scripts/test-saml-servers

@@ -30,7 +30,8 @@ fn login(row: &PgRow) -> Result<OutsideLogin> {
     Ok(OutsideLogin::of(organization, id, row.try_get("edition")?))
 }
 
-/// What was begun by a row of `outside_begun`: a try or a sign-in, whichever way the other server speaks.
+/// What was begun by a row of `outside_begun`: a try or a sign-in, whichever way the other server speaks. Whoever
+/// asks for one names its columns, or a copy that runs while a column is added fails on what it had prepared.
 pub(crate) fn begun(row: &PgRow) -> Result<BegunOutside> {
     let (id, sealed) = (row.try_get("id")?, row.try_get("sealed")?);
     let state = row.try_get_unchecked("state_hash")?;
@@ -213,7 +214,7 @@ impl OutsidePeople for Store {
             let row = sqlx::query(
                 "DELETE FROM outside_begun
                 WHERE state_hash = $1 AND what IN ('try', 'sign_in') AND expires_at > $2
-                RETURNING *",
+                RETURNING id, state_hash, what, organization_id, login_id, edition, version, person_id, sealed",
             )
             .bind(state.as_slice())
             .bind(now)

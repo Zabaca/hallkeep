@@ -273,6 +273,7 @@ every_answer!(
         keycloak_default,
         simplesamlphp_default,
         simplesamlphp_mail,
+        simplesamlphp_persistent,
     ]
 );
 

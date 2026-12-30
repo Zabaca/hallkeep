@@ -73,7 +73,8 @@ impl OutsideSaml for Store {
     ) -> Result<Option<BegunOutside>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT * FROM outside_begun WHERE state_hash = $1 AND login_id = $2
+                "SELECT id, state_hash, what, organization_id, login_id, edition, version, person_id, sealed
+                FROM outside_begun WHERE state_hash = $1 AND login_id = $2
                     AND what IN ('saml_try', 'saml_sign_in') AND expires_at > $3",
             )
             .bind(request.as_slice())
@@ -137,7 +138,8 @@ impl OutsideSaml for Store {
     ) -> Result<Option<SamlReturned>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT a.id AS answer, a.sealed AS posted, b.*
+                "SELECT a.id AS answer, a.sealed AS posted, b.id, b.state_hash, b.what, b.organization_id,
+                    b.login_id, b.edition, b.version, b.person_id, b.sealed
                 FROM outside_begun a JOIN outside_begun b
                     ON b.organization_id = a.organization_id AND b.id = a.answers
                 WHERE a.state_hash = $1 AND a.what = 'saml_answer' AND a.expires_at > $2
