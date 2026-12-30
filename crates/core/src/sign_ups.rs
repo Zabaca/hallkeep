@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, Change, FullySignedIn, MeansVersion, Mention, NewCustomer, OrganizationId,
+    Acting, AppId, Change, FullySignedIn, Look, MeansVersion, Mention, NewCustomer, OrganizationId,
     PersonId, Ref, Role, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage, title,
 };
 
@@ -145,6 +145,10 @@ pub struct TakesPeople {
     pub is_for_some: bool,
     /// See [`SignUpRules::waits`].
     pub waits: bool,
+    /// How the app looks: its links are on every page of signing up, and what they agree to is taken from it.
+    /// Whoever draws a page asks for it, as for every page of the way in, and whatever else reads this leaves it
+    /// empty.
+    pub look: Look,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

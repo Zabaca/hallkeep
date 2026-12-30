@@ -2,9 +2,9 @@
 //! one (refusal R52). The way back in for the app itself is judged by `core`.
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
-    Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
+    Accepted, AccessId, Acting, ActingForApp, Actor, Agreed, AppId, AppInvitation, AppPeople,
+    AppPerson, Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen,
+    Customers, Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
     InvitationId, InvitedInto, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
     MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Offered, Once,
     OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
@@ -1455,11 +1455,11 @@ impl Tx<InOrganization> {
             Some(used) => tx.use_up(used, member.clone(), now).await?,
             None => None,
         };
+        let person = match &new.who {
+            WhoSignsUp::New { person, .. } => *person,
+            WhoSignsUp::Known { by, .. } => by.person(),
+        };
         if app.rules.waits_for_a_yes() && invited.is_none() {
-            let person = match &new.who {
-                WhoSignsUp::New { person, .. } => *person,
-                WhoSignsUp::Known { by, .. } => by.person(),
-            };
             tx = tx.has_to_wait(member.id, person, &app.app, now).await?;
         } else if brought != Some(app.app.id) {
             // An invitation that brings this app has given it, with its role, and they have it once.
@@ -1480,7 +1480,35 @@ impl Tx<InOrganization> {
             app: app.app.clone(),
         };
         tx.record(actor, &event).await?;
+        if let Some(agreed) = &new.agreed {
+            // The terms are the app's organization's, so it is written down there.
+            let owners = tx.in_organization(app.owner).await?;
+            let owners = owners.notes_what_was_agreed(app.app.id, person, agreed, now);
+            tx = owners.await?.in_organization(here).await?;
+        }
         Ok((tx, SignedUp::Joined(here)))
+    }
+
+    async fn notes_what_was_agreed(
+        mut self,
+        app: AppId,
+        person: PersonId,
+        agreed: &Agreed,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        sqlx::query(
+            "INSERT INTO agreements (organization_id, app_id, person_id, agreed_at, terms_address, privacy_address)
+            VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(person.as_uuid())
+        .bind(now)
+        .bind(&agreed.terms)
+        .bind(&agreed.privacy)
+        .execute(self.connection())
+        .await?;
+        Ok(self)
     }
 
     /// Nobody here has heard of them, so until somebody has let them into an app, whatever would open one to them waits
@@ -1824,6 +1852,7 @@ pub(crate) mod tests {
             name: "Robin Vega".to_owned(),
             parts: NameParts::default(),
             who,
+            agreed: None,
         }
     }
 

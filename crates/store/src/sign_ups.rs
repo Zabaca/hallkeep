@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, MaySignUp,
+    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, FullySignedIn, GoesInto, Look, MaySignUp,
     Mention, NewCustomer, Offered, OrganizationId, Permission, PersonId, Ref, ShownCode,
     SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUps, TakesPeople, WantsInto,
 };
@@ -333,6 +333,7 @@ impl Tx<System> {
                 into,
                 is_for_some: !rules.domains.is_empty(),
                 waits: rules.waits_for_a_yes(),
+                look: Look::default(),
             };
             Ok(Some((takes.app.id.as_uuid(), (takes, rules))))
         };
