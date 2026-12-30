@@ -183,7 +183,7 @@ To go over, a form sends a `POST` to `hallkeep.switchPath`, with the field `orga
 
 At Hallkeep this is the parameter `organization` of the request to sign in, for an app that does without this library. It takes the `id` alone, and a request with anything else in it is refused as `invalid_request`.
 
-`signUpPath()` leads to signing up, for an app that takes people who are new (`hallkeep app sign-up notes --owner ops@example.com`).
+`signUpPath()` leads to signing up, for an app that takes people who are new. They all go into one organization with `hallkeep app sign-up notes --owner ops@example.com`, or [each into one of their own](../../docs/apps/README.md#customers-who-sign-up-by-themselves) with `--own --keeps-apart`.
 
 ## A page that is seen again
 
