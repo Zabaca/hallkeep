@@ -90,6 +90,7 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use domains::{DOMAINS_DUE_AT_A_TIME, Due as DueDomain};
 pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;

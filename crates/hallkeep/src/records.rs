@@ -10,14 +10,17 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use hallkeep_core::{DomainName, NotAnswered, ReadsRecords};
+use hallkeep_core::{DomainName, Found, NotAnswered, ReadsRecords};
 use hallkeep_sign_up::Domains;
+use hallkeep_store::{DOMAINS_DUE_AT_A_TIME, DueDomain, Store};
 use hickory_resolver::config::{ResolveHosts, ResolverConfig, ResolverOpts};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::system_conf::read_system_conf;
 use hickory_resolver::{Resolver, TokioResolver};
-use tokio::time::timeout;
+use time::OffsetDateTime;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
 
 /// How long one look takes at most, with its second try and the turn to TCP.
 const LASTS: Duration = Duration::from_secs(5);
@@ -26,6 +29,9 @@ const TRY: Duration = Duration::from_secs(2);
 /// How many records at a name are read, and how long one of them is at most.
 const RECORDS: usize = 20;
 const LONGEST: usize = 512;
+/// How often it is looked whether a domain's daily look is due, and how many are then asked about at once.
+const ROUNDS_APART: Duration = Duration::from_secs(10 * 60);
+const AT_ONCE: usize = 10;
 
 #[derive(Clone)]
 pub struct Records {
@@ -109,6 +115,62 @@ impl ReadsRecords for Records {
     fn is_for_anybody(&self, domain: &DomainName) -> bool {
         self.domains.is_for_anybody(domain.as_str())
     }
+}
+
+/// Looks by itself at each domain that was last looked at more than a day ago.
+pub async fn keep_looking(store: &Store, records: &Records) {
+    loop {
+        // While all that were had are done with, there may be more.
+        if look_at_those_due(store, records).await < DOMAINS_DUE_AT_A_TIME {
+            sleep(ROUNDS_APART).await;
+        }
+    }
+}
+
+/// How many of those that are due were looked at.
+async fn look_at_those_due(store: &Store, records: &Records) -> usize {
+    let failed = |error: hallkeep_store::Error| {
+        tracing::error!(code = error.code(), "a domain was not looked at: {error}");
+    };
+    let mut due = match store.domains_due().await {
+        Ok(due) => due.into_iter(),
+        Err(error) => {
+            failed(error);
+            return 0;
+        }
+    };
+    let mut looked = 0;
+    loop {
+        let mut some = JoinSet::new();
+        for one in due.by_ref().take(AT_ONCE) {
+            let (store, records) = (store.clone(), records.clone());
+            some.spawn(async move { look(&store, &records, &one).await });
+        }
+        if some.is_empty() {
+            return looked;
+        }
+        for one in some.join_all().await {
+            match one {
+                Ok(()) => looked += 1,
+                Err(error) => failed(error),
+            }
+        }
+    }
+}
+
+async fn look(
+    store: &Store,
+    records: &Records,
+    due: &DueDomain,
+) -> Result<(), hallkeep_store::Error> {
+    let Some(value) = store.domain_value(due).await? else {
+        return Ok(());
+    };
+    let texts = records.texts(&due.domain.record()).await;
+    let found = Found::among(texts.as_deref().map_err(|_| NotAnswered), &value);
+    store
+        .looked_daily(due, found, OffsetDateTime::now_utc())
+        .await
 }
 
 #[cfg(test)]
@@ -257,6 +319,27 @@ mod tests {
             assert_eq!(texts(says).await, Err(NotAnswered));
             assert!(began.elapsed() < LASTS + Duration::from_secs(1));
         }
+    }
+
+    #[tokio::test]
+    async fn the_daily_look_keeps_what_it_finds() {
+        let fixture = hallkeep_store::testing::Fixture::create().await;
+        let (database, store) = (&fixture.database, &fixture.store);
+        database.run("DELETE FROM domains").await;
+        let organization = fixture.a.organization.as_uuid();
+        let sql = format!(
+            "INSERT INTO domains (organization_id, domain, value, added_at)
+            VALUES ('{organization}', 'lakeside.example', 'hallkeep-domain=1', now())"
+        );
+        database.run(sql).await;
+        let records = asking(Says::Texts(vec![one("hallkeep-domain=1")])).await;
+        assert_eq!(look_at_those_due(store, &records).await, 1);
+        let kept = "SELECT found || ' ' || told_proven::text FROM domains";
+        assert_eq!(database.value(kept).await, "here true");
+        let said = "SELECT actor FROM audit_log WHERE kind = 'domain_proven'";
+        assert_eq!(database.value(said).await, "system");
+        // Not again for a day.
+        assert_eq!(look_at_those_due(store, &records).await, 0);
     }
 
     #[tokio::test]

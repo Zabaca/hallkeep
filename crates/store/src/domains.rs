@@ -15,8 +15,8 @@ use crate::manage::missing;
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
 
-/// How many of those that are due are looked at in one round. What is left is found in the next.
-const IN_A_ROUND: i64 = 100;
+/// How many of those that are due are had at a time. What is left is found the next time.
+pub const DOMAINS_DUE_AT_A_TIME: usize = 100;
 
 macro_rules! select_domains {
     ($($rest:expr),*) => {
@@ -79,13 +79,19 @@ fn refused(why: DomainFailure) -> Error {
 impl Tx<InOrganization> {
     /// Held until the change is saved.
     async fn domain_row(&mut self, domain: &DomainName) -> Result<(OwnDomain, bool)> {
+        let found = self.find_domain(domain).await?;
+        found.ok_or_else(|| missing(Thing::Domain))
+    }
+
+    /// The same where it may have been removed. With it, what the log said last.
+    async fn find_domain(&mut self, domain: &DomainName) -> Result<Option<(OwnDomain, bool)>> {
         let row = sqlx::query(select_domains!("AND domain = $2 FOR UPDATE"))
             .bind(self.organization())
             .bind(domain.as_str())
             .fetch_optional(self.connection())
             .await?;
-        let row = row.ok_or(missing(Thing::Domain))?;
-        Ok((own_domain(&row)?, row.try_get("told_proven")?))
+        let Some(row) = row else { return Ok(None) };
+        Ok(Some((own_domain(&row)?, row.try_get("told_proven")?)))
     }
 
     /// Keeps what a look found, and writes in the log when the domain begins to count and when it stops.
@@ -265,7 +271,7 @@ impl Store {
                 "SELECT organization_id, domain FROM domains
                 ORDER BY looked_at NULLS FIRST LIMIT $1",
             )
-            .bind(IN_A_ROUND)
+            .bind(i64::try_from(DOMAINS_DUE_AT_A_TIME).unwrap_or(1))
             .fetch_all(tx.connection())
             .await?;
             let due = rows.into_iter().map(|(organization, domain)| {
@@ -280,11 +286,11 @@ impl Store {
         .await
     }
 
-    /// The value that the record of this one has to have.
-    pub async fn domain_value(&self, due: &Due) -> Result<String> {
+    /// The value that the record of this one has to have. None when it was removed meanwhile.
+    pub async fn domain_value(&self, due: &Due) -> Result<Option<String>> {
         self.change_in(due.organization, None, |mut tx| async move {
-            let (is, _) = tx.domain_row(&due.domain).await?;
-            Ok((tx, is.value))
+            let found = tx.find_domain(&due.domain).await?;
+            Ok((tx, found.map(|(is, _)| is.value)))
         })
         .await
     }
@@ -292,8 +298,11 @@ impl Store {
     /// What the program's own daily look found.
     pub async fn looked_daily(&self, due: &Due, found: Found, now: OffsetDateTime) -> Result<()> {
         self.change_in(due.organization, None, |mut tx| async move {
-            tx.keep_found(Actor::System, &due.domain, found, now)
-                .await?;
+            // It may have been removed while it was asked about.
+            if tx.find_domain(&due.domain).await?.is_some() {
+                tx.keep_found(Actor::System, &due.domain, found, now)
+                    .await?;
+            }
             Ok((tx, ()))
         })
         .await
@@ -514,7 +523,8 @@ mod tests {
         let due = store.domains_due().await.unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].organization, a.organization);
-        assert_eq!(store.domain_value(&due[0]).await.unwrap(), "one");
+        let value = store.domain_value(&due[0]).await.unwrap();
+        assert_eq!(value.as_deref(), Some("one"));
         store
             .looked_daily(&due[0], Found::NoRecord, now())
             .await
@@ -536,5 +546,26 @@ mod tests {
             ))
             .await;
         assert!(store.domains_due().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_that_is_removed_while_it_is_asked_about_stays_removed() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        let due = store.domains_due().await.unwrap();
+        store.remove_domain(&admin, &lakeside).await.unwrap();
+        assert_eq!(store.domain_value(&due[0]).await.unwrap(), None);
+        store
+            .looked_daily(&due[0], Found::Here, now())
+            .await
+            .unwrap();
+        assert!(store.domains(&admin).await.unwrap().is_empty());
+        assert_eq!(entries(&fixture, "domain_proven").await, "0");
     }
 }
