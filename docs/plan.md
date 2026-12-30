@@ -61,7 +61,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | merged d0fdfaa |
 | 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | merged 1dc49a9 |
 | 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
-| 36 | Importer from authentik | 31, 36a | doing |
+| 36 | Importer from authentik | 31, 36a | merged 85245c3 |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
 | 40b | The wall on apps, written so that it reads only what is asked for | 40a | merged ff4ae82 |
