@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InUse, InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
-    OrganizationId, OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role,
-    RolesToTake, SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld,
-    SamlSetUp, by_others, day_and_time, host_in, saml_place,
+    Acting, Actor, Agent, AgentId, AppId, Asked, Before, Believed, BelievedCertificate, Came,
+    Change, Event, ForGood, HadBy, Holder, InTry, InUse, InvitedBy, Key, Known, KnownKind,
+    KnownServer, Maker, MembershipId, Mention, Named, OrganizationId, OutsideBefore, OutsideLetIn,
+    OutsideLoginNoted, Permission, Put, Risk, Role, RolesToTake, SIGN_UP_OWN, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
+    host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -511,27 +512,107 @@ pub fn makes_unasked(app: &str) -> String {
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
-    if by.may(Permission::ChangeOrganization) {
+    let is_told = by.may(Permission::ChangeOrganization);
+    let is_named = |event: &Event| {
+        matches!(event, Event::OutsideLoginTurnedOn { before: Some(before), .. }
+            if before.believes.is_some())
+    };
+    if is_told && !asked.events.iter().any(is_named) {
         return Cow::Borrowed(asked);
     }
     let mut asked = asked.clone();
     for event in &mut asked.events {
         match event {
             Event::OutsideLoginTurnedOff { let_in, .. }
-            | Event::OutsideLoginRemoved { let_in, .. } => *let_in = None,
+            | Event::OutsideLoginRemoved { let_in, .. }
+                if !is_told =>
+            {
+                *let_in = None
+            }
             Event::OutsideLoginTurnedOn {
                 before: Some(before),
                 ..
-            } => before.owners = None,
+            } => {
+                before.owners = before.owners.filter(|_| is_told);
+                before.reader = match by.actor() {
+                    Actor::Person(member) => Some(member),
+                    _ => None,
+                };
+            }
             _ => {}
         }
     }
     Cow::Owned(asked)
 }
 
+/// What a login by SAML believes and who put it there, for whoever turns it on. What the last try shows nothing of
+/// comes first.
+pub fn who_is_believed(believed: &Believed, reader: Option<MembershipId>) -> Vec<String> {
+    let name = |one: &Named<MembershipId>| {
+        if reader == Some(one.id) {
+            "you".to_owned()
+        } else {
+            quoted(&one.name)
+        }
+    };
+    let puts = believed.certificates.iter().map(|one| &one.put);
+    let is_all_new = puts.chain([&believed.sign_in]).all(|put| put.is_new);
+    let put = |put: &Put| {
+        let by = match &put.who.by {
+            Maker::Person(one) => name(one),
+            Maker::Agent(one) => format!("the agent {}", quoted(&one.name)),
+            Maker::Operator => "somebody at the machine".to_owned(),
+        };
+        let word = put.who.on_word_of.as_ref();
+        let word = word.map_or_else(String::new, |one| {
+            format!(", on the word of {},", name(one))
+        });
+        let new = if put.is_new && !is_all_new {
+            ", after the login was last turned on"
+        } else {
+            ""
+        };
+        format!("by {by}{word} on {}{new}", day_and_time(put.at))
+    };
+    let mut says = Vec::new();
+    let mut all: Vec<_> = believed.certificates.iter().collect();
+    all.sort_by_key(|one| match one.in_try {
+        InTry::Nothing => 0,
+        InTry::SameKey => 1,
+        InTry::Signed => 2,
+    });
+    for one in all {
+        let tried = match one.in_try {
+            InTry::Signed => "signed the last try",
+            InTry::SameKey => "has the same key as the one that signed the last try",
+            InTry::Nothing => {
+                "did not sign the last try, so nothing shows that it is that server's, and whoever has its key can come in as anybody who is connected"
+            }
+        };
+        says.push(format!(
+            "The certificate {} {tried}. It was added {}, and ends on {}.",
+            one.fingerprint,
+            put(&one.put),
+            day(one.ends_at)
+        ));
+        if one.is_authority {
+            says.push("It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.".to_owned());
+        }
+    }
+    says.push(format!(
+        "The address where people sign in was set {}.",
+        put(&believed.sign_in)
+    ));
+    if is_all_new {
+        says.push("All of this was set since the login was last on, or it never was.".to_owned());
+    }
+    says
+}
+
 /// Who set an outside login up and tried it, and which owners it lets in at once, in counts.
 fn what_was_before(before: &OutsideBefore) -> String {
     let by = |who: &Option<Maker>| match who {
+        Some(Maker::Person(one)) if before.reader == Some(one.id) => "you".to_owned(),
         Some(Maker::Person(one)) => quoted(&one.name),
         Some(Maker::Agent(one)) => format!("the agent {}", quoted(&one.name)),
         Some(Maker::Operator) => "somebody at the machine".to_owned(),
@@ -543,6 +624,13 @@ fn what_was_before(before: &OutsideBefore) -> String {
         by(&before.tried_by),
         day_and_time(before.tried_at)
     )];
+    if let Some(believed) = &before.believes {
+        says.extend(who_is_believed(believed, before.reader));
+        let is_doubted = |one: &BelievedCertificate| one.in_try == InTry::Nothing;
+        if believed.certificates.iter().any(is_doubted) {
+            says.push("Say no if you do not know each certificate that did not sign, and have it taken out.".to_owned());
+        }
+    }
     let Some(owners) = before.owners else {
         says.push("How many owners come in by it is told to an admin.".to_owned());
         return says.join(" ");
@@ -2133,6 +2221,8 @@ mod tests {
     use hallkeep_core::{KeyId, RolesToTake, SamlGiven, without_marks};
     use time::macros::datetime;
 
+    use hallkeep_core::WhoSet;
+
     use super::*;
 
     // As everybody but a model reads them.
@@ -3349,6 +3439,8 @@ mod tests {
                 tried_by: Some(Maker::Operator),
                 tried_at: time::macros::datetime!(2026-12-29 10:05 UTC),
                 owners,
+                believes: None,
+                reader: None,
             })),
         };
         let says = will(&on(None, Some(OutsideLetIn::default())), &[]);
@@ -3385,6 +3477,72 @@ mod tests {
             says.ends_with("How many owners come in by it is told to an admin."),
             "{says}"
         );
+    }
+
+    /// Refusal R69: what the last try shows nothing of stands first, and whoever reads it is "you".
+    #[test]
+    fn a_yes_to_a_login_by_saml_is_told_what_it_believes() {
+        let person = |name: &str| Named {
+            id: MembershipId::new(),
+            name: name.to_owned(),
+        };
+        let (robin, vera) = (person("Robin"), person("Vera"));
+        let at = time::macros::datetime!(2026-12-29 10:05 UTC);
+        let put = |by: &Named<MembershipId>, is_new| Put {
+            who: WhoSet {
+                by: Maker::Person(by.clone()),
+                on_word_of: None,
+            },
+            at,
+            is_new,
+        };
+        let certificate = |fingerprint: &str, put, in_try| BelievedCertificate {
+            fingerprint: fingerprint.to_owned(),
+            ends_at: at,
+            put,
+            in_try,
+            is_authority: false,
+        };
+        let mut by_agent = put(&vera, true);
+        by_agent.who = WhoSet {
+            by: Maker::Agent(Named {
+                id: AgentId::new(),
+                name: "watcher".to_owned(),
+            }),
+            on_word_of: Some(vera.clone()),
+        };
+        let mut believed = Believed {
+            sign_in: put(&robin, false),
+            certificates: vec![
+                certificate("AA", put(&robin, false), InTry::Signed),
+                certificate("BB", put(&robin, false), InTry::SameKey),
+                BelievedCertificate {
+                    is_authority: true,
+                    ..certificate("CC", by_agent, InTry::Nothing)
+                },
+            ],
+        };
+        let told = |believed: &Believed, reader| -> Vec<_> {
+            let says = who_is_believed(believed, reader);
+            says.iter().map(|one| without_marks(one)).collect()
+        };
+        let says = told(&believed, Some(robin.id));
+        assert_eq!(
+            says,
+            [
+                "The certificate CC did not sign the last try, so nothing shows that it is that server's, and whoever has its key can come in as anybody who is connected. It was added by the agent \"watcher\", on the word of \"Vera\", on 29 December 2026 at 10:05 UTC, after the login was last turned on, and ends on 29 December 2026.",
+                "It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.",
+                "The certificate BB has the same key as the one that signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
+                "The certificate AA signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
+                "The address where people sign in was set by you on 29 December 2026 at 10:05 UTC.",
+            ]
+        );
+        believed.certificates.truncate(1);
+        believed.sign_in.is_new = true;
+        believed.certificates[0].put.is_new = true;
+        let says = told(&believed, None);
+        assert!(says[0].contains("added by \"Robin\" on"), "{says:?}");
+        assert!(says[2].starts_with("All of this was set since"), "{says:?}");
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

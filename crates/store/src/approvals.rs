@@ -1425,6 +1425,37 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// These people as they are called now, with their address, and what both were lately.
+    pub(crate) async fn people_known(&mut self, ids: &[Uuid]) -> Result<Vec<Known>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut renamed = self.renamed_lately(ids).await?;
+        let rows: Vec<(Uuid, Called, String)> = sqlx::query_as(
+            "SELECT id, name::text, address::text FROM memberships
+            WHERE organization_id = $1 AND id = ANY ($2) ORDER BY name, id",
+        )
+        .bind(self.organization())
+        .bind(ids)
+        .fetch_all(self.connection())
+        .await?;
+        let kind = KnownKind::Person;
+        let known = rows.into_iter().map(|(id, Called(name), address)| {
+            let renamed = renamed.remove(&id).unwrap_or_default();
+            Known {
+                id,
+                kind,
+                before: before(kind, &renamed, "name", &name),
+                was_at: before(kind, &renamed, "address", &address),
+                name,
+                at: vec![address],
+                people: None,
+                came: None,
+            }
+        });
+        Ok(known.collect())
+    }
+
     /// The names and addresses that each of these had, the last first. Those of the roles in an app are
     /// with the app.
     async fn renamed_lately(&mut self, ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<Renamed>>> {

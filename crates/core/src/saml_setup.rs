@@ -51,6 +51,9 @@ pub trait SamlSetup: Send + Sync {
     /// A certificate that an organization's own login server signs with.
     fn their_certificate(&self, text: &str) -> Result<TheirCertificate, String>;
 
+    /// Whether one that was kept says that it may sign others. Many servers say so of their own.
+    fn is_authority(&self, der: &[u8]) -> bool;
+
     /// One that was kept, as people copy it.
     fn certificate_text(&self, der: &[u8]) -> Result<SamlCertificateText, String>;
 

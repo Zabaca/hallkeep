@@ -162,6 +162,11 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         &api.get(&at, &admin).await.good(),
         "certificate_not_used"
     ));
+    // The list takes the place of what is there, so it is for what was read.
+    let one = json!({ "saml": { "certificates": [is_there], "taken_because": "replaced" } });
+    let blind = api.patch(&at, one, &admin).await;
+    assert_eq!(faults(&blind)[0].0, "If-Match", "{}", blind.text);
+    let read = etag(login["version"].as_i64().unwrap());
     for (sent, field) in [
         (json!({ "certificates": [] }), "taken_because"),
         (
@@ -178,7 +183,12 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         ),
         (json!({ "taken_because": "replaced" }), "taken_because"),
     ] {
-        let said = api.patch(&at, json!({ "saml": sent }), &admin).await;
+        let asked = Asked {
+            path: at.clone(),
+            body: Some(json!({ "saml": sent })),
+            version: Some(read.clone()),
+        };
+        let said = api.ask(&Method::PATCH, &asked, &admin).await;
         let fields = faults(&said).into_iter().map(|(field, _)| field);
         assert_eq!(
             fields.collect::<Vec<_>>(),
@@ -191,4 +201,126 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let gone = api.patch(&at, known, &admin).await.good();
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+}
+
+/// Refusal R69: whoever turns it on is told what it believes and who put that there, and is refused with the same when
+/// they had not said it.
+#[tokio::test]
+async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
+    let (api, admin) = start().await;
+    let (database, a) = (&api.fixture.database, &api.fixture.a);
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
+        "saml": {
+            "sign_in_address": read["sign_in_address"],
+            "certificates": [read["certificates"][0]["pem"]],
+        },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let (id, at) = (
+        login["id"].as_str().unwrap(),
+        format!("{LOGINS}/{}", login["id"].as_str().unwrap()),
+    );
+    let theirs = login["saml"]["certificates"][0]["fingerprint"].clone();
+    assert_eq!(login["saml"]["last_try"], json!(null));
+    let by_hex = theirs.as_str().unwrap().replace(':', "");
+    let ready = format!(
+        "ALTER TABLE outside_logins DISABLE TRIGGER saml_stays_off;
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
+            added_by_membership) VALUES ('{0}', '{id}', 'another', sha256('another'::bytea),
+            now() + interval '900 days', '{1}');
+        INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, '{2}', id FROM roles WHERE organization_id = '{0}' AND key = 'owner';
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}' WHERE id = '{0}';
+        UPDATE outside_logins SET tried_at = now(), tried_by = '{2}', tried_with = '\\x{by_hex}' WHERE id = '{id}'",
+        a.organization, a.member.membership, a.admin.membership
+    );
+    database.run(ready).await;
+
+    let is = api.get(&at, &admin).await.good();
+    let saml = &is["saml"];
+    let all = saml["certificates"].as_array().unwrap();
+    let other = all.iter().find(|one| one["fingerprint"] != theirs).unwrap();
+    let signed = all.iter().find(|one| one["fingerprint"] == theirs).unwrap();
+    assert_eq!(signed["in_last_try"], "signed");
+    assert_eq!(other["in_last_try"], "nothing");
+    // The one of the made-up server is an authority's, and `another` is nothing that could be read.
+    assert_eq!(signed["is_authority"], true);
+    assert_eq!(other["is_authority"], false);
+    let member = a.member.membership.to_string();
+    assert_eq!(other["added_by"]["id"], member);
+    assert_eq!(saml["last_try"]["certificate"], theirs);
+    let people = saml["people"].as_array().unwrap();
+    let you: Vec<_> = people
+        .iter()
+        .map(|one| (&one["id"], &one["is_you"]))
+        .collect();
+    assert_eq!(you.len(), 2, "{people:?}");
+    assert!(you.contains(&(&json!(member), &json!(false))));
+
+    let on = format!("{at}/turn-on");
+    let version = is["version"].as_i64().unwrap();
+    let turns_on = async |sent: Value, version: i64| {
+        let asked = Asked {
+            path: on.clone(),
+            body: Some(sent),
+            version: Some(etag(version)),
+        };
+        api.ask(&Method::POST, &asked, &admin).await
+    };
+    let doubt = "did not sign the last try, so nothing shows that it is that server's";
+    for (sent, version, code) in [
+        (json!({}), version, "outside_login_certificate_doubted"),
+        (
+            json!({ "kept_certificates": [theirs] }),
+            version,
+            "outside_login_certificate_doubted",
+        ),
+        (
+            json!({ "kept_certificates": [other["fingerprint"]] }),
+            version - 1,
+            "version_old",
+        ),
+    ] {
+        let said = turns_on(sent, version).await;
+        assert_eq!(said.problem(), code, "{}", said.text);
+        let detail = said.json()["detail"].as_str().unwrap().to_owned();
+        for told in [
+            doubt,
+            "signed the last try. It was added by you on ",
+            "It says that it may sign other certificates.",
+        ] {
+            assert!(detail.contains(told), "{told}: {detail}");
+        }
+    }
+    let unknown = turns_on(json!({ "kept_certificates": ["AB:CD"] }), version).await;
+    assert_eq!(faults(&unknown)[0].0, "kept_certificates[0]");
+    let kept = json!({ "kept_certificates": [other["fingerprint"]] });
+
+    // An agent waits for an owner, who reads the same.
+    let asked = Asked {
+        path: on.clone(),
+        body: Some(kept.clone()),
+        version: Some(etag(version)),
+    };
+    let key = api.admin(a).await;
+    let waits = api.ask(&Method::POST, &asked, &key).await;
+    assert_eq!(waits.status, 202, "{}", waits.text);
+    let waits = "/api/v1/organizations/org-a/approvals?waiting=true";
+    let waits = api.get(waits, &admin).await;
+    for told in [
+        doubt,
+        "added by you on ",
+        "and tried by you on ",
+        "Say no if you do not know",
+    ] {
+        assert!(waits.text.contains(told), "{told}: {}", waits.text);
+    }
+
+    let is_on = turns_on(kept, version).await.good();
+    assert_eq!(is_on["enabled"], true);
+    assert_eq!(is_on["saml"]["certificates"][0]["is_new"], false);
 }

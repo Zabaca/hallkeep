@@ -4,10 +4,10 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, Maker, MembershipId, Method, Named,
-    NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
-    OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
-    Through, Weighing, WhoCameBy,
+    Acting, Actor, AgentId, Change, Event, JOINED_LATELY, LastTry, MOST_SHOWN, Maker, MembershipId,
+    Method, Named, NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn,
+    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role,
+    Rules, RulesChange, Through, TurnOnOutside, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::called::Called;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::leave_dates::set_by;
 use crate::organization::expected;
 use crate::outside_settings::named;
@@ -50,16 +50,16 @@ impl Store {
         &self,
         by: &Acting,
         login: OutsideLoginId,
-        version: i64,
+        read: &TurnOnOutside,
     ) -> Result<OutsideLoginSettings> {
         let permission = Permission::ChangeOrganization;
         // The rules change with it, and that goes past those who wait.
         self.take_away(by, permission, |mut tx, own| async move {
             let is = tx.outside_login(login).await?;
             tx.takes_an_owner(by, own.role())?;
-            expected(Some(version), is.version)?;
+            expected(Some(read.version), is.version)?;
             if !is.on {
-                tx.turn_on(by, is).await?;
+                tx.turn_on(by, is, read).await?;
             }
             let is = tx.outside_login(login).await?;
             Ok((tx, is, Ended::no_access()))
@@ -127,6 +127,16 @@ impl Store {
     }
 }
 
+/// A trigger of its own keeps one that speaks SAML off, whoever wants it on.
+fn stays_off(is: &OutsideLoginSettings, why: sqlx::Error) -> Error {
+    let state = why.as_database_error().and_then(|why| why.code());
+    if is.kind.saml().is_some() && state.as_deref() == Some("23001") {
+        OutsideLoginFailure::OnlyToTry.into()
+    } else {
+        why.into()
+    }
+}
+
 impl Tx<InOrganization> {
     /// Whoever runs the other server can come in as an owner, so it takes one, signed in. An agent waits for one:
     /// see [`Event::always_waits`].
@@ -139,9 +149,35 @@ impl Tx<InOrganization> {
         }
     }
 
-    async fn turn_on(&mut self, by: &Acting, is: OutsideLoginSettings) -> Result<()> {
+    /// Whether an owner of now made the last try: the one who turns it on, or any where an agent asks and an owner says
+    /// yes. An admin who put a false certificate there would try it with that one.
+    async fn is_tried_by_an_owner(&mut self, by: &Acting, last: Option<&LastTry>) -> Result<bool> {
+        let Some(tried_by) = last.and_then(|last| last.by.as_ref()) else {
+            return Ok(false);
+        };
+        if !self.is_of_an_agent() {
+            return Ok(by.actor() == Actor::Person(tried_by.id));
+        }
+        self.is_owner(tried_by.id).await
+    }
+
+    async fn turn_on(
+        &mut self,
+        by: &Acting,
+        is: OutsideLoginSettings,
+        read: &TurnOnOutside,
+    ) -> Result<()> {
         if let Some(why) = is.keeps_off() {
             return Err(why.into());
+        }
+        if let Some(server) = is.kind.saml() {
+            let last = server.history.last_try.as_ref();
+            if !self.is_tried_by_an_owner(by, last).await? {
+                return Err(OutsideLoginFailure::TriedByAnother.into());
+            }
+            if !server.not_kept(&read.kept).is_empty() {
+                return Err(OutsideLoginFailure::NotKept.into());
+            }
         }
         let was = self.rules(None).await?.rules;
         // Rules that cannot be read are refused by this as well.
@@ -156,10 +192,19 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(is.id.as_uuid())
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(|why| stays_off(&is, why))?;
         let before = match is.tried_at {
             Some(tried_at) if self.is_of_an_agent() => {
-                Some(Box::new(self.before(is.id, tried_at, &then).await?))
+                let mut before = self.before(is.id, tried_at, &then).await?;
+                if let Some(server) = is.kind.saml() {
+                    before.believes = server.believes(&read.authorities);
+                    // The log lets go of it one day, and the login does not.
+                    let last = server.history.last_try.as_ref();
+                    let tried_by = last.and_then(|last| last.by.clone());
+                    before.tried_by = tried_by.map(Maker::Person);
+                }
+                Some(Box::new(before))
             }
             _ => None,
         };
@@ -227,6 +272,8 @@ impl Tx<InOrganization> {
             tried_by,
             tried_at,
             owners: Some(owners),
+            believes: None,
+            reader: None,
         })
     }
 
@@ -264,10 +311,7 @@ impl Tx<InOrganization> {
         is: OutsideLoginSettings,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let (was, change) = self.rules_without(is.id).await?;
-        let change = change.map(|change| was.changed(&change)).transpose()?;
-        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
-        self.leaves_an_owner(by, is.id, &was, then, now).await?;
+        let change = self.leaves_an_owner_without(by, is.id, now).await?;
         // Whoever turns it off themselves does not wait for a count. Whoever says yes to an agent reads one.
         let let_in = if self.is_of_an_agent() {
             Some(self.who_came_by(is.id, now).await?.counts)
@@ -295,6 +339,20 @@ impl Tx<InOrganization> {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Refuses where no owner would come in without this login. Otherwise says what becomes of the rules then.
+    pub(crate) async fn leaves_an_owner_without(
+        &mut self,
+        by: &Acting,
+        login: OutsideLoginId,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Rules, Vec<Change>)>> {
+        let (was, change) = self.rules_without(login).await?;
+        let change = change.map(|change| was.changed(&change)).transpose()?;
+        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
+        self.leaves_an_owner(by, login, &was, then, now).await?;
+        Ok(change)
     }
 
     /// The rules as they are, and what becomes of them once this login is off: when none is left that is on, they
@@ -516,7 +574,10 @@ pub(crate) mod tests {
     /// As whoever has just read it.
     async fn turns_on(fixture: &Fixture, by: &Acting, login: OutsideLoginId) -> Result<bool> {
         let is = version(fixture, login).await;
-        let on = fixture.store.turn_on_outside_login(by, login, is).await;
+        let on = fixture
+            .store
+            .turn_on_outside_login(by, login, &TurnOnOutside::at(is))
+            .await;
         on.map(|is| is.on)
     }
 
@@ -1176,7 +1237,9 @@ pub(crate) mod tests {
                 by: by.clone(),
                 seen: seen.to_owned(),
             });
-            let on = yes.turn_on_outside_login(&with_key, login, read).await;
+            let on = yes
+                .turn_on_outside_login(&with_key, login, &TurnOnOutside::at(read))
+                .await;
             on.map(|is| is.on)
         };
         let owner = inside(store, a, &a.admin).await;
@@ -1242,7 +1305,8 @@ pub(crate) mod tests {
             };
             let turns = async |waiting: i64| {
                 second(waiting).await;
-                copy.turn_on_outside_login(&by, login, read).await
+                copy.turn_on_outside_login(&by, login, &TurnOnOutside::at(read))
+                    .await
             };
             let changes = async |waiting: i64| {
                 second(waiting).await;

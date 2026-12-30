@@ -14,7 +14,7 @@ use crate::looks_like::reads_as;
 use crate::manage::Setter;
 use crate::saml_keys::{SAML_KEY_TOLD_AHEAD, shown_fingerprint};
 use crate::{
-    Acting, Agent, AgentId, AppId, Change, Made, Maker, MembershipId, Mention, Named, Once,
+    Acting, Agent, AgentId, AppId, Change, Known, Made, Maker, MembershipId, Mention, Named, Once,
     OrganizationId, OutsideLoginId, PersonId, Storage,
 };
 
@@ -150,6 +150,46 @@ pub struct TheirSaml {
     /// The attributes that hold the address and the name of a person.
     pub address_in: Option<String>,
     pub name_in: Option<String>,
+    pub history: Box<SamlHistory>,
+}
+
+/// What whoever turns it on is told beside what it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SamlHistory {
+    pub sign_in_set_by: Option<WhoSet>,
+    /// What shows whose the certificates are. None until it was tried as it is now.
+    pub last_try: Option<LastTry>,
+    /// Since when it is on, or was the last time.
+    pub turned_on_at: Option<OffsetDateTime>,
+    /// Who is named in it, with their address and what they were called lately.
+    pub people: Vec<Known>,
+}
+
+/// Who put something there that sign-ins rest on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhoSet {
+    pub by: Maker,
+    /// Of an agent: who said yes to it, or otherwise whose key it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_word_of: Option<Named<MembershipId>>,
+}
+
+impl WhoSet {
+    pub fn people(&self) -> impl Iterator<Item = &Named<MembershipId>> {
+        let by = match &self.by {
+            Maker::Person(one) => Some(one),
+            _ => None,
+        };
+        by.into_iter().chain(&self.on_word_of)
+    }
+}
+
+/// Somebody went there and came back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastTry {
+    pub by: Option<Named<MembershipId>>,
+    /// The fingerprint of the certificate that signed.
+    pub with: [u8; 32],
 }
 
 /// One that the other server signs with.
@@ -163,6 +203,7 @@ pub struct TheirCertificate {
     pub ends_at: OffsetDateTime,
     /// None until it is saved.
     pub added_at: Option<OffsetDateTime>,
+    pub added_by: Option<WhoSet>,
     /// When an answer was last taken by it.
     pub last_signed_at: Option<OffsetDateTime>,
     /// In whose try that was. None for somebody who came to sign in.
@@ -278,6 +319,71 @@ impl TheirSaml {
         Ok(())
     }
 
+    /// Whoever set its address or a certificate, or said yes to that.
+    pub fn names(&self) -> impl Iterator<Item = Uuid> {
+        let each = self
+            .certificates
+            .iter()
+            .filter_map(|one| one.added_by.as_ref());
+        let all = each.chain(&self.history.sign_in_set_by);
+        all.flat_map(WhoSet::people).map(|one| one.id.as_uuid())
+    }
+
+    /// What whoever turns it on is shown. None until all of it is there and it was tried.
+    pub fn believes(&self, authorities: &[[u8; 32]]) -> Option<Believed> {
+        let put = |by: &Option<WhoSet>, at: Option<OffsetDateTime>| {
+            let at = at?;
+            Some(Put {
+                who: by.clone()?,
+                at,
+                is_new: self.is_new(at),
+            })
+        };
+        let each = self.certificates.iter().map(|one| {
+            Some(BelievedCertificate {
+                fingerprint: shown_fingerprint(&one.fingerprint),
+                ends_at: one.ends_at,
+                put: put(&one.added_by, one.added_at)?,
+                in_try: self.in_last_try(one)?,
+                is_authority: authorities.contains(&one.fingerprint),
+            })
+        });
+        Some(Believed {
+            sign_in: put(&self.history.sign_in_set_by, self.sign_in_set_at)?,
+            certificates: each.collect::<Option<_>>()?,
+        })
+    }
+
+    /// Whether it came since the login was last turned on. All of it did where that never was.
+    pub fn is_new(&self, at: OffsetDateTime) -> bool {
+        self.history.turned_on_at.is_none_or(|on| at > on)
+    }
+
+    /// What the last try shows of a certificate.
+    pub fn in_last_try(&self, one: &TheirCertificate) -> Option<InTry> {
+        let with = self.history.last_try.as_ref()?.with;
+        let signed = self
+            .certificates
+            .iter()
+            .find(|one| one.fingerprint == with)?;
+        Some(if one.fingerprint == with {
+            InTry::Signed
+        } else if one.key == signed.key {
+            InTry::SameKey
+        } else {
+            InTry::Nothing
+        })
+    }
+
+    /// Those of which the last try shows nothing, and that nobody said are to stay. **When it last signed says nothing
+    /// for a certificate:** whoever put a false one there can sign with it in a try of their own.
+    pub fn not_kept(&self, kept: &[[u8; 32]]) -> Vec<&TheirCertificate> {
+        let all = self.certificates.iter();
+        all.filter(|one| self.in_last_try(one).is_none_or(|is| is == InTry::Nothing))
+            .filter(|one| !kept.contains(&one.fingerprint))
+            .collect()
+    }
+
     /// The one that ends last, when that is as soon as our own is told of. It goes on counting after that day, so it is
     /// told of until there is another.
     pub fn ends_soon(&self, now: OffsetDateTime) -> Option<&TheirCertificate> {
@@ -332,7 +438,7 @@ pub fn could_bring_in_another(changes: &[Change]) -> bool {
     })
 }
 
-pub(crate) fn takes_a_certificate(changes: &[Change]) -> bool {
+pub fn takes_a_certificate(changes: &[Change]) -> bool {
     changes.iter().any(|one| one.field == TAKEN_BECAUSE)
 }
 
@@ -641,10 +747,20 @@ impl OutsideLoginSettings {
     pub fn keeps_off(&self) -> Option<OutsideLoginFailure> {
         if !self.kind.may_be_called(&self.title) {
             Some(OutsideLoginFailure::NameOfAnother)
-        } else if self.client_id.is_none() || !self.has_secret || self.tried_at.is_none() {
+        } else if self.tried_at.is_none() || !self.has_what_it_takes() {
             Some(OutsideLoginFailure::NotTried)
         } else {
             None
+        }
+    }
+
+    fn has_what_it_takes(&self) -> bool {
+        match self.kind.saml() {
+            None => self.client_id.is_some() && self.has_secret,
+            Some(server) => {
+                let is_there = server.issuer.is_some() && server.sign_in.is_some();
+                is_there && server.history.last_try.is_some()
+            }
         }
     }
 
@@ -708,6 +824,14 @@ pub enum OutsideLoginFailure {
     IsOff,
     /// It is open to the customers of an app. What their people connected would go with it.
     IsOpen,
+    /// Whoever turns it on has not tried it themselves, or no owner has of those who could say yes.
+    TriedByAnother,
+    /// It has certificates that did not sign the last try, and nobody said that they are to stay.
+    NotKept,
+    /// It speaks SAML, and the database keeps those off for now.
+    OnlyToTry,
+    /// Its certificates change while it is on, and nobody said which version of it was read.
+    VersionWanted,
 }
 
 /// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to
@@ -742,6 +866,76 @@ pub struct OutsideBefore {
     /// read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<OutsideLetIn>,
+    /// Of a login by SAML.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub believes: Option<Believed>,
+    /// Who reads this, and is "you" in it.
+    #[serde(skip)]
+    pub reader: Option<MembershipId>,
+}
+
+/// What a login by SAML believes, with who put it there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Believed {
+    /// The address where people sign in there. Which it is, the login says.
+    pub sign_in: Put,
+    pub certificates: Vec<BelievedCertificate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Put {
+    pub who: WhoSet,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// Since the login was last turned on, or that never was.
+    pub is_new: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BelievedCertificate {
+    pub fingerprint: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub ends_at: OffsetDateTime,
+    pub put: Put,
+    pub in_try: InTry,
+    /// It says that it may sign other certificates.
+    pub is_authority: bool,
+}
+
+/// What a try shows of a certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InTry {
+    Signed,
+    /// Another one with its key did.
+    SameKey,
+    Nothing,
+}
+
+impl Believed {
+    pub fn people(&self) -> impl Iterator<Item = &Named<MembershipId>> {
+        let each = self.certificates.iter().map(|one| &one.put);
+        each.chain([&self.sign_in]).flat_map(|put| put.who.people())
+    }
+}
+
+/// How whoever turns a login on has read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnOnOutside {
+    pub version: i64,
+    /// The certificates that stay though they did not sign the last try, by their fingerprints.
+    pub kept: Vec<[u8; 32]>,
+    /// Those that say that they may sign others, which the store does not read.
+    pub authorities: Vec<[u8; 32]>,
+}
+
+impl TurnOnOutside {
+    pub fn at(version: i64) -> Self {
+        Self {
+            version,
+            ..Self::default()
+        }
+    }
 }
 
 /// The same with whom and which. As many as [`MOST_SHOWN`] of each.
@@ -838,7 +1032,7 @@ pub trait OutsideLogins: Storage {
         &self,
         by: &Acting,
         login: OutsideLoginId,
-        version: i64,
+        read: &TurnOnOutside,
     ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
 
     /// Turns one off, and ends these agents in the same step. What it proved counts for nothing from then on. One
@@ -1339,6 +1533,7 @@ mod tests {
             added_at: None,
             last_signed_at: None,
             last_tried_by: None,
+            added_by: None,
         }
     }
 

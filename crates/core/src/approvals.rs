@@ -11,10 +11,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, InUse, Key, KeyId, KnownServer, Listed, Maker, Management, MembershipId, Mention,
-    Method, Named, OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role, RolesToTake, Rules,
-    SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Acting, AgentId, AppId, ApprovalId, Believed, ByName, Change, EntryActor, Event, Gravest,
+    GroupId, HadBy, Holder, InUse, Key, KeyId, KnownServer, Listed, Maker, Management,
+    MembershipId, Mention, Method, Named, OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role,
+    RolesToTake, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -796,6 +796,16 @@ impl Event {
                 names.extend(groups.iter().map(group));
                 names.extend(opens.iter().map(app));
             }
+            Self::OutsideLoginTurnedOn {
+                before: Some(before),
+                ..
+            } => names.extend(
+                before
+                    .believes
+                    .iter()
+                    .flat_map(Believed::people)
+                    .map(person),
+            ),
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),
@@ -1379,10 +1389,15 @@ impl Asked {
             }
             Some(
                 Event::OutsideLoginTurnedOff { login, .. }
-                | Event::OutsideLoginTurnedOn { login, .. }
-                | Event::OutsideLoginChanged { login, .. },
+                | Event::OutsideLoginTurnedOn { login, .. },
             ) => {
                 about.outside_login = Some(login.clone());
+            }
+            Some(Event::OutsideLoginChanged { login, changes, .. }) => {
+                about.outside_login = Some(login.clone());
+                let whom = ["sign_in_address", "certificates"].into_iter();
+                let mut whom = whom.filter(|field| changes.iter().any(|one| one.field == *field));
+                about.outside_field = whom.next().map(str::to_owned);
             }
             _ => {}
         }
@@ -2396,6 +2411,13 @@ mod tests {
         ] {
             assert_eq!((event.risk(), event.needs()), (risk, needs), "{event:?}");
         }
+        let asked = Asked {
+            risks: [Risk::StopsSignIn].into(),
+            events: vec![taken_away("replaced")],
+            ..Asked::unreadable()
+        };
+        let field = asked.asked_for().outside_field;
+        assert_eq!(field.as_deref(), Some("certificates"));
     }
 
     #[test]

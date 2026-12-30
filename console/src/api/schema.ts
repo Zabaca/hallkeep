@@ -1848,7 +1848,7 @@ export interface paths {
         head?: never;
         /**
          * Changes an outside login. Whatever changes who is believed or who may come has to be tried again.
-         * @description Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. Another address signs everybody out who came in by the login. Needs the permission `change_organization`.
+         * @description Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. While the login is on, `If-Match` has to be there for it, since the list takes the place of what is there. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. None goes if no owner could come in afterwards: nobody came in by one that stays, no owner tried it, and none has another way in. Another address signs everybody out who came in by the login. Needs the permission `change_organization`.
          */
         patch: operations["change_outside_login"];
         trace?: never;
@@ -1928,7 +1928,7 @@ export interface paths {
         put?: never;
         /**
          * Turns an outside login on, so that people sign in by it.
-         * @description Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. Needs the permission `change_organization`.
+         * @description Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`. Needs the permission `change_organization`.
          */
         post: operations["turn_on_outside_login"];
         delete?: never;
@@ -3961,7 +3961,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "own_among_others" | "some_refused" | "domain_not_found" | "domain_for_anybody" | "domain_added_before" | "too_many_domains" | "domain_looked_just_now" | "domain_looked_often" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "ids_not_kept" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "not_the_customers_app" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "sign_up_by_hand" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_account_not_found" | "outside_account_is_yours" | "outside_login_is_on" | "outside_login_is_open" | "outside_login_is_off" | "outside_login_not_for_customers" | "outside_login_kind_not_tried" | "outside_login_by_owner" | "outside_login_not_tried" | "outside_login_second_step" | "no_owner_left" | "only_outside_by_owner" | "only_outside_not_ready" | "too_many_outside_logins";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "own_among_others" | "some_refused" | "domain_not_found" | "domain_for_anybody" | "domain_added_before" | "too_many_domains" | "domain_looked_just_now" | "domain_looked_often" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "ids_not_kept" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "not_the_customers_app" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "sign_up_by_hand" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_account_not_found" | "outside_account_is_yours" | "outside_login_is_on" | "outside_login_is_open" | "outside_login_is_off" | "outside_login_not_for_customers" | "outside_login_kind_not_tried" | "outside_login_by_owner" | "outside_login_not_tried" | "outside_login_tried_by_another" | "outside_login_certificate_doubted" | "outside_login_second_step" | "no_owner_left" | "only_outside_by_owner" | "only_outside_not_ready" | "too_many_outside_logins";
         /** @description A customer of an app. */
         Customer: {
             /**
@@ -5963,6 +5963,8 @@ export interface components {
              * @example 2027-01-10T12:00:00Z
              */
             added_at: string | null;
+            added_by: components["schemas"]["Actor"] | null;
+            added_on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: date-time
              * @example 2032-01-09T12:00:00Z
@@ -5973,9 +5975,21 @@ export interface components {
              * @example AB:CD:EF
              */
             fingerprint: string;
+            in_last_try: components["schemas"]["OutsideLoginCertificateTried"] | null;
+            /**
+             * @description It says that it may sign other certificates (`CA:TRUE`). Many servers say so of their own. When it is an
+             *     authority's, take it out: whoever has the authority's key comes in by it too.
+             * @example false
+             */
+            is_authority: boolean;
+            /**
+             * @description True when it was added since the login was last turned on, or that never was.
+             * @example false
+             */
+            is_new: boolean;
             /**
              * Format: date-time
-             * @description When an answer was last taken by it. Null when none ever was.
+             * @description When an answer was last taken by it, in anybody's try too. That shows nothing for a certificate. Null when none ever was.
              * @example null
              */
             last_signed_at: string | null;
@@ -5986,6 +6000,12 @@ export interface components {
          * @enum {string}
          */
         OutsideLoginCertificateTaken: "replaced" | "key_may_be_known";
+        /**
+         * @description What a try shows of a certificate.
+         * @example signed
+         * @enum {string}
+         */
+        OutsideLoginCertificateTried: "signed" | "same_key" | "nothing";
         /** @description Somebody who is connected to an outside login. */
         OutsideLoginConnected: {
             /**
@@ -6030,6 +6050,15 @@ export interface components {
              * @example Whoever runs that server can come in as anybody here who uses it.
              */
             whoever_runs_it: string;
+        };
+        /** @description Somebody went to the other server and came back. */
+        OutsideLoginLastTry: {
+            by: components["schemas"]["Who"] | null;
+            /**
+             * @description The fingerprint of the certificate that signed.
+             * @example AB:CD:EF
+             */
+            certificate: string;
         };
         /** @description Whom an outside login let in, and what goes on without it. */
         OutsideLoginLetIn: {
@@ -6123,6 +6152,7 @@ export interface components {
              *     this login.
              */
             certificates: components["schemas"]["OutsideLoginCertificate"][];
+            last_try: components["schemas"]["OutsideLoginLastTry"] | null;
             /**
              * @description The one that holds their name.
              * @example displayName
@@ -6135,6 +6165,11 @@ export interface components {
              */
             our_id: string;
             /**
+             * @description Who set the address or a certificate, or whose word it was. Look at them before you turn it on: whoever has the
+             *     key to a certificate can come in as anybody who is connected, an owner too.
+             */
+            people: components["schemas"]["OutsideLoginSetter"][];
+            /**
              * @description Where people sign in at the other server. Null until it is set.
              * @example https://sso.northwind.example/sign-in
              */
@@ -6145,11 +6180,24 @@ export interface components {
              */
             sign_in_host: string | null;
             /**
+             * @description True when it was set since the login was last turned on, or that never was.
+             * @example false
+             */
+            sign_in_is_new: boolean;
+            /**
              * Format: date-time
              * @description When it was set.
              * @example 2027-01-10T12:00:00Z
              */
             sign_in_set_at: string | null;
+            sign_in_set_by: components["schemas"]["Actor"] | null;
+            sign_in_set_on_word_of: components["schemas"]["Who"] | null;
+            /**
+             * Format: date-time
+             * @description Since when it is on, or was the last time.
+             * @example null
+             */
+            turned_on_at: string | null;
         };
         /**
          * @description What Hallkeep has to know of a server that speaks SAML. `POST .../outside-logins/metadata` reads all but the two
@@ -6217,6 +6265,33 @@ export interface components {
              */
             sign_in_address?: string;
         };
+        /** @description Who has set something of a login by SAML. */
+        OutsideLoginSetter: {
+            /** @example robin@example.com */
+            address: string;
+            /**
+             * @description The addresses that they had in the last 30 days.
+             * @example []
+             */
+            addresses_before: string[];
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Whether it is whoever asks.
+             * @example false
+             */
+            is_you: boolean;
+            /** @example Robin Vega */
+            name: string;
+            /**
+             * @description What they were called in the last 30 days, the last first.
+             * @example []
+             */
+            names_before: string[];
+        };
         /**
          * @description An outside login to add.
          * @example {
@@ -6283,6 +6358,17 @@ export interface components {
              *     stays on.
              */
             end_agents?: string[];
+        };
+        /**
+         * @description How to turn it on.
+         * @example {}
+         */
+        OutsideLoginTurnOn: {
+            /**
+             * @description Of a login by `saml`: the fingerprints of those certificates that stay though they did not sign the last try, and
+             *     have not the key of the one that did. Take the others out before.
+             */
+            kept_certificates?: string[];
         };
         /** @description The organization's outside logins. */
         OutsideLogins: {
@@ -8537,6 +8623,8 @@ export interface components {
          *     | `outside_login_kind_not_tried` | 422 | This kind of outside login is not opened to customers yet |
          *     | `outside_login_by_owner` | 403 | Only an owner turns an outside login on |
          *     | `outside_login_not_tried` | 409 | Nobody has tried this outside login as it is now |
+         *     | `outside_login_tried_by_another` | 409 | Whoever turns this outside login on has to have tried it last |
+         *     | `outside_login_certificate_doubted` | 409 | A certificate of this outside login did not sign the last try |
          *     | `outside_login_second_step` | 409 | An outside login and a second step do not go together yet |
          *     | `no_owner_left` | 409 | No owner could sign in any more |
          *     | `only_outside_by_owner` | 403 | Only an owner has everybody come through the outside login |
@@ -22104,16 +22192,56 @@ export interface operations {
                      *             "certificates": [
                      *               {
                      *                 "added_at": "2027-01-10T12:00:00Z",
+                     *                 "added_by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 },
+                     *                 "added_on_word_of": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "name": "Robin Vega"
+                     *                 },
                      *                 "ends_at": "2032-01-09T12:00:00Z",
                      *                 "fingerprint": "AB:CD:EF",
+                     *                 "in_last_try": "signed",
+                     *                 "is_authority": false,
+                     *                 "is_new": false,
                      *                 "last_signed_at": null
                      *               }
                      *             ],
+                     *             "last_try": {
+                     *               "by": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "Robin Vega"
+                     *               },
+                     *               "certificate": "AB:CD:EF"
+                     *             },
                      *             "name_attribute": "displayName",
                      *             "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "people": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "addresses_before": [],
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "is_you": false,
+                     *                 "name": "Robin Vega",
+                     *                 "names_before": []
+                     *               }
+                     *             ],
                      *             "sign_in_address": "https://sso.northwind.example/sign-in",
                      *             "sign_in_host": "sso.northwind.example",
-                     *             "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *             "sign_in_is_new": false,
+                     *             "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *             "sign_in_set_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "sign_in_set_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
+                     *             "turned_on_at": null
                      *           },
                      *           "set_up_by": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22218,16 +22346,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22294,16 +22462,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22572,16 +22780,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22666,16 +22914,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22844,16 +23132,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23003,16 +23331,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23162,16 +23530,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23422,16 +23830,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -23543,7 +23991,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                /** @example {} */
+                "application/json": components["schemas"]["OutsideLoginTurnOn"];
+            };
+        };
         responses: {
             /** @description It went well. */
             200: {
@@ -23590,16 +24043,56 @@ export interface operations {
                      *         "certificates": [
                      *           {
                      *             "added_at": "2027-01-10T12:00:00Z",
+                     *             "added_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "added_on_word_of": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
                      *             "ends_at": "2032-01-09T12:00:00Z",
                      *             "fingerprint": "AB:CD:EF",
+                     *             "in_last_try": "signed",
+                     *             "is_authority": false,
+                     *             "is_new": false,
                      *             "last_signed_at": null
                      *           }
                      *         ],
+                     *         "last_try": {
+                     *           "by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "certificate": "AB:CD:EF"
+                     *         },
                      *         "name_attribute": "displayName",
                      *         "our_id": "https://login.example.com/outside/saml/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "people": [
+                     *           {
+                     *             "address": "robin@example.com",
+                     *             "addresses_before": [],
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "is_you": false,
+                     *             "name": "Robin Vega",
+                     *             "names_before": []
+                     *           }
+                     *         ],
                      *         "sign_in_address": "https://sso.northwind.example/sign-in",
                      *         "sign_in_host": "sso.northwind.example",
-                     *         "sign_in_set_at": "2027-01-10T12:00:00Z"
+                     *         "sign_in_is_new": false,
+                     *         "sign_in_set_at": "2027-01-10T12:00:00Z",
+                     *         "sign_in_set_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "sign_in_set_on_word_of": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "turned_on_at": null
                      *       },
                      *       "set_up_by": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
