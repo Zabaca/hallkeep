@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
+use hallkeep_core::provisioning::says_tried_again;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     AccountDid, Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry,
@@ -1257,6 +1258,10 @@ pub fn did(event: &Event) -> String {
             format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
+        Event::AppChanged { app: one, changes } if says_tried_again(changes) => format!(
+            "had Hallkeep try again what it could not do with accounts in {}",
+            app(one)
+        ),
         Event::AppChanged { app: one, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" => {
                 let how = if only.to == "true" { "on" } else { "off" };

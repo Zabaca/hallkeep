@@ -30,6 +30,8 @@ GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{pre
 POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/yes manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting manage_apps
 POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes manage_apps
+GET    /api/v1/organizations/{organization}/provisioning                  manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/again manage_apps
 ",
     // The host of the example, so that no token is given for another one, and everybody who can open the app in the
     // preview. The member's account waits, since it has an address that is not known as theirs.

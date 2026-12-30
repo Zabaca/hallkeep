@@ -233,3 +233,69 @@ async fn the_log_has_what_the_app_took_and_nothing_that_it_did_not() {
     world.hours(&peer).await;
     assert_eq!(world.written().await, format!("{made}, turned_off member"));
 }
+
+impl World {
+    async fn to_see_to(&self) -> Vec<(Option<Stopped>, u32, u32)> {
+        let apps = self.store().provisioning_to_see_to(&self.by).await;
+        let apps = apps.unwrap().into_iter();
+        apps.map(|one| (one.stopped, one.waiting, one.not_done))
+            .collect()
+    }
+
+    async fn tries_again(&self) {
+        let app = Ref::Id(self.fixture.a.app);
+        let tried = self.store().try_accounts_again(&self.by, &app).await;
+        tried.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn what_was_given_up_is_tried_again_when_somebody_says_so() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    assert_eq!(world.to_see_to().await, []);
+    world.ends_robin().await;
+    let away = Way::new(&peer, async |_, _| says(503));
+    world.hours(&away).await;
+    world
+        .run("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL")
+        .await;
+    world.later().await;
+    world.hours(&away).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 1)]);
+    // Nothing happens by itself any more.
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 1)]);
+    world.tries_again().await;
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, []);
+    let (app, _) = world.says_left().await;
+    assert_eq!(state(&app), AccountState::Closed);
+}
+
+/// Trying again is no yes.
+#[tokio::test]
+async fn whoever_is_asked_about_stays_asked_about_when_it_is_tried_again() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.said_whose(false).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    let (before, _) = open(&peer).await;
+    world.tries_again().await;
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 0)]);
+    assert_eq!(open(&peer).await.0, before);
+}
+
+#[tokio::test]
+async fn an_app_that_is_asked_nothing_any_more_is_to_be_seen_to() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, _| says(401));
+    world.works(&refuses).await;
+    let stopped = world.to_see_to().await;
+    assert_eq!(stopped, [(Some(Stopped::TokenRefused), 0, 0)]);
+}
