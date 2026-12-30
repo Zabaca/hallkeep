@@ -1,16 +1,18 @@
 import type { Answer } from "../api/client.ts";
 import { theDate } from "../apps/when.ts";
 import { words } from "./Outside.words.ts";
+import { isComplete } from "./saml.ts";
 
 export type Login = Answer<"get", "/outside-logins/{outside_login}">;
 export type Kind = Login["kind"];
-/** What is to be done with it next. A login by SAML is set up elsewhere (ticket 45). */
-export type Stage = "saml" | "on" | "missing" | "untried" | "ready";
+/** What is to be done with it next. */
+export type Stage = "on" | "missing" | "untried" | "ready";
 
 export const stageOf = (login: Login): Stage => {
-  if (login.kind === "saml") return "saml";
   if (login.enabled) return "on";
-  if (login.client_id === null || !login.has_secret) return "missing";
+  const lacks =
+    login.kind === "saml" ? !isComplete(login) : login.client_id === null || !login.has_secret;
+  if (lacks) return "missing";
   return login.tried_at === null ? "untried" : "ready";
 };
 
@@ -32,11 +34,12 @@ export const summary = (logins: readonly Login[]): string => {
 const quoted = (value: string) =>
   /^[A-Za-z0-9._:/=@-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
-const KINDS = { google: "google", github: "github", open_id: "open-id" } as const;
+const KINDS = { google: "google", github: "github", open_id: "open-id", saml: "saml" } as const;
 
-/** The command that adds one like it. Its secret is in a file, which whoever copies this writes. */
-export const commandOf = (login: Login): string | undefined => {
-  if (login.kind === "saml") return undefined;
+/**
+ * The command that adds one like it. Its secret and its certificates are in files, which whoever copies this writes.
+ */
+export const commandOf = (login: Login): string => {
   const said = ["hallkeep", "outside-login", "add", KINDS[login.kind]];
   const give = (flag: string, value: string | null | undefined) => {
     if (value !== null && value !== undefined) said.push(flag, quoted(value));
@@ -48,6 +51,13 @@ export const commandOf = (login: Login): string | undefined => {
   if (login.lets_in === "everybody") said.push("--lets-in", "everybody");
   give("--client-id", login.client_id);
   if (login.has_secret) said.push("--secret-file", "FILE");
+  give("--sign-in-address", login.saml?.sign_in_address);
+  give("--address-attribute", login.saml?.address_attribute);
+  give("--name-attribute", login.saml?.name_attribute);
+  const certificates = login.saml?.certificates ?? [];
+  certificates.forEach((_, at) => {
+    said.push("--certificate", certificates.length === 1 ? "FILE" : `FILE${at + 1}`);
+  });
   return said.join(" ");
 };
 
@@ -68,7 +78,13 @@ export const whereItLeads = (login: Login, mayReadLog: boolean) => {
     value: login.issuer ?? words.names[login.kind],
     exact: login.issuer !== null,
   };
-  if (!mayReadLog) return [server];
+  // Where people type their password, which with SAML can be another host than the server's name.
+  const signIn = login.saml?.sign_in_address;
+  const leads =
+    signIn === null || signIn === undefined
+      ? [server]
+      : [server, { label: words.leads.signIn, value: signIn, exact: true }];
+  if (!mayReadLog) return leads;
   const tried =
     login.tried_at === null
       ? []
@@ -78,7 +94,7 @@ export const whereItLeads = (login: Login, mayReadLog: boolean) => {
             value: words.leads.triedOn(byName(login.tried_by), theDate(login.tried_at)),
           },
         ];
-  return [server, { label: words.leads.setUp, value: byName(login.set_up_by) }, ...tried];
+  return [...leads, { label: words.leads.setUp, value: byName(login.set_up_by) }, ...tried];
 };
 
 /** What is set of one that is on, which no field shows then: nothing that was set is out of sight. */

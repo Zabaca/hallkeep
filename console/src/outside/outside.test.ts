@@ -29,7 +29,6 @@ describe("an outside login", () => {
     expect(stageOf(login({}))).toBe("untried");
     expect(stageOf(login({ tried_at: "2027-01-10T12:00:00Z" }))).toBe("ready");
     expect(stageOf(login({ enabled: true }))).toBe("on");
-    expect(stageOf(login({ kind: "saml", client_id: null }))).toBe("saml");
   });
 
   test("is told in a line of Settings", () => {
@@ -54,7 +53,6 @@ describe("an outside login", () => {
         "--title 'Northwind'\\''s staff' --claim department=sales --lets-in everybody " +
         "--client-id hallkeep --secret-file FILE",
     );
-    expect(commandOf(login({ kind: "saml" }))).toBeUndefined();
   });
 
   test("that is on says all that is set of it", () => {
