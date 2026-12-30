@@ -568,6 +568,24 @@ impl Tx<InOrganization> {
         Ok(all)
     }
 
+    /// What all roles of these apps are called, by app. A role that somebody adds or calls something else is one that
+    /// nobody has read of who said yes before, also where the page has only counted it.
+    pub(crate) async fn names_of_roles(
+        &mut self,
+        apps: impl Iterator<Item = AppId>,
+    ) -> Result<Vec<(Uuid, String, String)>> {
+        let apps: Vec<Uuid> = apps.map(|app| app.as_uuid()).collect();
+        if apps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all = sqlx::query_as(
+            "SELECT app_id, key::text, title::text FROM roles
+            WHERE organization_id = $1 AND app_id = ANY($2) ORDER BY app_id, key",
+        );
+        let all = all.bind(self.organization()).bind(apps);
+        Ok(all.fetch_all(self.connection()).await?)
+    }
+
     async fn sign_up_set_of(mut self, app: Mention<AppId>) -> Result<(Self, SignUpSet)> {
         let set = self.sign_up_of(app).await?;
         self.with_who_waits(set).await
