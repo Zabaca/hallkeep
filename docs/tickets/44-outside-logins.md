@@ -470,7 +470,7 @@ Before the code (2026-12-29), at an app called Notes, which Northwind makes:
 
 ### Result of part 6
 
-Built 2026-12-29: migration 0064, 1,496 lines without tests. It is as written above, and:
+Built 2026-12-29: migration 0064, 1,515 lines without tests. It is as written above, and:
 
 - **Opening** is `PUT` and `DELETE /outside-logins/{outside_login}/customers-of/{app}`, for whoever may change the organization. An agent and a key that is for named apps alone do neither by themselves. There is no page in the console and no command for it. The console shows the method where a customer's rules have it, and does not add it.
 - **An account that is known where the customer does not take it** gets a page that says so, and no session. When the app named a customer, what the account says at Northwind itself is not even looked at.
@@ -478,6 +478,7 @@ Built 2026-12-29: migration 0064, 1,496 lines without tests. It is as written ab
 - **Connected where the page said:** the page's organization goes back with the button. When the account would count at another one by then, or at none, nothing is connected and the page is shown again.
 - **A customer that turns its own login off** and is left with the app's alone gets the usual ways beside it: whoever makes the app can close that one.
 - **Taken off** by its person or by a recovery, an account stays theirs and lets nobody in, so nobody comes by it as somebody new. No admin can free it. So whoever holds somebody else's account there for a minute can connect it, take it off, and keep it from its owner at the customers of this app.
+- **Removed** it is only once it is closed to the customers of every app: what their people connected goes with it for good, and the no says so. It is said whether there are any or not.
 - **Closed and opened again,** what the login proved before counts again, in sessions that have not ended.
 - **Kept:** the account's number there, whose it is, at which customer it was connected and when. No address. When that customer is removed for good, the row goes with it, and the person connects the account again at another one.
 - **The sign-in page's cost:** the walls look up once for each page which logins are open to somebody, and the page asks it only for an app. Looked up for each row, one page read 9 million rows in the test that counts them.
@@ -487,7 +488,7 @@ Left out:
 - a page and a command to open a login, and the way for a customer to add it in the console: until then the API does both;
 - taking an invitation by an account there: the invitation page does not show the button, and the account is connected after joining;
 - several customers proven by one coming back: each other one takes one more press;
-- how many customers' people come by it, or whether anybody does: Northwind is not told. The question before a yes to closing the login says so; the one before turning it off or removing it does not yet;
+- how many customers' people come by it, or whether anybody does: Northwind is not told. The question before a yes to closing the login says so; the one before turning it off does not yet;
 - the address of the account on the person's own page: it is named by the server and the place;
 - the trial below, with Google and GitHub themselves: the walks go through a made-up server in Google's place;
 - whoever was ended at the maker's organization and at a customer, and has one account at both, reads of the maker's alone when the app names no customer.

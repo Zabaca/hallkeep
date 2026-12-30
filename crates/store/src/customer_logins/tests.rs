@@ -3,9 +3,9 @@
 
 use hallkeep_core::{
     AppId, AppSessionId, Customers, Decision, KnownServer, Means, MeansChange, Missing,
-    OutsideButton, OutsidePeople, Proven, Reason, SessionId, Sessions, SignInRefusal, SignedInBy,
-    SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins, decide_access, decide_again,
-    decide_fully_signed_in,
+    OutsideButton, OutsideLogins, OutsidePeople, Proven, Reason, SessionId, Sessions,
+    SignInRefusal, SignedInBy, SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins,
+    decide_access, decide_again, decide_fully_signed_in,
 };
 use sqlx::AssertSqlSafe;
 
@@ -441,6 +441,47 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
         database.value(kinds).await,
         "outside_login_opened outside_login_closed"
     );
+}
+
+/// Whoever removes a login is told first that what the customers' people connected goes with it, and not whether there
+/// is any.
+#[tokio::test]
+async fn one_that_is_open_to_customers_is_not_removed() {
+    let fixture = place().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    fixture
+        .database
+        .run("DELETE FROM outside_people; DELETE FROM taken_accounts")
+        .await;
+    let by = inside(store, a, &a.admin).await;
+    let remove = async || store.remove_outside_login(&by, a.outside.id, None).await;
+    let off = async || {
+        let off = store.turn_off_outside_login(&by, a.outside.id, &[], now());
+        off.await.unwrap()
+    };
+    off().await;
+    let open = Err(OutsideLoginFailure::IsOpen.into());
+    assert_eq!(remove().await, open, "nobody is connected");
+    fixture
+        .database
+        .run("UPDATE outside_logins SET disabled_at = NULL")
+        .await;
+    let edition = fixture.database.value(format!(
+        "SELECT edition FROM outside_editions WHERE login_id = '{}'",
+        a.outside.id
+    ));
+    let login = OutsideLogin::of(a.organization, a.outside.id, edition.await.parse().unwrap());
+    let unknown = came(store, login).await;
+    assert_eq!(
+        connects_this(&fixture, &b.member, &unknown, "0042").await,
+        Connected::Done
+    );
+    off().await;
+    assert_eq!(remove().await, open, "somebody is connected");
+    let there = "SELECT count(*) FROM taken_accounts";
+    assert_eq!(fixture.database.value(there).await, "1");
+    opens(&fixture, a.outside, false).await.unwrap();
+    assert_eq!(remove().await, Ok(()));
 }
 
 /// Refusal R60: an account is one person's at all customers of the app together, also after they took it off. What

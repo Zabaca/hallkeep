@@ -31,7 +31,7 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
     ],
     last: &["turn_off_outside_login", "remove_outside_login"],
     // Somebody is connected to the one that is there, and none is opened to customers before its server was tried.
-    left: &["outside_login_not_tried", "outside_login_was_used"],
+    left: &["outside_login_is_open", "outside_login_not_tried", "outside_login_was_used"],
     entries: &[
         (
             "outside_login_added",

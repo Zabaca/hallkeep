@@ -107,7 +107,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody of yours is connected to it or an agent that it let in goes on: by it they are found. It is closed to the customers of every app first, too. What their people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any.")
         .versioned(),
         Route::inside(
             Method::POST,
@@ -1173,6 +1173,11 @@ impl From<OutsideLoginFailure> for Problem {
                 Code::OutsideLoginIsOff,
                 "Nobody comes in by it while it is off, so it is opened to nobody. Nothing was changed.",
                 "Turn it on first.",
+            ),
+            OutsideLoginFailure::IsOpen => Self::new(
+                Code::OutsideLoginIsOpen,
+                "It is open to the customers of an app. Every account that their people connected goes with it for good, and whether there are any is not known here. Nothing was removed.",
+                "Leave it off to keep them. To remove it all the same, close it first with \"DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app}\", for each app.",
             ),
             OutsideLoginFailure::WasUsed => Self::new(
                 Code::OutsideLoginWasUsed,

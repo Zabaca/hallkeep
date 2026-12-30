@@ -718,6 +718,7 @@ mod tests {
         assert_eq!(changed.map(|_| ()), is_on);
         let remove = async || store.remove_outside_login(&owner, login, None).await;
         assert_eq!(remove().await, failed(OutsideLoginFailure::IsOn));
+        fixture.database.run("DELETE FROM customer_logins").await;
         connect(&fixture, a, &a.member, a.outside).await;
         let off = store
             .turn_off_outside_login(&owner, login, &[], now())

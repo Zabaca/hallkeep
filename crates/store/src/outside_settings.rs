@@ -158,6 +158,10 @@ impl OutsideLogins for Store {
             if was.on {
                 return Err(OutsideLoginFailure::IsOn.into());
             }
+            // So would what people of customers connected, of whom nothing is known here.
+            if !was.customers_of.is_empty() {
+                return Err(OutsideLoginFailure::IsOpen.into());
+            }
             // With it would go by what they are found again (part 4 removes one that was used).
             let let_in = tx
                 .who_came_by(login, OffsetDateTime::now_utc())
@@ -565,7 +569,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.did("turn_off", done).await;
     walk.fixture
         .database
-        .run("DELETE FROM outside_people")
+        .run("DELETE FROM outside_people; DELETE FROM customer_logins")
         .await;
     let done = store.remove_outside_login(by, there, None).await;
     walk.did("remove_outside_login", done).await;

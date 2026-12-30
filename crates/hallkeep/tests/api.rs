@@ -1627,7 +1627,7 @@ async fn the_description_is_true() {
         }
         // While somebody is connected to it, it stays.
         if route.id == "remove_outside_login" {
-            let none = "DELETE FROM outside_people";
+            let none = "DELETE FROM outside_people; DELETE FROM customer_logins";
             api.fixture.database.run(none).await;
         }
         // The app that is there stayed with it.

@@ -491,6 +491,7 @@ const WORDS: &[&str] = &[
     "outside_login_failed",
     "outside_login_is_off",
     "outside_login_is_on",
+    "outside_login_is_open",
     "outside_login_not_for_customers",
     "outside_login_not_found",
     "outside_login_not_tried",

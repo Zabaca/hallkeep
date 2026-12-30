@@ -260,6 +260,7 @@ codes! {
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginIsOpen "outside_login_is_open" CONFLICT "This outside login is open to customers",
     OutsideLoginIsOff "outside_login_is_off" CONFLICT "This outside login is off",
     OutsideLoginNotForCustomers "outside_login_not_for_customers" UNPROCESSABLE_ENTITY "This outside login is not opened to customers",
     OutsideLoginNotTried "outside_login_not_tried" UNPROCESSABLE_ENTITY "This kind of outside login is not opened to customers yet",

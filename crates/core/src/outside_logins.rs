@@ -511,6 +511,8 @@ pub enum OutsideLoginFailure {
     NotTried,
     /// It is off, and opened to nobody before it is on.
     IsOff,
+    /// It is open to the customers of an app. What their people connected would go with it.
+    IsOpen,
 }
 
 /// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to
