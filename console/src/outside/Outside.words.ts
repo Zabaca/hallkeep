@@ -102,8 +102,18 @@ export const words = {
     keep: (name: string) => `Keep ${name}`,
     removed: (name: string) => `${name} is removed`,
   },
+  leads: {
+    server: "Server",
+    setUp: "Set up by",
+    tried: "Tried by",
+    triedOn: (who: string, date: string) => `${who} on ${date}`,
+    agent: (name: string) => `the agent ${name}`,
+    operator: "somebody at the machine",
+    gone: "somebody whom the audit log does not have any more",
+  },
   on: {
     title: "Turn it on",
+    leads: "Where it leads",
     invited:
       "While it is on, somebody new joins by it only with an invitation, and gets what that says.",
     believed:

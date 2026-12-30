@@ -5,10 +5,12 @@ import { addressIn } from "../app/areas.ts";
 import { Section } from "../app/Page.tsx";
 import { ActionButton } from "../kit/Button.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { Values } from "../kit/Values.tsx";
 import { moveFocus } from "../lib/focus.ts";
+import { ready } from "../lib/load.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Outside.words.ts";
-import type { Login } from "./outside.ts";
+import { type Login, whereItLeads } from "./outside.ts";
 
 /**
  * Turning one on. What it does is said here in full, and the button under it is the yes, held to the version that the
@@ -41,6 +43,10 @@ export const TurnOn = ({ login, read }: { login: Login; read: Read<Login> }) => 
       <Section title={words.on.title}>
         <p>{login.who_could_come}</p>
         <p>{joins}</p>
+        <Values
+          label={words.on.leads}
+          of={ready(whereItLeads(login, organization.may("read_audit_log")))}
+        />
         <p>{words.on.believed}</p>
         {connected !== undefined && connected > 0 && <p>{words.on.before(connected)}</p>}
         {is !== undefined && !second && !is.methods.includes("outside_login") && (

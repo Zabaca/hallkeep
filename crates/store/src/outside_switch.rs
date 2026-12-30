@@ -4,10 +4,10 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, MembershipId, Method, Named, NotAllowed,
-    OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure, OutsideLoginId,
-    OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange, Through, Weighing,
-    WhoCameBy,
+    Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, Maker, MembershipId, Method, Named,
+    NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
+    OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
+    Through, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -93,6 +93,22 @@ impl Store {
         .await
     }
 
+    pub(crate) async fn who_set_up(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+    ) -> Result<(Option<Maker>, Option<Maker>)> {
+        if !by.may(Permission::ReadAuditLog) {
+            return Err(NotAllowed::Permission.into());
+        }
+        self.read_one_moment(by, |mut tx| async move {
+            tx.outside_login(login).await?;
+            let who = tx.by_whom(login).await?;
+            Ok((tx, who))
+        })
+        .await
+    }
+
     pub(crate) async fn let_in(
         &self,
         by: &Acting,
@@ -161,14 +177,8 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// What whoever says yes reads beside what it is. The owners who are connected already are counted and not named:
-    /// what else somebody has to sign in with is theirs (ticket 24).
-    async fn before(
-        &mut self,
-        login: OutsideLoginId,
-        tried_at: OffsetDateTime,
-        then: &Rules,
-    ) -> Result<OutsideBefore> {
+    /// Who set it up and who tried it, in this order.
+    async fn by_whom(&mut self, login: OutsideLoginId) -> Result<(Option<Maker>, Option<Maker>)> {
         let by_whom = sqlx::query(BY_WHOM)
             .bind(self.organization())
             .bind(login.as_uuid())
@@ -185,6 +195,18 @@ impl Tx<InOrganization> {
                 set_up_by = Some(by);
             }
         }
+        Ok((set_up_by, tried_by))
+    }
+
+    /// What whoever says yes reads beside what it is. The owners who are connected already are counted and not named:
+    /// what else somebody has to sign in with is theirs (ticket 24).
+    async fn before(
+        &mut self,
+        login: OutsideLoginId,
+        tried_at: OffsetDateTime,
+        then: &Rules,
+    ) -> Result<OutsideBefore> {
+        let (set_up_by, tried_by) = self.by_whom(login).await?;
         let mut owners = OutsideLetIn::default();
         for (owner, since) in self.owners_since(None).await? {
             let logins = self.comes_by(owner).await?;

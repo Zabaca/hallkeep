@@ -13,7 +13,7 @@ import { say } from "../lib/say.ts";
 import { words as area } from "./area.words.ts";
 import { LetIn } from "./LetIn.tsx";
 import { words } from "./Outside.words.ts";
-import { commandOf, type Login, notCounted, stageOf, whatIsSet } from "./outside.ts";
+import { commandOf, type Login, notCounted, stageOf, whatIsSet, whereItLeads } from "./outside.ts";
 import { Settings } from "./Settings.tsx";
 import { TurnOn } from "./TurnOn.tsx";
 
@@ -51,7 +51,8 @@ const Whole = ({
   foundAt: string | undefined;
 }) => {
   const api = useApi();
-  const may = useOrganization().may("change_organization");
+  const organization = useOrganization();
+  const may = organization.may("change_organization");
   const { close } = useOpen();
   const stage = stageOf(login);
   // What goes with it is read before there is a yes to its removal.
@@ -90,7 +91,15 @@ const Whole = ({
       {may && <LetIn login={login} />}
       <Section title={words.one.settings}>
         {may ? <Settings login={login} read={read} /> : <p>{words.one.cannot}</p>}
-        {stage === "on" && <Values label={words.one.set} of={ready(whatIsSet(login))} />}
+        {stage === "on" && (
+          <Values
+            label={words.one.set}
+            of={ready([
+              ...whereItLeads(login, organization.may("read_audit_log")),
+              ...whatIsSet(login),
+            ])}
+          />
+        )}
         {stage !== "missing" && <Values label={words.one.returnLabel} of={address} />}
         {may && stage === "ready" && (
           <p>

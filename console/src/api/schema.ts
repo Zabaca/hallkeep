@@ -5595,6 +5595,11 @@ export interface components {
             return_address: string;
             saml: components["schemas"]["OutsideLoginSaml"] | null;
             /**
+             * @description Who last changed what counts of it. Only where one login is asked for, to whoever may read the audit log, and
+             *     as far as that log goes back.
+             */
+            set_up_by?: components["schemas"]["Actor"];
+            /**
              * @description What it is called on the button.
              * @example Google
              */
@@ -5606,6 +5611,8 @@ export interface components {
              * @example 2027-01-10T12:00:00Z
              */
             tried_at: string | null;
+            /** @description Who tried it since. Given as `set_up_by` is. */
+            tried_by?: components["schemas"]["Actor"];
             /**
              * @description The page on which a person tries it.
              * @example https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -20562,8 +20569,18 @@ export interface operations {
                      *             "sign_in_host": "sso.northwind.example",
                      *             "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *           },
+                     *           "set_up_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
                      *           "title": "Google",
                      *           "tried_at": "2027-01-10T12:00:00Z",
+                     *           "tried_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
                      *           "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "version": 1,
                      *           "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -20659,8 +20676,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -20718,8 +20745,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -20979,8 +21016,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -21056,8 +21103,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -21217,8 +21274,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -21460,8 +21527,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
@@ -21611,8 +21688,18 @@ export interface operations {
                      *         "sign_in_host": "sso.northwind.example",
                      *         "sign_in_set_at": "2027-01-10T12:00:00Z"
                      *       },
+                     *       "set_up_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "title": "Google",
                      *       "tried_at": "2027-01-10T12:00:00Z",
+                     *       "tried_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "version": 1,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."

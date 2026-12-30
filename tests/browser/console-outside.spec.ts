@@ -138,6 +138,9 @@ test("an outside login is added, set up, turned on and off", async ({
   ]) {
     await expect(beside(page)).toContainText(said);
   }
+  // Whose word the yes takes: the server, and who set it up and tried it.
+  const leads = page.getByLabel("Where it leads");
+  await expect(leads).toContainText(/Server\s*Google\s*Set up by\s*Robin Vega\s*Tried by/);
   await shown(page, "outside-turn-on");
   await turnOn.press("Enter");
   await expect(beside(page)).toContainText("On. People sign in with it.");
@@ -146,6 +149,7 @@ test("an outside login is added, set up, turned on and off", async ({
   // Nothing that is set is out of sight while no field shows it.
   await expect(beside(page)).toContainText("example.com");
   await expect(beside(page)).toContainText("It is the only one that is on");
+  await expect(page.getByLabel("What is set")).toContainText(/Server\s*Google\s*Set up by\s*Robin/);
   await expect(beside(page)).toBeFocused();
   await expect(page.getByLabel("Client secret")).toBeVisible();
   await shown(page, "outside-on");
