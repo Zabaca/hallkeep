@@ -83,6 +83,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A name with a Greek capital Nu or Upsilon in place of N or Y is not taken for the same name | Two letters more in the table of `plain-addresses` | PR 41 |
 | Migration 0039 holds the table of people while it fills a column: 4 to 5 s in which nobody gets in, with 100,000 people | Nobody has that many before 0039. The next such column goes in three steps: the column and its trigger, the fill without a lock on readers, then `NOT NULL` | 17b |
 | **Tests** | | |
+| `two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too` (the program's tests of MCP) was red once: it compares two reports, and between them the reading of the log from before came to its end, so one says "is still reading the log" and the other does not | Wait for it first, as `api.rs` does. A red by that sentence alone is this one | 34, 33e-1d |
 | The test that a request and its answer are read by one clock catches its mutant in only 2 of 20 runs | Hold the clock, or drop the test and say so | PR 83, hk-r12-1 |
 | `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
