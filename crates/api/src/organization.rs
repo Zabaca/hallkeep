@@ -1494,6 +1494,11 @@ impl From<OrganizationFailure> for Problem {
                 "This time has come already. Nothing was changed.",
                 "Give a time that is still to come, or end their membership now with \"DELETE /api/v1/organizations/{organization}/people/{person}\".",
             ),
+            OrganizationFailure::OwnAmongOthers => Self::new(
+                Code::OwnAmongOthers,
+                "You are one of them, and you leave by yourself, not in a list of others. Nothing was changed.",
+                "Leave yourself out of the list. To leave, do that by itself, on your own page.",
+            ),
             OrganizationFailure::LeaveDateDecided => Self::new(
                 Code::LeaveDateDecided,
                 "Somebody else set the date on which you leave, so you cannot take it back or move it. Nothing was changed.",

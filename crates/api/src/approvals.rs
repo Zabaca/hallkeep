@@ -733,6 +733,11 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         Code::PlanTooLong => return None,
         // The fault is in who says yes, so it waits for somebody else.
         Code::LeaveDateDecided => return None,
+        Code::SomeRefused
+            if (problem.faults.iter()).all(|one| one.code == Code::LeaveDateDecided) =>
+        {
+            return None;
+        }
         Code::SamlKeySigns => "This key signs already.",
         Code::PlanApplied => {
             "This file was applied, and something has changed since, so it can no longer be applied as it was asked for. A new plan of the file shows what is left to do."

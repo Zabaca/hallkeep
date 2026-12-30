@@ -111,8 +111,9 @@ fn worked_out(
     let mut lines = Vec::with_capacity(people.len() + preview.not_known.len());
     for (id, step) in &preview.steps {
         let one = by_id.get(id);
-        let is_waiting = is_asked.contains(id) || is_waiting(step, before.get(id), said.get(id));
-        let is_unsure = matches!(before.get(id), Some(Waits::MayBeThere(_)));
+        let before_it = (before.get(id), one.is_some_and(|one| one.only_off));
+        let is_waiting = is_asked.contains(id) || is_waiting(step, before_it, said.get(id));
+        let is_unsure = matches!(before_it.0, Some(Waits::MayBeThere(_)));
         let kind = match step.kind() {
             // Somebody is still to look in the app, since one may be there that its list does not lead to.
             Kind::Fits if is_unsure && one.is_some_and(|one| one.side == Side::HaveNone) => {
