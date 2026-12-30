@@ -24,7 +24,6 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::called::{Called, if_name_in, name_in};
-use crate::customers::ByAddress;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
@@ -352,7 +351,7 @@ impl Invitations for Store {
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
             }
-            let (tx, takes) = tx.takes_in_new(&used, now).await?;
+            let (tx, takes) = tx.takes_in_new(&used).await?;
             if !takes {
                 return Ok((tx.anywhere(), Accepted::LinkOver));
             }
@@ -407,7 +406,7 @@ impl Invitations for Store {
                 Some(_) => {}
                 None => {
                     let takes;
-                    (tx, takes) = tx.takes_in_new(&used, now).await?;
+                    (tx, takes) = tx.takes_in_new(&used).await?;
                     if !takes {
                         return Ok((tx, Accepted::LinkOver));
                     }
@@ -1466,33 +1465,57 @@ impl Tx<InOrganization> {
         Ok((tx, found.map(|(used, _)| used)))
     }
 
-    /// Whether it takes in somebody who was never here. An app's key does not where its address is of somebody who was
-    /// ended here ([`Used::brings_back`]), also with another address, and wherever else they belong. Each way to join
-    /// by a link asks this.
-    pub(crate) async fn takes_in_new(
-        self,
-        used: &Used,
-        now: OffsetDateTime,
-    ) -> Result<(Self, bool)> {
-        if !used.by_app_key {
-            return Ok((self, true));
-        }
+    /// Whether it takes in somebody who was never here. Not where its address is, or was here once, that of somebody who
+    /// was ended here, wherever else they belong, and it does not bring them back ([`Used::brings_back`]).
+    /// Nor does an app's key where somebody here has the address. Each way to join by a link asks this.
+    pub(crate) async fn takes_in_new(self, used: &Used) -> Result<(Self, bool)> {
         let here = OrganizationId::from_uuid(self.organization());
-        let (tx, brought) = self.brought_by(&used.address, None, now).await?;
-        match brought {
-            ByAddress::WasThere => Ok((tx, false)),
-            ByAddress::Known => {
-                let mut finding = tx.enter(System::FindPerson).await?;
-                let whose = finding.person_at(&used.address).await?;
-                let mut tx = finding.in_organization(here).await?;
-                let place = match whose {
-                    Some(person) => tx.place_of(person).await?,
-                    None => None,
-                };
-                Ok((tx, !matches!(place, Some((_, Some(_))))))
-            }
-            ByAddress::Invited(_) | ByAddress::Nobody => Ok((tx, true)),
+        let mut finding = self.enter(System::FindPerson).await?;
+        let whose = finding.person_at(&used.address).await?;
+        let mut tx = finding.in_organization(here).await?;
+        let place = match whose {
+            Some(person) => tx.place_of(person).await?,
+            None => None,
+        };
+        let (somebody_has_it, left) = tx.had_here(&used.address).await?;
+        let is_theirs = matches!(place, Some((_, None)));
+        if used.by_app_key && somebody_has_it && !is_theirs {
+            return Ok((tx, false));
         }
+        let left = left.max(place.and_then(|(_, ended_at)| ended_at));
+        let takes = left.is_none_or(|left| used.brings_back(left));
+        Ok((tx, takes))
+    }
+
+    /// Whether somebody who belongs here has this address, and when the last of those was ended who had it, at the end or
+    /// before. Each way in for somebody new asks this: by a link, by signing up, and by an account at another server.
+    pub(crate) async fn had_here(
+        &mut self,
+        address: &str,
+    ) -> Result<(bool, Option<OffsetDateTime>)> {
+        // Two questions, so that the first one is asked of an index. The end is by the clock here, as an invitation is.
+        let had = sqlx::query_as(
+            "SELECT coalesce(bool_or(has_it AND ended_at IS NULL), false),
+                max(coalesce(last_ended_at, ended_at)) FILTER (WHERE ended_at IS NOT NULL)
+            FROM (SELECT ended_at, last_ended_at, true AS has_it FROM memberships
+                    WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")
+                UNION ALL SELECT ended_at, last_ended_at, false FROM memberships
+                    WHERE organization_id = $1 AND earlier_addresses IS NOT NULL
+                        AND lower($2 COLLATE \"C\") = ANY (earlier_addresses)) AS had",
+        )
+        .bind(self.organization())
+        .bind(address);
+        Ok(had.fetch_one(self.connection()).await?)
+    }
+
+    /// Whether somebody who was ended here had this address, and this invitation, if there is one, is not from since.
+    pub(crate) async fn had_before(
+        &mut self,
+        address: &str,
+        invited: Option<&Used>,
+    ) -> Result<bool> {
+        let (_, left) = self.had_here(address).await?;
+        Ok(left.is_some_and(|left| !invited.is_some_and(|used| used.brings_back(left))))
     }
 
     /// The app that this one brings, while the app is open here.
@@ -1756,8 +1779,7 @@ impl Tx<InOrganization> {
         person: PersonId,
     ) -> Result<Option<(MembershipId, Option<OffsetDateTime>)>> {
         let row: Option<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(
-            "SELECT id, CASE WHEN ended_at IS NOT NULL
-                THEN greatest(ended_at, last_ended_at) END
+            "SELECT id, CASE WHEN ended_at IS NOT NULL THEN coalesce(last_ended_at, ended_at) END
             FROM memberships WHERE organization_id = $1 AND person_id = $2",
         )
         .bind(self.organization())
@@ -3754,6 +3776,50 @@ pub(crate) mod tests {
                 "{address}"
             );
             assert_eq!(left(address).await.is_some(), was_here, "{address}");
+        }
+    }
+
+    /// Refusal R58: an admin's invitation from before somebody was ended does not take them in as somebody new either,
+    /// by an address that they have shown or one that they had here before. One that was made since does.
+    #[tokio::test]
+    async fn an_invitation_from_before_the_end_takes_nobody_in_as_somebody_new() {
+        for has_shown in [true, false] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let by = inside(store, a, &a.admin).await;
+            let (address, member) = ("robin.home@example.com", &a.member);
+            let had = if has_shown {
+                format!(
+                    "INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (gen_random_uuid(), '{}', '{address}', now())",
+                    member.person.as_uuid()
+                )
+            } else {
+                let becomes = |address: &str| {
+                    format!(
+                        "UPDATE memberships SET address = '{address}' WHERE id = '{}'",
+                        member.membership
+                    )
+                };
+                format!("{}; {}", becomes(address), becomes("member@example.com"))
+            };
+            fixture.database.run(had).await;
+            invite(store, &by, &new(address, hash(1))).await;
+            let ended = store.end_membership(&by, member.membership, now()).await;
+            ended.unwrap();
+            let other = full(store, &fixture.b.admin).await;
+            let joined = joins(store, hash(1), &other, None).await;
+            assert_eq!(joined, Ok(Accepted::LinkOver), "{has_shown}");
+            let joined = store.join_as_new(hash(1), &person(), now()).await;
+            assert_eq!(joined, Ok(Accepted::LinkOver), "{has_shown}");
+
+            let id = "SELECT id FROM invitations WHERE address = 'robin.home@example.com'";
+            let id = fixture.database.value(id).await.parse().unwrap();
+            let again = new(address, hash(2)).link;
+            let sent = store.invite_again(&by, InvitationId::from_uuid(id), &again, now());
+            sent.await.unwrap();
+            let joined = store.join_as_new(hash(2), &person(), now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined), "{has_shown}");
         }
     }
 

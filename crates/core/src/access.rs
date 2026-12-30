@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, OrganizationId,
-    OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow,
-    SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
+    Acting, AppId, AppSessionId, AppSessionRow, Has, KnownServer, MembershipId, Mention, Method,
+    OrganizationId, OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role,
+    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -366,11 +366,13 @@ pub fn judge_opening(
 ) -> Result<BTreeSet<String>, Reason> {
     let organization = member.organization;
     let any = OutsideLogin::of(organization, OutsideLoginId::new(), Uuid::nil());
+    let of_app = any.taken(KnownServer::Google, organization);
     let proofs = [
         Proven::SignIn(SignedInBy::Passkey),
         Proven::SignIn(SignedInBy::Password),
         Proven::SignIn(SignedInBy::EmailCode),
         Proven::SignIn(SignedInBy::OutsideLogin(any)),
+        Proven::SignIn(SignedInBy::OutsideLogin(of_app)),
         Proven::SecondStep(SecondStep::Totp),
     ];
     let session = SessionRow {
@@ -968,12 +970,22 @@ mod tests {
         )))
     }
 
+    /// By one that another organization has set up, as this one takes it.
+    fn taken(by: OrganizationId, login: u128) -> Proven {
+        let id = OutsideLoginId::from_uuid(Uuid::from_u128(login));
+        let login = OutsideLogin::of(organization(9), id, Uuid::nil());
+        Proven::SignIn(SignedInBy::OutsideLogin(
+            login.taken(KnownServer::Google, by),
+        ))
+    }
+
     fn proof() -> impl Strategy<Value = ProofRow> {
         let proven = prop_oneof![
             Just(Proven::SignIn(SignedInBy::Passkey)),
             Just(Proven::SignIn(SignedInBy::Password)),
             Just(Proven::SignIn(SignedInBy::EmailCode)),
             (an_organization(), 1_u128..3).prop_map(|(of, login)| outside(of, login)),
+            (an_organization(), 1_u128..3).prop_map(|(by, login)| taken(by, login)),
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
         let idle_by = vec(weighted(0.2, 0_i64..200), 3);
@@ -1020,7 +1032,8 @@ mod tests {
             methods in btree_set(prop_oneof![
                 Just(Method::Passkey), Just(Method::Password),
                 Just(Method::EmailCode), Just(Method::OutsideLogin),
-            ], 0..5),
+                Just(Method::OutsideLoginOfApp),
+            ], 0..6),
             second_step in any::<bool>(),
             idle_minutes in 0_u16..2000,
             longest_hours in 0_u16..40,
@@ -1089,7 +1102,8 @@ mod tests {
             // Only what counts for its organization is written down.
             let methods = proofs.into_iter().map(|proof| match proof.proven {
                 Proven::SignIn(SignedInBy::OutsideLogin(login)) => {
-                    outside(organization, login.id.as_uuid().as_u128())
+                    let of = if login.taken_from().is_some() { taken } else { outside };
+                    of(organization, login.id.as_uuid().as_u128())
                 }
                 other => other,
             }).collect();
@@ -1133,6 +1147,9 @@ mod tests {
             && rules.methods.iter().any(|method| match method {
                 Method::Passkey => has(Proven::SignIn(SignedInBy::Passkey)),
                 Method::OutsideLogin => (1..3).any(|login| has(outside(organization, login))),
+                Method::OutsideLoginOfApp => {
+                    stepped && (1..3).any(|login| has(taken(organization, login)))
+                }
                 Method::Password => stepped && has(Proven::SignIn(SignedInBy::Password)),
                 Method::EmailCode => stepped && has(Proven::SignIn(SignedInBy::EmailCode)),
             })
@@ -1141,8 +1158,10 @@ mod tests {
     fn signed_in_for(session: &SessionRow, organization: OrganizationId) -> bool {
         session.proofs.iter().any(|proof| match proof.proven {
             Proven::SignIn(SignedInBy::OutsideLogin(by)) => {
-                (1..3).any(|login| proof.proven == outside(organization, login))
-                    && by.organization() == organization
+                let is = |of: fn(OrganizationId, u128) -> Proven| {
+                    (1..3).any(|login| proof.proven == of(organization, login))
+                };
+                (is(outside) || is(taken)) && by.organization() == organization
             }
             Proven::SignIn(_) => true,
             Proven::SecondStep(_) => false,
@@ -1348,6 +1367,7 @@ mod tests {
                     Proven::SignIn(SignedInBy::Password),
                     Proven::SignIn(SignedInBy::EmailCode),
                     outside(of, 1),
+                    taken(of, 1),
                     Proven::SecondStep(SecondStep::Totp),
                 ] {
                     proofs.push(ProofRow::new(proven, NOW));
@@ -1585,7 +1605,9 @@ mod tests {
                 let mut asked = 0;
                 for row in rows.memberships.iter().filter(|row| row.ended_at.is_none()) {
                     let Some(OrganizationRow { rules, .. }) = &row.shown else { continue };
-                    if rules.methods != BTreeSet::from([Method::OutsideLogin]) {
+                    let outside = [Method::OutsideLogin, Method::OutsideLoginOfApp];
+                    let is_own = |one: &Method| !outside.contains(one);
+                    if rules.methods.is_empty() || rules.methods.iter().any(is_own) {
                         asked += 1;
                         check(&session, row.organization, rules)?;
                     }

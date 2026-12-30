@@ -29,6 +29,7 @@ mod called;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod customer_logins;
 mod customers;
 mod deletions;
 mod departures;

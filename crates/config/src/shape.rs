@@ -923,6 +923,8 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "turn_off_outside_login",
         "As for adding one. It cannot wait for a file either.",
     ),
+    ("open_outside_login_to_customers", "As for adding one."),
+    ("close_outside_login_to_customers", "As for turning it off."),
     ("make_plan", "It is how a file is used."),
     (
         "weigh_rules",

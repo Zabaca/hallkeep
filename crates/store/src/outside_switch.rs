@@ -843,12 +843,14 @@ pub(crate) mod tests {
     }
 
     /// Also where agents need no yes: whoever was connected by it has a way in fewer, and what it let in is not found
-    /// by it any more.
+    /// by it any more. One whose address was typed was open to no customers, so it waits for them alone.
     #[tokio::test]
     async fn an_agent_waits_to_remove_one_with_people() {
         let fixture = begin().await;
         let (store, a) = (&fixture.store, &fixture.a);
-        let alone = "UPDATE organizations SET agents_need_approval = false";
+        let alone = "UPDATE organizations SET agents_need_approval = false;
+            DELETE FROM customer_logins; SET session_replication_role = replica;
+            UPDATE outside_logins SET kind = 'open_id', issuer = 'https://login.example.com' WHERE kind = 'google'";
         fixture.database.run(alone).await;
         connect(&fixture, a, &a.member, a.outside).await;
         let owner = Acting::operator(a.organization);
@@ -936,6 +938,7 @@ pub(crate) mod tests {
         assert_eq!(changed.map(|_| ()), is_on);
         let remove = async || store.remove_outside_login(&owner, login, None).await;
         assert_eq!(remove().await, failed(OutsideLoginFailure::IsOn));
+        fixture.database.run("DELETE FROM customer_logins").await;
         connect(&fixture, a, &a.member, a.outside).await;
         let off = store
             .turn_off_outside_login(&owner, login, &[], now())

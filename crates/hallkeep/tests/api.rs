@@ -1740,7 +1740,7 @@ async fn the_description_is_true() {
             let version = api.can_be_turned_on(&ids["outside_login"]).await;
             right.version = Some(etag(version));
         }
-        if route.id == "turn_off_outside_login" {
+        if ["turn_off_outside_login", "open_outside_login_to_customers"].contains(&route.id) {
             // The admin is one again, whom others may end.
             let on = format!(
                 "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml;
@@ -1748,6 +1748,11 @@ async fn the_description_is_true() {
                 a.admin.membership, a.roles.owner
             );
             api.fixture.database.run(on).await;
+        }
+        // While it is open to customers, it stays.
+        if route.id == "remove_outside_login" {
+            let none = "DELETE FROM customer_logins";
+            api.fixture.database.run(none).await;
         }
         // Somebody else's, of a person who belongs here still: your own is on your own page.
         if route.id == "remove_outside_account" {
@@ -1807,10 +1812,17 @@ async fn the_description_is_true() {
             | "agree_to_preview"
             | "agree_to_accounts"
             | "remove_outside_login"
+            | "open_outside_login_to_customers"
+            | "close_outside_login_to_customers"
             | "remove_outside_account" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
+        // Google and GitHub are to be tried first. The store's `customer_logins` opens one.
+        if route.id == "open_outside_login_to_customers" {
+            assert_eq!(said.json()["code"], "outside_login_kind_not_tried");
+            continue;
+        }
         // The two things that no key does. `ending.rs` and `forgetting.rs` do them as an owner.
         if route.id == "end_organization" {
             assert_eq!(said.json()["code"], "ended_by_owner");

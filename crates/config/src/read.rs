@@ -1659,6 +1659,7 @@ fn way(text: &str) -> Option<Method> {
         Method::Password,
         Method::EmailCode,
         Method::OutsideLogin,
+        Method::OutsideLoginOfApp,
     ];
     ways.into_iter().find(|way| way.as_str() == text)
 }

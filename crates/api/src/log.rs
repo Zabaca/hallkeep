@@ -949,6 +949,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("loses_for_good", _, _, Some(app)) => {
             Some(format!("remove {app}, with what nobody can make again"))
         }
+        ("loses_for_good", _, _, None) => {
+            Some("remove an outside login, with what people connected".to_owned())
+        }
         ("takes_from_many", ..) => about.count.map(|people| {
             let who = count(people, "person", "people");
             format!("take access from {who}")
@@ -1403,6 +1406,16 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
         }
+        Event::OutsideLoginOpened { login, app: one } => format!(
+            "opened the outside login {} to the customers of {}",
+            login.name,
+            app(one)
+        ),
+        Event::OutsideLoginClosed { login, app: one } => format!(
+            "closed the outside login {} to the customers of {}",
+            login.name,
+            app(one)
+        ),
         Event::OutsideLoginConnected { login, address } => format!(
             "connected an account of theirs at {}{}",
             login.name,
@@ -1915,6 +1928,7 @@ pub(crate) fn way_in(by: hallkeep_core::Method) -> &'static str {
         Method::Password => "a password",
         Method::EmailCode => "a code from an email",
         Method::OutsideLogin => "an outside login",
+        Method::OutsideLoginOfApp => "the app's login at Google or GitHub",
     }
 }
 

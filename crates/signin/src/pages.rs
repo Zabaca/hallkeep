@@ -610,6 +610,7 @@ impl WaysInPage {
             Method::Password => "your password",
             Method::EmailCode => "a code by email",
             Method::OutsideLogin => "your organization's own login",
+            Method::OutsideLoginOfApp => "Google or GitHub",
         })
     }
 

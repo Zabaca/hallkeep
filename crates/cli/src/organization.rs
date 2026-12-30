@@ -90,8 +90,8 @@ pub enum RulesCommand {
     /// Change what is given, and leave the rest as it is. They count at once, also for those who are
     /// signed in.
     Change {
-        /// A way to sign in that counts: passkey, password, email_code or outside_login. Repeat it
-        /// for more. These take the place of all that are there
+        /// A way to sign in that counts: passkey, password, email_code, outside_login or
+        /// outside_login_of_app. Repeat it for more. These take the place of all that are there
         #[arg(long = "method", value_name = "WAY")]
         methods: Vec<String>,
         /// Whether a second step is asked for. A passkey is one by itself

@@ -13,6 +13,8 @@ PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} chang
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-on change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
+PUT    /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app} change_organization
+DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app} change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
 GET    /api/v1/organizations/{organization}/people/{person}/outside-accounts change_organization
 DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{outside_account} change_organization
@@ -27,7 +29,7 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
                 AND NOT EXISTS (SELECT FROM membership_roles r WHERE r.membership_id = m.id)
             ORDER BY m.id LIMIT 1 ON CONFLICT DO NOTHING",
     ],
-    held: 8,
+    held: 10,
     ids: &[
         (
             "outside_login",
@@ -46,8 +48,14 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
         "turn_on_outside_login If-Match",
     ],
     last: &["turn_on_outside_login", "turn_off_outside_login", "remove_outside_login"],
-    // Whoever asks may be the person that the address names, and the admin is no owner.
-    left: &["outside_account_is_yours", "outside_login_by_owner"],
+    // Whoever asks may be the person that the address names, and the admin is no owner. None is opened to customers
+    // before its server was tried, and it is removed before it is closed to them.
+    left: &[
+        "outside_account_is_yours",
+        "outside_login_by_owner",
+        "outside_login_kind_not_tried",
+        "outside_login_not_found",
+    ],
     entries: &[
         (
             "outside_login_added",
@@ -91,6 +99,16 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
             "outside_login_turned_off",
             r#"{ "login": { "id": "{id}", "name": "Google" },
                 "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
+        ),
+        (
+            "outside_login_opened",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "app": { "id": "{id}", "name": "notes", "title": "Notes" } }"#,
+        ),
+        (
+            "outside_login_closed",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "app": { "id": "{id}", "name": "notes", "title": "Notes" } }"#,
         ),
         (
             "outside_login_connected",

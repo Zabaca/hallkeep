@@ -34,6 +34,7 @@ use zeroize::Zeroizing;
 
 pub const ISSUER: &str = "https://login.example.com";
 pub const THEIRS: &str = "https://login.northwind.example/of/people";
+pub const GOOGLE: &str = "https://accounts.google.com";
 const US: &str = "hallkeep-at-northwind";
 const OUR_SECRET: &str = "our-secret-there";
 const THEIR_CODE: &str = "a-code-of-theirs";
@@ -59,6 +60,8 @@ pub struct Theirs {
     key: EcdsaKeyPair,
     a_strangers: EcdsaKeyPair,
     does: Mutex<Does>,
+    /// What it calls itself.
+    pub is_called: Mutex<&'static str>,
     /// Its own id for whoever signs in there now, and the address that it gives for them.
     who: Mutex<(String, String)>,
     /// What each browser was sent with, by its code.
@@ -82,6 +85,7 @@ impl Theirs {
             key: key(),
             a_strangers: key(),
             does: Mutex::new(Does::AllRight),
+            is_called: Mutex::new(THEIRS),
             who: Mutex::new(("Robin-0042".into(), "robin@northwind.example".into())),
             began: Mutex::default(),
             asked: Mutex::default(),
@@ -103,7 +107,7 @@ impl Theirs {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let (subject, address) = self.who.lock().unwrap().clone();
         let mut claims = json!({
-            "iss": THEIRS, "sub": subject, "aud": US, "nonce": began["nonce"],
+            "iss": *self.is_called.lock().unwrap(), "sub": subject, "aud": US, "nonce": began["nonce"],
             "iat": now, "exp": now + 300, "name": "Robin <Vega>",
             "email": address, "email_verified": does != Does::HasNotVerifiedIt,
         });
@@ -140,9 +144,9 @@ impl Theirs {
             return Err(NotSent::NoAnswer);
         }
         Ok(match path.as_str() {
-            "/of/people/.well-known/openid-configuration" => {
+            "/of/people/.well-known/openid-configuration" | "/.well-known/openid-configuration" => {
                 let document = json!({
-                    "issuer": THEIRS,
+                    "issuer": *self.is_called.lock().unwrap(),
                     "authorization_endpoint": at("authorize"),
                     "token_endpoint": at("token"),
                     "jwks_uri": at("keys"),
@@ -473,7 +477,7 @@ impl All {
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("code", &code)
             .append_pair("state", &began["state"])
-            .append_pair("iss", THEIRS)
+            .append_pair("iss", *self.theirs.is_called.lock().unwrap())
             .finish();
         self.theirs.began.lock().unwrap().insert(code, began);
         query
@@ -527,11 +531,14 @@ pub async fn add(
     let secret = ring.seal(&place, OUR_SECRET.as_bytes()).unwrap();
     let new = NewOutsideLogin {
         id,
-        kind: OutsideKind::OpenId {
-            issuer: issuer.to_owned(),
+        kind: match issuer {
+            GOOGLE => OutsideKind::Google,
+            _ => OutsideKind::OpenId {
+                issuer: issuer.to_owned(),
+            },
         },
         set: OutsideLoginChange {
-            title: Some("People".to_owned()),
+            title: Some(if issuer == GOOGLE { "Ours" } else { "People" }.to_owned()),
             client_id: Some(US.to_owned()),
             secret: Some(SealedOutsideSecret(secret.as_bytes().to_vec())),
             ..OutsideLoginChange::default()

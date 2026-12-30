@@ -11,6 +11,9 @@ export const words = {
   outside_login: "Another login",
   outsideNote:
     "It counts while an outside login is on. An owner turns one on under Outside logins.",
+  outside_login_of_app: "The app's login at Google or GitHub",
+  ofAppNote:
+    "Set up by whoever makes the app. Each person connects their own account. It never takes the place of a second step.",
   secondGroup: "Second step",
   second: "Ask for a second step",
   secondNote: "After a password or a code by mail.",

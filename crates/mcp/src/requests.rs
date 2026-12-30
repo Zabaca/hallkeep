@@ -224,6 +224,8 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }
+        // Whoever makes an app opens a login to its customers through the API alone (ticket 44, part 6).
+        (_, ["outside-logins", _, "customers-of", _]) => NO_TOOL.to_owned(),
         // Through the API and the console: an admin sets a record in their DNS by hand (ticket 42, part g).
         (_, ["domains", ..]) => NO_TOOL.to_owned(),
         // A login by SAML is set up with ticket 45.

@@ -475,13 +475,17 @@ pub enum WayShown {
     EmailCode,
     /// The organization's own login elsewhere.
     OutsideLogin,
+    /// Google or GitHub, where whoever makes the app that the organization was made for has opened its login there to
+    /// the customers of that app. It is never the only way, and where a second step is asked for, that comes on top.
+    OutsideLoginOfApp,
 }
 
-const WAYS: [Way; 4] = [
+const WAYS: [Way; 5] = [
     Way::Passkey,
     Way::Password,
     Way::EmailCode,
     Way::OutsideLogin,
+    Way::OutsideLoginOfApp,
 ];
 
 impl From<Way> for WayShown {
@@ -491,6 +495,7 @@ impl From<Way> for WayShown {
             Way::Password => Self::Password,
             Way::EmailCode => Self::EmailCode,
             Way::OutsideLogin => Self::OutsideLogin,
+            Way::OutsideLoginOfApp => Self::OutsideLoginOfApp,
         }
     }
 }
@@ -1467,6 +1472,7 @@ fn called(way: Way) -> &'static str {
         Way::Password => "a password",
         Way::EmailCode => "a code by mail",
         Way::OutsideLogin => "another login",
+        Way::OutsideLoginOfApp => "the app's login at Google or GitHub",
     }
 }
 

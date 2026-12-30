@@ -14,8 +14,8 @@ use crate::looks_like::reads_as;
 use crate::manage::Setter;
 use crate::saml_keys::shown_fingerprint;
 use crate::{
-    Acting, Agent, AgentId, Change, Made, Maker, MembershipId, Named, Once, OrganizationId,
-    OutsideLoginId, PersonId, Storage,
+    Acting, Agent, AgentId, AppId, Change, Made, Maker, MembershipId, Mention, Named, Once,
+    OrganizationId, OutsideLoginId, PersonId, Storage,
 };
 
 /// How many an organization can have. A sign-in page with more buttons than this helps nobody.
@@ -304,6 +304,8 @@ pub struct OutsideLoginSettings {
     pub lets_in: LetsIn,
     /// Whether people come in by it.
     pub on: bool,
+    /// The apps to whose customers it is open, oldest first.
+    pub customers_of: Vec<Mention<AppId>>,
     /// When somebody went there and came back with all of it as it is now.
     pub tried_at: Option<OffsetDateTime>,
     pub version: i64,
@@ -395,6 +397,7 @@ impl OutsideLoginSettings {
             only: None,
             lets_in: LetsIn::default(),
             on: false,
+            customers_of: Vec::new(),
             tried_at: None,
             version: 0,
             created_at: now,
@@ -521,6 +524,15 @@ pub enum OutsideLoginFailure {
     IsConnected,
     /// Without it no owner could come in any more.
     NoOwnerLeft,
+    /// Its address was typed, so it is not opened to the customers of an app: whoever runs that server could come in
+    /// as anybody there.
+    NotForCustomers,
+    /// Nobody has tried yet what its server does with a code that was given out for another address.
+    KindNotTried,
+    /// It is off, and opened to nobody before it is on.
+    IsOff,
+    /// It is open to the customers of an app. What their people connected would go with it.
+    IsOpen,
 }
 
 /// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to
