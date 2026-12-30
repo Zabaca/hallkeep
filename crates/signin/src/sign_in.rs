@@ -11,7 +11,7 @@ use hallkeep_core::{
     RequestId, Session, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
@@ -89,6 +89,15 @@ pub struct Asked {
     /// That they come from signing out.
     #[serde(default, rename = "signed-out")]
     pub signed_out: Option<String>,
+    /// The account elsewhere that somebody new brings as they sign up. It waits in their browser.
+    #[serde(default, deserialize_with = "an_id")]
+    pub account: Option<Uuid>,
+}
+
+/// One that is no id is none.
+fn an_id<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Uuid>, D::Error> {
+    let text = Option::<String>::deserialize(from)?;
+    Ok(text.and_then(|id| id.parse().ok()))
 }
 
 impl Asked {
@@ -146,7 +155,8 @@ impl Asked {
         let through = self.through().map(|id| ("through", id.to_string()));
         let only = self.named().map(|_| ("only", "1".to_owned()));
         let then = self.own().map(|own| ("then", own.name().to_owned()));
-        [request, through, only, then]
+        let account = self.account.map(|id| ("account", id.to_string()));
+        [request, through, only, then, account]
             .into_iter()
             .flatten()
             .collect()
@@ -609,9 +619,8 @@ pub async fn finish<S: Storage>(
     let asked = Asked {
         request: request.map(|id| id.to_string()),
         through: through.map(|id| id.to_string()),
-        only: None,
         then,
-        signed_out: None,
+        ..Asked::default()
     };
     Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
 }
@@ -660,6 +669,7 @@ mod tests {
             only: Some("1".to_owned()),
             then: Some("password".to_owned()),
             signed_out: Some(String::new()),
+            account: None,
         };
         let all = format!("/a?request={request}&through={through}&only=1&then=password");
         assert_eq!(asked.at("/a"), all);
@@ -677,6 +687,7 @@ mod tests {
                 only: made_up(),
                 then: made_up(),
                 signed_out: None,
+                account: None,
             };
             assert_eq!(asked.at("/a"), "/a");
             assert!(asked.fields().is_empty() && asked.own().is_none());

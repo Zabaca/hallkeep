@@ -91,6 +91,9 @@ pub enum Step {
         #[serde(default)]
         is_invited: bool,
         keeps: Keeps,
+        /// See [`Asked::account`](crate::sign_in::Asked).
+        #[serde(default)]
+        account: Option<Uuid>,
         /// What the page on which they pressed asked them to agree to.
         #[serde(default)]
         agreed: Option<Agreed>,

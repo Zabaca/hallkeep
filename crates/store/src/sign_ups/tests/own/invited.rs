@@ -375,6 +375,8 @@ async fn whoever_was_ended_at_a_customer_does_not_come_back_by_signing_up() {
     for is in [
         "address = 'old@example.com'".to_owned(),
         format!("address = '{B}', person_id = '{other}'"),
+        // That one had it before the last one that they had there.
+        format!("address = 'old@example.com', earlier_addresses = ARRAY[lower('{B}')]"),
     ] {
         let sets = "SET session_replication_role = replica; UPDATE memberships SET";
         there

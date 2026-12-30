@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, RolesToTake,
-    SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp,
-    by_others, day_and_time, host_in, saml_place,
+    InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
+    OrganizationId, OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role,
+    RolesToTake, SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld,
+    SamlSetUp, by_others, day_and_time, host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -138,7 +138,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Turn off the outside login {}", short(&login.name))
         }
         Event::OutsideLoginRemoved { login, .. } => {
-            format!("Remove the outside login {}", short(&login.name))
+            let for_good = if risk == Risk::LosesForGood {
+                " for good"
+            } else {
+                ""
+            };
+            format!("Remove the outside login {}{for_good}", short(&login.name))
         }
         Event::OutsideAccountRemoved { member: one, login } => {
             let at = login.as_ref();
@@ -153,6 +158,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 "Give the outside login {} another secret",
                 short(&login.name)
             )
+        }
+        Event::OutsideLoginOpened { app, .. } => {
+            format!("Let customers of {} sign in elsewhere", short(&app.title))
+        }
+        Event::OutsideLoginClosed { app, .. } => {
+            format!("Stop a way in for customers of {}", short(&app.title))
         }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
@@ -1553,6 +1564,16 @@ fn will(event: &Event, known: &[Known]) -> String {
             );
             [vec![whole], let_in].concat().join(" ")
         }
+        Event::OutsideLoginOpened { login, app } => format!(
+            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. You are not told who comes by it.",
+            quoted(&login.name),
+            of(app)
+        ),
+        Event::OutsideLoginClosed { login, app } => format!(
+            "Close the outside login {} to the customers of the app {}. Nobody there comes in by it from then on, and whoever is signed in by it alone is asked to sign in again, by something of their own. How many that are is not known here. What they connected stays, and counts again if it is opened again, until the login is removed.",
+            quoted(&login.name),
+            of(app)
+        ),
         Event::OutsideLoginRemoved {
             login,
             set_up,
@@ -1574,6 +1595,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 }
             } else {
                 says.push("How many come in by it is told to an admin.".to_owned());
+            }
+            if KnownServer::from_kind(&set_up.kind).is_some() {
+                says.push("If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here.".to_owned());
             }
             says.join(" ")
         }
@@ -3056,6 +3080,34 @@ mod tests {
         assert_eq!(
             will(&empty, &[]),
             "Add the outside login \"Northwind\" by SAML, turned off. It sends nobody anywhere yet. It takes no answers yet."
+        );
+    }
+
+    /// Whoever says yes to the removal reads what goes with it, also when it was closed to all customers just before.
+    #[test]
+    fn removing_an_outside_login_says_what_customers_lose() {
+        let login = Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let set_up = serde_json::json!({ "kind": "google", "lets_in": "everybody" });
+        let set_up = serde_json::from_value(set_up).unwrap();
+        let let_in = OutsideLetIn {
+            people: 2,
+            ..OutsideLetIn::default()
+        };
+        let removed = Event::OutsideLoginRemoved {
+            login,
+            set_up,
+            let_in: Some(let_in),
+        };
+        assert_eq!(
+            in_short(&removed, Risk::LosesForGood, &[]),
+            "Remove the outside login \"Google\" for good"
+        );
+        assert_eq!(
+            will(&removed, &[]),
+            "Remove the outside login \"Google\", which leads to \"Google\", with its settings and its secret. Whoever is connected to it loses this way in. 2 people here are connected to it. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here."
         );
     }
 
