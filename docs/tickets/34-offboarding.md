@@ -178,3 +178,10 @@ Order: 34b, 34a, 34c, 34d, 34e, 34f.
 2. Does the person see their own date? I say no: a date is often set before they are told.
 3. Handing a key to somebody: drop it? Whoever leaves knows the key's secret, so a key handed over is a key that they still have. Whoever takes the work on makes a new one.
 4. An agent's date always waits for a yes?
+
+### 34f, done when
+
+`leaving::whoever_leaves_is_out_everywhere_that_the_report_says_so_and_no_further` (`crates/hallkeep/tests/leaving.rs`) runs the program, and somebody leaves who is in five apps: one that keeps a session as Grafana does and is told when it ends, one with SAML, one behind a front check, and two with accounts that Hallkeep looks after, of which the second goes down before they leave. Each app is looked into and held against the report: the first was told of that very sign-in, the SAML app gets nobody any more and the report claims no more than `ended` for it, the proxy's next request is turned away, the account is closed in the app before the report says so, and of the app that is down it says `telling` and `being_closed`, with its account open. The apps are stand-ins in the test; a real Grafana was in the trial of the deployment alone.
+
+*Seen on the way, not mended:* for somebody whose address is not proven, the preview offers to make their account and the yes is taken, and then nothing is asked of the app: it stays `being done`, and no note says why.
+
