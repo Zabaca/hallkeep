@@ -627,7 +627,8 @@ impl Tx<AsPerson> {
     }
 
     /// From here on the account gets nobody in, behind [`hold`]. The row stays, so that whoever is ended later is
-    /// known by it still. What the login proved in a session that goes on is gone too, as with a password.
+    /// known by it still. What the login proved in a session that goes on is gone too, as with a password. The sign-ins
+    /// to that organization's apps end, also those that outlast signing out, as when an admin removes it: ADR 0007.
     pub(crate) async fn take_account_off(&mut self, account: &ConnectedAccount) -> Result<()> {
         sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1 AND id = $2")
             .bind(self.person())
@@ -637,6 +638,11 @@ impl Tx<AsPerson> {
         sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND outside_login_id = $2")
             .bind(self.person())
             .bind(account.login.id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        sqlx::query("SELECT end_admissions_of($1, $2)")
+            .bind(self.person())
+            .bind(account.membership.as_uuid())
             .execute(self.connection())
             .await?;
         let event = Event::OutsideLoginDisconnected {

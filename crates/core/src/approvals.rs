@@ -1860,6 +1860,33 @@ mod tests {
         }
     }
 
+    /// How many an outside login let in is for whoever says yes, and for nobody who reads the log.
+    #[test]
+    fn the_log_has_no_counts_of_a_login() {
+        let login = who(crate::OutsideLoginId::new());
+        let set_up = serde_json::json!({ "kind": "google", "lets_in": "here_or_invited" });
+        let set_up: crate::OutsideLoginNoted = serde_json::from_value(set_up).unwrap();
+        let let_in = OutsideLetIn {
+            people: 4,
+            ..OutsideLetIn::default()
+        };
+        for event in [
+            Event::OutsideLoginRemoved {
+                login: login.clone(),
+                set_up: set_up.clone(),
+                let_in: Some(let_in),
+            },
+            Event::OutsideLoginTurnedOff {
+                login,
+                set_up,
+                let_in: Some(let_in),
+            },
+        ] {
+            let logged = serde_json::to_string(&*event.as_logged()).unwrap();
+            assert!(!logged.contains("let_in"), "{logged}");
+        }
+    }
+
     /// An address leads people somewhere from the page where they sign in. A colour says nothing, and what
     /// is taken away leads nowhere.
     #[test]

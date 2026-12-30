@@ -190,7 +190,8 @@ impl Tx<InOrganization> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Failure, JustShown, OutsideLogins, OutsidePeople, Risk, Sessions, SignInRefusal, SignedInBy,
+        Failure, JustShown, Means, MeansChange, OutsideLogins, OutsidePeople, Risk, Sessions,
+        SignInRefusal, SignedInBy, decide_fully_signed_in,
     };
 
     use super::*;
@@ -409,6 +410,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(number(&fixture, &admission).await, 0);
+    }
+
+    /// Whether an admin removes it or they take it off, the sign-ins that end are those to the apps of its
+    /// organization: not those of the same person elsewhere.
+    #[tokio::test]
+    async fn an_account_that_goes_ends_the_apps_of_its_organization_alone() {
+        for taken_off in [false, true] {
+            let fixture = begin().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            connect(&fixture, a, &a.shared, a.outside).await;
+            let open = async |member: MembershipId| {
+                let open = format!(
+                    "SELECT count(*) FROM admissions WHERE membership_id = '{member}' AND ended_at IS NULL"
+                );
+                number(&fixture, &open).await
+            };
+            let elsewhere = open(b.shared.membership).await;
+            assert!(open(a.shared.membership).await > 0 && elsewhere > 0);
+
+            let person = a.shared.person;
+            let id = store.own_accounts(person).await.unwrap()[0].id;
+            if taken_off {
+                let by = decide_fully_signed_in(store, person, a.shared.session, now()).await;
+                let off = MeansChange::TakeAccountOff { id };
+                let by = by.unwrap().unwrap();
+                store.change_means(&by, &off, now()).await.unwrap();
+            } else {
+                let by = inside(store, a, &a.admin).await;
+                let removed = store.remove_outside_account(&by, a.shared.membership, id, now());
+                removed.await.unwrap();
+            }
+            assert_eq!(open(a.shared.membership).await, 0, "{taken_off}");
+            assert_eq!(open(b.shared.membership).await, elsewhere, "{taken_off}");
+        }
     }
 
     /// Whatever the organization lets its agents do: it is somebody's way in, and frees an account for another.

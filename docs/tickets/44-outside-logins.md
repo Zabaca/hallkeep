@@ -496,7 +496,7 @@ On every one of OpenID Connect and the two made ready: what it is called and the
 
 ## Part 4b, an account that was somebody else's, and removing a login with people: before the code
 
-**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off.
+**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off. Taking one off ends the person's sign-ins to that organization's apps, as an admin's removal does, and the page says so.
 
 **An account that was somebody else's.** The person's page gets "Accounts at outside logins", for whoever may change the organization: each by the login's name, since when, and whether the person has taken it off. Those taken off are shown too, since that is where a wrong one can hide: the row stays, and nobody else can connect the account.
 
