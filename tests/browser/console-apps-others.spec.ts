@@ -158,6 +158,27 @@ test("a question about an offer that goes meanwhile closes, and is not about the
   await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
 });
 
+test("a refusal whose answer is lost is not said to be none", async ({ hallkeep, device: _, page }) => {
+  const { home } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.route("**/offers/*", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await waiting(page).getByRole("button", { name: "Refuse Notes" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Yes, refuse Notes" }).click();
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+  const line = page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/);
+  await expect(line).toBeFocused();
+  await expect(line).toContainText("Hallkeep did not answer when you refused it");
+  await expect(line).not.toContainText("You refused nothing");
+});
+
 test("the names of an offer are words and nothing else", async ({ hallkeep, device: _, page }) => {
   const { home } = await offeredTwo(hallkeep, page);
   await hallkeep.database`

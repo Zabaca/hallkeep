@@ -148,7 +148,9 @@ const Choice = ({ offer, all, onAnswered, onGone }: Answered) => {
           },
         }}
         no={text.no}
-        onGone={() => onGone({ words: text.gone(from, app.title) })}
+        onGone={(isUnsure) =>
+          onGone({ words: text[isUnsure ? "unsure" : "gone"](from, app.title) })
+        }
       />
     </ActionButton>
   );
