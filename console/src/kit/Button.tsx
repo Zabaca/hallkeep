@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { useAction } from "../lib/use-action.ts";
 import { ProblemView } from "./ProblemView.tsx";
+import { useRest } from "./RestingList.tsx";
 import "./Button.css";
 
 /**
@@ -28,14 +29,18 @@ export const Button = ({
   type = "button",
   ...rest
 }: Props) => {
-  const off = busy || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+  const { waits, presses } = useRest();
+  const isOff = busy || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+  const off = isOff || waits;
   return (
     <button
+      {...presses}
       {...rest}
       type={type}
       className={buttonClass(tone)}
       aria-busy={busy || undefined}
       aria-disabled={off || undefined}
+      data-at-rest={waits && !isOff ? false : undefined}
       onClick={(event) => {
         if (off) event.preventDefault();
         else onClick?.(event);

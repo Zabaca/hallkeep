@@ -2147,11 +2147,7 @@ pub(crate) mod tests {
 
         // Since they signed in here, all that they have is theirs.
         for (version, gets_in) in [(first.version, false), (kept().await.version, true)] {
-            let shown = JustShown {
-                what: SignedInBy::Password,
-                version,
-                passkey: None,
-            };
+            let shown = JustShown::new(SignedInBy::Password, version);
             let begun = store.start_session(who.person, shown, [44; 32], now());
             assert_eq!(begun.await.unwrap().is_ok(), gets_in);
         }

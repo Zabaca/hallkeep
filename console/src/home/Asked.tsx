@@ -7,6 +7,7 @@ import { Button } from "../kit/Button.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { type Answer, Request } from "../kit/Requests.tsx";
+import { RestingList } from "../kit/RestingList.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { AgentAsk, type Approval, answers } from "./AgentAsk.tsx";
 import { words } from "./Asked.words.ts";
@@ -182,7 +183,7 @@ export const Asked = ({
       <Unread of={agents} said={words.agentsUnread} />
       {lines.length > 0 && (
         <div className="home-owed stack-tight">
-          <ul className="asks" aria-label={words.who}>
+          <RestingList className="asks" aria-label={words.who}>
             {lines.map(({ id, access, agent }) =>
               agent !== undefined ? (
                 <AgentAsk key={id} of={agent} />
@@ -195,7 +196,7 @@ export const Asked = ({
                 />
               ) : null,
             )}
-          </ul>
+          </RestingList>
           {shown.length < waiting.length && (
             <div className="buttons">
               <Button onClick={() => setAll(true)}>

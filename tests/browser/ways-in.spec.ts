@@ -226,7 +226,7 @@ test("a link alone is not enough where two steps are asked for, and says what is
   await page.getByLabel("Your email address").fill(ROBIN);
   await press(page, "Send me a link");
   await page.goto(await hallkeep.mailbox.link(ROBIN));
-  await expect(page.getByText("Ask an admin there to start a recovery for you.")).toBeVisible();
+  await expect(page.getByText("Ask an admin there to start a recovery for you, and if you belong to several, an admin of each.")).toBeVisible();
   await expect(page.getByRole("button")).toHaveCount(0);
   // Robin is the only owner, so nobody there can.
   await page.getByText("Nobody there can do that").click();

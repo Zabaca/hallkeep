@@ -20,6 +20,8 @@ pub const EVERYBODY: &str = "INSERT INTO provisioning_steps (organization_id, pr
 
 pub const PART: Part = Part {
     needs: "
+GET    /api/v1/organizations/{organization}/provisioning                  manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/again manage_apps
 GET    /api/v1/organizations/{organization}/apps/{app}/provisioning       read
 PATCH  /api/v1/organizations/{organization}/apps/{app}/provisioning       manage_apps
 DELETE /api/v1/organizations/{organization}/apps/{app}/provisioning       manage_apps
@@ -49,7 +51,7 @@ POST   /api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/not-
         "preview",
         "SELECT id FROM provisioning_previews WHERE organization_id = '{organization}'",
     )],
-    held: 11,
+    held: 12,
     headers: &[
         "change_provisioning If-Match",
         "remove_provisioning If-Match",

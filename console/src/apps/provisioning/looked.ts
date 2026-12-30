@@ -82,6 +82,37 @@ export const changesShown = ({
       field !== "external_id" && !(from === null && (to === person?.name || to === address)),
   );
 
+/** What the look of a night shows: what would be done, and not what waits above or is only to be known. */
+const DIFFER: readonly Kind[] = ["make", "match", "change", "turn_off", "delete", "delete_at_once"];
+export const differing = (counts: Preview["counts"]): Kind[] =>
+  kindsIn(counts).filter((kind) => DIFFER.includes(kind));
+
+/** What of a connection is set beside its address and token, by the names of the API. */
+export const settingsOf = ({ connection }: Pick<Provisioning, "connection">) => ({
+  closing: connection?.closing ?? "deactivate",
+  puts_right: connection?.puts_right ?? false,
+  "ways.external_ids": connection?.ways.external_ids ?? "kept",
+  "ways.finds_by_external_id": connection?.ways.finds_by_external_id ?? true,
+  "ways.finds_by_address": connection?.ways.finds_by_address ?? "standard",
+  "ways.changes": connection?.ways.changes ?? "patch",
+  "ways.keeps_user_name": connection?.ways.keeps_user_name ?? true,
+  "ways.closed_holds_address": connection?.ways.closed_holds_address ?? true,
+  "ways.plain_json": connection?.ways.plain_json ?? false,
+});
+type Settings = ReturnType<typeof settingsOf>;
+
+const namesOf = (settings: Settings) => Object.keys(settings) as (keyof Settings)[];
+
+/** How many are not as most apps have it, which is what a new connection has. */
+export const unusualIn = (settings: Settings): number => {
+  const usual = settingsOf({ connection: null });
+  return namesOf(settings).filter((name) => settings[name] !== usual[name]).length;
+};
+
+/** Whether a change makes what was read and agreed to void. What nights do was shown to nobody. */
+export const takesYesesBack = (is: Settings, becomes: Settings): boolean =>
+  namesOf(is).some((name) => name !== "puts_right" && is[name] !== becomes[name]);
+
 export type Waiting = Answer<"get", "/apps/{app}/provisioning/waiting">["items"][number];
 
 /** As many as one yes takes at most, so that those alike are there with the first. */

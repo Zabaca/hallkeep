@@ -146,6 +146,15 @@ export function pictures(looks: (at: Looking) => Promise<void>) {
 }
 
 /**
+ * Waits until a button in a list takes a press, for a key: a click waits by itself. A list that has just changed says so
+ * from the next frame on, and until then its buttons look as if they took one.
+ */
+export async function takesPress(button: Locator) {
+  await button.evaluate(() => new Promise((then) => requestAnimationFrame(() => requestAnimationFrame(then))));
+  await expect(button).toBeEnabled();
+}
+
+/**
  * Presses a button twice as a double click does, where the first press puts another one in its place. The second comes as
  * soon as that one stands there: looked for at each frame, since `expect` looks again after up to a whole second, and
  * by then it would be a press of its own. Without another one there this never ends.

@@ -1,7 +1,7 @@
 // Apps that another organization opened to this one, and as what somebody is let in to an app.
 
 import type { Page } from "@playwright/test";
-import { ask, beside, held, northwind, pressedTwice, title } from "./console.ts";
+import { ask, beside, held, northwind, pressedTwice, takesPress, title } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 /** Northwind, offered two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
@@ -152,6 +152,27 @@ test("a question about an offer that goes meanwhile closes, and is not about the
   }).toPass({ timeout: 20_000 });
   await expect(page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/)).toBeFocused();
   await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
+});
+
+test("a refusal whose answer is lost is not said to be none", async ({ hallkeep, device: _, page }) => {
+  const { home } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.route("**/offers/*", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await waiting(page).getByRole("button", { name: "Refuse Notes" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Yes, refuse Notes" }).click();
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+  const line = page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/);
+  await expect(line).toBeFocused();
+  await expect(line).toContainText("Hallkeep did not answer when you refused it");
+  await expect(line).not.toContainText("You refused nothing");
 });
 
 test("the names of an offer are words and nothing else", async ({ hallkeep, device: _, page }) => {
@@ -305,6 +326,7 @@ test("one of one's own asks as what, and by the keyboard alone", async ({ hallke
   if (!(await offered(page).getByRole("button", { name: "Let in as Editor" }).evaluate((one) => one === document.activeElement))) {
     await page.keyboard.press("Tab");
   }
+  await takesPress(letIn(page, "Mina Okafor", "Let in as Editor"));
   await page.keyboard.press("Enter");
   await expect(users(page)).toContainText("Mina Okafor as Editor");
 

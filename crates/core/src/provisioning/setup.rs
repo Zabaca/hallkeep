@@ -102,4 +102,6 @@ pub enum Puzzle {
     Strange,
     /// It has their address, and somebody has said that it is not theirs. So none is made beside it.
     NotTheirs,
+    /// They have not shown here that their address is theirs, so the app may not be told of them.
+    NotTold,
 }

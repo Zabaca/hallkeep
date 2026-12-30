@@ -84,6 +84,9 @@ pub struct JustShown<T> {
     pub version: MeansVersion,
     /// The id by which their device knows the passkey.
     pub passkey: Option<Vec<u8>>,
+    /// Of an outside login whose server was asked to sign them in anew: when it says that it did, and no moment after
+    /// that. See [`ProofRow::is_anew`].
+    pub anew_at: Option<OffsetDateTime>,
 }
 
 impl<T> From<T> for JustShown<T> {
@@ -98,6 +101,7 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: None,
+            anew_at: None,
         }
     }
 
@@ -106,6 +110,17 @@ impl<T> JustShown<T> {
             what,
             version,
             passkey: Some(passkey.to_vec()),
+            anew_at: None,
+        }
+    }
+
+    /// The same of something else that was shown by it.
+    pub fn map<U>(self, what: impl FnOnce(T) -> U) -> JustShown<U> {
+        JustShown {
+            what: what(self.what),
+            version: self.version,
+            passkey: self.passkey,
+            anew_at: self.anew_at,
         }
     }
 }
@@ -145,11 +160,24 @@ impl Session {
 
     /// When they last showed something. **An outside login does not say that somebody is there now,** only that
     /// their browser was let in at that server at some time. So whoever asks for a sign-in from `just_now` hears of
-    /// what they showed by themselves.
+    /// what they showed by themselves, and of a login whose server said that they signed in there just then.
     pub fn last_shown(&self, just_now: bool) -> Option<OffsetDateTime> {
-        let proofs = self.proofs.iter();
-        let counts = proofs.filter(|proof| !just_now || proof.proven.is_own());
-        counts.map(|proof| proof.at).max()
+        self.last_of(just_now, |_| true)
+    }
+
+    /// The same, as far as this organization is concerned: that they signed in anew is not another one's to say.
+    pub fn last_shown_to(
+        &self,
+        organization: OrganizationId,
+        just_now: bool,
+    ) -> Option<OffsetDateTime> {
+        self.last_of(just_now, |proven| proven.counts_for(organization))
+    }
+
+    fn last_of(&self, just_now: bool, counts: impl Fn(Proven) -> bool) -> Option<OffsetDateTime> {
+        let proofs = self.proofs.iter().filter(|proof| counts(proof.proven));
+        let shown = proofs.filter(|proof| !just_now || proof.proven.is_own() || proof.is_anew);
+        shown.map(|proof| proof.at).max()
     }
 }
 
@@ -351,6 +379,9 @@ pub struct ProofRow {
     /// The same as far as an organization is concerned that saw them in its apps meanwhile, at most one
     /// for each: see [`SeenRow`].
     pub idle_by: Vec<(OrganizationId, Duration)>,
+    /// Of an outside login: its server was asked to sign them in anew, and said that it did. **For an app that asks
+    /// for a new sign-in, and for nothing of Hallkeep's own:** there whoever runs that server would be believed.
+    pub is_anew: bool,
 }
 
 /// A sign-in to an app as it is stored. It outlasts the session it was made in, whose proofs go when
@@ -549,8 +580,8 @@ impl SessionRow {
     }
 
     /// Whether what the person proved by means of their own is enough for each of these rules, and
-    /// since when. An organization that takes nothing but its own outside login is not asked, since
-    /// no means of theirs opens it. When none is left, the usual rules are. The usual also stands in
+    /// since when. One that takes nothing but its own outside login asks for the usual, as for whoever
+    /// belongs nowhere: with these they connect what opens it. The usual also stands in
     /// for a single rule that nobody can meet, or one organization's mistake would keep a person from
     /// taking a stolen passkey away.
     ///
@@ -628,6 +659,7 @@ impl SessionRow {
                 at: proof.at,
                 idle: proof.idle.max(idle),
                 idle_by: idle_by(proof),
+                is_anew: proof.is_anew,
             })
             .collect();
         proofs.push(new);
@@ -750,6 +782,7 @@ impl ProofRow {
             at: now,
             idle: Duration::ZERO,
             idle_by: Vec::new(),
+            is_anew: false,
         }
     }
 
@@ -845,6 +878,8 @@ mod tests {
     fn rules_take_the_same_again_only_while_it_is_enough() {
         let (here, elsewhere) = (OrganizationId::new(), OrganizationId::new());
         let outside = |of| Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(of)));
+        let taken = crate::OutsideLogin::only(elsewhere).taken(crate::KnownServer::Google, here);
+        let taken = Proven::SignIn(SignedInBy::OutsideLogin(taken));
         let method = |methods: &[Method]| Err(Missing::Method(methods.iter().copied().collect()));
         let (passkey, password) = (Method::Passkey, Method::Password);
         for (methods, second_step, proven, taken) in [
@@ -859,6 +894,13 @@ mod tests {
                 &[Method::OutsideLogin],
                 true,
                 &[outside(elsewhere)],
+                method(&[Method::OutsideLogin]),
+            ),
+            // An app's login is not the organization's own, though it counts for the same organization.
+            (
+                &[Method::OutsideLogin],
+                true,
+                &[taken],
                 method(&[Method::OutsideLogin]),
             ),
         ] {
@@ -1374,7 +1416,13 @@ mod tests {
                 vec![only_outside()],
                 Some(Missing::SecondStep),
             ),
-            (vec![PASSWORD], vec![only_outside(), alone()], None),
+            // They stay beside another organization's rules.
+            (
+                vec![PASSWORD],
+                vec![only_outside(), alone()],
+                Some(Missing::SecondStep),
+            ),
+            (vec![PASSWORD, TOTP], vec![only_outside(), alone()], None),
             (vec![PASSKEY], vec![only_outside()], None),
             // A rule that nobody can meet keeps nobody from their own means: the usual stands in.
             (vec![PASSKEY], vec![no_method()], None),

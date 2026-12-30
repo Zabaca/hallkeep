@@ -4,12 +4,13 @@
 // - every address names the organization, and the session is asked for at that one (`at` below);
 // - everything that is kept is kept by the organization (notes.ts);
 // - the role is looked at where something is done, and not only where the button is drawn;
-// - whoever writes notes can invite a colleague to read them (invite.ts).
+// - whoever writes notes can invite a colleague to read them (invite.ts);
+// - whoever is new signs up from the first page, and starts with an organization of their own.
 
 import { createHallkeep, HallkeepError, memoryStore } from "@hallkeep/js";
 import { invite } from "./invite.ts";
 import * as notes from "./notes.ts";
-import { board, front, page, search, told } from "./pages.ts";
+import { board, front, mayNot, page, search, told } from "./pages.ts";
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -59,6 +60,9 @@ async function at(organization: string, rest: string[], request: Request): Promi
     colleagues: `/o/${organization}/colleagues`,
     // Their own pages at Hallkeep. Notes does not know who is an admin there: Hallkeep asks who comes.
     admins: `${issuer}/console/${organization}/people`,
+    roles: `${issuer}/console/${organization}/apps`,
+    // By way of Hallkeep, which asks nothing of whoever is signed in, and says which roles they have now.
+    again: hallkeep.signInPath(`/o/${organization}/notes`, { organization }),
     change: hallkeep.switchPath,
     signOut: hallkeep.signOutPath,
   };
@@ -67,7 +71,8 @@ async function at(organization: string, rest: string[], request: Request): Promi
   // Whoever changed over to another organization in another tab gets an error here, which `app` below
   // answers with a page. So nothing after this line is ever about another customer than the address says.
   const session = await hallkeep.session(request, { organization });
-  const signIn = () => go(hallkeep.signInPath(paths.notes, { organization }));
+  const signIn = () => go(paths.again);
+  const readsOnly = () => show("Not yours to do", mayNot(paths), 403);
   if (!session) return signIn();
 
   if (does === "GET search") return show("Search", search(hallkeep.forBrowser(session), notes.list(session.organization.id), paths.notes));
@@ -83,7 +88,7 @@ async function at(organization: string, rest: string[], request: Request): Promi
 
   if (does === "GET notes") return shown();
   if (request.method !== "POST" || !isFromHere(request)) return nothing(paths.notes);
-  if (!session.hasRole("editor")) return mayNot(paths.notes);
+  if (!session.hasRole("editor")) return readsOnly();
 
   /** What was typed in the field of a form. Undefined when it is no form, or a file. */
   const typedIn = async (field: string) => {
@@ -107,7 +112,7 @@ async function at(organization: string, rest: string[], request: Request): Promi
   if (address === undefined) return unread();
   const now = await hallkeep.refresh(request, { organization });
   if (!now) return signIn();
-  if (!now.hasRole("editor")) return mayNot(paths.notes);
+  if (!now.hasRole("editor")) return readsOnly();
   if (does === "POST notes/:note/remove") {
     return notes.remove(here, rest[1] ?? "") ? go(paths.notes) : nothing(paths.notes);
   }
@@ -119,8 +124,6 @@ async function at(organization: string, rest: string[], request: Request): Promi
 }
 
 const nothing = (back: string) => show("Not here", told("There is nothing here", "The note was removed, or the address is wrong.", back), 404);
-const mayNot = (back: string) =>
-  show("Not yours to do", told("You read the notes here", "Writing and removing them, and inviting somebody, takes the role Editor. An admin of your organization can give it to you. Nothing was changed.", back), 403);
 
 /**
  * Notes' own API, for other programs of whoever makes Notes. It is given the access token of a sign-in and
@@ -167,7 +170,9 @@ export async function app(request: Request): Promise<Response> {
 
     const session = await hallkeep.session(request);
     if (session) return go(`/o/${session.organization.id}/notes`);
-    return show("Notes", front(hallkeep.signInPath("/")));
+    // Signing up names no organization, since whoever is new gets one of their own. They come back signed in
+    // to it, like everybody else, and Notes makes nothing beforehand.
+    return show("Notes", front(hallkeep.signInPath("/"), hallkeep.signUpPath("/")));
   } catch (error) {
     if (error instanceof HallkeepError) return isApi ? error.response() : hallkeep.problem(error, request);
     throw error;

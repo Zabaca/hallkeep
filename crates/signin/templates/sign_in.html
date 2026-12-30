@@ -12,7 +12,8 @@
 {# A frame that runs no script would show what is said to a browser without one. #}{% if !preview %}{% include "trouble.html" %}{% endif %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
-{% endif %}{% include "outside_buttons.html" %}{% if takes_own %}<p class="other">Have you nothing of your own yet? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">See how you get a passkey</a>.</p>
+{% endif %}{% include "outside_buttons.html" %}{% for one in &without_time %}<p class="other">{{ one.title }}{% if one.for_customers.is_none() %}, the login of {{ one.place }},{% endif %} does not say when you signed in there, so it does not count for a new sign-in. {% if one.for_customers.is_some() %}Sign in by something of your own.{% else %}If you have nothing else, ask an admin of {{ one.place }}.{% endif %}</p>
+{% endfor %}{% if takes_own %}<p class="other">Have you nothing of your own yet? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">See how you get a passkey</a>.</p>
 {% endif %}{% if self.is_for_a_passkey() %}<p class="other">Lost your passkey? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a></p>
 {% endif %}{% if takes_new %}{% if let Some(app) = app %}<p class="other">New to {{ app }}? <a href="{{ frame.issuer }}{{ asked.at("/sign-up") }}">Sign up</a></p>
 {% endif %}{% endif %}<details class="other">

@@ -3,6 +3,7 @@ import { inUnits, notUsual, type Rules, USUAL } from "./usual.ts";
 
 const rules = (more: Partial<Rules> = {}): Rules => ({
   methods: [...USUAL.methods],
+  owners_with_passkey: [],
   second_step: true,
   idle_minutes: USUAL.idle_minutes,
   longest_hours: USUAL.longest_hours,

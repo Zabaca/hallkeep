@@ -16,6 +16,10 @@ export const askedOf = ({ answer, had_by, step }: Pick<Waiting, "answer" | "had_
   return answer satisfies Asked;
 };
 
+/** They have yet to show that their address is theirs. It is no question to anybody, and the API does not count it. */
+export const isNotTold = ({ step }: Pick<Waiting, "step">): boolean =>
+  step?.why?.code === "not_told";
+
 export const questionOf = (one: Waiting, app: string): string =>
   words.ask[askedOf(one) ?? "none"](one.person.name, app, one.had_by?.name ?? "");
 

@@ -407,6 +407,13 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             Decision::Granted(granted) if !request.takes(granted.auth_time(), is_back) => {
                 self.sign_in(headers, turn, someone).await
             }
+            Decision::Granted(granted)
+                if !session
+                    .last_shown_to(granted.place().organization, request.again)
+                    .is_some_and(|at| request.takes(at, is_back)) =>
+            {
+                self.sign_in(headers, turn, someone).await
+            }
             Decision::Granted(granted) => {
                 let by = CameAs {
                     person,
@@ -718,7 +725,13 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     ) -> Result<Response, PageProblem> {
         let through = through.map(|id| format!("&through={id}"));
         let through = through.unwrap_or_default();
-        let to = |request| format!("{}{path}?request={request}{through}", turn.issuer);
+        // The sign-in page has to have an outside login's server say when, or its word does not count.
+        let again = if path == "/sign-in" && turn.request.again {
+            "&again=1"
+        } else {
+            ""
+        };
+        let to = |request| format!("{}{path}?request={request}{through}{again}", turn.issuer);
         if let Some(returned) = turn.returned {
             return Ok(redirect(&to(returned.request))?);
         }

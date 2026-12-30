@@ -9,8 +9,7 @@ export const words = {
   email_code: "A code by mail",
   emailNote: "Whoever reads their mail gets in.",
   outside_login: "Another login",
-  outsideNote:
-    "It counts while an outside login is on. An owner turns one on under Outside logins.",
+  outsideNote: "While one is on. See Outside logins.",
   outside_login_of_app: "The app's login at Google or GitHub",
   ofAppNote:
     "Set up by whoever makes the app. Each person connects their own account. It never takes the place of a second step.",

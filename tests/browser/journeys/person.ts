@@ -92,10 +92,13 @@ export class Person {
   async press(target: Locator) {
     if (this.hand === "keyboard") {
       await this.reach(target);
+      // As a click waits by itself: in a list that has just changed, no button takes a press for a moment.
+      await expect(target).toBeEnabled();
       await this.page.keyboard.press("Enter");
       return this.after("Enter");
     }
     await expect(target).toBeVisible();
+    await expect(target).toBeEnabled();
     if (this.hand === "enter") await target.press("Enter");
     else await target.click();
   }

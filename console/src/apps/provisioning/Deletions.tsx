@@ -29,8 +29,8 @@ export const Deletions = ({
   is: Provisioning;
   last: Preview;
   look: Read<Look>;
-  /** Whether the dialog was open when what it asked about was no more what would be deleted. */
-  setGone: (isGone: boolean) => void;
+  /** What is said when the dialog was open and what it asked about was no more what would be deleted. */
+  setGone: (said: string | undefined) => void;
 }) => {
   const api = useApi();
   const say = words.deletions;
@@ -43,7 +43,7 @@ export const Deletions = ({
   if (outdated === last.id) return <p role="status">{say.old}</p>;
   if (many === 0 || isOver || is.state !== "on") return null;
   const agree = async () => {
-    setGone(false);
+    setGone(undefined);
     const at = { app: is.app.id, preview: last.id };
     const path = "/apps/{app}/provisioning/preview/{preview}/yes";
     try {
@@ -73,7 +73,13 @@ export const Deletions = ({
       )}
       <div className="buttons">
         {/* By its preview: with another one it goes, or a yes would be to accounts that nobody has read there. */}
-        <Ask key={last.id} app={is.app} last={last} agree={agree} onGone={() => setGone(true)} />
+        <Ask
+          key={last.id}
+          app={is.app}
+          last={last}
+          agree={agree}
+          onGone={(isUnsure) => setGone(isUnsure ? say.unsure : say.gone)}
+        />
       </div>
     </>
   );
@@ -88,7 +94,7 @@ const Ask = ({
   app: Provisioning["app"];
   last: Preview;
   agree: () => Promise<void>;
-  onGone: () => void;
+  onGone: (isUnsure: boolean) => void;
 }) => {
   const say = words.deletions;
   const many = last.counts.delete;

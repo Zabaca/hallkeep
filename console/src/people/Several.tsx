@@ -16,7 +16,7 @@ import { ProblemError } from "../lib/problem.ts";
 import { useSettled } from "../lib/use-settled.ts";
 import { More } from "../log/Happened.tsx";
 import { type Departure, keepOnly } from "./departure.ts";
-import { endingOf, filesOf, momentOf } from "./ending.ts";
+import { endingOf, filesOf, leavesByHand, momentOf } from "./ending.ts";
 import { words as leaving } from "./Leaving.words.ts";
 import { unreadOf } from "./Left.words.ts";
 import { moment } from "./moment.ts";
@@ -266,6 +266,7 @@ const What = ({
     ...new Set(all.flatMap((one) => filesOf(one.report, inEffect))),
   ];
   const unknown = [...new Set(all.flatMap((one) => one.report.files_unknown))];
+  const byHand = all.some((one) => leavesByHand(one.report));
   const title =
     able.length === 1 ? words.endsOne(able[0]?.person.name ?? "") : words.ends(able.length);
 
@@ -337,13 +338,18 @@ const What = ({
         })}
       </Lines>
       <p className="soft">{later ? leaving.them.today : leaving.them.once.stays}</p>
-      <Section title={leaving.them.hand.title}>
-        <p>{leaving.them.hand.accounts}</p>
-        {agents.length > 0 && <p>{leaving.them.hand.keys(shared.list(agents))}</p>}
-        {files(true).length > 0 && <p>{leaving.them.hand.files(shared.list(files(true)))}</p>}
-        {files(false).length > 0 && <p>{leaving.them.hand.planned(shared.list(files(false)))}</p>}
-        {unknown.length > 0 && <p>{leaving.them.hand.unknown(shared.list(unknown))}</p>}
-      </Section>
+      {(byHand ||
+        agents.length > 0 ||
+        files(true).length + files(false).length > 0 ||
+        unknown.length > 0) && (
+        <Section title={leaving.them.hand.title}>
+          {byHand && <p>{leaving.them.hand.accounts}</p>}
+          {agents.length > 0 && <p>{leaving.them.hand.keys(shared.list(agents))}</p>}
+          {files(true).length > 0 && <p>{leaving.them.hand.files(shared.list(files(true)))}</p>}
+          {files(false).length > 0 && <p>{leaving.them.hand.planned(shared.list(files(false)))}</p>}
+          {unknown.length > 0 && <p>{leaving.them.hand.unknown(shared.list(unknown))}</p>}
+        </Section>
+      )}
       <div className="waiting ask">
         <h2>{later ? words.askOn(able.length) : words.askNow(able.length)}</h2>
         {later ? (

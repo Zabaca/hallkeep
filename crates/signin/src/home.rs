@@ -396,6 +396,7 @@ pub async fn no_access<S: Storage>(
                 let (request, session) = (Some(&request), Some(&session));
                 app.outside_ways(&here, &asked, request, session, wanted_by)
                     .await?
+                    .lead
             } else {
                 Vec::new()
             }

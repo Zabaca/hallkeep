@@ -135,6 +135,8 @@ for (const then of ["answer", "lose"] as const) {
     for (const { asked, yes } of questions) {
       await page.getByRole("button", { name: asked }).click();
       await expect(dialog).toContainText("is still reading who can sign in to Wiki");
+      // Longer than any yes takes no press at first.
+      await page.waitForTimeout(800);
       await expect(dialog.getByRole("button", { name: yes })).toHaveAttribute(
         "aria-disabled",
         "true",

@@ -7,10 +7,11 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
-import { type Problem, ProblemError } from "../lib/problem.ts";
+import { mayBeDone, type Problem, ProblemError, toProblem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
+import { MeantButton } from "./MeantButton.tsx";
 import { ProblemView } from "./ProblemView.tsx";
 import "./Confirm.css";
 
@@ -57,17 +58,34 @@ export const Confirm = ({
   unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
   /** Not where nothing goes, and it only cannot be taken back or reaches further than it seems. */
   isLoss?: boolean;
-  /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
-  onGone?: () => void;
+  /**
+   * The page took it away while it was open and no yes had come through. Whoever read it is told so there. `isUnsure` when
+   * a yes was given and no answer came to it: then it may have been done all the same.
+   */
+  onGone?: (isUnsure: boolean) => void;
 }) => {
   const [open, setOpen] = useState(false);
   const [refused, setRefused] = useState(false);
   const [known, setKnown] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const asked = useRef<HTMLElement>(null);
+  const unsure = useRef(false);
+  const isAway = useRef(false);
+  const gone = useRef<() => void>(undefined);
+  const tell = () => onGone?.(unsure.current);
+  gone.current = open && !busy ? tell : undefined;
+  useEffect(() => {
+    isAway.current = false;
+    return () => {
+      isAway.current = true;
+      gone.current?.();
+    };
+  }, []);
   const turn = (next: boolean) => {
     clear();
     setRefused(false);
     setKnown(false);
+    unsure.current = false;
     setOpen(next);
   };
   const act = async () => {
@@ -75,12 +93,12 @@ export const Confirm = ({
       await yes.action(known);
     } catch (thrown) {
       if (thrown instanceof ProblemError && thrown.problem.code === unless?.code) setRefused(true);
+      unsure.current ||= mayBeDone(toProblem(thrown));
+      // It went while the yes was on its way, so the problem has no other place.
+      if (isAway.current) tell();
       throw thrown;
     }
   };
-  const gone = useRef<() => void>(undefined);
-  gone.current = open && !busy ? onGone : undefined;
-  useEffect(() => () => gone.current?.(), []);
   return (
     <DialogTrigger
       isOpen={open}
@@ -96,7 +114,7 @@ export const Confirm = ({
       </AriaButton>
       <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <Modal className="modal">
-          <Dialog role="alertdialog" className="dialog">
+          <Dialog ref={asked} role="alertdialog" className="dialog">
             <Heading slot="title">{title}</Heading>
             <p>{isLoss ? words.lost : words.comes}</p>
             <ul className="lost">
@@ -122,7 +140,8 @@ export const Confirm = ({
               </label>
             )}
             <div className="buttons">
-              <Button
+              <MeantButton
+                seen={asked}
                 tone="danger"
                 busy={busy}
                 aria-disabled={waits || (refused && !known)}
@@ -132,7 +151,7 @@ export const Confirm = ({
                 }}
               >
                 {yes.label}
-              </Button>
+              </MeantButton>
               <Button tone="main" autoFocus aria-disabled={busy} onClick={() => turn(false)}>
                 {no}
               </Button>
