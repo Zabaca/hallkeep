@@ -173,6 +173,9 @@ pub enum Waits {
     Refused(Undone),
     /// It could not be done for a day.
     GivenUp(Undone),
+    /// They show that their address is theirs. Until then the app may not be told of them, and nothing is asked of it.
+    /// The step is what stood here before, so that the account in it is not forgotten.
+    NotTold { step: Option<Step> },
     /// Nothing: a person has said yes to this step. It counts until then, in seconds since 1970, and for as long as
     /// the step is still the one to do ([`App::is_agreed`](crate::App)).
     Agreed { step: Step, until: i64 },
@@ -186,6 +189,9 @@ pub struct Undone {
     /// it is not forgotten.
     #[serde(default)]
     pub step: Option<Step>,
+    /// Somebody has had it tried again. Then whatever takes a yes is asked anew, so that it can be answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl From<Fault> for Undone {
@@ -193,6 +199,7 @@ impl From<Fault> for Undone {
         Self {
             why: fault.to_string(),
             step: None,
+            again: false,
         }
     }
 }
@@ -203,6 +210,7 @@ impl Waits {
         match self {
             Self::Step(step) | Self::Agreed { step, .. } => Some(step),
             Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref(),
+            Self::NotTold { step } => step.as_ref(),
             Self::MayBeThere(_) => None,
         }
     }
@@ -231,7 +239,9 @@ impl Waits {
     pub fn is_for_a_person(&self) -> bool {
         match self {
             Self::Step(_) | Self::MayBeThere(_) | Self::Agreed { .. } => true,
-            Self::Refused(undone) | Self::GivenUp(undone) => undone.step.as_ref().is_some_and(
+            Self::Refused(Undone { step, .. })
+            | Self::GivenUp(Undone { step, .. })
+            | Self::NotTold { step } => step.as_ref().is_some_and(
                 |step| matches!(step, Step::Close { how, .. } if *how == Closing::Delete),
             ),
         }

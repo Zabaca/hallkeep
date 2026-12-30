@@ -6,15 +6,18 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hallkeep_core::{Mention, OutsideLoginId, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{
+    Decision, Mention, Method, Organizations, OutsideLoginId, PendingRequest, Proven, RequestId,
+    RulesChange, SessionId, Sessions, SignedInBy, Visitor, Waiting, decide_access, decide_inside,
+};
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_store::testing::end_membership;
 use time::{Duration, OffsetDateTime};
 use tokio::task::JoinSet;
 
 use crate::outside_coming::{
-    comes as comes_by_openid, connects, location, noted, on, press, session_of, stranger, unknown,
-    way, who,
+    comes as comes_by_openid, connects, location, noted, on, on_the_way, press, session_of,
+    stranger, unknown, way, who,
 };
 use crate::outside_new::{invited, joins};
 use crate::outside_saml_try::{ELSEWHERE, OVER, Saml, Says, form, key};
@@ -425,6 +428,184 @@ async fn a_sign_in_by_saml_leads_on_to_the_app_and_can_ask_for_another_account()
     // Two that speak in another way each are beside each other.
     on(all, all.login.id).await;
     location(&connects(all, &member, "theirs").await);
+}
+
+/// Refusal R60: an app asks for a new sign-in. The other server is asked for one with `ForceAuthn`, and it counts from when
+/// it says that they signed in there, between setting off and coming back. One that signed them in before they set off
+/// lets nobody in, since not every server heeds it.
+#[tokio::test]
+async fn a_new_sign_in_by_saml_is_one_only_from_when_they_signed_in_there() {
+    let saml = start().await;
+    let all = &saml.all;
+    let member = all.signed_in(all.fixture.a.member.session).await;
+    let came = comes(&saml, &member).await;
+    let (at, page) = unknown(all, &member, &came).await;
+    location(&press(all, &member, &at, &page.body, "connect").await);
+    let database = &all.fixture.database;
+    let forget = "DELETE FROM session_proofs WHERE method = 'outside_login'";
+    let pause = async |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    let seconds = |at: OffsetDateTime| at.unix_timestamp_nanos() as f64 / 1e9;
+    let kept = "SELECT coalesce(string_agg(concat_ws(' ', is_anew, extract(epoch FROM proven_at)), ';'), 'none')
+        FROM session_proofs WHERE method = 'outside_login'";
+    let page = |request: &str| format!("/sign-in?request={request}&again=1");
+    let asks = async |browser: &Browser| {
+        let request = on_the_way(all, browser).await;
+        let link = format!("{}?request={request}&again=1", way(saml.login.id));
+        let off = all.asks(browser, &link, None).await;
+        let (asked, to_them) = saml.request_in(location(&off));
+        assert!(to_them.contains("ForceAuthn=\"true\""), "{to_them}");
+        (request, asked)
+    };
+
+    // Their clock is right, 40 s behind and 40 s ahead.
+    for off in [0, -40, 40] {
+        database.run(forget).await;
+        let browser = stranger();
+        let (first, asked) = asks(&browser).await;
+        let asked_at = first.parse::<RequestId>().unwrap().made_at();
+        pause(1100).await;
+        let there = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
+        let says = Says {
+            signed_in: Some(there + Duration::seconds(off)),
+            ..saml.says(&asked)
+        };
+        let to = saml.posted(&says).await;
+        pause(50).await;
+        let second = on_the_way(all, &browser).await;
+        pause(50).await;
+        let came = all.asks(&browser, &to, None).await;
+        let back = OffsetDateTime::now_utc();
+
+        let proof = database.value(kept).await;
+        let (is_anew, at) = proof.split_once(' ').unwrap();
+        let at: f64 = at.parse().unwrap();
+        assert_eq!(is_anew, "t", "{off}");
+        assert!(
+            at >= seconds(asked_at) && at <= seconds(back),
+            "{off}: {at}"
+        );
+        if off == 0 {
+            assert_eq!(at, seconds(there));
+        }
+        let browser = Browser {
+            session: session_of(&came),
+            ..browser
+        };
+        for (request, is_done) in [(&first, true), (&second, off > 0)] {
+            let page = all.asks(&browser, &page(request), None).await.body;
+            assert_eq!(
+                !page.contains(&way(saml.login.id)),
+                is_done,
+                "{off}: {page}"
+            );
+        }
+    }
+
+    // It signed them in before they set off, whoever the account is.
+    database.run(forget).await;
+    for (off, name) in [
+        (-75, "Robin-0042"),
+        (-3600, "Robin-0042"),
+        (-75, "Kim-0007"),
+    ] {
+        let browser = stranger();
+        let (_, asked) = asks(&browser).await;
+        let honest = saml.says(&asked);
+        let says = Says {
+            signed_in: Some(OffsetDateTime::now_utc() + Duration::seconds(off)),
+            name: honest.name.replace("Robin-0042", name),
+            ..honest
+        };
+        let to = saml.posted(&says).await;
+        let came = all.asks(&browser, &to, None).await;
+        assert!(
+            came.body.contains("did not sign you in anew"),
+            "{off} {name}: {}",
+            came.body
+        );
+        assert_eq!(session_of(&came), None, "{off} {name}");
+        assert_eq!(database.value(kept).await, "none", "{off} {name}");
+    }
+
+    // Where nobody asks for a new one, such an answer signs in as it ever did, and is no new sign-in.
+    let browser = stranger();
+    let asked = leaves(&saml, &browser).await;
+    let says = Says {
+        signed_in: Some(OffsetDateTime::now_utc() - Duration::hours(1)),
+        ..saml.says(&asked)
+    };
+    let before = OffsetDateTime::now_utc();
+    let to = saml.posted(&says).await;
+    let came = all.asks(&browser, &to, None).await;
+    assert_ne!(session_of(&came), None, "{}", came.body);
+    let proof = database.value(kept).await;
+    let (is_anew, at) = proof.split_once(' ').unwrap();
+    assert_eq!(is_anew, "f");
+    assert!(at.parse::<f64>().unwrap() >= seconds(before), "{at}");
+}
+
+/// Refusals R19 and R60: a login that speaks SAML is one of the organization's own like any other. An owner who came by it
+/// a moment ago has everybody come through it, and from then on it opens what a passkey does not.
+#[tokio::test]
+async fn everybody_can_be_made_to_come_through_a_login_by_saml() {
+    let saml = start().await;
+    let all = &saml.all;
+    let (store, a) = (&all.fixture.store, &all.fixture.a);
+    let database = &all.fixture.database;
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{1}', '{2}');
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}}'
+            WHERE id = '{0}'",
+        a.organization, a.admin.membership, a.roles.owner
+    );
+    database.run(owner).await;
+    let admin = all.signed_in(a.admin.session).await;
+    let came = comes(&saml, &admin).await;
+    let (at, page) = unknown(all, &admin, &came).await;
+    location(&press(all, &admin, &at, &page.body, "connect").await);
+
+    let person = a.admin.person;
+    let now = OffsetDateTime::now_utc;
+    let inside = async |session| {
+        let by = decide_inside(store, person, a.organization, session, now()).await;
+        by.unwrap().unwrap()
+    };
+    let alone = RulesChange {
+        methods: Some([Method::OutsideLogin].into()),
+        owners_with_passkey: Some([a.admin.membership].into()),
+        ..RulesChange::default()
+    };
+    let passkey = SignedInBy::Passkey;
+    let begun = store.start_session(person, passkey, [91; 32], now()).await;
+    let by = inside(begun.unwrap().unwrap()).await;
+    let refused = store.change_rules(&by, None, &alone, now()).await;
+    let refused = format!("{:?}", refused.unwrap_err());
+    assert!(refused.contains("ComeByItFirst"), "{refused}");
+
+    let came = comes(&saml, &stranger()).await;
+    let is = person.as_uuid().to_string();
+    assert_eq!(who(all, &came).await, Some(is));
+    let by_saml = "SELECT s.id FROM sessions s JOIN session_proofs p ON p.session_id = s.id
+        WHERE p.method = 'outside_login' ORDER BY s.created_at DESC LIMIT 1";
+    let session = SessionId::from_uuid(database.value(by_saml).await.parse().unwrap());
+    let more = Proven::SignIn(passkey);
+    let both = store.step_up(person, session, more, [92; 32], now()).await;
+    let by = inside(both.unwrap().unwrap()).await;
+    let is = store.change_rules(&by, None, &alone, now()).await;
+    assert!(is.unwrap().rules.take_only_outside());
+
+    let member = a.member.person;
+    let begun = store.start_session(member, passkey, [93; 32], now()).await;
+    let opens = async |person, session| {
+        let through = Some(a.organization);
+        let opens = decide_access(store, person, a.app, through, session, now()).await;
+        matches!(opens.unwrap(), Decision::Granted(_))
+    };
+    assert!(!opens(member, begun.unwrap().unwrap()).await);
+    let came = comes(&saml, &stranger()).await;
+    assert!(session_of(&came).is_some());
+    let session = SessionId::from_uuid(database.value(by_saml).await.parse().unwrap());
+    assert!(opens(person, session).await);
 }
 
 /// Refusal R53: nobody comes in to an organization that has ended, not either whoever is on the way.

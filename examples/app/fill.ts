@@ -53,8 +53,8 @@ class Owner {
     return this;
   }
 
-  change(path: string, body: Json) {
-    return this.browser.tell(`${this.api}${path}`, body);
+  change(path: string, body: Json, method = "POST") {
+    return this.browser.tell(`${this.api}${path}`, body, method);
   }
 
   async look(path: string): Promise<Json> {
@@ -78,6 +78,15 @@ const app = await robin.change("/apps", {
   },
 });
 await robin.change("/apps/notes/roles", { name: "editor", title: "Editor" });
+
+// Whoever is new can sign up, and starts with an organization of their own. `keeps_apart` is Robin's word that
+// Notes keeps its customers apart by `organization`: Hallkeep cannot see it, and refuses without. The terms are
+// what they agree to on the way, which is written down: Hallkeep takes an address with https only, so this one is
+// made up. Signing up shows that an address is theirs by a letter.
+if (mail) {
+  await robin.change("/apps/notes/look", { terms_address: "https://example.com/terms" }, "PATCH");
+  await robin.change("/apps/notes/sign-up", { own: true, keeps_apart: true });
+}
 
 const addressOf = (person: string) => `${person.split(" ")[0]?.toLowerCase()}@example.com`;
 

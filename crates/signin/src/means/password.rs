@@ -226,7 +226,8 @@ pub async fn set<S: Storage>(
     let version = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
     // Whoever set it knows it.
     let (by, now) = (SignedInBy::Password, OffsetDateTime::now_utc());
-    let shown = here.shown(&app, person, by, None, version, now);
+    let by = JustShown::new(by, version);
+    let shown = here.shown(&app, person, by, None, now);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
     to.answer_with(&app, &here, cookie).await

@@ -197,16 +197,87 @@ pub struct AppLeft {
     /// Anybody may sign up to it, so whoever left can come into it as somebody new. It is looked up each time.
     #[serde(skip)]
     pub open_sign_up: bool,
+    /// Their account there, where Hallkeep looks after the accounts in the app. It is looked up each time, and none
+    /// of somebody who is back.
+    #[serde(skip)]
+    pub account: Option<AccountNow>,
+    /// How many accounts were theirs there as they left, where it was more than one. That is kept: what is done
+    /// about them afterwards says it no more.
+    #[serde(default)]
+    pub accounts_then: u32,
+}
+
+/// What has become of somebody's account in an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountNow {
+    pub state: AccountState,
+    /// When the app was read that showed the account closed, or gone.
+    pub at: Option<OffsetDateTime>,
+    /// What waits with it, as it is kept, which holds what the app says. None for whoever is not told that.
+    pub waits: Option<String>,
+    /// It is turned off and was not deleted, though the app deletes.
+    pub is_only_off: bool,
+    /// The app keeps no id of ours, so a second account there with their address is not seen.
+    pub keeps_no_id: bool,
+    /// Nothing more is asked of the app until somebody changes how it is connected.
+    pub is_stopped: bool,
+    /// Hallkeep knew of an account of theirs there before the app was connected anew or no more.
+    pub was_looked_after: bool,
+    /// The app's own ids, where a person is asked which of several accounts is theirs. It is what the app says, and
+    /// is shown as that is.
+    pub ids: Vec<String>,
+    /// The address of an account that was to be made, where nobody heard whether it was.
+    pub sought: Option<String>,
+    /// Of somebody who has not left yet: Hallkeep will ask before it turns the account off, since nobody has said that
+    /// nobody outside the organization uses the workspace at the app.
+    pub asks_first: bool,
+}
+
+/// It says done only where the app has shown it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountState {
+    /// Nothing is done in the app by Hallkeep.
+    ByHand,
+    Closed,
+    /// Hallkeep has yet to do it, or tries again.
+    BeingClosed,
+    /// Somebody can say yes to closing or deleting it.
+    Waits,
+    /// Look in the app.
+    NotSure,
+    NoneKnown,
+    /// They have the app without this organization.
+    Stays,
 }
 
 impl AppLeft {
     /// Whether it may still hold an account of theirs that somebody has to look at: they used it, or could have
     /// for all that is known (`blind`: which apps they opened could not be read). Whoever keeps it as a customer
     /// keeps their account there.
+    ///
+    /// Where Hallkeep looks after the accounts, it says so itself: one that it has closed, or closes, or asks
+    /// about, is nothing to do by hand.
     pub fn needs_a_person(&self, blind: bool) -> bool {
         let used =
             blind || self.last_opened_at.is_some() || !matches!(self.sign_ins, SignInsLeft::None);
-        used && !self.is_customer
+        match self.account_state() {
+            AccountState::Stays | AccountState::BeingClosed | AccountState::Waits => false,
+            AccountState::Closed => {
+                self.accounts_then > 1 || self.account.as_ref().is_some_and(|one| one.keeps_no_id)
+            }
+            AccountState::NotSure => true,
+            AccountState::NoneKnown | AccountState::ByHand => used,
+        }
+    }
+
+    /// Whoever keeps the app as a customer keeps their account there, as with any other way that they have the app
+    /// without this organization.
+    pub fn account_state(&self) -> AccountState {
+        if self.is_customer {
+            return AccountState::Stays;
+        }
+        let account = self.account.as_ref();
+        account.map_or(AccountState::ByHand, |one| one.state)
     }
 }
 
@@ -262,10 +333,12 @@ pub enum Part {
     Files,
     /// Which apps they keep as a customer of them.
     Customers,
+    /// What has become of their accounts in apps.
+    Accounts,
 }
 
 impl Part {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AppsOpened,
         Self::Access,
         Self::SignIns,
@@ -274,6 +347,7 @@ impl Part {
         Self::Invitations,
         Self::Files,
         Self::Customers,
+        Self::Accounts,
     ];
 }
 
@@ -396,6 +470,8 @@ mod tests {
             has_front_check: Some(false),
             is_customer: false,
             open_sign_up: false,
+            account: None,
+            accounts_then: 0,
         };
         assert!(!app.needs_a_person(false));
         // Where nobody can say whether they used it, somebody has to look.

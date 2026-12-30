@@ -6,6 +6,9 @@ import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useSaving } from "../save/use-saving.ts";
 import { Effect } from "./Effect.tsx";
+import { OnlyOutside } from "./OnlyOutside.tsx";
+import { words as only } from "./OnlyOutside.words.ts";
+import { onlyOutside } from "./only-outside.ts";
 import { words as text } from "./SignIn.words.ts";
 import { ways } from "./summaries.ts";
 import { useFileWord } from "./use-file-word.ts";
@@ -47,6 +50,11 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
         return file.heard(await api.patch("/rules", {}, body, { version }));
       } catch (thrown) {
         setRefused(JSON.stringify(body));
+        // The API names a field that this form does not have: it is said where it is done.
+        if (thrown instanceof ProblemError && thrown.problem.code.startsWith("only_outside_")) {
+          const said = { ...thrown.problem, detail: only.useBelow, fix: undefined };
+          throw new ProblemError({ ...said, field: "methods" });
+        }
         // Said at what was changed: a refusal about who would be shut out names no field.
         if (thrown instanceof ProblemError && thrown.problem.field === undefined) {
           const field = changes.methods === undefined ? "second_step" : "methods";
@@ -65,6 +73,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
     ...(sameWays(chosen, rules.methods) ? {} : { methods: chosen }),
     ...(second.value === rules.second_step ? {} : { second_step: second.value }),
   };
+  // Left alone, another login takes owners to be named, which is done further down.
+  const toOnly = onlyOutside(chosen) && !onlyOutside(rules.methods);
   const sentences = ({ methods, second_step }: typeof asked) => {
     const removed = rules.methods.filter((one) => methods !== undefined && !methods.includes(one));
     const added = (methods ?? []).filter((one) => !rules.methods.includes(one));
@@ -123,14 +133,16 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
             options={[{ id: "on", label: text.second, note: text.secondNote }]}
           />
         </div>
+        {toOnly && <p role="status">{only.useBelow}</p>}
         <Effect
-          change={saving.unsaved && Object.keys(asked).length > 0 ? asked : undefined}
+          change={saving.unsaved && !toOnly && Object.keys(asked).length > 0 ? asked : undefined}
           version={read.version}
           refused={refused}
           sentences={sentences}
         />
       </SavingForm>
       {file.word !== undefined && <p role="status">{file.word}</p>}
+      {rules.methods.includes("outside_login") && <OnlyOutside rules={rules} read={read} />}
     </>
   );
 };

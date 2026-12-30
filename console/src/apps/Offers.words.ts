@@ -30,5 +30,7 @@ export const words = {
       `${quoted(app)} was refused. ${quoted(owner)} can offer you nothing more for a day.`,
     gone: (owner: string, app: string) =>
       `The offer of ${quoted(app)} by ${quoted(owner)} is not there any more: somebody answered it or took it back meanwhile. You refused nothing.`,
+    unsure: (owner: string, app: string) =>
+      `The offer of ${quoted(app)} by ${quoted(owner)} is not there any more. Hallkeep did not answer when you refused it, so it was refused, or somebody answered it or took it back meanwhile. The log says which.`,
   },
 } as const;

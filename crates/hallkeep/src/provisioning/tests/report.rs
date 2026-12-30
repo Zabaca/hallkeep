@@ -1,0 +1,449 @@
+//! What the report on somebody who leaves says of their account in the app. Refusal R40: somebody who left is not
+//! called closed while their account is open.
+
+use hallkeep_core::provisioning::Closing as Closes;
+use hallkeep_core::{AccountState, AppLeft, Departures, ReportLine, Reported};
+
+use super::leaving::is_open;
+use super::stays::Through;
+use super::yes::there;
+use super::*;
+
+const ROBIN: &str = "member-a@example.com";
+
+impl World {
+    /// Robin's place in the organization ends, and this is what the answer to that says of the app.
+    async fn ends_robin(&self) -> AppLeft {
+        let (by, id) = (&self.by, self.robin().membership);
+        let report = self.store().end_membership(by, id, now()).await.unwrap();
+        let app = self.fixture.a.app;
+        report
+            .apps
+            .into_iter()
+            .find(|one| one.app.id == app)
+            .unwrap()
+    }
+
+    /// The same as the report says it now, and whether somebody has a line to tick for it.
+    pub(super) async fn says_left(&self) -> (AppLeft, bool) {
+        self.says_left_of(self.robin()).await
+    }
+
+    async fn says_left_of(&self, who: &Member) -> (AppLeft, bool) {
+        let id = who.membership;
+        let report = self.store().departure(&self.by, id, now()).await.unwrap();
+        let Reported::Of(report) = report else {
+            panic!("there is no report");
+        };
+        let app = self.fixture.a.app;
+        let needs = report.lines().contains(&ReportLine::App(app));
+        let mut apps = report.apps.into_iter();
+        (apps.find(|one| one.app.id == app).unwrap(), needs)
+    }
+}
+
+fn state(app: &AppLeft) -> AccountState {
+    app.account_state()
+}
+
+#[tokio::test]
+async fn closed_is_said_once_the_app_has_shown_it() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let at_once = world.ends_robin().await;
+    assert_eq!(state(&at_once), AccountState::BeingClosed);
+    // However long the app is away.
+    let away = Way::new(&peer, async |_, _| says(503));
+    world.hours(&away).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::BeingClosed, false));
+
+    world.later().await;
+    world.hours(&peer).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::Closed, false));
+    let account = app.account.as_ref().unwrap();
+    assert!(account.at.is_some() && !account.is_only_off && !account.keeps_no_id);
+}
+
+/// Where the app deletes and a yes was to turning off and no more, the report does not leave the account out as gone.
+#[tokio::test]
+async fn one_that_is_only_turned_off_where_the_app_deletes_is_said_to_stay() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.closing(Closes::Delete).await;
+    world.works(&peer).await;
+    world.said_whose(false).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    let (app, _) = world.says_left().await;
+    assert_eq!(state(&app), AccountState::Waits);
+    let asked = world.asked().await;
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    world.hours(&peer).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let (app, _) = world.says_left().await;
+    let waits = world.waits().await;
+    assert!(
+        app.account.as_ref().is_some_and(|one| one.is_only_off),
+        "{:?} {waits:?}",
+        app.account
+    );
+}
+
+#[tokio::test]
+async fn what_could_not_be_done_for_a_day_is_not_said_to_be_done() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.ends_robin().await;
+    let away = Way::new(&peer, async |_, _| says(503));
+    world.hours(&away).await;
+    world
+        .run("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL")
+        .await;
+    world.later().await;
+    world.hours(&away).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::NotSure, true));
+    assert!(app.account.is_some_and(|one| one.waits.is_some()));
+}
+
+#[tokio::test]
+async fn a_deleted_account_stays_said_when_it_is_looked_at_again() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.closing(Closes::Delete).await;
+    world.works(&peer).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    for _ in 0..2 {
+        let (app, needs) = world.says_left().await;
+        assert_eq!((state(&app), needs), (AccountState::Closed, false));
+        world.wants().await;
+        world.hours(&peer).await;
+    }
+}
+
+#[tokio::test]
+async fn a_question_is_nothing_to_tick() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.said_whose(false).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::Waits, false));
+    assert!(app.account.is_some_and(|one| one.waits.is_some()));
+}
+
+#[tokio::test]
+async fn whoever_has_the_app_by_another_way_keeps_the_account() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.is_open_elsewhere(Through::AnotherOrganization).await;
+    world.opens_it_elsewhere().await;
+    world.kim_leaves(false).await;
+    world.hours(&peer).await;
+    let (app, needs) = world.says_left_of(&world.fixture.a.shared).await;
+    assert_eq!((state(&app), needs), (AccountState::Stays, false));
+}
+
+#[tokio::test]
+async fn where_a_second_account_would_not_be_seen_somebody_looks() {
+    let peer = StandIn::new(KEEPS_NO_ID);
+    let world = World::new(peer_ways(&KEEPS_NO_ID)).await;
+    world.works(&peer).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::Closed, true));
+    assert!(app.account.is_some_and(|one| one.keeps_no_id));
+
+    // Nothing here closes anything after the app is disconnected.
+    let id = Ref::Id(world.fixture.a.app);
+    let removed = world.store().remove_provisioning(&world.by, &id, None);
+    removed.await.unwrap();
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::ByHand, true));
+    assert!(app.account.is_some_and(|one| one.was_looked_after));
+}
+
+/// One is closed as they leave, and the other is another system's. The report goes on saying that there were two.
+#[tokio::test]
+async fn two_accounts_of_one_person_are_said_after_one_is_dealt_with() {
+    let quirks = Quirks {
+        holds_addresses: false,
+        keeps_user_name: false,
+        ..STRICT
+    };
+    let peer = StandIn::new(quirks);
+    let world = World::new(peer_ways(&quirks)).await;
+    world.works(&peer).await;
+    let mut other = there(ROBIN);
+    other["externalId"] = json!("elsewhere-7");
+    let other = peer.put_there(other).await;
+    world.wants().await;
+    world.works(&peer).await;
+    let at_once = world.ends_robin().await;
+    assert_eq!(at_once.accounts_then, 2);
+    world.hours(&peer).await;
+    peer.alter(&other, json!({ "active": false })).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let (app, needs) = world.says_left().await;
+    assert_eq!(app.accounts_then, 2, "{:?}", app.account);
+    assert_eq!((state(&app), needs), (AccountState::Closed, true));
+}
+
+impl World {
+    /// What the log has of accounts that a job wrote, in order, with whose each is.
+    async fn written(&self) -> String {
+        let log = "SELECT coalesce(string_agg(concat_ws(' ', details ->> 'did', details #>> '{member,name}'),
+            ', ' ORDER BY details ->> 'did', details #>> '{member,name}'), '')
+            FROM audit_log WHERE kind = 'account_written'";
+        self.value(log).await
+    }
+}
+
+#[tokio::test]
+async fn the_log_has_what_the_app_took_and_nothing_that_it_did_not() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, method| {
+        if method == Method::Get {
+            None
+        } else {
+            says(400)
+        }
+    });
+    world.works(&refuses).await;
+    assert_eq!(world.written().await, "");
+    world.anew().await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let made = world.written().await;
+    assert_eq!(made.matches("made ").count(), 3, "{made}");
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    assert_eq!(world.written().await, format!("{made}, turned_off member"));
+}
+
+#[tokio::test]
+async fn the_log_says_closed_only_where_the_app_shows_it() {
+    for (closing, did) in [
+        (Closes::Deactivate, "turned_off"),
+        (Closes::Delete, "deleted"),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        world.ends_robin().await;
+        // It says yes to every change and does nothing.
+        let says_yes = Way::new(&peer, async |_, method| {
+            if method == Method::Get {
+                None
+            } else {
+                says(200)
+            }
+        });
+        for _ in 0..3 {
+            world.hours(&says_yes).await;
+            world.later().await;
+        }
+        let written = world.written().await;
+        assert!(!written.contains(did), "{written}");
+        world.hours(&peer).await;
+        let written = world.written().await;
+        assert_eq!(written.matches(did).count(), 1, "{written}");
+    }
+}
+
+/// A refusal is no answer and has none. Tried again, whoever said yes is asked once more.
+#[tokio::test]
+async fn what_an_app_refused_after_a_yes_is_asked_again() {
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        let id = id_of(&peer, ROBIN).await;
+        world.said_whose(false).await;
+        world.ends_robin().await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        let refuses = Way::new(&peer, async |_, method| {
+            if method == Method::Get {
+                None
+            } else {
+                says(400)
+            }
+        });
+        world.hours(&refuses).await;
+        assert!(is_open(&peer, &id).await);
+        world.tries_again().await;
+        world.hours(&peer).await;
+        // Nothing was done by the yes from before.
+        assert!(is_open(&peer, &id).await);
+        let asked = world.asked().await;
+        assert!(
+            asked[0].answer.is_some(),
+            "{closing:?}: {:?}",
+            world.waits().await
+        );
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        world.hours(&peer).await;
+        assert!(!is_open(&peer, &id).await, "{closing:?}");
+    }
+}
+
+/// Whoever is about to end a membership reads that somebody will be asked, where that is so. For an owner, anybody else's
+/// word on the workspace does not count.
+#[tokio::test]
+async fn before_they_leave_it_is_said_whether_somebody_will_be_asked() {
+    for (said, is_owner, asks) in [
+        (None, false, true),
+        (Some(false), false, false),
+        (Some(false), true, true),
+        (Some(true), true, false),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.works(&peer).await;
+        world.said_whose(said.is_some()).await;
+        if said == Some(false) {
+            world
+                .run("UPDATE provisioning SET said_by_owner = false")
+                .await;
+        }
+        if is_owner {
+            let a = &world.fixture.a;
+            // Two, since the last owner cannot go.
+            let owner = format!(
+                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{0}', '{1}', '{3}'), ('{0}', '{2}', '{3}')",
+                a.organization, a.member.membership, a.admin.membership, a.roles.owner
+            );
+            world.run(&owner).await;
+        }
+        // The operator may end an owner's membership.
+        let by = Acting::operator(world.fixture.a.organization);
+        let id = world.robin().membership;
+        let would = world.store().before_leaving(&by, id, now()).await.unwrap();
+        let app = world.fixture.a.app;
+        let app = would.apps.iter().find(|one| one.app.id == app).unwrap();
+        let account = app.account.as_ref().unwrap();
+        let expected = if asks {
+            (AccountState::Waits, true)
+        } else {
+            (AccountState::BeingClosed, false)
+        };
+        let case = (said, is_owner);
+        assert_eq!((state(app), account.asks_first), expected, "{case:?}");
+    }
+}
+
+impl World {
+    async fn to_see_to(&self) -> Vec<(Option<Stopped>, u32, u32)> {
+        let apps = self.store().provisioning_to_see_to(&self.by).await;
+        let apps = apps.unwrap().into_iter();
+        apps.map(|one| (one.stopped, one.waiting, one.not_done))
+            .collect()
+    }
+
+    async fn tries_again(&self) {
+        let app = Ref::Id(self.fixture.a.app);
+        let tried = self.store().try_accounts_again(&self.by, &app).await;
+        tried.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn what_was_given_up_is_tried_again_when_somebody_says_so() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    assert_eq!(world.to_see_to().await, []);
+    world.ends_robin().await;
+    let away = Way::new(&peer, async |_, _| says(503));
+    world.hours(&away).await;
+    world
+        .run("UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL")
+        .await;
+    world.later().await;
+    world.hours(&away).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 1)]);
+    // Nothing happens by itself any more.
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 1)]);
+    world.tries_again().await;
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, []);
+    let (app, _) = world.says_left().await;
+    assert_eq!(state(&app), AccountState::Closed);
+}
+
+/// Trying again is no yes.
+#[tokio::test]
+async fn whoever_is_asked_about_stays_asked_about_when_it_is_tried_again() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.said_whose(false).await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    let (before, _) = open(&peer).await;
+    world.tries_again().await;
+    world.hours(&peer).await;
+    assert_eq!(world.to_see_to().await, [(None, 1, 0)]);
+    assert_eq!(open(&peer).await.0, before);
+}
+
+#[tokio::test]
+async fn an_app_that_is_asked_nothing_any_more_is_to_be_seen_to() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, _| says(401));
+    world.works(&refuses).await;
+    let stopped = world.to_see_to().await;
+    assert_eq!(stopped, [(Some(Stopped::TokenRefused), 0, 0)]);
+}
+
+/// Refusal R40. An account was to be made, nobody heard whether it was, and they left. The report does not say that
+/// there is none.
+#[tokio::test]
+async fn an_account_that_may_have_been_made_is_not_said_to_be_none() {
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        let peer = StandIn::new(quirks);
+        let world = World::new(peer_ways(&quirks)).await;
+        let unheard = Way::new(&peer, async |_, method| {
+            (method == Method::Post).then(|| says(503)).flatten()
+        });
+        world.works(&unheard).await;
+        world.ends_robin().await;
+        let away = Way::new(&peer, async |_, _| says(503));
+        // Only theirs: whoever is here waits for them, which in here would be for nothing.
+        for _ in 0..3 {
+            world.later().await;
+            let old =
+                "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+            world.run(old).await;
+            world.does_kind(&away, "find_accounts").await;
+            world.does_kind(&away, "close_account").await;
+        }
+        let (app, needs) = world.says_left().await;
+        assert_eq!((state(&app), needs), (AccountState::NotSure, true));
+        assert!(
+            app.account
+                .is_some_and(|one| one.sought.as_deref() == Some(ROBIN))
+        );
+    }
+}

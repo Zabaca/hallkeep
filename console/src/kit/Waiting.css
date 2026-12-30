@@ -20,7 +20,7 @@
   color: var(--on-accent);
 }
 /* The one not chosen, while the other runs: still in the accent's ink. */
-.waiting .button[aria-disabled="true"]:not([aria-busy="true"]) {
+.waiting .button[aria-disabled="true"]:not([aria-busy="true"], [data-at-rest="false"]) {
   border-color: var(--on-accent);
   color: var(--on-accent-soft);
 }

@@ -728,6 +728,12 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["leaving"]) => "hallkeep person list".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["apps", app, "provisioning"]) => format!("hallkeep provisioning show {app}"),
+        ("GET", ["apps", app, "provisioning", "waiting"]) => {
+            format!("hallkeep provisioning waiting {app}")
+        }
+        ("POST", ["apps", app, "provisioning", "again"]) => {
+            format!("hallkeep provisioning again {app}")
+        }
         ("PATCH", ["apps", app, "provisioning"]) => {
             format!("hallkeep provisioning connect {app} --address ADDRESS")
         }
@@ -919,6 +925,10 @@ mod tests {
             (
                 "Read them with \"POST /api/v1/organizations/northwind/apps/notes/provisioning/preview\". Then \"POST /api/v1/organizations/northwind/apps/notes/provisioning/preview/{preview}/yes\".",
                 "Read them with \"hallkeep provisioning preview notes\". Then \"hallkeep provisioning agree notes\".",
+            ),
+            (
+                "See \"GET /api/v1/organizations/northwind/apps/notes/provisioning/waiting\", or \"POST /api/v1/organizations/northwind/apps/notes/provisioning/again\".",
+                "See \"hallkeep provisioning waiting notes\", or \"hallkeep provisioning again notes\".",
             ),
             (
                 "Connect it with \"PATCH /api/v1/organizations/northwind/apps/notes/provisioning\".",

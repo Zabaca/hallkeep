@@ -130,6 +130,7 @@ Apps are told the name that the organization shows of somebody, and the address 
 - `hallkeep provisioning agree wiki` says what a yes to the whole covers, and the command that says it. What would be deleted for good takes a yes of its own.
 - `hallkeep provisioning waiting wiki` lists whose account waits for a person, and `hallkeep provisioning answer wiki robin@example.com` what a yes would mean, with the command that says it.
 - Until somebody says that the workspace at the app is this organization's alone (`hallkeep provisioning workspace wiki --own`, which says first what follows from it), a person is asked about each account whose person loses the app, and none is deleted.
+- `hallkeep provisioning again wiki` has what the app refused, or what was given up after a day, tried again.
 - `hallkeep provisioning remove wiki` says how many accounts stay as they are, and with `--yes` leaves the app alone.
 
 The command has a key, so these are an agent's requests. A yes to a preview or to an account, and saying whose a workspace is, wait for a person, who is shown a page to allow it on. What the app says of an account is shown to people, and to no key.

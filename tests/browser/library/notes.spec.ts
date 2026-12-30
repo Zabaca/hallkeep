@@ -60,6 +60,12 @@ class Mail {
     return found();
   }
 
+  async digitsFor(address: string): Promise<string> {
+    const found = () => new RegExp(`A letter for ${address}\\n +(\\d{6})\\n`).exec(this.said)?.[1] ?? "";
+    await expect.poll(found).not.toBe("");
+    return found();
+  }
+
   async stop() {
     this.process.kill("SIGTERM");
     await once(this.process, "exit");
@@ -484,6 +490,71 @@ test("whoever writes notes invites a colleague, who only reads", async ({ hallke
     await press(ana);
     await expect(ana.getByRole("heading", { name: "You read the notes here" })).toBeVisible();
     expect(await invited()).toEqual([lakeside.id]);
+  } finally {
+    await mail.stop();
+    await notes.stop();
+  }
+});
+
+test("whoever signs up has an organization of their own, and nothing of another", async ({ hallkeep, mailPort, page, device: _, browser }, info) => {
+  await setUp(hallkeep, page);
+  const notes = await Notes.start(hallkeep, mailPort, info);
+  const mail = await Mail.start(mailPort);
+  /** Signs up from the first page of Notes, up to being back in it. */
+  const signsUp = async (name: string, address: string, organization: string): Promise<Page> => {
+    const tab = await (await browser.newContext()).newPage();
+    await Device.in(tab.context(), tab);
+    await tab.goto(notes.url);
+    await tab.getByRole("link", { name: "Sign up" }).click();
+    await tab.getByLabel("Your email address").fill(address);
+    await tab.keyboard.press("Enter");
+    await tab.getByLabel("The six digits").fill(await mail.digitsFor(address));
+    await tab.keyboard.press("Enter");
+    await expect(tab.getByText("By signing up you agree to the terms of Northwind Dental")).toBeVisible();
+    await expect(tab.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "https://example.com/terms");
+    await tab.getByLabel("Your name").fill(name);
+    await tab.getByLabel("What your organization is called").fill(organization);
+    await tab.getByRole("button", { name: "Sign up with a passkey" }).click();
+    await expect(tab.getByRole("heading", { name: `Notes of ${organization}` })).toBeVisible();
+    return tab;
+  };
+  try {
+    // Called as a customer that is there already, which makes it no other than a new one.
+    const sam = await signsUp("Sam Ito", "sam@example.com", "Lakeside Bakery");
+    const own = new URL(sam.url()).pathname;
+    const lakesides = await hallkeep.database`SELECT id FROM organizations WHERE title = 'Lakeside Bakery'`;
+    expect(lakesides).toHaveLength(2);
+    const other = lakesides.map((one) => `/o/${one.id}/notes`).find((path) => path !== own)!;
+    expect((await sam.context().request.get(`${notes.url}${other}`)).status()).toBe(409);
+    expect(await sends(sam, other, { text: "x" })).toBe(409);
+    const kept = await hallkeep.database`SELECT terms_address FROM agreements`;
+    expect(kept.map((one) => one.terms_address)).toEqual(["https://example.com/terms"]);
+
+    // They own it and only read, until they say that they are more.
+    await expect(sam.getByText("Sam Ito, who reads the notes here")).toBeVisible();
+    await expect(keep(sam)).toHaveCount(0);
+    expect(await sends(sam, own, { text: "x" })).toBe(403);
+    await sam.getByRole("link", { name: "in its pages at Hallkeep" }).click();
+    await sam.getByRole("button", { name: /Notes/ }).click();
+    await sam.getByRole("radio", { name: "Editor" }).check();
+    await sam.getByLabel("Let someone in").fill("Sam");
+    await sam.getByRole("button", { name: "Let in as Editor" }).click();
+    await expect(sam.getByRole("list", { name: "Who can use it", exact: true })).toContainText("as Editor");
+    // The sign-in that they have does not know of it yet: the link asks Hallkeep.
+    await sam.goto(`${notes.url}${own}`);
+    await sam.getByRole("link", { name: "open Notes again" }).click();
+    await expect(sam.getByText("Sam Ito, who writes and removes notes here")).toBeVisible();
+    await text(sam).fill("Flour comes on Monday");
+    await keep(sam).click();
+    await expect(sam.getByText("Flour comes on Monday")).toBeVisible();
+
+    // Notes invites here too, and whoever signs up next has nothing of this.
+    await sam.getByLabel("The email address of somebody who is to read the notes here").fill("mina@example.com");
+    await sam.getByRole("button", { name: "Invite them" }).click();
+    await expect(sam.getByRole("heading", { name: "They can read the notes here" })).toBeVisible();
+    const kim = await signsUp("Kim Lee", "kim@example.com", "Hillside Garage");
+    await expect(kim.getByText("There are no notes here yet.")).toBeVisible();
+    expect((await kim.context().request.get(`${notes.url}${own}`)).status()).toBe(409);
   } finally {
     await mail.stop();
     await notes.stop();

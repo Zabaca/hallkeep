@@ -10,6 +10,7 @@ const parts: Record<string, string> = {
   invitations: "which invitations they sent",
   files: "which files name them",
   customers: "whether they keep an app as a customer",
+  accounts: "what became of their accounts in apps",
 };
 
 /** What could not be read, in one sentence. Files that nobody knows about are told by their names. */
@@ -44,15 +45,28 @@ export const words = {
   copy: "the report",
   hand: {
     title: "Left to do by hand",
+    /** Where Hallkeep does some of it itself. */
+    titleAccounts: "Their accounts in apps",
     signed: (when: string) => `They last signed in ${when}.`,
     signedUnread: "Hallkeep could not read whether they signed in to it.",
     remove: "Remove their account there.",
     removeIf: "Remove their account there, if it has one.",
     /** Said once over a list, of everybody alike: nobody is told who else they belong to. */
     same: "If they have one of these apps through another organization too, it is the same account. Ask them before you remove it.",
-    customer: "They are a customer of it as well, and keep that. Leave their account there.",
+    /** The same for whoever has the app as a customer and through another organization. */
+    stays: "They still have this app. Leave their account there.",
+    closed: (when: string | null) =>
+      when === null
+        ? "Hallkeep closed their account there."
+        : `Hallkeep closed their account there ${when}.`,
+    beingClosed: "Hallkeep is closing their account there.",
+    waitsForPerson: "Their account there waits for somebody's yes.",
+    notSure: "Hallkeep could not make sure of their account there. Look there.",
+    noneKnown: "Hallkeep knows of no account of theirs there.",
     /** For a word about their account that this page does not know. */
     look: "Look there.",
+    inApp: (name: string) => `In the app it is ${name}.`,
+    answer: "Answer in the app's page",
     open: (app: string) => `Open ${app}`,
     none: "No sign-in of theirs to an app is known.",
     noneUnread: "Hallkeep could not read whether there is an app left to see to.",

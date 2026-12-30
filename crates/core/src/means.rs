@@ -53,27 +53,41 @@ impl Rules {
         self.unread || self.second_step || !one.iter().any(|one| self.methods.contains(one))
     }
 
-    /// Whether they take nothing but outside logins, which no means of a person's opens.
+    /// Whether everybody has to come through the organization's own outside login: they take that, and nothing beside
+    /// it. The login of an app at Google or GitHub is not that one, whoever makes the app can close it, and rules that
+    /// take it as well do not have everybody come through their own.
     pub fn take_only_outside(&self) -> bool {
+        self.methods.iter().eq([&Method::OutsideLogin])
+    }
+
+    /// Whether they take nothing but outside logins, their own or an app's, which no means of a person's opens.
+    pub fn take_nothing_own(&self) -> bool {
         let outside = [Method::OutsideLogin, Method::OutsideLoginOfApp];
         !self.methods.is_empty() && self.methods.iter().all(|method| outside.contains(method))
     }
 }
 
-/// The rules that a person's own means are held against, each with the usual in place of what nobody
-/// can meet. The usual ones, when no organization takes any means of theirs.
+impl RulesRow {
+    /// What this organization asks of a person's own means, with the usual in place of what nobody can meet. One that
+    /// takes nothing but its outside login asks for the usual, and is never left out: by means of their own somebody
+    /// connects the account that opens it.
+    fn of_own(&self) -> Rules {
+        if self.rules.take_nothing_own() {
+            return Rules::default();
+        }
+        Rules {
+            unread: self.rules.unread,
+            ..self.rules.or_usual()
+        }
+    }
+}
+
+/// The rules that a person's own means are held against: see [`RulesRow::of_own`]. The usual ones, when they belong to
+/// no organization.
 pub(crate) fn asked_of_own(belongs_to: &[RulesRow]) -> Vec<(Option<OrganizationId>, Rules)> {
-    let asked = belongs_to
-        .iter()
-        .filter(|row| !row.rules.take_only_outside());
+    let asked = belongs_to.iter();
     let mut asked: Vec<_> = asked
-        .map(|row| {
-            let rules = Rules {
-                unread: row.rules.unread,
-                ..row.rules.or_usual()
-            };
-            (Some(row.organization), rules)
-        })
+        .map(|row| (Some(row.organization), row.of_own()))
         .collect();
     if asked.is_empty() {
         asked.push((None, Rules::default()));
@@ -199,7 +213,7 @@ impl Has {
             ..*self
         };
         rules.fault().is_none()
-            && !rules.take_only_outside()
+            && !rules.take_nothing_own()
             && without.next_for(rules, &Missing::SignIn).is_none()
     }
 
@@ -372,17 +386,11 @@ pub fn recovery_needs(
     if recovery.printed || recovery.shown.is_some() {
         return None;
     }
-    let own: Vec<_> = belongs_to
-        .iter()
-        .filter(|row| !row.rules.take_only_outside())
-        .collect();
-    let vouches = |row: &&RulesRow| recovery.vouched_by.contains(&row.organization);
-    let all_who_ask = own
-        .iter()
-        .filter(|row| row.rules.or_usual().asks_for_two() || row.rules.are_unread())
-        .all(vouches);
-    let someone = own.iter().any(vouches);
-    if all_who_ask && (someone || (!own.is_empty() && !has.second_step)) {
+    let vouches = |row: &RulesRow| recovery.vouched_by.contains(&row.organization);
+    let mut who_ask = belongs_to.iter().filter(|row| row.of_own().asks_for_two());
+    let all_who_ask = who_ask.all(vouches);
+    let someone = belongs_to.iter().any(vouches);
+    if all_who_ask && (someone || (!belongs_to.is_empty() && !has.second_step)) {
         None
     } else if has.second_step || has.recovery_codes > 0 {
         Some(RecoveryNeeds::SecondStep)
@@ -783,6 +791,9 @@ pub enum Changed {
     Done(MeansVersion),
     /// It would have left them no way to sign in, so nothing was done.
     LastWayIn,
+    /// One of their organizations has everybody come through its outside login, and no other owner who is named there gets
+    /// in without it. So nothing was done, whatever else opens for them elsewhere.
+    LastNamedOwner,
     /// There is no such thing of theirs, or not any more.
     Gone,
     /// It was done before, by the same form or another.
@@ -1351,15 +1362,16 @@ mod tests {
             (vec![&strict, &one_step], with_step, &by(&[&strict]), None),
             // Its rules cannot be read, so nobody knows what it asks for.
             (vec![&unread], nothing, &alone, Some(admin)),
-            // It takes no means of theirs, and so says nothing of them.
-            (vec![&one_step, &outside], nothing, &alone, None),
+            // It takes no means of theirs, and asks for two all the same, since they open the way to its login.
+            (vec![&one_step, &outside], nothing, &alone, Some(admin)),
             (
                 vec![&one_step, &outside],
-                with_step,
-                &by(&[&outside]),
-                Some(step),
+                nothing,
+                &by(&[&one_step]),
+                Some(admin),
             ),
-            (vec![&outside], nothing, &by(&[&outside]), Some(admin)),
+            (vec![&one_step, &outside], with_step, &by(&[&outside]), None),
+            (vec![&outside], nothing, &by(&[&outside]), None),
             // Whoever left: their mailbox can be somebody else's now, and no admin speaks for them.
             (vec![], nothing, &alone, Some(RecoveryNeeds::AnInvitation)),
             (
@@ -1492,7 +1504,7 @@ mod tests {
             let rules = row(methods, false).rules;
             assert_eq!(has.next_for(&rules, &method), next, "{methods:?} {has:?}");
             // They may not get what is sent there, so their admin hears that they are kept out.
-            let is_kept_out = next.is_none() && !rules.take_only_outside();
+            let is_kept_out = next.is_none() && !rules.take_nothing_own();
             let is_kept_out = is_kept_out || next == address;
             assert_eq!(
                 has.is_kept_out_by(&rules),

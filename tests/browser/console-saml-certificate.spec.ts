@@ -483,6 +483,7 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkee
       }
     }
   };
+  const has = (app: string) => page.getByRole("button", { name: `${app} has it: use the new one` });
   await page.goto(certificate);
   await expect(make(page)).toBeVisible();
   await unfold(page, "Somebody may have the key");
@@ -492,12 +493,14 @@ test("it fits a phone and a desk, light and dark, by keyboard", async ({ hallkee
   await expect(beside(page)).toContainText("0 of 2 apps use the new certificate");
   await unfold(page, "Change Wiki");
   await see("changing");
-  await page.getByRole("button", { name: "Wiki has it: use the new one" }).press("Enter");
+  await expect(has("Wiki")).toBeEnabled();
+  await has("Wiki").press("Enter");
   await expect(page.getByText("Wiki is answered with the new certificate now.")).toBeVisible();
   await see("changed-one");
   await byKeyboard(page, "changing the certificate", "main");
   await unfold(page, "Change Notes");
-  await page.getByRole("button", { name: "Notes has it: use the new one" }).press("Enter");
+  await expect(has("Notes")).toBeEnabled();
+  await has("Notes").press("Enter");
   await expect(beside(page)).toContainText("All 2 apps are answered with the new certificate");
   await see("all");
   wiki.stop();

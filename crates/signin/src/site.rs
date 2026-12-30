@@ -8,8 +8,8 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    CameFrom, JustShown, MeansVersion, PersonId, Proven, SecondStep, Session, SessionId,
-    SignInRefusal, SignedInBy, Takes, ToSignOut,
+    CameFrom, JustShown, PersonId, Proven, SecondStep, Session, SessionId, SignInRefusal,
+    SignedInBy, Takes, ToSignOut,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, Typed, sent_by_own_page};
 use serde::de::DeserializeOwned;
@@ -197,22 +197,20 @@ impl Here {
 
     /// Signs someone in who has shown a password or a code by mail, and whatever second step they have.
     /// In a browser where they are signed in already it is added to what they showed there, since two
-    /// such things can be enough where one is not. `version` is as it was when the first was looked at,
+    /// such things can be enough where one is not. The version of `by` is as it was when that was looked at,
     /// at `at`: whatever was taken away since, both are over. Gives the cookie, or why there is none for
     /// them.
     pub async fn shown<S: Storage>(
         &self,
         app: &App<S>,
         person: PersonId,
-        by: SignedInBy,
+        by: JustShown<SignedInBy>,
         second: Option<SecondStep>,
-        version: MeansVersion,
         at: OffsetDateTime,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let open = self.session(app).await?;
         let open = open.filter(|session| session.person == person);
-        let first = JustShown::new(Proven::SignIn(by), version);
-        let by = JustShown::new(by, version);
+        let (first, version) = (by.clone().map(Proven::SignIn), by.version);
         let added = match open {
             Some(open) => self.step_up(app, person, open.id, first, at).await?,
             None => None,

@@ -198,6 +198,8 @@ mod field {
     pub const CLOSES: &str = "provisioning.closes";
     /// The same in an app where accounts are deleted.
     pub const DELETES: &str = "provisioning.deletes";
+    /// Somebody had what could not be done tried again. `to` is for how many.
+    pub const TRIED_AGAIN: &str = "provisioning.tried_again";
     pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
     pub const KEEPS_USER_NAME: &str = "provisioning.keeps_user_name";
     pub const FINDS_BY_EXTERNAL_ID: &str = "provisioning.finds_by_external_id";
@@ -423,6 +425,19 @@ pub fn whose_workspace(closes: Option<u32>, closing: Closing) -> Vec<Change> {
     changes
 }
 
+/// What is written down when somebody has what could not be done tried again, for that many accounts.
+pub fn tried_again(many: u64) -> Vec<Change> {
+    vec![Change {
+        field: field::TRIED_AGAIN.to_owned(),
+        from: String::new(),
+        to: many.to_string(),
+    }]
+}
+
+pub fn says_tried_again(changes: &[Change]) -> bool {
+    matches!(changes, [only] if only.field == field::TRIED_AGAIN)
+}
+
 /// Whether accounts are closed from then on that somebody was asked about until now, as far as an organization says of
 /// itself that nobody else uses them.
 pub(crate) fn says_whose_workspace(changes: &[Change]) -> bool {
@@ -469,6 +484,18 @@ pub enum State {
     Stopped(Stopped),
 }
 
+/// What there is to see to in an app whose accounts Hallkeep looks after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToSeeTo {
+    pub app: Mention<AppId>,
+    /// Nothing more is asked of the app until somebody changes how it is connected.
+    pub stopped: Option<Stopped>,
+    /// How many accounts wait for a person. Whoever has yet to show their address is not among them.
+    pub waiting: u32,
+    /// Of those, how many the app has refused, or were tried for a day.
+    pub not_done: u32,
+}
+
 /// An app whose accounts Hallkeep looks after.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvisionedApp {
@@ -481,7 +508,8 @@ pub struct ProvisionedApp {
     /// it is when the connection is removed, and nothing here can close it after that.
     pub known: u32,
     /// How many wait for somebody's word. It can be a few more than are listed: whoever is asked about the same account as
-    /// somebody who got a yes is in no list while that yes counts.
+    /// somebody who got a yes is in no list while that yes counts. Whoever is listed as `not_told` waits for nobody's word
+    /// and is not counted.
     pub waiting: u32,
     /// For how many somebody has said yes, and nobody got to it yet.
     pub being_done: u32,
@@ -632,6 +660,20 @@ pub trait Provisioning: Storage {
         app: &Ref<AppId>,
         version: Option<i64>,
         closes: Option<u32>,
+    ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
+
+    /// The apps in which something waits for a person, or of which nothing more is asked, by their titles.
+    fn provisioning_to_see_to(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Vec<ToSeeTo>, Self::Error>> + Send;
+
+    /// Has what the app refused, or what was given up after a day, tried again. It allows nothing that was not
+    /// allowed: what takes a yes still takes one.
+    fn try_accounts_again(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
     ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
 
     /// Forgets the connection and all that was known of the accounts. It closes none of them. Gives it as it

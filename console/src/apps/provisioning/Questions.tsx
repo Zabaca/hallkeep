@@ -9,6 +9,7 @@ import { Checks } from "../../kit/Form.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { ProblemError } from "../../lib/problem.ts";
+import { usePressedAnew } from "../../lib/use-pressed-anew.ts";
 import { moment } from "../../people/moment.ts";
 import { Changed } from "./Changed.tsx";
 import { isUndone, type Provisioning, WAITING_PAGE, type Waiting } from "./looked.ts";
@@ -20,6 +21,7 @@ import {
   byName,
   hasTheirAddress,
   isAboveTheirRole,
+  isNotTold,
   placeOf,
   questionOf,
   rowOf,
@@ -27,7 +29,6 @@ import {
   yesOf,
   yesToAll,
 } from "./questions.ts";
-import { usePressedAnew } from "./use-pressed-anew.ts";
 
 /**
  * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
@@ -40,8 +41,9 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
   const path = "/apps/{app}/provisioning/waiting";
   const list = useList(path, params, {}, WAITING_PAGE);
   const read = list.load.state === "ready" ? list.load.value : [];
-  const all = read.filter((one) => !isUndone(one));
-  const undone = read.length - all.length;
+  const counted = read.filter((one) => !isNotTold(one));
+  const all = counted.filter((one) => !isUndone(one));
+  const undone = counted.length - all.length;
   /**
    * The question that stands here stays until something is pressed. Whoever comes back from looking in the app presses
    * at once, and by then the list may have been read again: the yes would be to another account.
@@ -108,8 +110,9 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
     return answer([of], send, words.notTheirsToo.said(of.person.name));
   };
 
-  // Where the app has refused all of them, nobody is asked anything.
-  if (one === undefined && said === undefined && undone > 0 && list.more === undefined) return null;
+  // Where all that is listed waits for no answer, nobody is asked anything.
+  const isAllElse = read.length > 0 && all.length === 0 && list.more === undefined;
+  if (one === undefined && said === undefined && isAllElse) return null;
   return (
     <div className="stack-tight">
       <h3>{words.title}</h3>
@@ -191,11 +194,13 @@ const Question = ({
   const { show } = useOpen();
   const anew = usePressedAnew(isInPlace, title);
   /** The dialog of the other answer was open when this was not what is asked any more. */
-  const [isGone, setGone] = useState(false);
-  const gone = useRef<HTMLParagraphElement>(null);
+  const [gone, setGone] = useState<string>();
+  const goneLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (isGone) moveFocus(gone.current);
-  }, [isGone]);
+    if (gone !== undefined) moveFocus(goneLine.current);
+  }, [gone]);
+  const { gone: undone, unsure } = words.notTheirsToo;
+  const onGone = (isUnsure: boolean) => setGone(isUnsure ? unsure(one.person.name) : undone);
   const app = is.app.title;
   const asked = askedOf(one);
   const yes = yesOf(one);
@@ -221,8 +226,8 @@ const Question = ({
       <p className="soft">{words.since(moment(one.since))}</p>
       {isOver ? (
         <>
-          <p ref={gone} tabIndex={-1} role="status">
-            {words.meanwhile} {isGone && words.notTheirsToo.gone}
+          <p ref={goneLine} tabIndex={-1} role="status">
+            {words.meanwhile} {gone}
           </p>
           <div className="buttons">
             <Button onClick={goOn}>{words.goOn}</Button>
@@ -249,7 +254,7 @@ const Question = ({
             </ActionButton>
           )}
           {one.may_say_not_theirs && (
-            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={() => setGone(true)} />
+            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={onGone} />
           )}
           {next !== undefined && (
             <>
@@ -274,7 +279,7 @@ const NotTheirs = ({
   one: Waiting;
   app: string;
   say: () => Promise<void>;
-  onGone: () => void;
+  onGone: (isUnsure: boolean) => void;
 }) => {
   const its = words.notTheirsToo;
   const { name } = one.person;

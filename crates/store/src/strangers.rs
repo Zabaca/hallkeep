@@ -918,6 +918,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who may read who asks for access, or the program itself"),
     ),
     (
+        "previews::only_shown",
+        Not("someone who manages the app, or the program itself"),
+    ),
+    (
         "settling::or_used_by_an_address",
         Not("someone who manages the app, or the program itself"),
     ),

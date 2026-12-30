@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, KnownServer, Listed, Maker, Management, MembershipId, Mention, Named,
-    OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role, RolesToTake, Rules, SamlGiven,
+    Holder, Key, KeyId, KnownServer, Listed, Maker, Management, MembershipId, Mention, Method,
+    Named, OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role, RolesToTake, Rules, SamlGiven,
     SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
@@ -402,6 +402,7 @@ impl Event {
             | Self::DepartureTicked { .. }
             | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWritten { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
@@ -565,6 +566,10 @@ impl Event {
                 was_used(let_in.as_ref()) || KnownServer::from_kind(&set_up.kind).is_some()
             }
             Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            // An owner had everybody come through the outside login, and from then on nobody has to.
+            Self::SignInRulesChanged { changes } => changes
+                .iter()
+                .any(|one| one.field == "methods" && one.from == Method::OutsideLogin.as_str()),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             // After that nobody is asked about whoever loses the app.
             Self::AppChanged { changes, .. } => provisioning::says_whose_workspace(changes),
@@ -735,6 +740,7 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
             | Self::AccountStays { member, .. }
+            | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -898,6 +904,7 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::AccountStays { app, .. }
+            | Self::AccountWritten { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }
@@ -1863,7 +1870,7 @@ pub fn signed_in_lately(
         return Err(ApprovalFailure::SignInByOwnMeans);
     }
     // Where nothing of their own opens anything, it says all the same that they are there.
-    let usual = rules.take_only_outside().then(Rules::default);
+    let usual = rules.take_nothing_own().then(Rules::default);
     let counted = session.proofs_for(organization, usual.as_ref().unwrap_or(rules), now);
     match counted {
         Ok(counted) if now - counted.since < SIGNED_IN_LATELY => Ok(()),
@@ -1874,9 +1881,7 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        GroupId, InvitationId, Mention, Method, OutsideLoginId, ProofRow, Proven, SignedInBy,
-    };
+    use crate::{GroupId, InvitationId, Mention, OutsideLoginId, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -2185,6 +2190,11 @@ mod tests {
             set_up: crate::OutsideLoginNoted { on, ..at_google() },
         };
         assert!(in_use(true, "client_secret").always_waits());
+        let ways = |from: &str| Event::SignInRulesChanged {
+            changes: vec![change("methods", from, "outside_login, passkey")],
+        };
+        assert!(ways("outside_login").always_waits());
+        assert!(!ways("password, passkey").always_waits());
         assert!(!in_use(true, "title").always_waits());
         assert!(!in_use(false, "client_secret").always_waits());
         let (owner, admin) = (Role::Owner, Role::Admin);
@@ -3052,8 +3062,11 @@ mod tests {
             ..Rules::default()
         };
         let shown_to = |rules: &Rules, proofs: &[(SignedInBy, Duration)]| {
-            let proof =
-                |(by, ago): &(SignedInBy, Duration)| ProofRow::new(Proven::SignIn(*by), now - *ago);
+            // Also where its server says that they signed in anew: that is for an app.
+            let proof = |(by, ago): &(SignedInBy, Duration)| ProofRow {
+                is_anew: matches!(by, SignedInBy::OutsideLogin(_)),
+                ..ProofRow::new(Proven::SignIn(*by), now - *ago)
+            };
             let session = SessionRow {
                 person_disabled_at: None,
                 revoked_at: None,
@@ -3082,7 +3095,7 @@ mod tests {
         assert_eq!(both(Duration::MINUTE), Ok(()));
         // Nor for an app that asks for a sign-in from just now.
         let at = |ago: Duration| now - ago;
-        let session = crate::Session {
+        let mut session = crate::Session {
             id: crate::SessionId::new(),
             person: crate::PersonId::new(),
             proofs: vec![
@@ -3092,6 +3105,22 @@ mod tests {
         };
         assert_eq!(session.last_shown(true), Some(at(Duration::HOUR)));
         assert_eq!(session.last_shown(false), Some(now));
+        // Only its own organization has that server's word that they signed in anew.
+        let anew = |of| {
+            let proof = ProofRow::new(
+                Proven::SignIn(SignedInBy::OutsideLogin(crate::OutsideLogin::only(of))),
+                now,
+            );
+            ProofRow {
+                is_anew: true,
+                ..proof
+            }
+        };
+        let elsewhere = OrganizationId::new();
+        session.proofs = vec![session.proofs[1].clone(), anew(elsewhere)];
+        assert_eq!(session.last_shown_to(here, true), None);
+        assert_eq!(session.last_shown_to(here, false), Some(now));
+        assert_eq!(session.last_shown_to(elsewhere, true), Some(now));
         assert_eq!(shown_to(&only_outside, &[(outside, Duration::ZERO)]), own);
         let by_passkey = [(SignedInBy::Passkey, Duration::ZERO)];
         assert_eq!(shown_to(&only_outside, &by_passkey), Ok(()));

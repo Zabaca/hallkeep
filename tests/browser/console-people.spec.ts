@@ -640,9 +640,13 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
   await expect(
     page.locator(".action", { hasText: "Make a link to hand on instead" }),
   ).toContainText("takes the place of the one in the letter");
-  await page.getByRole("button", { name: "Make a link to hand on instead" }).press("Enter");
+  const instead = page.getByRole("button", { name: "Make a link to hand on instead" });
+  await expect(instead).toBeEnabled();
+  await instead.press("Enter");
   await expect(page.locator("div[tabindex]").filter({ has: page.locator(".secret") })).toBeFocused();
-  await page.getByRole("button", { name: "I have saved it" }).press("Enter");
+  const saved = page.getByRole("button", { name: "I have saved it" });
+  await expect(saved).toBeEnabled();
+  await saved.press("Enter");
   await expect(page.getByText("You saved the link.")).toBeFocused();
 });
 
@@ -748,7 +752,19 @@ test("the report says all that Hallkeep does, also what it could not read or do"
       }),
       leftApp("Grafana", { ...signed, sign_ins: told("not_told", "It answered with 500.") }),
       leftApp("Old orders", { ...signed, is_here: false, access: [], front_check: true }),
-      leftApp("Status page", { account: "done_by_something_newer" }),
+      leftApp("Status page", { account: "done_by_something_newer" as never }),
+      // Where Hallkeep looks after the accounts: one that is closed, and one that waits.
+      leftApp("Books", { account: "closed", account_closed_at: now }),
+      leftApp("Chat", {
+        account: "waits_for_person",
+        account_notes: [
+          {
+            code: "waits_for_yes",
+            detail: "Their account there is open until somebody says yes.",
+            fix: 'Look at who waits with "GET /api/v1/organizations/a/apps/chat/provisioning/waiting".',
+          },
+        ],
+      }),
       ...unused,
     ],
     keys: [
@@ -781,7 +797,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await page.goto(`${home}/people?open=leaving.${ana}`);
   const page_ = beside(page);
   await expect(page_).toContainText(
-    "Ends at once: their membership, 233 apps, 2 groups, 1 key, 1 invitation",
+    "Ends at once: their membership, 235 apps, 2 groups, 1 key, 1 invitation",
   );
   await expect(page_).toContainText(
     "Hallkeep could not read which keys stop and a part of this in time, so there may be more.",
@@ -790,6 +806,9 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("Making new keys for what runs with those of deployer.");
   await expect(page_).toContainText("Taking them out of hallkeep.toml");
   await expect(page_).toContainText("Looking in old.toml for them");
+  // Where Hallkeep will ask first, it does not say that it closes.
+  await expect(page_).toContainText("Their accounts in Chat stay open until somebody says yes");
+  await expect(page_).not.toContainText("Hallkeep closes their accounts");
   await shown(page, "leaving-all");
   await page.getByRole("button", { name: "Yes, end Ana Duarte's membership" }).click();
 
@@ -803,6 +822,12 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(waiting).toContainText("Its proxy turns away the sign-ins that ended, at the next request.");
   await expect(waiting).toContainText("It is not among the apps here any more.");
   await expect(waiting).toContainText("Look there.");
+  await expect(waiting).toContainText("Hallkeep closed their account there today at");
+  await expect(waiting).toContainText("waits for somebody's yes.");
+  await expect(waiting).toContainText("Their account there is open until somebody says yes.");
+  await expect(waiting).not.toContainText("/api/");
+  // Whoever still waits stands first, and what is closed comes after what is left to do.
+  await expect(waiting.locator("li").first()).toContainText("Chat");
   await expect(page_).toContainText("230 more that they could open. No sign-in of theirs");
   await expect(page_).toContainText("hallkeep.toml still names them");
   await expect(page_).toContainText("Hallkeep does not know who is named in old.toml. Look in it.");

@@ -299,6 +299,8 @@ codes! {
     OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
+    OnlyOutsideByOwner "only_outside_by_owner" FORBIDDEN "Only an owner has everybody come through the outside login",
+    OnlyOutsideNotReady "only_outside_not_ready" CONFLICT "Not everybody can come through the outside login yet",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
 
     // The end.
@@ -697,7 +699,7 @@ impl From<NotAllowed> for Problem {
                 Code::LastOwner,
                 "This is the last owner who counts as able to sign in by the organization's rules, and there is always one.",
                 format!(
-                    "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey. {AN_OWNER_CAN_SAY_SO}"
+                    "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey. Where everybody comes through the outside login, it has to be an owner who is named in these rules and has a passkey. {AN_OWNER_CAN_SAY_SO}"
                 ),
             ),
             NotAllowed::OwnRecovery => Self::new(

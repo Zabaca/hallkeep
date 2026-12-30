@@ -148,6 +148,8 @@ pub struct MemberFilter {
     pub address: Option<String>,
     /// Only the members of this group.
     pub group: Option<GroupId>,
+    /// Only who has this role. The API does not ask for [`Role::Member`], which not everybody has written down.
+    pub role: Option<Role>,
     /// Also those whose membership has ended.
     pub ended: bool,
 }
@@ -391,6 +393,19 @@ impl Setter<'_> {
         self.set(field, now, becomes.as_ref(), |methods| {
             let methods: Vec<_> = methods.iter().map(|method| method.as_str()).collect();
             methods.join(", ")
+        });
+    }
+
+    /// By their ids, as whoever reads it can look them up. A name would have to be taken out with the person.
+    pub fn members(
+        &mut self,
+        field: &str,
+        now: &mut BTreeSet<MembershipId>,
+        becomes: &Option<BTreeSet<MembershipId>>,
+    ) {
+        self.set(field, now, becomes.as_ref(), |members| {
+            let members: Vec<_> = members.iter().map(|id| id.as_uuid().to_string()).collect();
+            members.join(", ")
         });
     }
 
