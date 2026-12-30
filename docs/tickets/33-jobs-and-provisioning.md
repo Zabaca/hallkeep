@@ -146,7 +146,7 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Not known:** how long 5,000 first accounts take at a real app. At 0.3 seconds for a request, about four for each person and four people at once, it is 25 minutes.
 
-## 33g on paper (2026-12-28, not yet read by the lead)
+## 33g on paper (2026-12-28, agreed with the lead)
 
 One section on the app's page, **"Accounts in Notion"**, after "Who can use it", for whoever may manage the app. Whoever only opens apps sees nothing of it. No new page and no new area: 33f's lines on Home lead here. The screen says "account in Notion" or "Kim's Notion account", never "account" alone. SCIM is named once, as help for whoever looks for it in the app's settings.
 
@@ -678,3 +678,25 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
 - "It is not theirs" is the second half.
+
+## Result of 33g-1
+
+**There is:** the section "Accounts in Notion" on an app's page, after "Who can use it", for whoever may manage apps (`console/src/apps/provisioning/`). An app is connected there, its accounts are read, what would be done stands there in numbers that open, and one yes does it. A stopped app says why and takes a new token.
+
+**Decided here**
+
+- **A token never goes without the address that is on the screen.** With an old `If-Match` and a token alone, `PATCH /apps/{app}/provisioning` tried the token at the address that is saved now, and compared the version after that. So it reached an address that somebody else had just saved (seen with a stand-in). The console sends both. The route itself is not mended here.
+- **A token that was typed for one address is not sent for another.** When somebody else saved an address meanwhile, the token is typed again.
+- **Up to ten people and accounts stand there by name from the start.** Of more, each number is closed and is read when it is opened, 50 at once.
+- **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
+- **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
+- **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
+- **The page asks again** every 2 seconds while a list is read and every 5 while something is being done, and only while it is looked at.
+
+**Known**
+
+- What needs somebody's word, and the yes to deleting, are 33g-2's. The preview says that a yes to the rest does not cover them, and names no place where they are answered.
+- The section asks for itself on each app's page, one request for whoever may manage apps, since the app's own answer has no word on provisioning.
+- Of what the paper wants from templates nothing is shown: `/templates` gives neither `needs` nor `habits`.
+- A preview does not say whether its deletions have had their yes. 33g-2 needs that.
+- The numbers of an organization with 3,000 people were given by the test in place of the program. No app that really exists was connected.

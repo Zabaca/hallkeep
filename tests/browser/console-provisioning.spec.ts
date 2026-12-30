@@ -1,7 +1,7 @@
 // The accounts that people have in an app, on the app's page: connecting it, what would be done, and the yes. The app is
 // a stand-in that speaks SCIM (scim.ts); Hallkeep is the real program.
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { ask, beside, northwind, pictures } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 import { AccountsApp, by } from "./scim.ts";
@@ -80,6 +80,7 @@ test("an app is connected, shows what would be done, and does it after the yes a
   await expect.poll(() => app.accounts.map((one) => one.userName)).toContain("sam.whitlock@example.com");
   await expect(here).toContainText("It knows those of 3 people.", { timeout: 20_000 });
   expect(app.accounts.find((one) => one.userName.startsWith("kiosk"))?.externalId).toBeUndefined();
+  await expect(beside(page)).toContainText("where the accounts in it are and the token for the accounts in it");
   app.close();
 });
 
@@ -222,6 +223,47 @@ test("an app that stops says why, and a token goes to no address that somebody e
   other.close();
 });
 
+test("the whole of it goes by keyboard alone on a phone", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { at } = await recall(hallkeep, page);
+  const app = await AccountsApp.open([by("ana.duarte@example.com", "Ana Duarte")]);
+  app.token = "the-token";
+  await page.goto(at);
+  const here = section(page);
+  /** Goes on with Tab until that has the focus. */
+  const goTo = async (what: Locator) => {
+    for (let pressed = 0; pressed < 40; pressed += 1) {
+      if (await what.evaluate((it) => it === document.activeElement)) return;
+      await page.keyboard.press("Tab");
+    }
+    await expect(what).toBeFocused();
+  };
+  await here.getByRole("button", { name: SET_UP }).focus();
+  await page.keyboard.press("Enter");
+  await expect(address(page)).toBeFocused();
+  await page.keyboard.type(app.address);
+  await goTo(token(page));
+  await page.keyboard.type(app.token);
+  await page.keyboard.press("Enter");
+  // The form is gone, and whoever pressed is still in this part of the page.
+  await expect(token(page)).toHaveCount(0);
+  await expect(here.locator(":focus")).toHaveCount(1);
+  const make = here.locator("summary", { hasText: "2 people get a new account" });
+  await expect(make).toBeVisible({ timeout: 20_000 });
+  await goTo(make);
+  await expect(here).toContainText("Sam Whitlock");
+  await page.keyboard.press("Enter");
+  await expect(here.getByText("Sam Whitlock")).toBeHidden();
+  await goTo(here.getByRole("button", { name: "Yes, look after these 3 accounts" }));
+  await page.keyboard.press("Enter");
+  await expect(here).toContainText("Somebody said yes");
+  await expect(here.locator(":focus")).toHaveCount(1);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(wide).toBeLessThanOrEqual(360);
+  app.close();
+});
+
 test("whoever may not manage apps sees nothing of it", async ({ hallkeep, device: _, page }) => {
   const { at } = await recall(hallkeep, page);
   await page.route("**/api/v1/me", async (route) => {
@@ -269,5 +311,18 @@ pictures(async ({ look, apps, people, groups, page, hallkeep }) => {
     const { width } = page.viewportSize() ?? { width: 0 };
     await here.screenshot({ path: `shots/console-accounts-whole-${width}-${test.info().title.split(" ").at(-1)}.png` });
   }
+  // It answers no more, which is tried again, and then with a token that it does not take.
+  app.fails = 503;
+  await ask(page, hallkeep, "POST", `${path}/preview`);
+  await look("accounts-silent", at, async () => {
+    await expect(here).toContainText("did not give its list the last time", { timeout: 20_000 });
+    await shown();
+  });
+  app.fails = undefined;
+  app.token = "a-later-token";
+  await expect
+    .poll(async () => (await ask<{ state: string }>(page, hallkeep, "GET", path)).state, { timeout: 60_000 })
+    .toBe("stopped");
+  await look("accounts-stopped", at, shown);
   app.close();
 });
