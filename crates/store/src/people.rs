@@ -1224,6 +1224,22 @@ mod tests {
             .unwrap();
         let names: Vec<_> = second.items.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["Éva Lind", "Eva Lind"]);
+
+        // Those with one role, counted as they are listed.
+        let owners = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, id, '{}' FROM memberships
+            WHERE organization_id = '{}' AND name IN ('Ödön', 'zoe')",
+            a.roles.owner, a.organization
+        );
+        fixture.database.run(owners).await;
+        let owners = MemberFilter {
+            role: Some(Role::Owner),
+            ..MemberFilter::default()
+        };
+        let (found, total) = all(&owners, 1).await;
+        assert_eq!(found, ["Ödön f@example.com", "zoe a@example.com"]);
+        assert_eq!(total, 2);
     }
 
     /// Somebody without a name stands where their address does.

@@ -263,11 +263,12 @@ const pagesOf = async <P extends ListPath>(
 export const useAll = <P extends ListPath>(
   path: P,
   params: Params<P>,
+  query?: Omit<Query<P>, "limit" | "after">,
 ): { load: Load<Item<P>[]> } => {
   const api = useApi();
   const { caller } = useOrganization();
-  const reading = useReading(keyOf(caller.id, path, params, "all"), () =>
-    pagesOf(api, path, params, undefined, PAGE, () => Number.POSITIVE_INFINITY),
+  const reading = useReading(keyOf(caller.id, path, params, query, "all"), () =>
+    pagesOf(api, path, params, query, PAGE, () => Number.POSITIVE_INFINITY),
   );
   const load = reading.get();
   return { load: load.state === "ready" ? ready(load.value.value.items) : load };

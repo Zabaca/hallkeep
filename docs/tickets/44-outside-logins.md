@@ -509,7 +509,9 @@ Built 2026-12-29, on 2b-3, in `core`, the store, the API and the pages of the si
 
 **Not checked:** Entra ID, Okta and other servers, on whether they heed `prompt=login` or `max_age=0` and send `auth_time`; and the two new sentences on the sign-in page in a browser.
 
-**Not there yet:** the page (1), and who was signed in by means of their own when the rule came is not told beforehand by name.
+**The page** stands under the sign-in rules once a login is on. `GET /people?role=owner` gives the owners to tick. What the server would refuse is said before there is a button. **What it says of a new sign-in was found by running it:** where the login never says when, it opens to the named owners, and to whoever shows something of their own when asked and then goes by the login once more, in that order. It says "such as a passkey", since a password and a code by mail are not offered where no organization on the server takes them.
+
+**Not there yet:** who was signed in by means of their own when the rule came is not told beforehand by name.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 

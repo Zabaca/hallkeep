@@ -12,7 +12,7 @@ import { words } from "./words.ts";
 /** How long after a tick or a letter it is asked. */
 const PAUSE = 400;
 /** What Save would be refused with too, which is worth saying before it is pressed. */
-const refusal = /^(rules_|value_)/;
+const refusal = /^(rules_|value_|only_outside_)/;
 
 /** The last answer, and what it was asked about. Neither of the two: nobody could count. */
 interface Said {
@@ -27,7 +27,7 @@ interface Said {
  * Asks about the change after a short pause, one question at a time. Gives the answer about what
  * would be saved now, never one about something else, and how to ask once more.
  */
-const useTouches = (key: string | undefined, version: string | undefined) => {
+export const useTouches = (key: string | undefined, version: string | undefined) => {
   const api = useApi();
   const [said, setSaid] = useState<Said>();
   const [tried, setTried] = useState(0);
