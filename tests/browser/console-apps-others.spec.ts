@@ -113,6 +113,61 @@ test("an offer that was answered meanwhile opens nothing, and says so", async ({
   await expect(others(page)).toHaveCount(0);
 });
 
+test("a double click answers one offer, and not the one that moves up", async ({ hallkeep, device: _, page }) => {
+  const { home, notes, apps } = await offeredTwo(hallkeep, page);
+  // With something open beside, the list keeps its width, and the next offer comes to the same place.
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await expect(title(page)).toHaveText("Wiki");
+  const accept = waiting(page).getByRole("button", { name: "Accept Notes" });
+  const at = await accept.boundingBox();
+  if (at === null) throw new Error("the button is not there");
+  const [x, y] = [at.x + 20, at.y + at.height / 2];
+  await page.mouse.click(x, y);
+  const next = waiting(page).getByRole("button", { name: "Accept Rota" });
+  await expect(waiting(page).getByRole("listitem")).toHaveCount(1);
+  // It lands on the other one, or this shows nothing.
+  expect(await next.evaluate((one, [x, y]) => one.contains(document.elementFromPoint(x ?? 0, y ?? 0)), [x, y])).toBe(true);
+  await page.mouse.click(x, y);
+  await expect(title(page)).toHaveText("Notes");
+  await page.waitForTimeout(600);
+  const open = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/apps-from-others");
+  expect(open.items.map((app) => app.id)).toEqual([notes]);
+  // Pressed anew it counts.
+  await next.click();
+  await expect(title(page)).toHaveText("Rota");
+});
+
+test("a question about an offer that goes meanwhile closes, and is not about the next one", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, offers } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await waiting(page).getByRole("button", { name: "Refuse Notes" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Refuse Notes?");
+  hallkeep.run("offer", "accept", offers[0] ?? "");
+  // The page reads again when somebody comes back to it, once what it has is a few seconds old.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByRole("alertdialog")).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+  await expect(page.getByText(/^The offer of Notes by Lakeside Software is not there any more/)).toBeFocused();
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you Rota/]);
+});
+
+test("the names of an offer are words and nothing else", async ({ hallkeep, device: _, page }) => {
+  const { home } = await offeredTwo(hallkeep, page);
+  await hallkeep.database`
+    UPDATE app_offers SET organization_title = ${"Lake\u202eside\u200b <b>Soft</b>"}, app_title = ${"No\u2066tes [here](https://example.com)"}
+    WHERE app_title = 'Notes'`;
+  await page.goto(`${home}/apps`);
+  const one = waiting(page).getByRole("listitem").filter({ hasText: "example.com" });
+  await expect(one.locator("p").first()).toHaveText("Lakeside <b>Soft</b> offers you Notes [here](https://example.com).");
+  expect(await one.textContent()).not.toMatch(/[\u200b\u202a-\u202e\u2066-\u2069]/);
+  await expect(one.getByRole("link")).toHaveCount(0);
+});
+
 test("whoever only looks sees what is offered, and no button", async ({ hallkeep, device: _, page }) => {
   const { home } = await offeredTwo(hallkeep, page);
   await onlyLooks(hallkeep);

@@ -233,6 +233,9 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **Refusing asks first:** every other offer of that organization goes too, and it can make none for a day. An offer gives the name of its organization and no id, and two can have one name. So the others are listed as "also offered under the name", not as the ones that go.
 - **Whoever may not manage apps** sees what is offered, and no button.
 - **An offer that was answered meanwhile** opens nothing, and the page says so.
+- **The question before a refusal holds the offer it was opened on.** When that one goes meanwhile, the question closes and the page says that nothing was refused.
+- **A double click answers one offer.** The next one moves to where the button was, and the second click accepted it too. So the list takes no press for half a second after it changed.
+- **The names are shown as words.** Hidden marks are taken out where a name is read from the database, as with every title.
 
 **Left out:** Home does not name an offer that waits, and nobody is told of one by mail.
 
