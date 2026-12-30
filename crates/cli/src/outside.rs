@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::commands::Once;
 use crate::place::Place;
 use crate::problem::Problem;
-use crate::run::{Done, Said, maker, named, notes};
+use crate::run::{Done, Said, maker, named, notes, person_id};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, pairs, table, text, time};
 
@@ -76,6 +76,19 @@ pub enum OutsideCommand {
     LetIn {
         /// Its id, from "hallkeep outside-login list"
         login: String,
+    },
+    /// The accounts at outside logins that a person is known by, also those that they have taken off.
+    Accounts {
+        /// Their email address or id
+        person: String,
+    },
+    /// Remove an account from a person, because it was never theirs. Whoever had signed in by it as them is signed out
+    /// of Hallkeep, their sign-ins to apps end, and the account is free for another to connect.
+    RemoveAccount {
+        /// Their email address or id
+        person: String,
+        /// The account's id, from "accounts"
+        account: String,
     },
     /// Remove one that is off, with its secret.
     Remove {
@@ -218,6 +231,20 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let ask = Ask::get(&["outside-logins", named(login)?, "let-in"]);
             return Ok(Said::new(server.ask(ask).await?, let_in));
         }
+        OutsideCommand::Accounts { person } => {
+            let person = person_id(server, person).await?;
+            let ask = Ask::get(&["people", &person, "outside-accounts"]);
+            return Ok(Said::new(server.ask(ask).await?, accounts));
+        }
+        OutsideCommand::RemoveAccount { person, account } => {
+            let person = person_id(server, person).await?;
+            let path = ["people", &person, "outside-accounts", named(account)?];
+            let removed = server.ask(Ask::delete(&path)).await?;
+            return Ok(Said::new(removed, |_| {
+                "The account is removed from them: whoever had signed in by it as them is signed out of Hallkeep, their sign-ins to apps end, and the account is free for another to connect, signed in by their own means."
+                    .to_owned()
+            }));
+        }
         OutsideCommand::Show { login } => Ask::get(&["outside-logins", named(login)?]),
         OutsideCommand::Add {
             kind,
@@ -316,6 +343,37 @@ fn listed(said: &Value) -> String {
         })
         .collect();
     table(["NAME", "KIND", "STATE", "ID"], rows)
+}
+
+fn accounts(said: &Value) -> String {
+    let accounts = items(said, "/accounts");
+    if accounts.is_empty() {
+        return "They are known by no account at another server.".to_owned();
+    }
+    let rows = accounts
+        .iter()
+        .map(|one| {
+            let login = text(one, "/login/title");
+            let login = if login.is_empty() {
+                let removed = one.pointer("/login_removed").and_then(Value::as_bool);
+                let why = if removed == Some(true) {
+                    "the login was removed"
+                } else {
+                    "taken off"
+                };
+                format!("{why}, {}", text(one, "/issuer"))
+            } else {
+                login
+            };
+            [
+                login,
+                text(one, "/address"),
+                time(one, "/connected_at"),
+                text(one, "/id"),
+            ]
+        })
+        .collect();
+    table(["LOGIN", "ADDRESS THERE", "SINCE", "ID"], rows)
 }
 
 fn shown(login: &Value) -> String {

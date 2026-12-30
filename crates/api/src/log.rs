@@ -1375,7 +1375,15 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTried { login } => {
             format!("tried the outside login {}", login.name)
         }
-        Event::OutsideLoginRemoved { login, set_up } => {
+        // Whose the account is stays unsaid: it is not theirs, and the log is kept longer than it was.
+        Event::OutsideAccountRemoved { member, login } => format!(
+            "removed an account{} that was not {}'s",
+            login
+                .as_ref()
+                .map_or_else(String::new, |login| format!(" at {}", login.name)),
+            member.name
+        ),
+        Event::OutsideLoginRemoved { login, set_up, .. } => {
             format!("removed the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginTurnedOn { login, set_up, .. } => {

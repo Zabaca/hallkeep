@@ -3,10 +3,10 @@
 
 use hallkeep_core::{
     Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, SealedOutsideSecret, TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy,
-    could_bring_in_another,
+    Made, MemberAccount, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
+    OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
+    OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
+    WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -160,14 +160,17 @@ impl OutsideLogins for Store {
             if was.on {
                 return Err(OutsideLoginFailure::IsOn.into());
             }
-            // With it would go by what they are found again (part 4 removes one that was used).
-            let let_in = tx
-                .who_came_by(login, OffsetDateTime::now_utc())
-                .await?
-                .counts;
-            if let_in.people > 0 || let_in.agents > 0 {
-                return Err(OutsideLoginFailure::WasUsed.into());
-            }
+            // What is connected by it stays written down without its login, so that whoever was ended is known
+            // again. What it let in cannot be found by it any more: whoever says yes to an agent reads of it.
+            let let_in = if tx.is_of_an_agent() {
+                Some(
+                    tx.who_came_by(login, OffsetDateTime::now_utc())
+                        .await?
+                        .counts,
+                )
+            } else {
+                None
+            };
             sqlx::query("DELETE FROM outside_logins WHERE organization_id = $1 AND id = $2")
                 .bind(tx.organization())
                 .bind(login.as_uuid())
@@ -176,12 +179,31 @@ impl OutsideLogins for Store {
             let event = Event::OutsideLoginRemoved {
                 login: named(&was),
                 set_up: (&was).into(),
+                let_in,
             };
             tx.record(by.actor(), &event).await?;
-            // Nobody comes in by it.
+            // It is off, so nobody comes in by it.
             Ok((tx, (), Ended::no_access()))
         })
         .await
+    }
+
+    async fn outside_accounts_of(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+    ) -> Result<Vec<MemberAccount>> {
+        self.accounts_of(by, member).await
+    }
+
+    async fn remove_outside_account(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        account: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<MemberAccount> {
+        self.remove_account(by, member, account, now).await
     }
 
     async fn turn_on_outside_login(
@@ -588,6 +610,16 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
         .database
         .run("DELETE FROM outside_people")
         .await;
+    let (member, id) = (walk.side.member.membership, Uuid::now_v7());
+    let account = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+        VALUES ('{id}', '{}', '{}', '{there}', 'https://accounts.google.com', '{id}', now())",
+        walk.side.organization,
+        walk.side.member.person.as_uuid()
+    );
+    walk.fixture.database.run(account).await;
+    let done = store.remove_outside_account(by, member, id, now).await;
+    walk.did("remove_account", done).await;
     let done = store.remove_outside_login(by, there, None).await;
     walk.did("remove_outside_login", done).await;
 }

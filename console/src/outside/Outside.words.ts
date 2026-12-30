@@ -91,6 +91,12 @@ export const words = {
     removing: "Removing…",
     removeTitle: (name: string) => `Remove ${name}?`,
     removeLost: "Its settings and its secret. One that is made again has another return address.",
+    removePeople: (count: number) =>
+      count === 1 ? "1 person loses this way in." : `${count} people lose this way in.`,
+    removeAgents: (count: number) =>
+      count === 1
+        ? "1 agent that it let in goes on, and can no longer be found by it."
+        : `${count} agents that it let in go on, and can no longer be found by it.`,
     keep: (name: string) => `Keep ${name}`,
     removed: (name: string) => `${name} is removed`,
   },
@@ -112,6 +118,8 @@ export const words = {
     lately: (count: number) => `Not counted: ${count} who joined or came back in the last 7 days.`,
     notSaid: (count: number) => `Not counted: ${count} whose address is not said to be theirs.`,
     who: "Who is connected",
+    lastOne:
+      "It is the only one that is on, so the sign-in rules stop naming an outside login with it.",
     agents: "Agents that it let in",
     agentsHelp: (count: number) =>
       count === 1 ? "It goes on unless you end it." : `${count} go on unless you end them.`,
@@ -120,6 +128,9 @@ export const words = {
       count === 1 ? "1 agent that it let in goes on." : `${count} agents that it let in go on.`,
     more: "Whoever came in by it may also have invited somebody or made them an admin.",
     log: "See what was done in the audit log",
+    endThem: (count: number) => (count === 1 ? "End that agent" : `End these ${count} agents`),
+    ending: "Ending…",
+    ended: (count: number) => (count === 1 ? "The agent is ended" : `${count} agents are ended`),
     turnOff: (name: string) => `Turn off ${name}`,
     turning: "Turning off…",
     turned: (name: string) => `${name} is off`,

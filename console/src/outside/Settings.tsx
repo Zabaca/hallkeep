@@ -150,9 +150,11 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
         <Field
           name="client_secret"
           type="password"
+          autoComplete="new-password"
           label={words.one.secret}
           help={login.has_secret ? words.one.secretKept : words.one.secretNone}
-          value={secret}
+          // Gone with what was put back.
+          value={typed.value === "" ? "" : secret}
           onChange={(value) => {
             setSecret(value);
             typed.onChange(value === "" ? "" : `typed ${saves.current}`);

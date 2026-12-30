@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    OutsideLetIn, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -330,6 +330,12 @@ impl Event {
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
             Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
+            // Somebody's way in goes, and the account is free for another to connect.
+            Self::OutsideAccountRemoved { .. } => Some(Risk::ChangesWhoIsWho),
+            // What was let in by it can no longer be found, and whoever was connected has one way in fewer.
+            Self::OutsideLoginRemoved { let_in, .. } if was_used(let_in.as_ref()) => {
+                Some(Risk::ChangesSignInRules)
+            }
             Self::OutsideLoginTurnedOn { .. } => Some(Risk::BelievesOthers),
             // The other server may not know the new secret.
             Self::OutsideLoginChanged { .. } => {
@@ -535,7 +541,9 @@ impl Event {
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
             | Self::OutsideLoginTurnedOff { .. }
-            | Self::OutsideLoginTurnedOn { .. } => true,
+            | Self::OutsideLoginTurnedOn { .. }
+            | Self::OutsideAccountRemoved { .. } => true,
+            Self::OutsideLoginRemoved { let_in, .. } => was_used(let_in.as_ref()),
             Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             // After that nobody is asked about whoever loses the app.
@@ -583,6 +591,9 @@ impl Event {
         match self {
             Self::OutsideLoginTurnedOff {
                 let_in: Some(_), ..
+            }
+            | Self::OutsideLoginRemoved {
+                let_in: Some(_), ..
             } => Cow::Owned(self.without_counts()),
             Self::OutsideLoginTurnedOn {
                 login,
@@ -612,7 +623,8 @@ impl Event {
                 given: Some(given), ..
             } => given.more = 0,
             // Whoever turns one off means it, however many come by it until then.
-            Self::OutsideLoginTurnedOff { let_in, .. } => *let_in = None,
+            Self::OutsideLoginTurnedOff { let_in, .. }
+            | Self::OutsideLoginRemoved { let_in, .. } => *let_in = None,
             Self::OutsideLoginTurnedOn {
                 before: Some(before),
                 ..
@@ -696,6 +708,7 @@ impl Event {
             | Self::AppPersonIdKept { member, .. }
             | Self::SignedUp { member, .. }
             | Self::JoinedByOutsideLogin { member, .. }
+            | Self::OutsideAccountRemoved { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
             | Self::AccessAsked { member, .. }
@@ -803,6 +816,7 @@ impl Event {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MemberChanged { member, .. }
+            | Self::OutsideAccountRemoved { member, .. }
             | Self::RecoveryStarted { member } => vec![member.id],
             Self::SamlPersonIdChanged { member, was, .. } => {
                 let was = was.iter().map(|was| was.id);
@@ -1165,6 +1179,11 @@ pub struct Asked {
     pub seen: String,
 }
 
+/// Whether anybody is connected by it, or anything that it let in goes on.
+fn was_used(let_in: Option<&OutsideLetIn>) -> bool {
+    let_in.is_some_and(|it| it.people > 0 || it.agents > 0)
+}
+
 /// The people that a change does something to by name: their place here, a role of theirs, their address or a
 /// recovery, access that they lose or a group that they are taken out of. Whoever loses something with a crowd,
 /// as when an app is turned off, is not named.
@@ -1177,6 +1196,7 @@ pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
         | Event::LeaveDateTakenBack { member: who, .. }
         | Event::MemberChanged { member: who, .. }
         | Event::RecoveryStarted { member: who }
+        | Event::OutsideAccountRemoved { member: who, .. }
         | Event::GroupMemberRemoved { member: who, .. }
         | Event::AccessTaken {
             from: Holder::Person(who),
@@ -2184,8 +2204,21 @@ mod tests {
                 Event::OutsideLoginRemoved {
                     login: google(),
                     set_up: at_google(),
+                    let_in: None,
                 },
                 None,
+                admin,
+            ),
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: at_google(),
+                    let_in: Some(OutsideLetIn {
+                        people: 1,
+                        ..OutsideLetIn::default()
+                    }),
+                },
+                Some(Risk::ChangesSignInRules),
                 admin,
             ),
             (

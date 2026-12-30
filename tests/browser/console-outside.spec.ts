@@ -58,6 +58,19 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   // Nobody can come in by it yet, and the page says so.
   await expect(beside(page)).toContainText("Nobody can sign in with it");
 
+  // A secret is in no draft. Put back, it is gone from the field and so is what was said of it.
+  const secret = page.getByLabel("Client secret");
+  const failed = beside(page).getByText("Type the secret again.");
+  await secret.fill("another");
+  await page.getByRole("button", { name: /Outside logins/ }).click();
+  const listed = beside(page).getByRole("list", { name: "Outside logins" });
+  await listed.getByRole("button", { name: /Google/ }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(failed).toBeVisible();
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(secret).toHaveValue("");
+
   // What was set over the API stays when something else is changed here.
   const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
   const [{ id }] = await hallkeep.database`SELECT id::text AS id FROM outside_logins`;
@@ -94,19 +107,69 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
 
   // One that is on, which whoever runs the database can make so without going anywhere.
   await hallkeep.database`UPDATE outside_logins SET disabled_at = NULL WHERE id = ${id}`;
+  const [{ before }] = await hallkeep.database`SELECT rules AS before FROM organizations`;
+  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}'`;
   await page.goto(`${home}/settings?open=outside.${id}`);
   await expect(beside(page)).toContainText("On. People sign in with it.");
   await expect(beside(page)).toContainText("Nobody is connected to it.");
   await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveCount(0);
   // Nothing that is set is out of sight while no field shows it.
   await expect(beside(page)).toContainText("example.com");
+  await expect(beside(page)).toContainText("It is the only one that is on");
   await shown(page, "outside-on");
   await page.getByRole("button", { name: "Turn off Google" }).press("Enter");
   await expect(beside(page)).toContainText("Off.");
+  // The button is gone, and the keyboard is at the top of what stands there now.
+  await expect(beside(page)).toBeFocused();
   await shown(page, "outside-off");
+  // The rules changed with it, as it said.
+  const [{ rules }] = await hallkeep.database`SELECT rules FROM organizations`;
+  expect(JSON.stringify(rules)).not.toContain("outside_login");
+  await hallkeep.database`UPDATE organizations SET rules = ${before}`;
+  // An account that was somebody else's goes from the person, and belongs to nobody.
+  const connect = async (name: string) => {
+    const [{ member }] = await hallkeep.database`
+      INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, address, connected_at)
+      SELECT gen_random_uuid(), m.organization_id, m.person_id, ${id}::uuid, 'https://accounts.google.com',
+        ${name}, m.address, now() FROM memberships m WHERE m.name = ${name}
+      RETURNING (SELECT id::text FROM memberships WHERE memberships.person_id = outside_people.person_id) AS member`;
+    return member as string;
+  };
+  await hallkeep.database`UPDATE outside_logins SET lets_in = 'everybody' WHERE id = ${id}`;
+  const sam = await connect("Sam Whitlock");
+  await page.goto(`${home}/people?open=person.${sam}`);
+  await expect(beside(page)).toContainText("Accounts at outside logins");
+  await shown(page, "outside-accounts");
+  // The button says which account, where somebody has two.
+  await page.getByRole("button", { name: /^Google, since .*: It was not theirs$/ }).press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Remove the account at Google from Sam Whitlock, connected");
+  await expect(dialog).toContainText("It signs nobody in as Sam Whitlock any more.");
+  await expect(dialog).toContainText("Every sign-in of Sam Whitlock to an app ends.");
+  await expect(dialog).toContainText("It may be their only way in.");
+  await expect(dialog).toContainText("can then come in by it as somebody new");
+  const log = dialog.getByRole("link", { name: "See what was done in the audit log" });
+  await expect(log).toBeVisible();
+  await shown(page, "outside-not-theirs");
+  await dialog.getByRole("button", { name: "Remove the account" }).click();
+  await expect(beside(page)).not.toContainText("Accounts at outside logins");
+
+  // One with people on it goes too, and says who loses a way in before it does.
+  await connect("Jonas Weber");
+  await page.goto(`${home}/settings?open=outside.${id}`);
   await page.getByRole("button", { name: "Remove Google" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove Google" }).click();
+  await expect(dialog).toContainText("1 person loses this way in.");
+  await expect(dialog).toContainText("Not counted: 1 who joined or came back in the last 7 days.");
+  await dialog.getByRole("button", { name: "Remove Google" }).click();
   await expect(title(page)).toHaveText("Everything here is as usual");
+  // Nobody took theirs off, and nothing leads to removing the row by which they are known again.
+  const [{ jonas }] = await hallkeep.database`
+    SELECT id::text AS jonas FROM memberships WHERE name = 'Jonas Weber'`;
+  await page.goto(`${home}/people?open=person.${jonas}`);
+  await expect(beside(page)).toContainText("The login was removed");
+  await expect(beside(page)).not.toContainText("Taken off");
+  await expect(beside(page).getByRole("button", { name: /It was not theirs/ })).toHaveCount(0);
+  await shown(page, "outside-login-removed");
 
   await page.goto(`${home}/settings?open=new-outside.github`);
   await page.getByRole("button", { name: "Add it and get the return address" }).click();

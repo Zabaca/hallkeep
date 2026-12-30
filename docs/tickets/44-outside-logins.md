@@ -498,3 +498,37 @@ On every one of OpenID Connect and the two made ready: what it is called and the
 **The command:** `hallkeep outside-login` `list`, `show`, `add`, `set`, `turn-off`, `let-in`, `remove`. The secret is read from a file or from standard input, never from the command line.
 
 **What another admin saved meanwhile** (after the first reading): the claim and what it has to say are one field, and so are the domain at Google and "everybody", so that a change to either is shown as theirs beside mine. "Keep letting in everybody" goes along only while what is there still says so. The shared way of saving hands its `send` what the changes are held against, for whatever goes beside them.
+
+## Part 4b, an account that was somebody else's, and removing a login with people: before the code
+
+**One's own ways in are done** (part 2a): `/ways-in` names each connected account and takes it off.
+
+**An account that was somebody else's.** The person's page gets "Accounts at outside logins", for whoever may change the organization: each by the login's name, since when, and whether the person has taken it off. Those taken off are shown too, since that is where a wrong one can hide: the row stays, and nobody else can connect the account.
+
+- **"It was not theirs"** removes the row. The account belongs to nobody, and whoever it is connects it, signed in by their own means. What the login proved in their sessions ends, so whoever is signed in by it alone is asked to sign in again. Keys and agents that were made then go on; the page says so and leads to the log.
+- **An owner's account is taken off by an owner.** Nobody does it to their own here: that is `/ways-in`.
+- **Only somebody who belongs here.** Of whoever has ended the row stays, or they would come back as somebody new.
+- An agent waits for a yes: it takes away a way in.
+
+**Removing a login that has people.** It is off first, as now. It may then be removed with people connected: each account stays written down without its login (the table does that already), so whoever was ended is known again. The page says before the yes how many lose this way in, how many have no other, and how many agents it let in go on and can no longer be found by it, with the ticks to end those first.
+
+## Result of part 4b
+
+Built as written above, with these points.
+
+- **The account is removed at `DELETE /people/{person}/outside-accounts/{account}`**, listed beside it with `GET`, and on the command line as `hallkeep outside-login accounts` and `remove-account`. The rows go by a policy of their own (0089), which holds only while the organization asks in that person's scope, so no sign-in and nobody's own page can delete one.
+- **Whoever had signed in by it as that person is signed out:** their sessions that hold a proof by that login are ended, not only the proof.
+- **A login that goes with people on it** waits for a yes when an agent asks, and the question says how many lose this way in. The log says it as before, without counts.
+- **A login that is off offers its agents with ticks**, so they can be ended before it is removed (`turn-off` with `end_agents`, which an off one takes already).
+
+Left as rows: nobody can look up which person holds an account at another server, so an admin looks on the person's page; keys and agents made in a session that came by a wrong account go on, and only the log shows them.
+
+**After the first reading:**
+
+- **Removing an account** also holds the person while it goes, so that whoever is halfway in by it stays out, and ends every sign-in of the person to an app, also one that would outlast signing out (ADR 0007): whoever came in by the account may be in them. Turning a login off needs none of this: a sign-in that only that login proved is refused from then on.
+  - Of turning off, one limit: the app is told nothing at that moment. It hears at its next refresh or check, and an access token lives out its five minutes.
+  - And the other: a sign-in that a passkey or a password proved as well goes on by that.
+- **The log** names the login and the person, and keeps nothing of the account.
+- **Either removal** is said in words where a person says yes to an agent, with the counts for a login, and waits for that yes also where agents need none.
+- **Why an account has no login** is written down (0089): removed with its login, or taken off by the person. The page offers no removal of the first kind, since that row knows an ended person again.
+

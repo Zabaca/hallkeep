@@ -108,7 +108,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first. Those who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`.")
         .versioned(),
         Route::inside(
             Method::POST,
@@ -1202,10 +1202,15 @@ impl From<OutsideLoginFailure> for Problem {
                 "The sign-in rules ask for a second step, and nobody is asked for one who comes by an outside login. It stays off.",
                 format!("{WITHOUT_A_SECOND_STEP} Then turn it on."),
             ),
-            OutsideLoginFailure::WasUsed => Self::new(
-                Code::OutsideLoginWasUsed,
-                "Somebody is connected to it, or an agent that it let in goes on, and they are found by it. Nothing was removed.",
-                "It is off and lets nobody in, so it can stay. \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\" lists them.",
+            OutsideLoginFailure::NoSuchAccount => Self::new(
+                Code::OutsideAccountNotFound,
+                "The person has no such account, or has it no more. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/people/{person}/outside-accounts\" lists those there are.",
+            ),
+            OutsideLoginFailure::OwnAccount => Self::new(
+                Code::OutsideAccountIsYours,
+                "This account is your own. Nothing was changed.",
+                "Take it off on your own page at /ways-in, signed in.",
             ),
             OutsideLoginFailure::IsConnected => Self::new(
                 Code::OutsideLoginWasUsed,

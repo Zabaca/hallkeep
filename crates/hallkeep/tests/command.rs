@@ -2862,4 +2862,30 @@ async fn an_outside_login_is_set_up_with_the_command() {
             .good()
             .contains("no outside login")
     );
+
+    // What somebody is known by there, and removing one that was not theirs.
+    let none = owner
+        .types("outside-login accounts robin@example.com")
+        .good();
+    assert!(none.contains("no account at another server"), "{none}");
+    let person = owner.types("person show robin@example.com --json").good();
+    let person: serde_json::Value = serde_json::from_str(&person).unwrap();
+    let person = person["id"].as_str().unwrap();
+    let account = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, address, connected_at)
+        SELECT gen_random_uuid(), organization_id, person_id, 'https://accounts.google.com', 'x',
+            'somebody@example.com', now() FROM memberships WHERE id = '{person}'"
+    );
+    server.database.run(account).await;
+    let accounts = owner
+        .types("outside-login accounts robin@example.com --json")
+        .good();
+    let accounts: serde_json::Value = serde_json::from_str(&accounts).unwrap();
+    let account = accounts["accounts"][0]["id"].as_str().unwrap();
+    // An agent waits for a person, also here where agents wait for nothing else.
+    let waits = owner.types(&format!(
+        "outside-login remove-account robin@example.com {account}"
+    ));
+    assert_eq!(waits.exit, 9, "{}{}", waits.out, waits.err);
+    assert!(waits.out.contains("/approvals/"), "{}", waits.out);
 }

@@ -167,6 +167,12 @@ fn known(request: &str) -> Option<String> {
         ("DELETE", ["people", person, "departure", "ticks"]) => {
             format!("departure_report with person={person} and untick")
         }
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
+        }
         // Who is in it is told with each person.
         ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
         ("GET", ["groups", ..]) => shows("groups"),

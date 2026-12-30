@@ -86,3 +86,18 @@ export const domainOf = (domain: string, everybody: boolean): readonly string[] 
 
 export const domainIn = (of: readonly string[]) =>
   of.find((one) => one !== words.one.everybody) ?? "";
+
+/**
+ * What the counts of those who are connected leave out, or add to "nothing else": said on the page and before the yes to
+ * a removal, in the same words.
+ */
+export const notCounted = (people: {
+  sets_up: number;
+  joined_lately: number;
+  address_not_said: number;
+}) =>
+  [
+    people.sets_up > 0 && words.off.setsUp(people.sets_up),
+    people.joined_lately > 0 && words.off.lately(people.joined_lately),
+    people.address_not_said > 0 && words.off.notSaid(people.address_not_said),
+  ].filter((line) => line !== false);

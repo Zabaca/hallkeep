@@ -407,7 +407,7 @@ impl Tx<InOrganization> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         ApprovalFailure, Approvals, Asked, Failure, Maker, OnlyIf, OrganizationFailure,
         Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginNoted, OutsideLogins, Over,
@@ -431,7 +431,16 @@ mod tests {
     }
 
     /// The rules take a passkey and an outside login, and everybody has been here for long.
-    async fn begin() -> Fixture {
+    pub(crate) async fn number(fixture: &Fixture, sql: &str) -> i64 {
+        let mut db = fixture.database.superuser().await;
+        let found = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .fetch_one(&mut db)
+            .await;
+        fixture.database.keep(db).await;
+        found.unwrap()
+    }
+
+    pub(crate) async fn begin() -> Fixture {
         let fixture = Fixture::create().await;
         rules(&fixture, r#"["outside_login", "passkey"]"#).await;
         let long_ago = "DELETE FROM outside_people;
@@ -445,7 +454,12 @@ mod tests {
         fixture.database.run(rules).await;
     }
 
-    async fn connect(fixture: &Fixture, side: &Side, member: &Member, login: OutsideLogin) {
+    pub(crate) async fn connect(
+        fixture: &Fixture,
+        side: &Side,
+        member: &Member,
+        login: OutsideLogin,
+    ) {
         let sql = format!(
             "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
                 VALUES (gen_random_uuid(), '{}', '{}', '{}', 'https://accounts.google.com',
@@ -455,7 +469,7 @@ mod tests {
         fixture.database.run(sql).await;
     }
 
-    async fn make_owner(fixture: &Fixture, side: &Side, member: &Member) {
+    pub(crate) async fn make_owner(fixture: &Fixture, side: &Side, member: &Member) {
         let sql = format!(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
             side.organization, member.membership, side.roles.owner
@@ -806,6 +820,23 @@ mod tests {
         assert_eq!(fixture.database.value(of_it).await, "0", "none in the log");
     }
 
+    /// Also where agents need no yes: whoever was connected by it has a way in fewer, and what it let in is not found
+    /// by it any more.
+    #[tokio::test]
+    async fn an_agent_waits_to_remove_one_with_people() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(alone).await;
+        connect(&fixture, a, &a.member, a.outside).await;
+        let owner = Acting::operator(a.organization);
+        let off = store.turn_off_outside_login(&owner, a.outside.id, &[], now());
+        assert!(!off.await.unwrap().on);
+        let with_key = agent(store, a, "watcher", [5; 32]).await.0;
+        let removed = store.remove_outside_login(&with_key, a.outside.id, None);
+        waits(removed.await);
+    }
+
     /// When somebody has turned it off meanwhile, whoever opens the request reads who it was.
     #[tokio::test]
     async fn a_request_that_is_over_says_who_turned_it_off() {
@@ -888,9 +919,11 @@ mod tests {
             .turn_off_outside_login(&owner, login, &[], now())
             .await;
         assert!(!OutsideLoginNoted::from(&off.unwrap()).on);
-        assert_eq!(remove().await, failed(OutsideLoginFailure::WasUsed));
-        fixture.database.run("DELETE FROM outside_people").await;
+        // Off, it goes with people connected. Each account stays written down without it, so that whoever is ended
+        // later is known by it still.
         assert_eq!(remove().await, Ok::<_, Error>(()));
+        let kept = "SELECT count(*) FROM outside_people WHERE login_id IS NULL";
+        assert_eq!(number(&fixture, kept).await, 1);
     }
 
     /// Tried a moment ago, with all that it takes, and off.
