@@ -136,10 +136,10 @@ impl Tx<AsPerson> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Changed, Decision, Failure, JustShown, LeaveDates, Means, MeansChange, MeansVersion,
-        Method, Missing, NotAllowed, Organizations, OutsideLogins, Proven, Reason, Role,
-        RulesChange, SessionId, Sessions, SignedInBy, Through, decide_access,
-        decide_fully_signed_in, decide_inside,
+        At, Changed, Decision, Failure, JustShown, LeaveDates, Management, Means, MeansChange,
+        MeansVersion, Method, Missing, NewKey, NotAllowed, Organizations, OutsideLogins, Plans,
+        Proven, Reason, Role, RulesChange, SessionId, Sessions, SignedInBy, Spot, Through, Wanted,
+        WantedRole, Who, decide_access, decide_fully_signed_in, decide_inside, decide_key,
     };
 
     use super::*;
@@ -534,6 +534,99 @@ mod tests {
         assert!(opened.await.unwrap());
         let rules = store.sign_in_rules(&operator).await.unwrap().rules;
         assert!(rules.owners_with_passkey.is_empty() && !rules.take_only_outside());
+    }
+
+    /// Refusal R19: nor does the last one go by a date, a file or an agent, by two ends at one moment, or by a change of
+    /// the names.
+    #[tokio::test]
+    async fn the_last_owner_who_is_named_stays_in_every_way() {
+        let fixture = begin().await;
+        fixture.database.run("TRUNCATE managed").await;
+        fixture.agents_need_no_approval().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by_login = [SignedInBy::OutsideLogin(a.outside)];
+        let both = [SignedInBy::OutsideLogin(a.outside), SignedInBy::Passkey];
+        for more in [&a.shared, &a.member] {
+            make_owner(&fixture, a, more).await;
+        }
+        let owner = inside(&fixture, a, &a.admin, &both).await;
+        sets(&fixture, &owner, &only(&[&a.admin])).await.unwrap();
+
+        let last = || Err(Error::NotAllowed(NotAllowed::LastOwner));
+        let operator = Acting::operator(a.organization);
+        let key = NewKey {
+            agent: "planner".to_owned(),
+            role: Some(Role::Owner),
+            read_only: false,
+            apps: None,
+            expires_at: now() + time::Duration::DAY,
+            hash: [9; 32],
+            may_end_sooner: true,
+        };
+        store.add_key(&operator, &key, None, now()).await.unwrap();
+        let agent = decide_key(store, [9; 32], now()).await.unwrap().unwrap();
+        let another = inside(&fixture, a, &a.shared, &by_login).await;
+        let me = a.admin.membership;
+        let at = |is| At {
+            spot: Spot::default(),
+            is,
+        };
+        let file = Wanted {
+            file: "a.toml".to_owned(),
+            allow_remove: true,
+            roles: vec![WantedRole {
+                spot: Spot::default(),
+                role: Role::Owner,
+                people: vec![
+                    at(Who::Id(a.shared.membership)),
+                    at(Who::Id(a.member.membership)),
+                ],
+            }],
+            ..Wanted::default()
+        };
+        for by in [&another, &agent, &operator] {
+            let role = store.take_role(by, me, Role::Owner).await;
+            assert_eq!(role.map(drop), last(), "{by:?}");
+            assert_eq!(end_membership(store, by, me).await, last(), "{by:?}");
+            let date = now() + time::Duration::DAY;
+            let date = store.set_leave_date(by, me, date).await;
+            assert_eq!(date.map(drop), last(), "{by:?}");
+            let plan = store.make_plan(by, &file, now()).await.unwrap();
+            let applied = store.apply_plan(by, plan.id, now()).await;
+            assert_eq!(applied.map(drop), last(), "{by:?}");
+        }
+
+        // Two of those who are named end at one moment, and the second stays.
+        sets(&fixture, &owner, &only(&[&a.admin, &a.shared]))
+            .await
+            .unwrap();
+        let third = inside(&fixture, a, &a.member, &both).await;
+        let slow = "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_catalog.pg_sleep(1); RETURN NEW; END $$;
+            CREATE TRIGGER slow BEFORE UPDATE OF ended_at ON memberships FOR EACH ROW EXECUTE FUNCTION slow()";
+        fixture.database.run(slow).await;
+        let second = async {
+            fixture.database.until_one_sleeps().await;
+            end_membership(store, &third, a.shared.membership).await
+        };
+        let (first, second) = tokio::join!(end_membership(store, &third, me), second);
+        assert_eq!(first, Ok(()));
+        assert_eq!(second, last());
+        fixture.database.run("DROP FUNCTION slow() CASCADE").await;
+
+        // The one who is left names a second, who has no passkey: then nobody takes the first one's name out either.
+        let left = inside(&fixture, a, &a.shared, &both).await;
+        sets(&fixture, &left, &only(&[&a.shared, &a.member]))
+            .await
+            .unwrap();
+        let none = format!(
+            "DELETE FROM passkeys WHERE person_id = '{}'",
+            a.member.person.as_uuid()
+        );
+        fixture.database.run(none).await;
+        let alone = sets(&fixture, &third, &only(&[&a.member])).await;
+        assert_eq!(alone, refused(OnlyOutside::NoPasskey));
+        assert_eq!(store.locked_out().await.unwrap(), []);
     }
 
     /// An owner removes their only passkey, and names themselves in another tab. Whoever is second sees what the first did.
