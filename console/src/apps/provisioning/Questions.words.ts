@@ -44,6 +44,7 @@ export const words = {
   openPerson: (name: string) => `Open ${name}`,
   lookAgain: "Look again",
   asking: "Asking for it…",
+  further: "Look for a question further on",
   meanwhile:
     "This is not what is asked any more: somebody has answered it, or the account has changed.",
   goOn: "Go on with what is asked now",
@@ -106,8 +107,6 @@ export const words = {
   },
 
   workspace: {
-    unsaid: (own: string, app: string) =>
-      `Hallkeep cannot see whether anybody outside ${own} uses this workspace of ${app} too. So it asks about the account of whoever loses ${app} here, and deletes none.`,
     trigger: "Nobody else uses it",
     ask: (own: string) => `Does ${own} have this workspace to itself?`,
     look: (app: string) => `Look in ${app} first who uses it.`,

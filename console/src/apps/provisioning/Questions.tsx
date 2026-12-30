@@ -10,7 +10,7 @@ import { moveFocus } from "../../lib/focus.ts";
 import { ProblemError } from "../../lib/problem.ts";
 import { moment } from "../../people/moment.ts";
 import { Changed } from "./Changed.tsx";
-import type { Provisioning } from "./looked.ts";
+import { isUndone, type Provisioning, WAITING_PAGE, type Waiting } from "./looked.ts";
 import { words } from "./Questions.words.ts";
 import {
   addressesIn,
@@ -21,32 +21,23 @@ import {
   questionOf,
   rowOf,
   strangeIn,
-  type Waiting,
   yesOf,
   yesToAll,
 } from "./questions.ts";
-import { LATER, useNowAndThen } from "./use-now-and-then.ts";
 
-/** As many as one yes takes at most, so that those alike are there with the first. */
-const PAGE = 100;
-
-/** Whose accounts wait for somebody's word, one question at a time, the oldest first. */
-export const Questions = ({
-  is,
-  isDoing,
-  ask,
-}: {
-  is: Provisioning;
-  /** Whether accounts are being looked at, which brings more questions and says what a yes to them would mean. */
-  isDoing: boolean;
-  ask: () => Promise<unknown>;
-}) => {
+/**
+ * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
+ * question. It is said above (Standing), where the list is read again too, now and then.
+ */
+export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<unknown> }) => {
   const api = useApi();
   const inLists = useInLists();
   const params = { app: is.app.id };
   const path = "/apps/{app}/provisioning/waiting";
-  const list = useList(path, params, {}, PAGE);
-  const all = list.load.state === "ready" ? list.load.value : [];
+  const list = useList(path, params, {}, WAITING_PAGE);
+  const read = list.load.state === "ready" ? list.load.value : [];
+  const all = read.filter((one) => !isUndone(one));
+  const undone = read.length - all.length;
   /**
    * The question that stands here stays until something is pressed. Whoever comes back from looking in the app presses
    * at once, and by then the list may have been read again: the yes would be to another account.
@@ -54,7 +45,6 @@ export const Questions = ({
   const [held, setHeld] = useState<Waiting>();
   const [said, setSaid] = useState<string>();
   const first = all[0];
-  useNowAndThen(isDoing ? LATER : undefined, list.fresh);
   useEffect(() => {
     if (held === undefined && first !== undefined) setHeld(first);
   }, [held, first]);
@@ -101,12 +91,18 @@ export const Questions = ({
     readAgain();
   };
 
+  // Where the app has refused all of them, nobody is asked anything.
+  if (one === undefined && said === undefined && undone > 0 && list.more === undefined) return null;
   return (
     <div className="stack-tight">
       <h3>{words.title}</h3>
       {said !== undefined && <p role="status">{said}</p>}
       <Loaded of={list.load} what={words.title} rows={3}>
         {() => {
+          if (one === undefined && list.more !== undefined)
+            return (
+              <ActionButton label={words.further} busyLabel={words.asking} action={list.more} />
+            );
           if (one === undefined) return <p>{words.empty}</p>;
           const at = placeOf(one, all);
           return (
@@ -114,6 +110,7 @@ export const Questions = ({
               key={shown}
               one={one}
               is={is}
+              many={is.waiting - undone}
               at={at}
               title={box}
               isOver={at < 0}
@@ -125,7 +122,7 @@ export const Questions = ({
                 goTo(first);
               }}
               next={
-                all.length < 2 || at < 0
+                (all.length < 2 && list.more === undefined) || at < 0
                   ? undefined
                   : async () => {
                       setSaid(undefined);
@@ -145,6 +142,7 @@ export const Questions = ({
 const Question = ({
   one,
   is,
+  many,
   at,
   title,
   isOver,
@@ -156,6 +154,8 @@ const Question = ({
 }: {
   one: Waiting;
   is: Provisioning;
+  /** How many questions there are. */
+  many: number;
   at: number;
   title: React.Ref<HTMLHeadingElement>;
   isOver: boolean;
@@ -174,7 +174,7 @@ const Question = ({
   return (
     <div className="question stack-tight">
       <div className="question-ask waiting">
-        {!isOver && <p>{words.place(at + 1, Math.max(is.waiting, at + 1))}</p>}
+        {!isOver && <p>{words.place(at + 1, Math.max(many, at + 1))}</p>}
         <h4 ref={title} tabIndex={-1}>
           {questionOf(one, app)}
         </h4>

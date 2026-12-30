@@ -4,6 +4,7 @@ import { ActionButton } from "../../kit/Button.tsx";
 import { Confirm } from "../../kit/Confirm.tsx";
 import { ProblemError } from "../../lib/problem.ts";
 import { heldTo } from "../held-to.ts";
+import { words as closing } from "./Accounts.words.ts";
 import type { Provisioning } from "./looked.ts";
 import { words } from "./Questions.words.ts";
 
@@ -45,7 +46,7 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
   }
   return (
     <>
-      <p>{say.unsaid(own, app)}</p>
+      <p>{closing.closesNone(app, own)}</p>
       <div className="buttons">
         <Confirm
           tone="plain"

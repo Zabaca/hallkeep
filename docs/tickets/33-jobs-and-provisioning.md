@@ -691,6 +691,9 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
 - **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
 - **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
+- **That no account is closed yet is said** before "Set it up" and for as long as nobody has said that the workspace is this organization's alone.
+- **Another address says first what it forgets.** While another address stands in the form and accounts are known, the page says that those stay in the app and that nothing here closes them any more. The API says it once, in the answer to the change. The page keeps that sentence, also when it is loaded again, until "I have read this" is pressed. It is kept in the browser where it was changed, so nobody else sees it.
+- **What the app refused is not called a question.** It has the app's reason (`trouble`), and whoever got no account is not counted among those looked after, though the API's `known` counts them. Where more wait than one page of the list, the page says only what it has read ("At least").
 - **The page asks again** every 2 seconds while a list is read and every 5 while something is being done, and only while it is looked at.
 
 **Known**
@@ -709,6 +712,8 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - **A question stays where it is until something is pressed.** Whoever looks in the app and comes back presses at once, and by then the list may have been read again: the yes would be to another account. When it is answered or has changed meanwhile, that is said, and there is no yes any more.
 - **Those alike** have the same answer and the same reason, name nobody else and close nothing. None is ticked. Up to 100 go in one yes, which is what the API takes.
+- **What the app has refused is none of the questions,** and is not counted among them. It stands above them with the app's reason. Where the first 100 that wait are all refused, a button looks further on.
+- **Whose the workspace is** is said in one place: that no account is closed by itself yet, and under it the button that changes it.
 - **Deletions take one press also where nothing else is to be done.** That is so of an app that is looked after, when more lose it in a day than are deleted without a word. The API wants the yes to the rest first, so the press sends both. Each stands among the questions as well.
 - **The number of accounts that the word on the workspace closes** stands in the dialog. When it is another one by the time of the press, nothing is said, and the new number stands there.
 - **The owners are named** where all people came with one read (200). Of more the role alone is said, since `/people` cannot be asked for owners.
@@ -717,6 +722,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
 - After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
+- While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
 - "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.

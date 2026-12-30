@@ -1,8 +1,7 @@
-import type { Answer } from "../../api/client.ts";
 import type { Problem } from "../../lib/problem.ts";
+import { WAITING_PAGE, type Waiting } from "./looked.ts";
 import { words } from "./Questions.words.ts";
 
-export type Waiting = Answer<"get", "/apps/{app}/provisioning/waiting">["items"][number];
 type Asked = Exclude<keyof typeof words.ask, "none">;
 
 /** Which question it is: what a yes means, and whose the account was. Undefined where nobody can say yes here. */
@@ -26,9 +25,6 @@ export const yesOf = (one: Waiting): string | undefined => {
 export const placeOf = (one: Waiting, all: readonly Waiting[]): number =>
   all.findIndex((other) => other.person.id === one.person.id && other.read === one.read);
 
-/** How many the API takes at once. */
-const AT_ONCE = 100;
-
 /**
  * Those that can be said yes to beside this one, in a list. Never what closes or deletes an account, and none that names
  * somebody else. The reason has to be the same as well, or whoever reads the first would not know what the others are.
@@ -44,7 +40,7 @@ export const alikeTo = (one: Waiting, all: readonly Waiting[]): Waiting[] => {
     !other.alone &&
     other.may_answer &&
     other.step?.why?.code === one.step?.why?.code;
-  return all.filter(isAlike).slice(0, AT_ONCE);
+  return all.filter(isAlike).slice(0, WAITING_PAGE);
 };
 
 export const yesToAll = (one: Waiting, many: number): string => {

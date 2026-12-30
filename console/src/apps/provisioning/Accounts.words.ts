@@ -12,6 +12,9 @@ export const words = {
   title: (app: string) => `Accounts in ${app}`,
   before: (app: string) =>
     `Hallkeep can make an account in ${app} for whoever may open it here, and close it when they may not. Nothing happens in ${app} before you have seen it and said yes.`,
+  /** Said before anything is connected, and for as long as nobody has said whose the workspace is. */
+  closesNone: (app: string, own: string) =>
+    `Hallkeep closes no account by itself before somebody has said that nobody outside ${own} uses the same workspace of ${app}. Until then it asks about the account of whoever loses ${app} here, which stays open until somebody has answered.`,
   setUp: "Set it up",
   form: (app: string) => `How Hallkeep reaches the accounts in ${app}`,
   help: (app: string) =>
@@ -24,6 +27,9 @@ export const words = {
   tokenMoved: "The address was changed meanwhile. Look at it, then type the token again",
   addressMissing: "Type the address that the app names",
   tokenMissing: "Type the token that the app made",
+  forgets: (app: string, known: number) =>
+    `At another address Hallkeep knows nothing any more of the accounts that it looks after now, those of ${many(known, "person", "people")}. They stay in ${app} as they are, and nothing here closes them after that, also when their person leaves.`,
+  haveRead: "I have read this",
   submit: "Try it and keep it",
   busy: (app: string) => `Asking ${app}…`,
 
@@ -37,12 +43,24 @@ export const words = {
   trouble: (app: string) =>
     `${app} did not give its list the last time. It is tried again, and nothing was changed.`,
 
-  now: (app: string, known: number) =>
-    `Hallkeep looks after the accounts in ${app}. It knows ${known === 0 ? "nobody's yet" : `those of ${many(known, "person", "people")}`}.`,
+  now: (app: string, known: number | undefined) => {
+    const says = `Hallkeep looks after the accounts in ${app}`;
+    if (known === undefined) return `${says}.`;
+    return known === 0
+      ? `${says}, and has none to look after yet.`
+      : `${says}, for ${many(known, "person", "people")}.`;
+  },
   beingDone: (n: number) =>
     `${many(n, "account has", "accounts have")} a yes and ${verb(n, "is", "are")} still to be done.`,
   waiting: (n: number) =>
     `${many(n, "account waits", "accounts wait")} for somebody's word. Nothing is done with ${verb(n, "it", "them")} until then.`,
+  /** Where not all of them were read, so that nobody knows how many need which. */
+  goNoFurther: (app: string, n: number) =>
+    `${many(n, "account goes", "accounts go")} no further by ${n === 1 ? "itself" : "themselves"}: somebody's word is missing, or ${app} did not take what it was sent.`,
+  undone: (app: string, n: number, isAll: boolean) =>
+    `${isAll ? "" : "At least "}${many(n, "account", "accounts")} could not be made or changed in ${app}:`,
+  undoneFix: (app: string) =>
+    `Put it right in ${app}. Then see what differs now, and say yes to it.`,
   stopped: (app: string) => `Nothing is asked of ${app} until this is put right.`,
 
   preview: "What would be done",
@@ -50,7 +68,7 @@ export const words = {
   until: (at: string) => `You can say yes until ${at}.`,
   old: "That is too long ago to say yes to it.",
   outdated: "It is not what would be done any more.",
-  saidYes: (at: string) => `Somebody said yes ${at} to what would be done. It is being done.`,
+  saidYes: (at: string) => `Somebody said yes ${at} to what would be done.`,
   none: "Nobody here has the app, and there is no account in it.",
   kinds: {
     asks: (n: number) =>

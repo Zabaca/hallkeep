@@ -32,6 +32,8 @@ export class AccountsApp {
   fails: number | undefined;
   /** Each other token that was sent here. */
   readonly strangers: string[] = [];
+  /** Makes no account, as when no seat is left. */
+  makesNone = false;
   /** With each change that it was asked for. */
   readonly writes: string[] = [];
   private made = 0;
@@ -86,6 +88,7 @@ export class AccountsApp {
     const id = address.pathname.replace(/^\/scim\/v2\/Users\/?/, "");
     if (method !== "GET") this.writes.push(`${method} ${id}`);
     if (id === "" && method === "GET") return [200, this.lists(address.searchParams)];
+    if (id === "" && this.makesNone) return [400, { detail: "no seat is left" }];
     if (id === "") return [201, this.add(JSON.parse(body))];
     const one = this.accounts.find((account) => account.id === id);
     // With what makes it the app's own word: a bare 404 can come from anything on the way.

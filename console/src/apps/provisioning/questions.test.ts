@@ -1,14 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  alikeTo,
-  askedOf,
-  byName,
-  placeOf,
-  questionOf,
-  rowOf,
-  type Waiting,
-  yesOf,
-} from "./questions.ts";
+import type { Waiting } from "./looked.ts";
+import { alikeTo, askedOf, byName, placeOf, questionOf, rowOf, yesOf } from "./questions.ts";
 
 const who = (name: string) => ({ id: name.toLowerCase(), name });
 const why = (code: string) => ({ code, detail: "", fix: "" });

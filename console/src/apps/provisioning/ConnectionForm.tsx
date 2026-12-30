@@ -63,6 +63,8 @@ export const ConnectionForm = ({
     },
   });
   const typed = saving.field("token_typed");
+  const address = saving.field("address").value.trim();
+  const forgets = is.known > 0 && address !== "" && address !== connected;
   /** With nothing typed there is nothing to try, and the form would say that it is saved. */
   const save = async () => {
     const isNew = is.connection === null;
@@ -110,6 +112,7 @@ export const ConnectionForm = ({
           typed.onChange(value === "" ? "" : `typed ${saves.current}`);
         }}
       />
+      {forgets && <p role="status">{words.forgets(is.app.title, is.known)}</p>}
     </SavingForm>
   );
 };
