@@ -33,6 +33,7 @@ crates/cli/src/import/look.rs: hallkeep plan {}
 crates/cli/src/problem.rs: --at-other-accounts {what}
 crates/cli/src/problem.rs: hallkeep app templates {word}
 crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
+crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
 crates/cli/src/saml.rs: hallkeep saml add NAME --id={}

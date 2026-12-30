@@ -203,6 +203,17 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
                 text(answer, "/id")
             ),
+            "not_audited" => {
+                "If that server can do OpenID Connect, use \"hallkeep outside-login add open-id\" instead."
+                    .to_owned()
+            }
+            "is_off" if text(answer, "/kind") == "saml" && answer.get("version").is_some() => {
+                format!(
+                    "An owner tries it, reads above who set each certificate and the address where people sign in, and turns it on with \"hallkeep outside-login turn-on {} --if-version {}\".",
+                    text(answer, "/id"),
+                    answer["version"]
+                )
+            }
             // Turning one on is tied to what was read, so the command says the version of this answer.
             "is_off" if answer.get("version").is_some() => format!(
                 "Once somebody has tried it, an owner turns it on with \"hallkeep outside-login turn-on {} --if-version {}\".",

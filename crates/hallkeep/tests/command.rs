@@ -2879,7 +2879,7 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sso.northwind.example/metadata"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>{bare}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.northwind.example/sign-in"/></md:IDPSSODescriptor></md:EntityDescriptor>"#
     );
     let metadata = file("metadata.xml", &metadata);
-    let next = file("next.pem", &next);
+    let (next, first) = (file("next.pem", &next), file("first.pem", &first));
 
     let added = owner
         .types("outside-login add saml --title Northwind")
@@ -2925,6 +2925,58 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     owner.types(&take).good();
     let left = fingerprints();
     assert!(left.len() == 1 && left[0] != old, "{left:?}");
+
+    // Whoever turns it on reads first who set what, and says what they answer for.
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &first])
+        .good();
+    let ready = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT m.organization_id, m.id, r.id FROM memberships m
+            JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'owner' LIMIT 1
+            ON CONFLICT DO NOTHING;
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}';
+        UPDATE outside_logins SET tried_at = now(), tried_with = '\\x{}', tried_name_is_address = true,
+            tried_by = (SELECT membership_id FROM membership_roles mr JOIN roles r ON r.id = mr.role_id
+                WHERE r.key = 'owner' LIMIT 1)",
+        left[0].replace(':', "")
+    );
+    server.database.run(ready).await;
+    let shown = owner.types(&format!("outside-login show {id}")).good();
+    for told in [
+        &format!("Certificate {old}\n"),
+        "did not sign it: nothing shows that it is that server's",
+        "signed it\n",
+        "Sign-in address https://sso.northwind.example/sign-in\n",
+        "by the agent ",
+        "tells people apart by their email address",
+        "New, not audited.",
+    ] {
+        assert!(shown.contains(told), "{told}: {shown}");
+    }
+    let turns_on = format!("outside-login turn-on {id} --if-version ");
+    let typed = shown.split_once(&turns_on).expect(&shown).1;
+    let turns_on = turns_on + typed.split('"').next().unwrap();
+    let kept = format!("{turns_on} --keep-certificate {old}");
+    for (types, code, option) in [
+        (
+            &turns_on,
+            "outside_login_certificate_doubted",
+            "--keep-certificate",
+        ),
+        (
+            &kept,
+            "outside_login_names_are_addresses",
+            "--names-are-addresses",
+        ),
+    ] {
+        let no = owner.types(types);
+        assert!(no.err.contains(&format!("[{code}]")), "{}", no.err);
+        assert!(no.err.contains(option), "{}", no.err);
+    }
+    let waits = owner.types(&format!("{kept} --names-are-addresses"));
+    assert_eq!(waits.exit, 9, "{}{}", waits.out, waits.err);
+    assert!(waits.out.contains("New, not audited."), "{}", waits.out);
 
     let removed = owner.types(&format!("outside-login remove {id}")).good();
     assert!(removed.contains("with its certificates"), "{removed}");

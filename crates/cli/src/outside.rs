@@ -12,7 +12,7 @@ use crate::problem::Problem;
 use crate::run::{Done, Said, maker, named, notes, person_id};
 use crate::saml::in_file;
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, pairs, table, text, time};
+use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 
 /// No secret of any server is longer than this. A longer file is not the one that was meant.
 const LONGEST_SECRET: u64 = 4096;
@@ -119,13 +119,23 @@ pub enum OutsideCommand {
         because: Because,
     },
     /// Turn one on, so that people sign in by it. Whoever runs the other server can come in from then on as anybody
-    /// who is connected to it, so only an owner does it. From a key it waits for an owner's yes.
+    /// who is connected to it, so only an owner does it. From a key it waits for an owner's yes. With SAML, "show" says
+    /// who set each certificate and the address where people sign in: read that first. Reading SAML is new here, and
+    /// nobody from outside has audited it.
     TurnOn {
         /// Its id, from "hallkeep outside-login list"
         login: String,
         /// The version that you read with "show": it is turned on only as you read it
         #[arg(long, value_name = "NUMBER")]
         if_version: i64,
+        /// With SAML: a certificate that stays though it did not sign the last try, by its fingerprint. Repeat it for
+        /// more
+        #[arg(long = "keep-certificate", value_name = "FINGERPRINT")]
+        kept: Vec<String>,
+        /// With SAML, where that server tells people apart by their email address: you make sure that an address never
+        /// goes to somebody else, or you take whoever had it out here first
+        #[arg(long)]
+        names_are_addresses: bool,
     },
     /// Turn one off at once. Whoever is signed in by it alone is asked to sign in again.
     TurnOff {
@@ -482,9 +492,21 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let ask = Ask::patch(&["outside-logins", login], Value::Object(body));
             ask.if_version(read)
         }
-        OutsideCommand::TurnOn { login, if_version } => {
+        OutsideCommand::TurnOn {
+            login,
+            if_version,
+            kept,
+            names_are_addresses,
+        } => {
             let path = ["outside-logins", named(login)?, "turn-on"];
-            Ask::post(&path, json!({})).if_version(Some(*if_version))
+            let mut body = Map::new();
+            if !kept.is_empty() {
+                body.insert("kept_certificates".to_owned(), json!(kept));
+            }
+            if *names_are_addresses {
+                body.insert("names_are_addresses".to_owned(), json!(true));
+            }
+            Ask::post(&path, Value::Object(body)).if_version(Some(*if_version))
         }
         OutsideCommand::TurnOff { login, end_agents } => {
             let path = ["outside-logins", named(login)?, "turn-off"];
@@ -737,25 +759,114 @@ fn shown(login: &Value) -> String {
         ("Id", text(login, "/id")),
     ]);
     let title = text(login, "/title");
-    let certificates = items(login, "/saml/certificates");
     let mut all = pairs(&about);
-    if !certificates.is_empty() {
-        let rows = certificates
-            .iter()
-            .map(|one| {
-                let signed = text(one, "/last_signed_at");
-                let signed = if signed.is_empty() {
+    if text(login, "/kind") == "saml" {
+        all.push_str(&believed(login));
+    }
+    format!("{title}\n{all}{}", notes(login))
+}
+
+/// Who set something, on whose word and when.
+fn put(at: &Value, by: &str, word: &str, when: &str, is_new: bool) -> String {
+    let Some(by) = by_whom(at, by) else {
+        return "not known".to_owned();
+    };
+    let word = text(at, &format!("{word}/name"));
+    let word = if word.is_empty() {
+        word
+    } else {
+        format!(", on the word of {word}")
+    };
+    let new = if is_new {
+        ", after the login was last turned on"
+    } else {
+        ""
+    };
+    format!("by {by}{word}, {}{new}", time(at, when))
+}
+
+/// What a login by SAML believes, with who put it there. Whoever turns it on answers for that.
+fn believed(login: &Value) -> String {
+    let saml = login.get("saml").unwrap_or(&Value::Null);
+    // Where it never was on, all of it is new, and to say so of each says nothing.
+    let was_on = !text(saml, "/turned_on_at").is_empty();
+    let mut told = String::new();
+    let mut add = |title: &str, about: &[(&str, String)]| {
+        told.push_str(&format!("\n\n{title}\n{}", pairs(about)));
+    };
+    for one in items(saml, "/certificates") {
+        let signed = text(one, "/last_signed_at");
+        let tried = match text(one, "/in_last_try").as_str() {
+            "signed" => "signed it",
+            "same_key" => "did not sign it, and has the key of the one that did",
+            "nothing" => "did not sign it: nothing shows that it is that server's",
+            _ => "not tried since it was last changed",
+        };
+        let mut about = vec![
+            ("Ends", time(one, "/ends_at")),
+            (
+                "Added",
+                put(
+                    one,
+                    "/added_by",
+                    "/added_on_word_of",
+                    "/added_at",
+                    was_on && flag(one, "/is_new"),
+                ),
+            ),
+            ("Last try", tried.to_owned()),
+            (
+                "Last signed",
+                if signed.is_empty() {
                     "never".to_owned()
                 } else {
                     time(one, "/last_signed_at")
-                };
-                [text(one, "/fingerprint"), time(one, "/ends_at"), signed]
-            })
-            .collect();
-        let signs = table(["CERTIFICATE", "ENDS", "LAST SIGNED"], rows);
-        all.push_str(&format!("\n\n{signs}"));
+                },
+            ),
+        ];
+        if flag(one, "/is_authority") {
+            about.push((
+                "Authority",
+                "it says that it may sign other certificates".to_owned(),
+            ));
+        }
+        add(
+            &format!("Certificate {}", text(one, "/fingerprint")),
+            &about,
+        );
     }
-    format!("{title}\n{all}{}", notes(login))
+    if !text(saml, "/sign_in_address").is_empty() {
+        let set = put(
+            saml,
+            "/sign_in_set_by",
+            "/sign_in_set_on_word_of",
+            "/sign_in_set_at",
+            was_on && flag(saml, "/sign_in_is_new"),
+        );
+        let at = format!("Sign-in address {}", text(saml, "/sign_in_address"));
+        add(&at, &[("Set", set)]);
+    }
+    if flag(saml, "/last_try/name_is_address") {
+        told.push_str("\n\nThat server tells people apart by their email address. When an address goes to somebody else there, they come in as the person before them.");
+    }
+    let people = items(saml, "/people");
+    if !people.is_empty() {
+        let rows = people.iter().map(|one| {
+            let before = [
+                joined(one, "/names_before", ""),
+                joined(one, "/addresses_before", ""),
+            ];
+            let before = before.into_iter().filter(|one| !one.is_empty());
+            [
+                text(one, "/name"),
+                text(one, "/address"),
+                before.collect::<Vec<_>>().join(", "),
+            ]
+        });
+        let who = table(["WHO SET IT", "ADDRESS", "CALLED BEFORE"], rows.collect());
+        told.push_str(&format!("\n\n{who}"));
+    }
+    told
 }
 
 fn let_in(said: &Value) -> String {
@@ -796,4 +907,52 @@ fn let_in(said: &Value) -> String {
         "\n\nWhoever came in by it may also have invited somebody or made them an admin: \"hallkeep audit\" has that.",
     );
     told
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refusal R69: whoever turns one on reads who set what, with whose word it was and what they were called.
+    #[test]
+    fn what_a_login_by_saml_believes_is_shown_with_who_set_it() {
+        let mut login = json!({ "saml": {
+            "sign_in_address": "https://sso.example.com/in",
+            "sign_in_set_at": "2026-12-29T10:05:00Z",
+            "sign_in_set_by": { "kind": "person", "name": "Robin Vega" },
+            "sign_in_is_new": false,
+            "turned_on_at": "2026-12-29T11:05:00Z",
+            "last_try": { "name_is_address": true },
+            "certificates": [{
+                "fingerprint": "AB:CD",
+                "ends_at": "2032-01-09T12:00:00Z",
+                "added_at": "2026-12-29T12:05:00Z",
+                "added_by": { "kind": "agent", "name": "watcher" },
+                "added_on_word_of": { "name": "Vera" },
+                "is_new": true,
+                "is_authority": true,
+                "in_last_try": "nothing",
+            }],
+            "people": [{
+                "name": "Vera",
+                "address": "vera@example.com",
+                "names_before": ["Vera of the server"],
+                "addresses_before": [],
+            }],
+        }});
+        let told = believed(&login);
+        for one in [
+            "Certificate AB:CD\n",
+            "by the agent watcher, on the word of Vera, 2026-12-29 12:05 UTC, after the login was last turned on\n",
+            "did not sign it: nothing shows that it is that server's\n",
+            "it says that it may sign other certificates",
+            "Sign-in address https://sso.example.com/in\n  Set  by Robin Vega, 2026-12-29 10:05 UTC\n",
+            "by their email address",
+            "Vera        vera@example.com  Vera of the server",
+        ] {
+            assert!(told.contains(one), "{one}: {told}");
+        }
+        login["saml"]["turned_on_at"] = Value::Null;
+        assert!(!believed(&login).contains("last turned on"));
+    }
 }
