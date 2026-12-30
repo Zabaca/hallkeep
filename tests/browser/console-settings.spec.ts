@@ -370,7 +370,7 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await expect(beside(page)).toContainText(
     "Turned on, whoever can receive a letter at any address of lakeside.example joins, also former staff",
   );
-  await expect(beside(page)).toContainText("and gets Wiki.");
+  await expect(beside(page)).toContainText("and get Wiki.");
   await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();
   await expect(beside(page)).toContainText("Joining is on: whoever can receive a letter");
   // The button that stands there next takes no key pressed at once, nor the second click of a double click.
