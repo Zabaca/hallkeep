@@ -490,7 +490,10 @@ pub struct ProvisionedApp {
     pub forgotten: u32,
     /// [`OwnConnection::own_workspace`].
     pub own_workspace: bool,
-    /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them.
+    /// [`OwnConnection::said_by_owner`].
+    pub said_by_owner: bool,
+    /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them. Once
+    /// somebody has who is no owner, those are the ones of owners.
     pub closed_when_said: u32,
     /// How many accounts of owners wait for that. For them only an owner's word counts, so they wait on after anybody
     /// else's.

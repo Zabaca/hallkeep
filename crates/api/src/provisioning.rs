@@ -102,7 +102,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             say_whose,
         )
-        .more("Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. For accounts of owners only an owner's word counts: after another one, a person is still asked about each. When an agent asks, a person has to allow it.")
+        .more("Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. For accounts of owners only an owner's word counts: after another one, a person is still asked about each until an owner says it too. When an agent asks, a person has to allow it.")
         .takes::<WhoseWorkspace>()
         .versioned()
         .tells_version(),
@@ -348,7 +348,7 @@ pub struct ProvisioningShown {
     being_done: u32,
     /// Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is
     /// asked about the account of whoever loses the app, and it is not deleted. When it was not an owner who said it, that goes
-    /// on for the accounts of owners.
+    /// on for the accounts of owners, until an owner says it too.
     #[schema(example = false)]
     own_workspace: bool,
     /// How many of those who wait do so for nothing else, at most. Their accounts are closed when you say it. Those of owners
@@ -818,15 +818,16 @@ impl ProvisioningShown {
             let deletes = is.connection.closing == Closing::Delete;
             let of_owners = is.closed_when_said - closed;
             notes.push(not_said_whose([closed, of_owners], deletes, at));
-        } else if is.of_owners > 0 {
-            let which = match is.of_owners {
-                1 => "One account of an owner still waits".to_owned(),
-                many => format!("{many} accounts of owners still wait"),
+        } else if !is.said_by_owner {
+            let wait = match is.of_owners {
+                0 => String::new(),
+                1 => " One waits now.".to_owned(),
+                many => format!(" {many} wait now."),
             };
             notes.push(Note::new(
                 "owners_accounts_wait",
-                format!("{which}, since it was not an owner who said whose the workspace is."),
-                format!("Have an owner look at who waits with \"GET {at}/waiting\", and answer for each."),
+                format!("Somebody who is not an owner, or an agent, has said that this workspace is this organization's alone. For accounts of owners that does not count: a person is still asked about each.{wait}"),
+                format!("An owner can say it too, with \"POST {at}/workspace\", or answer about each by name, with \"GET {at}/waiting\"."),
             ));
         }
         Self {
