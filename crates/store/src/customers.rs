@@ -1219,12 +1219,27 @@ impl Tx<InOrganization> {
         app: AppId,
     ) -> Result<(Self, Option<ForApp>)> {
         if matches!(to, SignsUpTo::ByDomain(_)) {
-            return self.app_by_domain(app).await;
+            let (tx, found) = self.app_by_domain(app).await?;
+            if found.is_some() {
+                return Ok((tx, found));
+            }
+            // Where each makes their own, a customer of the app takes them by its domain as well.
+            let (tx, found) = tx.app_of_a_customer(app).await?;
+            let by_domain = |app| ForApp {
+                by_domain: true,
+                ..app
+            };
+            return Ok((tx, found.map(by_domain)));
         }
         if to.brings(app).is_none() {
             let app = self.app_that_takes_people(app).await?;
             return Ok((self, app));
         }
+        self.app_of_a_customer(app).await
+    }
+
+    /// The app, when each who signs up to it makes their own, and this organization is a customer of it.
+    async fn app_of_a_customer(mut self, app: AppId) -> Result<(Self, Option<ForApp>)> {
         let here = OrganizationId::from_uuid(self.organization());
         let is_customer: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM app_organizations

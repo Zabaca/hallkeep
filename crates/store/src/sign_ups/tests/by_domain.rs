@@ -287,3 +287,66 @@ async fn who_is_signed_in_shows_the_address_anew_before_an_organization_is_named
     // And then there is nothing more to join.
     assert_eq!(asks().await, JoinsByDomain::Nowhere);
 }
+
+impl Open {
+    /// Each who signs up to the app makes their own from now on. What was made for it stays.
+    async fn each_their_own(&self) {
+        self.run("UPDATE sign_ups SET own = true").await;
+    }
+}
+
+/// Refusal: where each makes their own, a domain lets into no more than it does elsewhere.
+#[tokio::test]
+async fn where_each_makes_their_own_a_domain_holds_back_whom_it_does_elsewhere() {
+    const TAGGED: &str = "robin+2@lakeside.example";
+    let open = open().await;
+    let lakeside = open.lets_in(5).await;
+    open.each_their_own().await;
+    assert_eq!(open.offered(ROBIN_AT).await, [lakeside]);
+    for (undo, back) in [
+        (
+            "UPDATE domains SET joins = false",
+            "UPDATE domains SET joins = true",
+        ),
+        (
+            "UPDATE sign_ups SET on_since = NULL",
+            "UPDATE sign_ups SET on_since = now()",
+        ),
+    ] {
+        open.run(undo).await;
+        let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
+        assert_eq!(came, SignedUp::NotOpen, "{undo}");
+        open.run(back).await;
+    }
+    let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
+    assert_eq!(came, SignedUp::Joined(lakeside));
+
+    let id = format!("SELECT id::text FROM memberships WHERE address = '{ROBIN_AT}'");
+    let id = MembershipId::from_uuid(open.value(&id).await.parse().unwrap());
+    let store = &open.fixture.store;
+    store
+        .end_membership(&operator(lakeside), id, now())
+        .await
+        .unwrap();
+    assert_eq!(open.offered(TAGGED).await, []);
+    let came = open.comes_by_domain(lakeside, TAGGED).await;
+    assert_eq!(came, SignedUp::HasLeft);
+
+    // The app's own domains hold here too.
+    open.run("UPDATE sign_ups SET domains = '{northwind.example}'")
+        .await;
+    assert_eq!(open.offered("noa@lakeside.example").await, []);
+    let came = open.comes_by_domain(lakeside, "noa@lakeside.example").await;
+    assert_eq!(came, SignedUp::WrongDomain);
+    open.run("UPDATE sign_ups SET domains = '{}'").await;
+
+    // The customer closes the app.
+    open.run(&format!(
+        "DELETE FROM app_organizations WHERE served_organization_id = '{}'",
+        lakeside.as_uuid()
+    ))
+    .await;
+    assert_eq!(open.offered("noa@lakeside.example").await, []);
+    let came = open.comes_by_domain(lakeside, "noa@lakeside.example").await;
+    assert_eq!(came, SignedUp::NotOpen);
+}

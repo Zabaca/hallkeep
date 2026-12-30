@@ -370,7 +370,7 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await expect(theirs.getByRole("button", { name: /Your domains/ })).toBeVisible();
   await expect(beside(page)).toContainText("Proven. The record was there");
   await expect(beside(page)).toContainText(
-    "Turned on, whoever can receive a letter at any address of lakeside.example joins, also former staff",
+    "Turned on, whoever can receive a letter at any address of lakeside.example can join, also former staff",
   );
   await expect(beside(page)).toContainText("and get Wiki.");
   await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();

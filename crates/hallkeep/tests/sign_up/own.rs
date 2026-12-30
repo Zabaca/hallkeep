@@ -40,7 +40,7 @@ fn read(page: &Page) -> String {
 
 impl Place {
     /// Each who signs up makes an organization of their own from now on.
-    async fn each_their_own(&self) {
+    pub(super) async fn each_their_own(&self) {
         self.run(
             "INSERT INTO sign_ups (organization_id, app_id, on_since, own)
                 SELECT organization_id, id, now(), true FROM apps

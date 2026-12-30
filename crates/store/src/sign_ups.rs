@@ -187,8 +187,8 @@ impl SignUps for Store {
         self.system(System::FindApp, |mut tx| async move {
             let mut found = tx.apps_that_take_people(&[app.as_uuid()]).await?;
             let found = found.remove(&app.as_uuid());
-            // Only where the app takes people into one for all are there others to join instead.
-            if !found.is_some_and(|(_, rules)| !rules.own && rules.takes(address)) {
+            // Whatever lets them in there, the app's own domains hold.
+            if !found.is_some_and(|(_, rules)| rules.takes(address)) {
                 return Ok((tx.anywhere(), JoinsByDomain::Nowhere));
             }
             let mut to = Vec::new();
@@ -406,7 +406,7 @@ impl Tx<Anywhere> {
             return Ok((tx, uninvited(takes, rules, address, Vec::new())));
         }
         let app = takes.app.id;
-        let (tx, offered) = tx.invited_to_customers(app, &address, None, now).await?;
+        let (mut tx, offered) = tx.invited_to_customers(app, &address, None, now).await?;
         let may = match offered.chosen(wants) {
             Some(one) => MaySignUp::Yes {
                 address,
@@ -418,13 +418,52 @@ impl Tx<Anywhere> {
                 waits: false,
                 by_domain: Vec::new(),
             },
-            None if offered.all.is_empty() => uninvited(takes, rules, address, Vec::new()),
-            None => MaySignUp::Choose {
-                takes: Box::new(takes),
-                offered,
-            },
+            None => {
+                let (after, mut by_domain) = match rules.takes(&address) {
+                    true => tx.lets_in(app, &address, now).await?,
+                    false => (tx, Vec::new()),
+                };
+                tx = after;
+                // An invitation says more than the domain does.
+                by_domain.retain(|one| offered.all.iter().all(|to| to.id != one.organization));
+                match offered.all.is_empty() {
+                    true => uninvited(takes, rules, address, by_domain),
+                    false => MaySignUp::Choose {
+                        address,
+                        takes: Box::new(takes),
+                        offered,
+                        by_domain,
+                    },
+                }
+            }
         };
         Ok((tx, may))
+    }
+
+    /// Those customers of the app that let somebody new with this address join by its domain, and in which nobody
+    /// with the address was before.
+    async fn lets_in(
+        self,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Vec<ByDomain>)> {
+        let mut finding = self.enter(System::FindApp).await?;
+        let mut lets_in = Vec::new();
+        for one in finding.joins_by(app, address, now).await? {
+            let there = finding.in_organization(one.organization).await?;
+            let (mut there, brought) = there.brought_by(address, None, now).await?;
+            let may = match brought {
+                ByAddress::Invited(_) => true,
+                ByAddress::Nobody => !there.ended_with_the_mailbox(address).await?,
+                ByAddress::Known | ByAddress::WasThere => false,
+            };
+            if may {
+                lets_in.push(one);
+            }
+            finding = there.enter(System::FindApp).await?;
+        }
+        Ok((finding.anywhere(), lets_in))
     }
 }
 
@@ -448,8 +487,8 @@ fn uninvited(
 }
 
 impl Tx<InOrganization> {
-    /// Those customers of the app that let somebody new with this address join by its domain, and in which nobody
-    /// with the address was before. `here` is where the app takes people in, to which the transaction comes back.
+    /// [`Tx::lets_in`], where the app takes people into one for all: `here` is that one, to which the transaction
+    /// comes back.
     async fn lets_in_at(
         self,
         app: AppId,
@@ -457,22 +496,8 @@ impl Tx<InOrganization> {
         here: OrganizationId,
         now: OffsetDateTime,
     ) -> Result<(Self, Vec<ByDomain>)> {
-        let mut finding = self.enter(System::FindApp).await?;
-        let mut lets_in = Vec::new();
-        for one in finding.joins_by(app, address, now).await? {
-            let there = finding.in_organization(one.organization).await?;
-            let (mut there, brought) = there.brought_by(address, None, now).await?;
-            let may = match brought {
-                ByAddress::Invited(_) => true,
-                ByAddress::Nobody => !there.ended_with_the_mailbox(address).await?,
-                ByAddress::Known | ByAddress::WasThere => false,
-            };
-            if may {
-                lets_in.push(one);
-            }
-            finding = there.enter(System::FindApp).await?;
-        }
-        Ok((finding.in_organization(here).await?, lets_in))
+        let (tx, lets_in) = self.anywhere().lets_in(app, address, now).await?;
+        Ok((tx.in_organization(here).await?, lets_in))
     }
 
     /// Whoever makes an organization of their own by signing up to this app holds this together with all others who do,

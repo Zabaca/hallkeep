@@ -177,13 +177,15 @@ struct Known {
     full: FullySignedIn,
     address: OwnAddress,
     asks: ToSignUp,
+    /// The app has each make their own.
+    each_their_own: bool,
 }
 
 impl Known {
     fn page(self, here: &Here, asked: Asked, name: String, keeps: &Keeps) -> KnownPage {
         let mut comes_into = Place::of(&self.takes.into);
         let with = Some(self.address.id);
-        let chooses = comes_into.is_invited;
+        let chooses = comes_into.is_invited || (self.each_their_own && comes_into.by_domain);
         comes_into.chooses = chooses.then(|| to_say(here, &asked, with, WantsInto::Unsaid));
         let there = self.asks.invited.as_ref().filter(|_| chooses);
         let says_who = there.map(|there| said_of_invited(there, &self.takes.app.title));
@@ -310,16 +312,41 @@ impl<S: Storage> App<S> {
             return show(&page).map(Err);
         };
         let address = all.swap_remove(at);
+        let mut shows_first = false;
         if makes_own && wants != WantsInto::TheirOwn {
             let offered = self
                 .storage
                 .invited_elsewhere(&full, app, &address.address, now());
             let offered = offered.await.map_err(Problem::stored::<S>)?;
+            let mut by_domain = Vec::new();
+            if self.offers_by_domain(asked, &address.address) {
+                let joins = self.storage.joins_by_domain(
+                    person,
+                    app,
+                    &address.address,
+                    here.browser(),
+                    now(),
+                );
+                match joins.await.map_err(Problem::stored::<S>)? {
+                    JoinsByDomain::Nowhere => {}
+                    JoinsByDomain::ShowAgain => shows_first = true,
+                    JoinsByDomain::To(all) => by_domain = all,
+                }
+            }
+            // An invitation says more than the domain does.
+            by_domain.retain(|one| offered.all.iter().all(|to| to.id != one.organization));
+            let theirs = by_domain
+                .iter()
+                .find(|one| wants == WantsInto::Invited(one.organization));
             if let Some(one) = offered.chosen(wants) {
                 takes.into = one.into();
-            } else if !offered.all.is_empty() {
+                shows_first = false;
+            } else if let Some(one) = theirs {
+                takes.into = joins_by_domain(one);
+            } else if !(shows_first || offered.all.is_empty() && by_domain.is_empty()) {
                 let to = |wants| to_say(here, asked, Some(address.id), wants);
-                let page = ChoosePage::of(frame_for(here, &takes), takes, offered, to);
+                let frame = frame_for(here, &takes);
+                let page = ChoosePage::of(frame, takes, offered, by_domain, to);
                 return page.after(wants).answer().map(Err);
             }
         }
@@ -332,7 +359,11 @@ impl<S: Storage> App<S> {
                 asked.await.map_err(Problem::stored::<S>)
             }
         };
-        let mut asked_there = asks(takes.into.with("")).await?;
+        // Which organizations are of their domain is said to nobody who has not shown the address now.
+        let mut asked_there = match shows_first {
+            true => Err(SignedUp::ShowAgain),
+            false => asks(takes.into.with("")).await?,
+        };
         // Where the app has one organization for all, whoever is not invited there can join another by the domain of
         // their address (42g). Whoever went through an organization that the app named goes there.
         let is_invited = asked_there
@@ -340,10 +371,9 @@ impl<S: Storage> App<S> {
             .is_ok_and(|asks| asks.invited.is_some());
         let may_join = !makes_own
             && !is_invited
-            && asked.named().is_none()
             // A button of a page that showed where the app takes people in sends that one.
             && into.is_none_or(|id| wants != WantsInto::Invited(id));
-        if may_join && self.has_to_itself(&address.address) {
+        if may_join && self.offers_by_domain(asked, &address.address) {
             let joins =
                 self.storage
                     .joins_by_domain(person, app, &address.address, here.browser(), now());
@@ -374,6 +404,7 @@ impl<S: Storage> App<S> {
                 full,
                 address,
                 asks,
+                each_their_own: makes_own,
             })),
             Err(SignedUp::GoesByOwner | SignedUp::Not(Accepted::MemberAlready)) => {
                 Ok(Err(no_access(here, asked)))

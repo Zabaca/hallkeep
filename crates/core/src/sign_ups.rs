@@ -323,10 +323,15 @@ pub enum MaySignUp {
         /// whoever is invited.
         by_domain: Vec<ByDomain>,
     },
-    /// They are invited to others already, and say first which it is to be, or that they make their own.
+    /// Of an app where each makes their own: they are invited to others already, and say first which it is to be,
+    /// or that they make their own.
     Choose {
+        /// The one that they have shown.
+        address: String,
         takes: Box<TakesPeople>,
         offered: Offered,
+        /// Those that let them in by the domain of their address as well, and have not invited them.
+        by_domain: Vec<ByDomain>,
     },
     /// The app takes nobody any more.
     NotOpen,

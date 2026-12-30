@@ -25,7 +25,7 @@ export const words = {
   },
   joinsLater: "Nobody new joins until the domain is proven again. Whoever joined by it stays.",
   who: (on: boolean, domain: string, app: string) =>
-    `${on ? "Joining is on:" : "Turned on,"} whoever can receive a letter at any address of ${domain} joins, also former staff whose address still works. They are members with no other role here, and get ${app}. Nobody says yes first.${on ? " Turned off, nobody new joins, and whoever joined stays." : ""}`,
+    `${on ? "Joining is on:" : "Turned on,"} whoever can receive a letter at any address of ${domain} can join, also former staff whose address still works. They are members with no other role here, and get ${app}. Nobody says yes first.${on ? " Turned off, nobody new joins, and whoever joined stays." : ""}`,
   noCustomer:
     "People can join by a domain where you are a customer of an app. You are a customer of none.",
   let: (domain: string) => `Let people at ${domain} join`,

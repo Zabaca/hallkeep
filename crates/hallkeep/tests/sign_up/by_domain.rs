@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::known::{press, send, sent_by};
-use crate::support::{Page, field};
+use crate::support::{Page, Passkey, field};
 use crate::{HERE, Place, THERE};
 
 const AT: &str = "lakeside.example";
@@ -141,4 +141,132 @@ async fn whoever_is_signed_in_shows_the_address_and_then_reads_where_they_go() {
         "Harbor Books, Lakeside Bakery"
     );
     assert_eq!(place.value(THERE).await, "");
+}
+
+/// Where the page to join one, or make one's own, leads for this organization.
+fn choice_of(page: &Page, title: &str) -> String {
+    let (before, _) = page
+        .body
+        .split_once(&format!("<span>Join {title}<small>"))
+        .unwrap_or_else(|| panic!("{}", page.body));
+    let to = before
+        .rsplit_once("href=\"")
+        .unwrap()
+        .1
+        .trim_end_matches("\">")
+        .replace("&#38;", "&");
+    to.strip_prefix(crate::support::ISSUER).unwrap().to_owned()
+}
+
+const JOIN_OR_MAKE: &str = "Join one of these, or make your own?";
+const THEIRS: &str = "Your address is at a domain of theirs.";
+
+#[tokio::test]
+async fn where_each_makes_their_own_the_organization_of_the_domain_is_offered_beside_it() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", AT).await;
+    place.each_their_own().await;
+    let mut noa = place.server.browser();
+    let name = place.to_the_name(&mut noa, NEW, 0).await;
+    let page = noa.get(&name).await;
+    // Nothing is chosen for them, though only one lets them in.
+    for said in [JOIN_OR_MAKE, THEIRS, "Make an organization of my own"] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    assert!(!page.body.contains("<form"), "{}", page.body);
+    let chosen = choice_of(&page, "Harbor Books");
+    let page = noa.get(&chosen).await;
+    let says = "Your address is at a domain of Harbor Books, so you join it.";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains("Choose another"), "{}", page.body);
+
+    // It stops before the press: nothing is done, and the page says where they would come now.
+    place.run("UPDATE domains SET joins = false").await;
+    let refused = says_name(&mut noa, &name, &page).await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    let now = "Now you would make an organization of your own.";
+    assert!(refused.body.contains(now), "{}", refused.body);
+    assert_eq!(place.is_at(NEW).await, "");
+
+    place.run("UPDATE domains SET joins = true").await;
+    let page = noa.get(&chosen).await;
+    let on = says_name(&mut noa, &name, &page).await.onward();
+    assert!(Place::is_opened(&mut noa, &on).await, "{on}");
+    assert_eq!(place.is_at(NEW).await, "Harbor Books");
+}
+
+#[tokio::test]
+async fn where_each_makes_their_own_somebody_signed_in_chooses_it_after_showing_the_address() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", "example.com").await;
+    place.each_their_own().await;
+    place.robin_is_elsewhere().await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    let says = "lets you join without being invited";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(!page.body.contains("Harbor Books"), "{}", page.body);
+    let fields = sent_by(&page, SHOW);
+    let digits_at = send(&mut place.owner, SHOW, &fields).await.onward();
+    let digits = place.digits("robin@example.com", 0).await;
+    let typed = [("code", digits.as_str())];
+    let back = place.owner.fill_in(&digits_at, &typed).await.onward();
+    let page = place.owner.get(&back).await;
+    assert!(page.body.contains(JOIN_OR_MAKE), "{}", page.body);
+    let chosen = choice_of(&page, "Harbor Books");
+    let page = place.owner.get(&chosen).await;
+    let says = "Your address is at a domain of Harbor Books, so you join it.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let on = press(&mut place.owner, &page, |_| true).await.onward();
+    assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
+    assert_eq!(
+        place.is_at("robin@example.com").await,
+        "Harbor Books, Lakeside Bakery"
+    );
+}
+
+/// The one that they join takes a passkey alone, and they have none yet.
+#[tokio::test]
+async fn somebody_signed_in_makes_a_passkey_on_the_way_to_the_one_of_their_domain() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", "example.com").await;
+    place.robin_is_elsewhere().await;
+    place
+        .run(
+            "SET session_replication_role = replica; DELETE FROM passkeys;
+            UPDATE organizations SET rules = '{\"methods\":[\"passkey\",\"email_code\"],\"second_step\":false}'
+                WHERE title = 'Lakeside Bakery';
+            UPDATE organizations SET rules = '{\"methods\":[\"passkey\"],\"second_step\":false}'
+                WHERE title = 'Harbor Books'",
+        )
+        .await;
+    let mut robin = place.server.browser();
+    let sign_in = place.opens_notes(&mut robin).await;
+    let code = sign_in.replace("/sign-in?", "/sign-in/code?");
+    let robins = [("address", "robin@example.com")];
+    let digits_at = robin.fill_in(&code, &robins).await.onward();
+    let digits = place.digits("robin@example.com", 0).await;
+    let on = robin.fill_in(&digits_at, &[("code", &digits)]).await;
+    let refused = robin.get(&on.onward()).await.onward();
+    let page = robin
+        .get(&refused.replace("/no-access?", "/sign-up?"))
+        .await;
+    let says = "Your address is at a domain of Harbor Books, so you join it.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let data: serde_json::Map<_, _> = sent_by(&page, "/sign-up/as-i-am")
+        .iter()
+        .map(|(name, value)| (name.clone(), json!(value)))
+        .collect();
+    let form = page.form_token();
+    let sent = json!({ "form": form, "data": data });
+    let asked = robin.post("/sign-up/as-i-am/start", &sent).await;
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    let asked = asked.json();
+    let made = Passkey::new().make(&asked["options"]);
+    let done = robin.finish("/sign-up/as-i-am", &form, &asked, made).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(
+        place.is_at("robin@example.com").await,
+        "Harbor Books, Lakeside Bakery"
+    );
 }

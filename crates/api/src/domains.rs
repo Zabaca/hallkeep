@@ -65,7 +65,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DomainShown>(),
             let_join,
         )
-        .more("Whoever can receive a letter at an address there can then join, also former staff whose address still works. It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it."),
+        .more("Whoever can receive a letter at an address there can then join, also former staff whose address still works. It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, or, where each makes an organization of their own, is offered it beside making one. Nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it."),
         Route::inside(
             Method::DELETE,
             "/domains/{own_domain}/joining",

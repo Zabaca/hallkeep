@@ -6,8 +6,8 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 use hallkeep_core::{
-    GoesInto, InvitedThere, Offered, OrganizationId, SignsUpTo, TakesPeople, WantsInto, WhoInvited,
-    could_be_a_link,
+    ByDomain, GoesInto, InvitedThere, Offered, OrganizationId, SignsUpTo, TakesPeople, WantsInto,
+    WhoInvited, could_be_a_link,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,10 @@ use super::invited_as;
 
 /// What stands in the place of an organization's id for whoever makes one.
 const THEIR_OWN: &str = "own";
+
+/// What stands before the id of one that they join by the domain of their address: the last step of a passkey has
+/// nothing else to know it by.
+const BY_DOMAIN: &str = "domain:";
 
 pub const CHANGED: Told = Told {
     status: StatusCode::CONFLICT,
@@ -46,8 +50,9 @@ pub fn said_of_invited(there: &InvitedThere, app: &str) -> String {
     }
 }
 
-/// For whoever is invited to a customer of the app, or to several. Anybody can have made those and called them what
-/// they like, so each stands there as the others do, and as one of their own.
+/// Of an app where each makes their own, for whoever is invited to customers of it, or can join some by the domain of
+/// their address. Anybody can have made those and called them what they like, so each stands there as the others do,
+/// and as one of their own.
 #[derive(Template)]
 #[template(path = "sign_up_choose.html")]
 pub struct ChoosePage {
@@ -63,7 +68,7 @@ pub struct ChoosePage {
 
 struct Choice {
     title: String,
-    /// See [`said_of_invited`].
+    /// Why it is offered.
     says: String,
     to: String,
 }
@@ -74,15 +79,21 @@ impl ChoosePage {
         frame: Frame,
         takes: TakesPeople,
         offered: Offered,
+        by_domain: Vec<ByDomain>,
         to: impl Fn(WantsInto) -> String,
     ) -> Self {
-        let choices = offered.all.into_iter().map(|one| Choice {
+        let invited = offered.all.into_iter().map(|one| Choice {
             says: said_of_invited(&one.there, &takes.app.title),
             title: one.title,
             to: to(WantsInto::Invited(one.id)),
         });
+        let theirs = by_domain.into_iter().map(|one| Choice {
+            says: "Your address is at a domain of theirs.".to_owned(),
+            title: one.title,
+            to: to(WantsInto::Invited(one.organization)),
+        });
         Self {
-            choices: choices.collect(),
+            choices: invited.chain(theirs).collect(),
             own: to(WantsInto::TheirOwn),
             are_more: offered.are_more,
             has_changed: false,
@@ -125,9 +136,10 @@ pub fn wants_into(id: &str) -> WantsInto {
 }
 
 fn said_of(into: &GoesInto) -> String {
-    match into.there() {
-        Some((id, _)) => id.as_uuid().to_string(),
-        None => THEIR_OWN.to_owned(),
+    match into {
+        GoesInto::ByDomain { id, .. } => format!("{BY_DOMAIN}{}", id.as_uuid()),
+        GoesInto::OneForAll { id, .. } | GoesInto::Invited { id, .. } => id.as_uuid().to_string(),
+        GoesInto::TheirOwn => THEIR_OWN.to_owned(),
     }
 }
 
@@ -185,7 +197,7 @@ impl SentPlace {
     pub fn wants(&self) -> WantsInto {
         match self.into.as_str() {
             THEIR_OWN => WantsInto::TheirOwn,
-            id => wants_into(id),
+            id => wants_into(id.strip_prefix(BY_DOMAIN).unwrap_or(id)),
         }
     }
 
@@ -207,10 +219,14 @@ impl SentPlace {
     /// The same for the last step of somebody known, who read of an invitation before the first. The store looks for
     /// it again, and lets them in by nothing else.
     pub fn known_to_go_to(&self, into: &GoesInto) -> Result<SignsUpTo, Problem> {
-        if *into == GoesInto::TheirOwn
-            && let WantsInto::Invited(id) = self.wants()
-        {
-            return Ok(SignsUpTo::Invited(id));
+        if let WantsInto::Invited(id) = self.wants() {
+            // What the store looks at again says whether they still may.
+            if self.into.starts_with(BY_DOMAIN) {
+                return Ok(SignsUpTo::ByDomain(id));
+            }
+            if *into == GoesInto::TheirOwn {
+                return Ok(SignsUpTo::Invited(id));
+            }
         }
         self.to_go_to(into)?.map_err(|_| Problem::StepOver)
     }

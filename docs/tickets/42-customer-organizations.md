@@ -161,6 +161,7 @@ Where this differs from what is above, this is newer.
 - **Whoever is signed in** shows the address anew before any organization is named, also where the app asks no domain of its own.
 - **From the readers of 42g-2:** by a domain, whoever was ended stays out also with something behind a `+` in their address; nobody signed in is offered an organization where the app's own domains do not take their address; an agent turns joining on only with a person's yes, also where agents need none; stopping it goes past a full line.
 - **Who goes elsewhere first:** whoever is invited where the app takes people in, and whoever came through an organization that the app named, go as before.
+- **Where each makes an organization of their own,** those of the domain stand on "Join one of these, or make your own?", beside invitations. None is chosen for them, also where only one lets them in, and what holds back somebody at another app holds them back here.
 - **From the readers of 42g-1:** the record's value names the server that asks (`hallkeep-domain=<host>/<number>`); a look that had no answer is due again after an hour; the machine's name servers are read at each look; what was found is kept only while the domain has the value that was looked for; a key for some apps begins no look.
 - **Left:** several copies each ask about every domain that is due. A name server that is silent for thousands of domains slows the daily look, which asks 10 at once.
 
