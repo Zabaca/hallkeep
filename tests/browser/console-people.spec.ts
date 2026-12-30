@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
-import { addPeople, ask, beside, held, northwind, pictures, title } from "./console.ts";
+import { addPeople, ask, beside, held, northwind, pictures, takesPress, title } from "./console.ts";
 import { changed, leftApp } from "./console-people-departure.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
@@ -641,7 +641,7 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
     page.locator(".action", { hasText: "Make a link to hand on instead" }),
   ).toContainText("takes the place of the one in the letter");
   const instead = page.getByRole("button", { name: "Make a link to hand on instead" });
-  await expect(instead).toBeEnabled();
+  await takesPress(instead);
   await instead.press("Enter");
   await expect(page.locator("div[tabindex]").filter({ has: page.locator(".secret") })).toBeFocused();
   const saved = page.getByRole("button", { name: "I have saved it" });

@@ -19,11 +19,19 @@ const lay = async (page: Page, opens: Locator, then: Locator, back: () => Promis
   expect(x).toBeLessThan(Math.min(now.x + now.width, to.x + to.width));
   expect(y).toBeGreaterThan(to.y);
   expect(y).toBeLessThan(to.y + to.height);
+  // Under the bar at a phone's foot nobody can press it, and the test would press the bar.
+  const isOnTop = await opens.evaluate(
+    (one, [x, y]) => one.contains(document.elementFromPoint(x, y)),
+    [x, y] as const,
+  );
+  expect(isOnTop, "the button that opens is what lies there").toBe(true);
   return [x, y] as const;
 };
 
 test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 690 }, hasTouch: true });
+  // So narrow that the yes stands over the no in any letters. In one row it lies as low as the bar at the foot, under
+  // which nobody presses the button that opens.
+  test.use({ viewport: { width: 320, height: 690 }, hasTouch: true });
 
   /** The place of the button that asks, with its yes under it once it was pressed. */
   const above = async (page: Page) => {
