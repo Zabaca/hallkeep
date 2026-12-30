@@ -3741,7 +3741,8 @@ async fn an_outside_login_goes_by_a_file_of_an_agent_only_with_a_persons_yes() {
     let database = &place.server.database;
     let agent = place.agent(Role::Admin).await;
     let sql = format!(
-        "UPDATE organizations SET agents_need_approval = false,
+        "DELETE FROM customer_logins;
+        UPDATE organizations SET agents_need_approval = false,
             rules = '{{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}}';
         INSERT INTO managed (organization_id, kind, object_id, file)
             SELECT '{0}', 'outside_login', id, 'hallkeep.toml' FROM outside_logins
