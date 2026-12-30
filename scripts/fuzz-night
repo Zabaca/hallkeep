@@ -272,8 +272,8 @@ end() {
     if [ -n "$red" ]; then echo "## The fuzz targets: something is wrong"; else echo "## The fuzz targets found nothing"; fi
     echo
     [ -z "${GITHUB_SHA:-}" ] || printf 'Tried at %s.\n\n' "$GITHUB_SHA"
-    [ "$rounds" -eq 1 ] || printf 'It counts for as long as `git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock` says:\n\n```\n%s\n```\n\n' \
-      "$(git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock)"
+    [ "$rounds" -eq 1 ] || printf 'It counts for as long as `git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock HEAD:Cargo.toml HEAD:Cargo.lock` says:\n\n```\n%s\n```\n\n' \
+      "$(git rev-parse HEAD:crates/saml HEAD:fuzz/Cargo.lock HEAD:Cargo.toml HEAD:Cargo.lock)"
     cat "$night/table"
     # Everybody reads this, and a hole is told to nobody before it is mended.
     if [ -n "$run" ] && [ -d "$night/finds" ]; then

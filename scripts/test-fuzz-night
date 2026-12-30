@@ -130,7 +130,9 @@ grep -q 'three | \*\*it did not run\*\*' "$told" || wrong "it does not name what
 if scripts/fuzz-night plan 4 one four >/dev/null 2>said; then wrong "it plans a target that there is not"; fi
 grep -q "name four" said || wrong "it does not name the target that there is not"
 if scripts/fuzz-night plan 1 one three >/dev/null 2>&1; then wrong "it plans more targets than machines"; fi
-git init -q . && mkdir -p crates/saml && touch crates/saml/lib.rs fuzz/Cargo.lock && git add crates fuzz
+git init -q . && mkdir -p crates/saml && touch crates/saml/lib.rs
+for one in fuzz/Cargo.lock Cargo.toml Cargo.lock; do echo "# $one" >"$one"; done
+git add crates fuzz Cargo.toml Cargo.lock
 git -c user.name=a -c user.email=a@example.com commit -qm a
 # round <machine> <round>: on a machine that has the plan and what it left the last time.
 round() {
@@ -167,7 +169,10 @@ grep -q '^| one | nothing | 20000 | - | 28800 | 1 |$' "$told" || wrong "eight ho
 grep -q '^| three | nothing | 20000 | 172 | 28800 | 1 |$' "$told" || wrong "it does not count in each round"
 if grep -q "| two |" "$told" || grep -q " two " asked; then wrong "it tries one that was not named"; fi
 [ -e target/fuzz-night/state/two/mended/crash-1 ] || wrong "those that were not named lose what they had"
-grep -q "^$(git rev-parse HEAD:crates/saml)$" "$told" || wrong "it does not say what it counts for"
+# What reads the answer stands in the workspace's own files: its version, its features, and what those bring.
+for one in crates/saml fuzz/Cargo.lock Cargo.toml Cargo.lock; do
+  grep -q "^$(git rev-parse "HEAD:$one")$" "$told" || wrong "it does not say that it counts for one state of $one"
+done
 [ "$(wc -l <target/fuzz-night/state/one/inputs/new)" -eq $((had + 4)) ] ||
   wrong "a round does not go on from the inputs of the last one"
 # A round that is done again.
