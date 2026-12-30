@@ -621,7 +621,9 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE app_accounts k SET
-                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
+                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
+                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL AND coalesce(
+                        jsonb_typeof(seen -> 'account') = 'object' OR (seen ->> 'closed')::boolean, false)),
                 seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END

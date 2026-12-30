@@ -14,7 +14,7 @@ import "../kit/Waiting.css";
 import { leaveFor } from "../lib/leaving.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { type Departure, keepOnly, useDeparture } from "./departure.ts";
-import { endingOf, filesOf, momentOf } from "./ending.ts";
+import { endingOf, filesOf, leavesByHand, momentOf } from "./ending.ts";
 import { words } from "./Leaving.words.ts";
 import { OnlyReport } from "./Left.tsx";
 import { unreadOf } from "./Left.words.ts";
@@ -202,15 +202,20 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
           </p>
         )}
       </div>
-      <Section title={voice.hand.title}>
-        <p>{voice.hand.accounts}</p>
-        {agents.length > 0 && <p>{voice.hand.keys(shared.list(agents))}</p>}
-        {named(true).length > 0 && <p>{voice.hand.files(shared.list(named(true)))}</p>}
-        {named(false).length > 0 && <p>{voice.hand.planned(shared.list(named(false)))}</p>}
-        {report.files_unknown.length > 0 && (
-          <p>{voice.hand.unknown(shared.list(report.files_unknown))}</p>
-        )}
-      </Section>
+      {(leavesByHand(report) ||
+        agents.length > 0 ||
+        report.files.length > 0 ||
+        report.files_unknown.length > 0) && (
+        <Section title={voice.hand.title}>
+          {leavesByHand(report) && <p>{voice.hand.accounts}</p>}
+          {agents.length > 0 && <p>{voice.hand.keys(shared.list(agents))}</p>}
+          {named(true).length > 0 && <p>{voice.hand.files(shared.list(named(true)))}</p>}
+          {named(false).length > 0 && <p>{voice.hand.planned(shared.list(named(false)))}</p>}
+          {report.files_unknown.length > 0 && (
+            <p>{voice.hand.unknown(shared.list(report.files_unknown))}</p>
+          )}
+        </Section>
+      )}
       <div className="waiting ask">
         <h2>{later ? voice.askOn(it.name) : voice.ask(it.name)}</h2>
         {later ? (

@@ -8,7 +8,8 @@ export const endingOf = (report: Departure, organization: string, text: typeof w
   const titled = (apps: Departure["apps"]) =>
     byName(apps, (app) => app.title).map((app) => app.title);
   const apps = titled(report.apps.filter((app) => app.access.length > 0));
-  const theirs = titled(report.apps.filter((app) => app.account === "customer"));
+  const theirs = titled(report.apps.filter((app) => app.account === "stays"));
+  const closes = titled(report.apps.filter((app) => app.account === "being_closed"));
   const groups = report.groups.map((group) => group.title);
   const roles = report.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
   const agents = agentsOf(report);
@@ -23,7 +24,8 @@ export const endingOf = (report: Departure, organization: string, text: typeof w
         ? text.noApps
         : text.apps(apps.length, shared.list(apps)),
     text.signIns,
-    ...(theirs.length === 0 ? [] : [text.customer(shared.list(theirs))]),
+    ...(closes.length === 0 ? [] : [text.closes(shared.list(closes))]),
+    ...(theirs.length === 0 ? [] : [text.keeps(shared.list(theirs))]),
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
     ...(asked === 0 ? [] : [text.requests(asked, shared.list(askersOf(report)))]),
@@ -38,6 +40,11 @@ export const endingOf = (report: Departure, organization: string, text: typeof w
   };
   return { lines, counts, agents };
 };
+
+/** Whether there can be an account that somebody has to remove by hand: not where Hallkeep closes each. */
+export const leavesByHand = (report: Departure): boolean =>
+  report.apps.length === 0 ||
+  report.apps.some((app) => app.account !== "being_closed" && app.account !== "stays");
 
 /** The files that name them, by whether what is in effect does. */
 export const filesOf = (report: Departure, inEffect: boolean): string[] =>

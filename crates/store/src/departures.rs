@@ -19,6 +19,8 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+mod accounts;
+
 use crate::Store;
 use crate::called::{Called, written};
 use crate::error::{Error, Result};
@@ -408,6 +410,7 @@ impl Tx<InOrganization> {
             .collect();
         self.read_customers(on, whom.person.as_uuid(), apps.values_mut())
             .await?;
+        self.read_accounts(on, id, apps.values_mut()).await?;
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         let is_all_told = ends.is_all_told.unwrap_or_default();
         let now = sign_ins_of(
@@ -567,7 +570,11 @@ impl Tx<InOrganization> {
                 UNION SELECT app_id FROM access
                     WHERE organization_id = $1 AND group_id = ANY (ARRAY(SELECT id FROM mine))
                 UNION SELECT unnest($3::uuid[])
-                UNION SELECT app FROM owed WHERE called IS NOT NULL),
+                UNION SELECT app FROM owed WHERE called IS NOT NULL
+                UNION SELECT app_id FROM app_accounts WHERE organization_id = $1 AND membership_id = $2
+                    AND (account_id IS NOT NULL OR waits IS NOT NULL OR unsure_since IS NOT NULL)
+                UNION SELECT app_id FROM accounts_once_known
+                    WHERE organization_id = $1 AND membership_id = $2),
             theirs AS MATERIALIZED (
                 SELECT a.id, a.name::text AS name, a.title::text AS title, a.launch_address FROM reached r
                 JOIN app_organizations o ON o.app_id = r.app_id AND o.served_organization_id = $1
@@ -833,8 +840,13 @@ impl Tx<InOrganization> {
         // It is looked up each time, and never kept.
         self.read_customers(on, row.try_get("person_id")?, report.apps.iter_mut())
             .await?;
+        // Of whoever is back, their account is theirs again, and the report is about the time before.
+        if !report.is_here {
+            self.read_accounts(on, id, report.apps.iter_mut()).await?;
+        }
         report.unread.remove(&Part::Files);
         report.unread.remove(&Part::Customers);
+        report.unread.remove(&Part::Accounts);
         report.unread.extend(reading.unread);
         let open: Vec<Uuid> = row.try_get("open_to_anybody")?;
         open_to_anybody(report.apps.iter_mut(), &open);
@@ -1304,6 +1316,8 @@ fn unknown(app: Mention<AppId>) -> AppLeft {
         has_front_check: None,
         is_customer: false,
         open_sign_up: false,
+        account: None,
+        accounts_then: 0,
     }
 }
 

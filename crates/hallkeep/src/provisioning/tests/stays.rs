@@ -14,7 +14,7 @@ const KIM: &str = "shared@example.com";
 
 /// How somebody has the app without this organization.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Through {
+pub(super) enum Through {
     AnotherOrganization,
     /// One that was made for the app.
     ACustomer,
@@ -45,7 +45,7 @@ impl World {
     }
 
     /// The app is open to the other organization as well, where Kim belongs too.
-    async fn is_open_elsewhere(&self, through: Through) {
+    pub(super) async fn is_open_elsewhere(&self, through: Through) {
         let Fixture { a, b, .. } = &self.fixture;
         if through == Through::AnotherApp {
             self.run(&format!(
@@ -93,7 +93,7 @@ impl World {
     }
 
     /// Kim opens the app through the other organization, by which it is told the address that is shown there, if any.
-    async fn opens_it_elsewhere(&self) {
+    pub(super) async fn opens_it_elsewhere(&self) {
         self.has_it_elsewhere(Through::AnotherOrganization).await;
         self.is_told_elsewhere().await;
     }
@@ -120,7 +120,7 @@ impl World {
         .await;
     }
 
-    async fn kim_leaves(&self, only_the_app: bool) {
+    pub(super) async fn kim_leaves(&self, only_the_app: bool) {
         let kim = &self.fixture.a.shared;
         if only_the_app {
             self.leaves(kim).await;

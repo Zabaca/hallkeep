@@ -2466,15 +2466,13 @@ export interface components {
             user_name: string;
         };
         /**
-         * @description What became of their account inside the app. More of these will come. Take one that you do not know for a
-         *     reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
-         *     "by_hand": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app
-         *     through another organization too, it is the same account: ask them before you remove it. "customer": they are
-         *     a customer of the app as well, and have it as that, so leave the account that they have there.
+         * @description What became of their account inside the app. More of these may come. Take one that you do not know for a reason
+         *     to look in the app. It says "closed" only where the app has shown it. Where Hallkeep does not look after the
+         *     accounts in the app it is "by_hand", or "stays".
          * @example by_hand
          * @enum {string}
          */
-        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "customer";
+        AccountLeft: "by_hand" | "closed" | "being_closed" | "waits_for_person" | "not_sure" | "none_known" | "stays";
         /** @description What would be done with an account, or what is asked about it. */
         AccountStep: {
             account: components["schemas"]["AccountInApp"] | null;
@@ -2881,6 +2879,15 @@ export interface components {
             access: components["schemas"]["AccessThrough"][];
             /** @description What becomes of their account inside the app. */
             account: components["schemas"]["AccountLeft"];
+            /**
+             * Format: date-time
+             * @description When the app was read that showed it closed. Null unless `account` is "closed".
+             * @example null
+             */
+            account_closed_at: string | null;
+            account_in_app: components["schemas"]["AccountInApp"] | null;
+            /** @description What there is to know beside `account`, and what to do about it. */
+            account_notes: components["schemas"]["Note"][];
             /**
              * @description Whether anybody may sign up to it. Then whoever left can come in again as somebody new, and an app that
              *     knows people by their address gives them their old account.
@@ -4104,7 +4111,7 @@ export interface components {
          * @example apps_opened
          * @enum {string}
          */
-        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files" | "customers";
+        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files" | "customers" | "accounts";
         /** @description The reports on those who were ended at once, in the order in which they were named. */
         Departures: {
             departures: components["schemas"]["Departure"][];
@@ -16714,6 +16721,24 @@ export interface operations {
                      *                 }
                      *               ],
                      *               "account": "by_hand",
+                     *               "account_closed_at": null,
+                     *               "account_in_app": {
+                     *                 "addresses": [
+                     *                   "robin@example.com"
+                     *                 ],
+                     *                 "external_id": null,
+                     *                 "id": "2819c223",
+                     *                 "name": "Robin Vega",
+                     *                 "open": true,
+                     *                 "user_name": "robin@example.com"
+                     *               },
+                     *               "account_notes": [
+                     *                 {
+                     *                   "code": "nobody_has_access",
+                     *                   "detail": "Nobody can open this app yet.",
+                     *                   "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *                 }
+                     *               ],
                      *               "anybody_may_sign_up": false,
                      *               "front_check": false,
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22431,6 +22456,24 @@ export interface operations {
                      *             }
                      *           ],
                      *           "account": "by_hand",
+                     *           "account_closed_at": null,
+                     *           "account_in_app": {
+                     *             "addresses": [
+                     *               "robin@example.com"
+                     *             ],
+                     *             "external_id": null,
+                     *             "id": "2819c223",
+                     *             "name": "Robin Vega",
+                     *             "open": true,
+                     *             "user_name": "robin@example.com"
+                     *           },
+                     *           "account_notes": [
+                     *             {
+                     *               "code": "nobody_has_access",
+                     *               "detail": "Nobody can open this app yet.",
+                     *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           ],
                      *           "anybody_may_sign_up": false,
                      *           "front_check": false,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -22914,6 +22957,24 @@ export interface operations {
                      *             }
                      *           ],
                      *           "account": "by_hand",
+                     *           "account_closed_at": null,
+                     *           "account_in_app": {
+                     *             "addresses": [
+                     *               "robin@example.com"
+                     *             ],
+                     *             "external_id": null,
+                     *             "id": "2819c223",
+                     *             "name": "Robin Vega",
+                     *             "open": true,
+                     *             "user_name": "robin@example.com"
+                     *           },
+                     *           "account_notes": [
+                     *             {
+                     *               "code": "nobody_has_access",
+                     *               "detail": "Nobody can open this app yet.",
+                     *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           ],
                      *           "anybody_may_sign_up": false,
                      *           "front_check": false,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

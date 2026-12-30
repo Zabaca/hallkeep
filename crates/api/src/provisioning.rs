@@ -1492,7 +1492,7 @@ fn look_first(why: Note) -> Note {
     Note { fix, ..why }
 }
 
-fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
+pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
     let several;
     let (code, detail, fix) = match puzzle {
         Puzzle::MayBeThere => return may_have_been_made(),
