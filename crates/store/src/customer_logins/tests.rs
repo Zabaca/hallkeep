@@ -2,17 +2,20 @@
 //! and R60).
 
 use hallkeep_core::{
-    AppId, AppSessionId, Customers, Decision, KnownServer, Means, MeansChange, Missing,
-    OutsideButton, OutsideLogins, OutsidePeople, Proven, Reason, Risk, SessionId, Sessions,
-    SignInRefusal, SignedInBy, SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins,
-    decide_access, decide_again, decide_fully_signed_in,
+    AppId, AppSessionId, Customers, Decision, Failure, KnownServer, Means, MeansChange, Missing,
+    NotAllowed, OnlyOutside, OrganizationFailure, Organizations, OutsideButton, OutsideLogins,
+    OutsidePeople, Proven, Reason, Risk, Role, RulesChange, SessionId, Sessions, SignInRefusal,
+    SignedInBy, SignsUpTo, ToCustomers, UnknownAccount, WhoSignsUp, WhoseLogins, decide_access,
+    decide_again, decide_fully_signed_in,
 };
 use sqlx::AssertSqlSafe;
 
 use super::*;
 use crate::approvals::waits;
 use crate::customers::tests::{opens_to, shown, signs};
+use crate::error::Error;
 use crate::manage::tests::{agent, inside};
+use crate::only_outside::tests as only_outside;
 use crate::testing::{Fixture, Member};
 
 const BROWSER: [u8; 32] = [7; 32];
@@ -688,6 +691,122 @@ async fn an_account_comes_in_with_somebody_new_or_not_at_all() {
     let (person, done) = signs_up(&last, "0045", "last@example.com").await;
     assert_eq!(done, SignedUp::AccountOver);
     assert!(!is_there(person).await);
+}
+
+/// Refusals R19 and R60: a customer has everybody come through a login of its own. The app's login at Google is not that
+/// one: whoever came by it does not turn the rule on, is not counted as somebody who gets in, and comes in no more, in a
+/// session from before either. Nor is an owner by it one who gets in while the customer's own is away.
+#[tokio::test]
+async fn an_apps_login_never_stands_in_for_the_customers_own() {
+    let fixture = place().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let both = r#"UPDATE memberships SET created_at = now() - interval '30 days';
+        UPDATE organizations SET created_at = now() - interval '30 days',
+            rules = '{"methods":["passkey","outside_login","outside_login_of_app"],"second_step":false}'"#;
+    fixture.database.run(both).await;
+    only_outside::make_owner(&fixture, b, &b.admin).await;
+    only_outside::make_owner(&fixture, b, &b.shared).await;
+    for (member, subject) in [(&b.member, "0042"), (&b.shared, "0043")] {
+        let connected = connects(&fixture, member, subject).await;
+        assert_eq!(connected, Connected::Done);
+    }
+    let taken = by(a.outside.taken(KnownServer::Google, b.organization));
+    let (own, passkey) = (by(b.outside), SignedInBy::Passkey);
+    let before = only_outside::shows(&fixture, &b.member, &[taken]).await;
+    let person = b.member.person;
+    assert_eq!(
+        may_open(&fixture, person, before, b.organization).await,
+        Ok(())
+    );
+    let app = app_opens(&fixture, person, before, b.organization).await;
+
+    let alone = only_outside::only(&[&b.admin]);
+    let owner = only_outside::inside(&fixture, b, &b.admin, &[taken, passkey]).await;
+    let said = only_outside::sets(&fixture, &owner, &alone).await;
+    assert_eq!(said, only_outside::refused(OnlyOutside::ComeByItFirst));
+
+    // The admin alone ever came by the customer's own, and the two others have the account at Google.
+    let others = format!(
+        "DELETE FROM outside_people WHERE person_id <> '{}'",
+        b.admin.person.as_uuid()
+    );
+    fixture.database.run(others).await;
+    let owner = only_outside::inside(&fixture, b, &b.admin, &[own, passkey]).await;
+    let touches = store.weigh_rules(&owner, None, &alone, now()).await;
+    let then = touches.unwrap().then;
+    assert_eq!((then.ready, then.no_way), (1, 2));
+
+    // It goes with every other way, and does not come back beside it.
+    let is = only_outside::sets(&fixture, &owner, &alone).await.unwrap();
+    assert_eq!(is.methods, [Method::OutsideLogin].into());
+    let only_it = Reason::ProofMissing(Missing::Method([Method::OutsideLogin].into()));
+    let after = only_outside::shows(&fixture, &b.member, &[taken]).await;
+    for session in [before, after] {
+        let refused = may_open(&fixture, person, session, b.organization).await;
+        assert_eq!(refused, Err(only_it.clone()));
+    }
+    assert!(
+        decide_again(store, person, app, now())
+            .await
+            .unwrap()
+            .is_err()
+    );
+    let known = whose(&fixture, at(&fixture), "0042").await;
+    assert_eq!(known, Some((person, None)));
+    let of = WhoseLogins::Organization(b.organization);
+    let shown = store.outside_buttons(of).await.unwrap();
+    assert!(
+        shown.iter().all(|one| one.for_customers.is_none()),
+        "{shown:?}"
+    );
+    let beside = RulesChange {
+        methods: Some([Method::OutsideLogin, Method::OutsideLoginOfApp].into()),
+        ..RulesChange::default()
+    };
+    let shut_out = Err(Failure::Organization(OrganizationFailure::RulesShutOutOwners).into());
+    let owner = only_outside::inside(&fixture, b, &b.admin, &[own, passkey]).await;
+    assert_eq!(
+        only_outside::sets(&fixture, &owner, &beside).await,
+        shut_out
+    );
+
+    // The other owner is named too, has the account at Google and no passkey: the one who has stays.
+    let two = only_outside::only(&[&b.admin, &b.shared]);
+    only_outside::sets(&fixture, &owner, &two).await.unwrap();
+    let gone = format!(
+        "DELETE FROM passkeys WHERE person_id = '{}'",
+        b.shared.person.as_uuid()
+    );
+    fixture.database.run(gone).await;
+    let operator = only_outside::whoever_runs_it(b);
+    let role = store
+        .take_role(&operator, b.admin.membership, Role::Owner)
+        .await;
+    assert_eq!(
+        role.map(drop),
+        Err(Error::NotAllowed(NotAllowed::LastOwner))
+    );
+
+    // The customer's own goes, and the rule with it, though the app's is open still.
+    let off = store.turn_off_outside_login(&owner, b.outside.id, &[], now());
+    assert!(!off.await.unwrap().on);
+    let is = store.sign_in_rules(&operator).await.unwrap().rules;
+    assert_eq!(is, Rules::default());
+    let open = "SELECT (count(*) > 0)::text FROM customer_logins";
+    assert_eq!(fixture.database.value(open).await, "true");
+
+    // Nor is it left as the only way where there is no owner whom that would shut out.
+    fixture.database.run("DELETE FROM membership_roles").await;
+    let of_app = RulesChange {
+        methods: Some([Method::OutsideLoginOfApp].into()),
+        ..RulesChange::default()
+    };
+    for change in [&beside, &of_app] {
+        assert_eq!(
+            only_outside::sets(&fixture, &operator, change).await,
+            shut_out
+        );
+    }
 }
 
 /// A customer that is made while a login is open begins with rules that take it, and shows its button. Nobody else

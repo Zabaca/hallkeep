@@ -191,7 +191,7 @@ impl ComesIn {
         if rules.fault().is_some() {
             return FirstDay::Nothing;
         }
-        if rules.take_only_outside() {
+        if rules.take_nothing_own() {
             return FirstDay::OutsideLogin;
         }
         let without = if sends_mail {

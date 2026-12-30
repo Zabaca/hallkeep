@@ -5,6 +5,7 @@ use hallkeep_core::{Acting, Has, JOINED_LATELY, OutsideLoginId, RulesChange, Tou
 use sqlx::postgres::PgRow;
 use sqlx::{Executor, Row};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
 use crate::error::Result;
@@ -128,6 +129,17 @@ impl Tx<InOrganization> {
         joined_by: OffsetDateTime,
     ) -> Result<()> {
         let sends_mail = self.sends_mail;
+        if weighing.asks_who_comes_by_it() {
+            // By any that is on: no login has this id.
+            let none = OutsideLoginId::from_uuid(Uuid::nil());
+            for row in self.what_members_have(joined_by, Some(none)).await? {
+                let [a, b, c, d, e, _, comes_by_it]: [bool; 7] = row.try_get("has")?;
+                let people: i64 = row.try_get("people")?;
+                let has = in_row([a, b, c, d, e], sends_mail);
+                weighing.add_people_by_login(&has, comes_by_it, people.unsigned_abs());
+            }
+            return Ok(());
+        }
         for row in self.what_members_have(joined_by, None).await? {
             let people: i64 = row.try_get("people")?;
             weighing.add_people(
@@ -194,17 +206,15 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    use hallkeep_core::{
-        EntryFilter, Failure, GetIn, Management, Means, MembershipId, Method, OrganizationFailure,
-        Organizations, Page, Role, Worse,
-    };
-    use uuid::Uuid;
-
     use super::*;
     use crate::error::Error;
     use crate::manage::tests::{agent, inside};
     use crate::scope::System;
     use crate::testing::{Fixture, Member, Side, until};
+    use hallkeep_core::{
+        EntryFilter, Failure, GetIn, Management, Means, MembershipId, Method, OrganizationFailure,
+        Organizations, Page, Role, Worse,
+    };
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()

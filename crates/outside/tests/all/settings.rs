@@ -140,8 +140,15 @@ async fn what_a_server_cannot_say_is_not_asked() {
         let trip = fake.sets_off(&Fake::login(), asked).await;
         assert_eq!(trip.err(), Some(Fault::CannotSay));
     }
-    let trip = fake.sets_off(&Fake::login(), recent).await.unwrap();
-    assert!(trip.address.as_str().contains("&max_age=0"));
+    for (choose, both) in [(false, "login"), (true, "login+select_account")] {
+        let anew = Asked {
+            choose,
+            ..recent.clone()
+        };
+        let trip = fake.sets_off(&Fake::login(), anew).await.unwrap();
+        let both = format!("&prompt={both}&max_age=0");
+        assert!(trip.address.as_str().contains(&both), "{}", trip.address);
+    }
     let choose = Asked {
         choose: true,
         ..Asked::default()

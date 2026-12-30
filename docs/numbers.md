@@ -52,6 +52,8 @@ Whether a person reaches an app is looked up by the organizations they belong to
 
 It is the same with counts that are missing or old. In a small database a person who belongs to all six organizations has more rows read for their own sessions than before (11,899 against 5,149), in no more time. The first page of access requests reads 2,610 rows and not 504 while nothing has been counted yet: Postgres then takes another way through it.
 
+Where an organization names owners who come in without its outside login (ticket 44, part 5), a session by its cookie goes through 156 rows in place of 8, so every page does. Where none does, it is as below.
+
 ## All calls
 
 | Call | Small | Counted | Not yet | Old |

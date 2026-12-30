@@ -624,7 +624,9 @@ async fn signs_in<S: Storage>(
         by_saml: true,
     };
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
-    let came_in = coming::came_in(app, (here, &there), &way, &going, None, &account, came);
+    // By SAML nobody is asked to sign in anew yet, so nothing here counts as that.
+    let account = (&account, None);
+    let came_in = coming::came_in(app, (here, &there), &way, &going, None, account, came);
     Ok(came_in.await?.0)
 }
 

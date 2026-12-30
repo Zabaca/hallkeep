@@ -319,7 +319,7 @@ Built 2026-12-28, on part 1. Part 2 is two pull requests: this one (0062) is all
 **Decided here**
 
 - **Coming back, an unknown account is led on to a page of its own,** `/outside/account/{id}`, for this browser and for an hour. So the code leaves the address, and the page can be loaded again after signing in.
-- **"Just now" is what somebody showed by themselves.** A yes to an agent, a risky change, an app with `prompt=login` or `max_age` and one with `ForceAuthn` pass over an outside login, however short ago. Whoever may only come by one, where the rules take nothing else, shows a passkey for these. `auth_time` comes with part 5.
+- **"Just now" is what somebody showed by themselves.** A yes to an agent, a risky change, an app with `prompt=login` or `max_age` and one with `ForceAuthn` pass over an outside login, however short ago. Whoever may only come by one, where the rules take nothing else, shows a passkey for these. (Part 5: for an app it counts where that server says when they signed in.)
 - **An organization's own rules do not have to take what somebody connects with:** showing who they are here is enough, by means of their own in full.
 - **The button is not shown** where means of one's own are asked for, nor to whoever came by that login within the last fifteen minutes and was asked for more: it would lead round in a circle.
 - **The other server's faults are written down** for the admins, with the number that the page shows, and as often as other refusals of strangers. Somebody's own no is not.
@@ -430,7 +430,6 @@ Built 2026-12-29, on 2b-1. Nothing of it turns a login on: that is 2b-3 (0083).
 
 **Not there yet**
 
-- Where the rules take a passkey too, somebody who has none is not sent to the login by `prompt=login`: part 5.
 - The table of letters that read the same is short, and grows by hand.
 - Titles from before are not looked at again. 2b-3 does that when one is turned on.
 
@@ -458,6 +457,70 @@ Built 2026-12-29, on 2b-2, with 0083. From here on an organization can use an ou
 - The console has no button to turn one on or off: part 4. Its page of sign-in rules says that an owner does it by the API.
 - `/ways-in` itself asks for something of one's own, so somebody who has only an outside login does not get to it, and reads the way to a passkey on the page to sign in.
 - An account that went on to a colleague of somebody who was ended cannot be freed by an admin: part 4.
+
+## Part 5 on paper (2026-12-29): everybody must come through it
+
+Said again and more closely than under "What an admin sets", from the code as it is after 2b-3. Where the two differ, this counts.
+
+1. **What an owner sees.** On the page of the sign-in rules, once a login is on: "Everybody must come through Google". Below it the owners, each with a tick, and their own name ticked and fast: "When Google does not answer, or lets you in no more, only these owners get in, with a passkey. Everybody else waits." Beside it how many people have never come by the login, since those have to do so next.
+2. **It is the rule `outside_login` alone, and beside it the owners by name,** `owners_with_passkey`. For an owner who is named there the rules take a passkey too, and nothing else of theirs: no password, no code by mail. For everybody else means of their own open nothing here, and go on opening what is theirs elsewhere.
+3. **Only an owner sets it, signed in,** and no agent, no file and no operator: who sets it has to show three things that nobody can show for them. They are among those named; they have a passkey; and they came by that login within the last 15 minutes, so it works for one person at least.
+4. **What is said of the others is nothing.** Whether another owner has a passkey is theirs to know. So the page asks to ask them, and no refusal and no count says it of somebody by name.
+5. **The names change** by the same word, while the rule stands. That they came by the login is not asked again: it may be away just then.
+6. **A name counts while they are an owner here,** looked at with each decision. Whoever loses the role or leaves is as everybody else at that moment, and with the role given back the name counts again.
+7. **The last of them stays.** An owner's role or membership is not taken where no other owner is left who gets in by these rules, which asks of each owner by the rules that hold for them. Whoever takes it is asked in the same way: an owner who is here may be here by the login. Nor can one of those who are named remove their own last passkey while no other of them gets in, whatever else opens for them elsewhere. Whoever runs Hallkeep is told of an organization that no owner gets into.
+8. **When that server is away:** a named owner comes in with the passkey, and can let everybody have other ways again, with one change of the rules or by turning the login off. That is an admin's word, as it is for every rule. An agent's request to go back waits for a yes, also where agents need none.
+9. **When nobody named is left all the same,** the link made at the machine for another owner adds a passkey to the rules, and takes the names out.
+10. **Whatever else is added to the methods, or the last login turned off, takes the names out** in the same change, and the log says so.
+11. **Where it is kept:** with the rules, as the ids of memberships, and written only where there are any. A version of Hallkeep from before does not know the word and lets nobody in there, which is what it does with every rule that it cannot read. No migration for the rule. So during an update the older copies let nobody into such an organization, which is right: they cannot say who needs the login and who does not.
+12. **Hallkeep's own second step after it.** The rule "a second step" then holds for whoever comes by an outside login as well: the digits, or a passkey of theirs, which is two things by itself. Where it is off, that server's word is enough. So there is no switch "I trust its second step" beside it. Whoever has neither gets a passkey by the way of 2b-3: a link to their address. **This comes with its page, and until then a login and a second step go on refusing each other:** whoever came by an outside login alone is told nothing of what they have, since whoever runs that server may be the one who reads it. So the page has to offer the digits, a passkey and the way to one to everybody alike.
+13. **A new sign-in for an app that asks for one** (`prompt=login`, `max_age`, `ForceAuthn`): their server is asked to sign them in anew, and says when it did. See the result.
+14. **Not in it:** another answer for each of two logins, naming a group in place of owners.
+
+**Decided against:** naming an owner who has only a password (that is what the rule is there to end); taking every owner without names (whoever makes somebody an owner would open a way past the login without a word).
+
+## Result of part 5, the rule and the names
+
+Built 2026-12-29, on 2b-3, in `core`, the store, the API and the pages of the sign-in. Points 1 to 11 and 13 of the paper hold, but for the page of point 1: the console has none yet, and shows the rule as it did.
+
+- `PATCH /rules` takes `owners_with_passkey` beside `methods` with `outside_login` alone. Two refusals: `only_outside_by_owner` and `only_outside_not_ready`, which says which of the conditions is missing.
+- What the rules are for one person is said in one place, `Rules::for_member`. The store asks it wherever a person is judged: opening an app or the console, one's own page, a yes, and whether an owner is left.
+- `POST /rules/touches` counts who comes by a login as able to get in where the rules take nothing else. An owner who is named is counted as everybody else, or trying other names would tell who has a passkey.
+
+**An app that asks for a new sign-in**
+
+- **Which way, and why.** `prompt=login` and `max_age` passed over every outside login, so whoever has nothing else got into no such app, and where everybody has to come through the login, that was everybody. Taking the login as it is would tell such an app that somebody is there who may have left an hour ago. So the other server is asked: the sign-in page sends them there with `prompt=login` and `max_age=0`, and it counts only when the ID token says in `auth_time` that they signed in after they left us, one minute allowed for the clocks. The same for `ForceAuthn`.
+- **It counts from when they signed in there,** and not from when they came back: an answer can lie in its tab for ten minutes, and an app that asked meanwhile would be told that somebody was there since. Never before they set off, and never after they came back, since clocks differ. A server whose clock is ahead can still make it up to a minute younger.
+- **Kept with what they showed** (`session_proofs.is_anew`, migration 0063, a column with a default). An older copy writes none and so counts none, which asks once more and lets nobody in.
+- **For an app, and for nothing of Hallkeep's own.** A risky change, a yes to an agent and one's own page go on asking for something of one's own, since whoever runs that server says when. Nor does it count for an app that opens through another organization.
+- **Where the server sends no `auth_time`,** they are not let in to that app. The page says that the login does not say when they signed in, that their account is fine, and to sign in another way or give an admin the number. The admin finds in the log that the server has to send `auth_time` in the ID token. Microsoft Entra ID, for one, sends it only when it is set as an optional claim there.
+- **Google and GitHub never say it to us,** so they have no button there, and a sentence in its place says so. Where everybody must come through Google, an app that asks for a new sign-in opens to the owners who are named, or who also show something of their own from just now beside the login. The page that sets the rule has to say that (below).
+- Any other app is as before: it asks for no `auth_time`.
+
+**The last passkey of a named owner** stays (`last_named_owner`), and the page says to add another first, or to name another owner who has one. Of two who remove theirs at one moment, the second is refused. By this somebody who is named learns that no other owner has a passkey, though nothing else says it. It is said to them alone, with the passkey in their hand, and without it they could not know what to do.
+
+- The same holds for their role, their membership and a date on which it ends, whoever asks for it.
+- Not held: a recovery that keeps nothing of what they had, since a passkey can be in the wrong hands. It ends with a new passkey or a password, and whoever runs Hallkeep is told when no owner gets in.
+
+**Means of one's own beside it.** An organization that takes nothing but its login opens by none of them. It asks for the usual rules all the same (a passkey, or a password with a second step) wherever somebody shows by means of their own who they are: to connect an account, to change how they sign in, and in a recovery. So the rules of another organization of theirs do not stand in for it. Whoever has nothing yet gets a passkey by a recovery that an admin there starts, as in every organization that asks for two things.
+
+**What every sign-in pays for it,** by `scripts/large measure counted` among 100,000 people: nothing where no owners are named. A session begins with 8 rows read, and with 905 for somebody in 300 organizations, as before part 5. The first writing asked everybody whether they are an owner and read 156 and 7,479, more than `scripts/large check` allows, since behind the walls a role is found by all that somebody may see. Now it is asked only where owners are named. Somebody in 300 organizations of which 299 name owners still pays that: 7,477 rows, and 33 ms where it was 28 on the same busy machine. And where owners are named, finding a session by its cookie goes through 156 rows in place of 8, so every page does ([numbers](../numbers.md)).
+
+**Not in the first version: Hallkeep's own second step after the login** (12). Whoever trusts their server trusts its second step, and says so by turning it on. Until then a login and a second step refuse each other, which is safe. Begun and not finished, in no pull request: the branch `44-step`, where `core` can weigh the two and ten tests are red, since rules that name no second step ask for one.
+
+**For the console's page** (4c), three lines:
+
+- "Everybody must come through Google", for owners alone, and under it the owners with a tick each, one's own name ticked and fast, with what is said in point 1. `PATCH /rules` with `methods` and `owners_with_passkey`; `only_outside_not_ready` says which condition is missing.
+- Beside it how many have never come by it (`POST /rules/touches`), and that a second step has to be off.
+- What happens when that server is away, and, for Google and GitHub, that an app which asks for a new sign-in opens to the owners who are named, and to whoever also shows something of their own.
+
+**Checked with** fourteen of the lines that decide broken by hand, each seen by a test, and a real Keycloak (`scripts/test-outside`), which has somebody type their password again when both words are sent.
+
+**Not checked:** Entra ID, Okta and other servers, on whether they heed `prompt=login` or `max_age=0` and send `auth_time`; and the two new sentences on the sign-in page in a browser.
+
+**The page** stands under the sign-in rules once a login is on. `GET /people?role=owner` gives the owners to tick. What the server would refuse is said before there is a button. **What it says of a new sign-in was found by running it:** where the login never says when, it opens to the named owners, and to whoever shows something of their own when asked and then goes by the login once more, in that order. It says "such as a passkey", since a password and a code by mail are not offered where no organization on the server takes them.
+
+**Not there yet:** who was signed in by means of their own when the rule came is not told beforehand by name.
 
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
@@ -585,6 +648,12 @@ Left out:
 - the address of the account on the person's own page: it is named by the server and the place;
 - the trial below, with Google and GitHub themselves: the walks go through a made-up server in Google's place;
 - whoever was ended at the maker's organization and at a customer, and has one account at both, reads of the maker's alone when the app names no customer.
+
+### Parts 5 and 6 together
+
+**A customer that has everybody come through a login of its own** means its own. The app's login at Google or GitHub goes with every other way when the rule is turned on, the page says so above the button, and it cannot stand beside the rule: rules that take the two alone are refused, also where there is no owner yet. Whoever came by the app's login has not come by the customer's own: that turns no rule on, is counted as somebody who still has to, and opens nothing from then on, in a session from before either. An owner by it is not one who gets in while the customer's own login is away. When the last login of the customer's own is turned off, the usual ways come back, though the app's is open still.
+
+**A sign-in at Google or GitHub is never a new one,** at a customer as at an organization of its own. Where an app asks for one there is no button, and the page says why without saying whose login it is.
 
 ### The trial of the return address
 

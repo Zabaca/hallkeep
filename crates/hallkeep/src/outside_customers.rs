@@ -8,7 +8,7 @@ use crate::outside_coming::{
     who,
 };
 use crate::outside_new::digits;
-use crate::outside_try::{All, Browser, GOOGLE, ISSUER, Page, add, leads_nowhere};
+use crate::outside_try::{All, Browser, Does, GOOGLE, ISSUER, Page, add, leads_nowhere};
 
 /// Organization B is a customer of A's app, which people can sign up to, and takes A's login at Google.
 async fn start() -> All {
@@ -128,6 +128,36 @@ async fn a_customers_account_signs_them_in_at_the_customer() {
     let heading = "<h1>Wiki does not know this Google account yet</h1>";
     assert!(page.body.contains(heading), "{}", page.body);
     assert!(!page.body.contains("Organization"), "{}", page.body);
+}
+
+/// Refusal R60: an app asks for a new sign-in, and Google never says when somebody signed in there. So its button is
+/// not offered for that, the page says why, and whoever goes there by the address comes back with nothing.
+#[tokio::test]
+async fn a_customers_account_is_no_new_sign_in() {
+    let all = start().await;
+    assert_eq!(connect(&all, "0042").await.status, 200);
+    all.theirs.now(Does::SignsInAnew);
+    let member = all.signed_in(all.fixture.b.member.session).await;
+    let request = on_the_way(&all, &member).await;
+    let page = format!("/sign-in?request={request}&again=1");
+    let page = all.asks(&member, &page, None).await.body;
+    assert!(!page.contains("/outside/go/"), "{page}");
+    let says = "Google does not say when you signed in there, so it does not count for a new sign-in. Sign in by something of your own.";
+    assert_eq!(page.matches(says).count(), 1, "{page}");
+
+    let browser = stranger();
+    let request = on_the_way(&all, &browser).await;
+    let to = format!("{}?request={request}&again=1", way(all.login.id));
+    let page = all.asks(&browser, &to, None).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    let says = "Google does not say when you signed in";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(session_of(&page).is_none());
+    // Without that question it signs them in, and is new to nobody, whatever that server says.
+    let (_, came) = comes(&all, &browser, "0042", "").await;
+    assert_eq!(who(&all, &came).await, Some(b(&all)));
+    let is_anew = "SELECT bool_or(is_anew)::text FROM session_proofs WHERE taken_from IS NOT NULL";
+    assert_eq!(all.fixture.database.value(is_anew).await, "false");
 }
 
 /// Refusal R60: the customer's own rules say whether it takes the login. One that does not is not opened by it, to

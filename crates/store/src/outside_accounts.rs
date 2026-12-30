@@ -306,6 +306,8 @@ mod tests {
         let by = inside(store, a, &a.admin).await;
         let owner = Acting::operator(a.organization);
         connect(&fixture, a, &a.member, a.outside).await;
+        // One that is open to an app's customers is closed first.
+        fixture.database.run("DELETE FROM customer_logins").await;
         let off = store.turn_off_outside_login(&owner, a.outside.id, &[], now());
         assert!(!off.await.unwrap().on);
         store

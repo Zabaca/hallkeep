@@ -439,6 +439,10 @@ impl Means for Store {
     ) -> Result<Changed> {
         let (person, session) = (by.person(), by.session());
         let changed = self.as_person(person, |mut tx| async move {
+            let removes_passkey = matches!(change, MeansChange::RemovePasskey { .. });
+            if removes_passkey {
+                tx = tx.hold_where_named().await?;
+            }
             // Of two that take something away at once, the second waits here, and then counts what
             // the first has left.
             hold(person).fetch_optional(tx.connection()).await?;
@@ -447,6 +451,13 @@ impl Means for Store {
             let open = open.fetch_optional(tx.connection()).await?;
             if enabled != Some(true) || open != Some(true) {
                 return Ok((tx, Changed::SessionOver));
+            }
+            if removes_passkey && tx.has().await?.passkeys == 1 {
+                let is_last;
+                (tx, is_last) = tx.last_named_owner().await?;
+                if is_last {
+                    return Ok((tx, Changed::LastNamedOwner));
+                }
             }
             let changed = tx.change_means(change, session, now).await?;
             Ok(match change {

@@ -810,6 +810,7 @@ mod tests {
             through: Some("0190a5c0-0000-7000-8000-000000000001".to_owned()),
             only: Some("1".to_owned()),
             then: Some("ways-in".to_owned()),
+            again: Some("1".to_owned()),
             signed_out: Some(String::new()),
             account: Some(Uuid::nil()),
         };

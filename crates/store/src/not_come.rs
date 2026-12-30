@@ -390,11 +390,10 @@ mod tests {
         let address = format!("{address} = '{}'", person.as_uuid());
         let address = here.moving.fixture.database.value(address).await;
         let store = here.store();
-        let shown = JustShown {
-            what: SignedInBy::Password,
-            version: store.password_of(&address).await.unwrap().version,
-            passkey: None,
-        };
+        let shown = JustShown::new(
+            SignedInBy::Password,
+            store.password_of(&address).await.unwrap().version,
+        );
         let begun = store.start_session(person, shown, [44; 32], now()).await;
         assert!(begun.unwrap().is_ok());
     }

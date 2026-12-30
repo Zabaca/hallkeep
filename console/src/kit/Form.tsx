@@ -212,6 +212,8 @@ export interface Option {
   id: string;
   label: string;
   note?: string | undefined;
+  /** Its tick stays as it is. */
+  fixed?: boolean;
 }
 
 /** Ticking some of a list, such as the groups that may use an app. */
@@ -263,6 +265,7 @@ export const Checks = ({
                 under && option.note !== undefined ? `${id}-${option.id}-note` : undefined
               }
               checked={value.includes(option.id)}
+              disabled={option.fixed}
               aria-invalid={problem !== undefined || undefined}
               onChange={(event) =>
                 onChange(

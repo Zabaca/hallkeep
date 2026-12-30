@@ -138,7 +138,28 @@ impl<'a> Weighing<'a> {
 
     /// So many people have this. The numbers and times in it say no more than whether there is any.
     pub fn add_people(&mut self, has: &Has, people: u64) {
-        let (now, then) = (has.stands_with(self.was), has.stands_with(self.becomes));
+        self.add(has, false, people);
+    }
+
+    /// The same where everybody has to come through the outside login by one of the two rules, of people who come by
+    /// it or do not. An owner who need not is counted as everybody else: whoever tries other names would otherwise
+    /// see in the count which owner has a passkey.
+    pub fn add_people_by_login(&mut self, has: &Has, comes_by_it: bool, people: u64) {
+        self.add(has, comes_by_it, people);
+    }
+
+    /// Whether everybody has to come through the outside login, by the rules of now or then.
+    pub fn asks_who_comes_by_it(&self) -> bool {
+        self.was.take_only_outside() || self.becomes.take_only_outside()
+    }
+
+    fn add(&mut self, has: &Has, comes_by_it: bool, people: u64) {
+        let stands = |rules: &Rules| match (rules.take_only_outside(), comes_by_it) {
+            (true, true) => Stands::Ready,
+            (true, false) => Stands::NoWay,
+            (false, _) => has.stands_with(rules),
+        };
+        let (now, then) = (stands(self.was), stands(self.becomes));
         self.touches.people += people;
         self.touches.now.add(now, people);
         self.touches.then.add(then, people);

@@ -538,7 +538,8 @@ pub async fn password<S: Storage>(
     let (person, by) = (found.person, SignedInBy::Password);
     let now = OffsetDateTime::now_utc();
     // What they showed on the page of the link was their second step.
-    let shown = here.shown(&app, person, by, found.shown, version, now);
+    let by = JustShown::new(by, version);
+    let shown = here.shown(&app, person, by, found.shown, now);
     let to = here.link("/");
     Ok(match shown.await? {
         Ok(cookie) => with_cookie(&to, cookie),
