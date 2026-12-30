@@ -116,6 +116,8 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whoever was ended can come in anew with another account and another address where a login takes everybody, as by signing up, and nothing says so to an admin | Such a login is for apps with customers, not for a company's own people | 44 |
 | Whoever runs an outside login and holds an invitation to somebody's address learns that they have something else or belong elsewhere, never which | Told to nobody else; without it the person would not know why they are turned away | 44 |
 | Removing somebody's account at an outside login ends every sign-in of theirs to this organization's apps, also those by their own passkey | They sign in once more | 44 |
+| An account at Google or GitHub that its person took off stays theirs and lets nobody in: whoever holds somebody's account there for a minute can keep it out of this app's customers for good, and no admin can free it | They connect another account, or sign in by something else | 44 |
+| Once an owner takes out somebody's name, their earlier addresses go too, and an app's own key can bring them in as somebody new | What nobody keeps, nobody can ask for | 44 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 
