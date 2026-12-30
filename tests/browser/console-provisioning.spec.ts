@@ -515,6 +515,26 @@ test("the second click of a double click is no yes to the next question", async 
   app.close();
 });
 
+test("whoever has not shown their address is said on the page, and is no question", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  await hallkeep.database`UPDATE person_emails SET verified_at = NULL
+    WHERE person_id = (SELECT person_id FROM memberships WHERE name = 'Sam Whitlock')`;
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  await page.goto(at);
+  const here = section(page);
+  await expect(here).toContainText("Patient recall is not told of 1 person yet: they have not shown here", { timeout: 30_000 });
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(2);
+  expect(await nowOf(page, hallkeep, path)).toMatchObject({ waiting: 0 });
+  await expect(here.getByRole("heading", { name: "What waits for somebody's word" })).toBeHidden();
+  app.close();
+});
+
 test("an account that fits two people is not said to be known as either's", async ({
   hallkeep,
   device: _,

@@ -360,7 +360,8 @@ pub struct ProvisioningShown {
     #[schema(example = 41)]
     known: u32,
     /// How many accounts wait for somebody's word by name. The list of them can be a few shorter: where one account was
-    /// asked about for two people and one has got it, the other is in no list until that is done.
+    /// asked about for two people and one has got it, the other is in no list until that is done. Whoever is listed with
+    /// the reason `not_told` waits for nobody's word, and is not counted.
     #[schema(example = 6)]
     waiting: u32,
     /// How many have a yes that is not carried out yet.

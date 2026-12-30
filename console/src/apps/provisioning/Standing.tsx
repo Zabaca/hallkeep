@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useList } from "../../api/read.ts";
 import { words } from "./Accounts.words.ts";
 import { hasNone, type Provisioning, troublesIn, WAITING_PAGE } from "./looked.ts";
+import { isNotTold } from "./questions.ts";
 import { LATER, useNowAndThen } from "./use-now-and-then.ts";
 
 /**
@@ -11,8 +12,37 @@ import { LATER, useNowAndThen } from "./use-now-and-then.ts";
  */
 export const Standing = ({ is, isDoing }: { is: Provisioning; isDoing: boolean }) => {
   const { title } = is.app;
-  if (is.waiting > 0) return <Waits is={is} isDoing={isDoing} />;
-  return is.state === "setting_up" ? null : <p>{words.now(title, is.known)}</p>;
+  if (is.waiting > 0) {
+    return (
+      <>
+        <Waits is={is} isDoing={isDoing} />
+        <NotTold is={is} isDoing={isDoing} />
+      </>
+    );
+  }
+  return is.state === "setting_up" ? null : (
+    <>
+      <p>{words.now(title, is.known)}</p>
+      <NotTold is={is} isDoing={isDoing} />
+    </>
+  );
+};
+
+/** Those who have yet to show their address wait for no word and are not in the count, so they are said apart. */
+const NotTold = ({ is, isDoing }: Parameters<typeof Standing>[0]) => {
+  const list = useList("/apps/{app}/provisioning/waiting", { app: is.app.id }, {}, WAITING_PAGE);
+  const { fresh, load } = list;
+  useNowAndThen(isDoing ? LATER : undefined, fresh);
+  // A yes that turns out to be to such a person is done with, and that is when they come into the list.
+  const still = useRef(is.being_done);
+  useEffect(() => {
+    if (still.current !== is.being_done) void fresh().catch(() => undefined);
+    still.current = is.being_done;
+  }, [is.being_done, fresh]);
+  if (load.state !== "ready") return null;
+  const some = load.value.filter(isNotTold).length;
+  if (some === 0) return null;
+  return <p>{words.notTold(is.app.title, some, list.more === undefined)}</p>;
 };
 
 const Waits = ({ is, isDoing }: Parameters<typeof Standing>[0]) => {

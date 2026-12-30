@@ -41,8 +41,9 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
   const path = "/apps/{app}/provisioning/waiting";
   const list = useList(path, params, {}, WAITING_PAGE);
   const read = list.load.state === "ready" ? list.load.value : [];
-  const all = read.filter((one) => !isUndone(one));
-  const undone = read.length - all.length;
+  const counted = read.filter((one) => !isNotTold(one));
+  const all = counted.filter((one) => !isUndone(one));
+  const undone = counted.length - all.length;
   /**
    * The question that stands here stays until something is pressed. Whoever comes back from looking in the app presses
    * at once, and by then the list may have been read again: the yes would be to another account.
@@ -109,8 +110,9 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
     return answer([of], send, words.notTheirsToo.said(of.person.name));
   };
 
-  // Where the app has refused all of them, nobody is asked anything.
-  if (one === undefined && said === undefined && undone > 0 && list.more === undefined) return null;
+  // Where all that is listed waits for no answer, nobody is asked anything.
+  const isAllElse = read.length > 0 && all.length === 0 && list.more === undefined;
+  if (one === undefined && said === undefined && isAllElse) return null;
   return (
     <div className="stack-tight">
       <h3>{words.title}</h3>
@@ -210,7 +212,7 @@ const Question = ({
           {questionOf(one, app)}
         </h4>
       </div>
-      {!isNotTold(one) && <Sides one={one} app={app} />}
+      <Sides one={one} app={app} />
       <Lost one={one} app={app} />
       {why != null && (
         <p>

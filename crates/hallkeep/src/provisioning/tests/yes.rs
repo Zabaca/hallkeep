@@ -1308,7 +1308,10 @@ async fn no_account_is_offered_or_made_before_an_address_is_shown() {
     assert_eq!(is().await, (0, 3));
     world.works(&peer).await;
     assert_eq!(peer.all().await.len(), 2);
-    assert_eq!(is().await, (1, 0));
+    // It is no question to anybody: it counts for nothing that waits, and the app is in nobody's list of work.
+    assert_eq!(is().await, (0, 0));
+    let to_see_to = world.store().provisioning_to_see_to(&world.by).await;
+    assert!(to_see_to.unwrap().is_empty());
     let line = world.waits_with("member").await;
     assert!(
         matches!(line, Some(Waits::NotTold { step: Some(_) })),
@@ -1318,7 +1321,7 @@ async fn no_account_is_offered_or_made_before_an_address_is_shown() {
     world.looks().await;
     world.works(&peer).await;
     assert_eq!(peer.writes(), writes);
-    assert_eq!(is().await, (1, 0));
+    assert_eq!(is().await, (0, 0));
 
     // The look of each hour takes them up, so whatever it was that showed it need tell of nothing.
     world.run(&shown("now()")).await;
