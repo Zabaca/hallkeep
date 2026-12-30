@@ -620,7 +620,10 @@ async fn signs_in<S: Storage>(
     // Not every server heeds `ForceAuthn`. Whoever was asked anew has signed in there since they set off.
     let is_old = said.signed_in_at() < set_off_at - CLOCKS_APART;
     if is_old && going.asks_anew() {
-        let why = Fault::NotAsAsked.into();
+        let why = coming::Why {
+            fault: coming::FaultOf::SamlNotAnew,
+            brought_by_browser: false,
+        };
         return coming::not_in(app, here, &way, Some(&going), why).await;
     }
     // Before anybody is signed in. If the program ends in between, they sign in once more.
