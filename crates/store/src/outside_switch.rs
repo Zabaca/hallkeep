@@ -4,10 +4,10 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Event, JOINED_LATELY, LastTry, MOST_SHOWN, Maker, MembershipId, Method,
-    Named, NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
-    OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
-    Through, TurnOnOutside, Weighing, WhoCameBy,
+    Acting, Actor, AgentId, Change, Event, JOINED_LATELY, LastTry, MOST_SHOWN, Maker, MembershipId,
+    Method, Named, NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn,
+    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role,
+    Rules, RulesChange, Through, TurnOnOutside, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -142,15 +142,7 @@ impl Tx<InOrganization> {
         if !self.is_of_an_agent() {
             return Ok(by.actor() == Actor::Person(tried_by.id));
         }
-        let is_owner = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM membership_roles h
-                JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = $1 AND h.membership_id = $2 AND m.ended_at IS NULL AND r.key = 'owner')",
-        )
-        .bind(self.organization())
-        .bind(tried_by.id.as_uuid());
-        Ok(is_owner.fetch_one(self.connection()).await?)
+        self.is_owner(tried_by.id).await
     }
 
     async fn turn_on(
@@ -297,10 +289,7 @@ impl Tx<InOrganization> {
         is: OutsideLoginSettings,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let (was, change) = self.rules_without(is.id).await?;
-        let change = change.map(|change| was.changed(&change)).transpose()?;
-        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
-        self.leaves_an_owner(by, is.id, &was, then, now).await?;
+        let change = self.leaves_an_owner_without(by, is.id, now).await?;
         // Whoever turns it off themselves does not wait for a count. Whoever says yes to an agent reads one.
         let let_in = if self.is_of_an_agent() {
             Some(self.who_came_by(is.id, now).await?.counts)
@@ -328,6 +317,20 @@ impl Tx<InOrganization> {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Refuses where no owner would come in without this login. Otherwise says what becomes of the rules then.
+    pub(crate) async fn leaves_an_owner_without(
+        &mut self,
+        by: &Acting,
+        login: OutsideLoginId,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Rules, Vec<Change>)>> {
+        let (was, change) = self.rules_without(login).await?;
+        let change = change.map(|change| was.changed(&change)).transpose()?;
+        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
+        self.leaves_an_owner(by, login, &was, then, now).await?;
+        Ok(change)
     }
 
     /// The rules as they are, and what becomes of them once this login is off: when none is left that is on, they

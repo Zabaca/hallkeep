@@ -233,8 +233,9 @@ Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts.
 
 | | |
 |---|---|
-| A new certificate, or another address to sign in at | An owner who has just signed in, or an agent with an owner's yes, while the login is on or somebody is connected. Nobody is signed out |
-| One that goes | An owner or an admin, with `saml.taken_because`. `replaced` ends nothing. `key_may_be_known` takes each certificate with that key and gives the login a new edition, so everybody who came by it signs in again. Nothing that it signed counts from then on, an answer that waits neither |
+| A new certificate, or another address to sign in at | An owner who has just signed in, or an agent with an owner's yes, while the login is on or somebody is connected. A new certificate signs nobody out. After another address, everybody who came by the login signs in again |
+| One that goes | An owner or an admin, with `saml.taken_because`. `replaced` ends nothing. `key_may_be_known` takes each certificate with that key and gives the login a new edition, so everybody who came by it signs in again. No answer that it signed counts from then on, one that waits neither. After `replaced`, an account that it brought just before, and that waits on the page that connects it, can still be connected |
+| Refused while it is on | A change of the certificates that does not say which version was read, so that nobody takes one out that they never saw. One after which no owner would come in: when nobody came in by a certificate that stays, and no owner tried it |
 | The last one | Stays while the login is on: turning it off is quicker |
 | The attributes for address and name | May change while it is on: nobody is known by them |
 | 60 days before the last one ends | A note on the login, `certificate_ends`, and a sentence on Home for whoever may change it. It has no link: the page is 45i's |

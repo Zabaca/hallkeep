@@ -297,7 +297,7 @@ async fn a_certificate_changes_while_people_come_in_by_it() {
             },
             ..OutsideLoginChange::default()
         };
-        let changed = store.change_outside_login(&owner, saml.login.id, None, &change);
+        let changed = store.change_outside_login(&owner, saml.login.id, Some(is.version), &change);
         assert!(changed.await.unwrap().on);
     };
     // Somebody who is there by the login alone.

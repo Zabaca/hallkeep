@@ -9,7 +9,7 @@ use hallkeep_core::{
     OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginNoted,
     OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, Role, SamlHistory,
     SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside,
-    WAITING_OF_A_PERSON, WhoCameBy, WhoSet, takes_a_known_key,
+    WAITING_OF_A_PERSON, WhoCameBy, WhoSet, takes_a_certificate, takes_a_known_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -408,7 +408,12 @@ impl Tx<InOrganization> {
         {
             return Err(Failure::VersionOld(is.version).into());
         }
+        // The list that is sent takes the place of the one that is there, and somebody else may have added to that.
+        if is.on && version.is_none() && change.saml.certificates.is_some() {
+            return Err(OutsideLoginFailure::VersionWanted.into());
+        }
         let was = named(&is);
+        let had = is.kind.saml().map(|server| server.certificates.clone());
         // One that is on is in use whoever is connected.
         let is_connected = change.saml != TheirSamlChange::default()
             && !is.on
@@ -420,6 +425,13 @@ impl Tx<InOrganization> {
         }
         if changes.is_empty() {
             return Ok((self, is));
+        }
+        if is.on
+            && takes_a_certificate(&changes)
+            && !self.goes_on_signing(&is, had.as_deref()).await?
+        {
+            self.leaves_an_owner_without(by, login, OffsetDateTime::now_utc())
+                .await?;
         }
         self.save_outside_login(by.actor(), &is, change).await?;
         if is.on && takes_a_known_key(&changes) {
@@ -433,6 +445,42 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         let is = self.outside_login(login).await?;
         Ok((self, is))
+    }
+
+    /// Whether a certificate that stays, or another one with its key, is known to be the server's: somebody came in by
+    /// it, or an owner tried it. An admin's own try shows nothing, since they may have put it there themselves.
+    async fn goes_on_signing(
+        &mut self,
+        is: &OutsideLoginSettings,
+        had: Option<&[TheirCertificate]>,
+    ) -> Result<bool> {
+        let stay = is
+            .kind
+            .saml()
+            .map_or(&[][..], |server| &server.certificates);
+        for one in had.unwrap_or_default() {
+            if one.last_signed_at.is_none() || !stay.iter().any(|stays| stays.key == one.key) {
+                continue;
+            }
+            match &one.last_tried_by {
+                Some(tried_by) if !self.is_owner(tried_by.id).await? => {}
+                _ => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether this person is an owner here now.
+    pub(crate) async fn is_owner(&mut self, member: MembershipId) -> Result<bool> {
+        let is_owner = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM membership_roles h
+                JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
+                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                WHERE h.organization_id = $1 AND h.membership_id = $2 AND m.ended_at IS NULL AND r.key = 'owner')",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid());
+        Ok(is_owner.fetch_one(self.connection()).await?)
     }
 
     /// Whether somebody comes in by it once it is on, or goes on who was let in by it.
@@ -1093,7 +1141,7 @@ mod tests {
             database.until_one_waits().await;
             one.execute("COMMIT").await.unwrap();
         };
-        let adds = store.change_outside_login(&by, login.id, None, &two);
+        let adds = store.change_outside_login(&by, login.id, Some(was.version), &two);
         let (added, ()) = tokio::join!(adds, commits);
         assert_eq!(added, failed(OutsideLoginFailure::ByOwner));
         let is = store.outside_logins(&by).await.unwrap();

@@ -158,6 +158,11 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         &api.get(&at, &admin).await.good(),
         "certificate_not_used"
     ));
+    // The list takes the place of what is there, so it is for what was read.
+    let one = json!({ "saml": { "certificates": [is_there], "taken_because": "replaced" } });
+    let blind = api.patch(&at, one, &admin).await;
+    assert_eq!(faults(&blind)[0].0, "If-Match", "{}", blind.text);
+    let read = etag(login["version"].as_i64().unwrap());
     for (sent, field) in [
         (json!({ "certificates": [] }), "taken_because"),
         (
@@ -174,7 +179,12 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         ),
         (json!({ "taken_because": "replaced" }), "taken_because"),
     ] {
-        let said = api.patch(&at, json!({ "saml": sent }), &admin).await;
+        let asked = Asked {
+            path: at.clone(),
+            body: Some(json!({ "saml": sent })),
+            version: Some(read.clone()),
+        };
+        let said = api.ask(&Method::PATCH, &asked, &admin).await;
         let fields = faults(&said).into_iter().map(|(field, _)| field);
         assert_eq!(
             fields.collect::<Vec<_>>(),

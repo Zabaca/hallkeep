@@ -81,10 +81,10 @@ Sixty days before the last certificate ends, Home says so. Sign-ins go on after 
 
 ```sh
 api "$logins/ID" > login.json
-jq --slurpfile login login.json '{saml: {certificates: ([$login[0].saml.certificates[].fingerprint] + [.certificates[].pem])}}' theirs.json | api -X PATCH "$logins/ID" -d @- | jq '.notes // .'
+jq --slurpfile login login.json '{saml: {certificates: ([$login[0].saml.certificates[].fingerprint] + [.certificates[].pem])}}' theirs.json | api -X PATCH "$logins/ID" -H "if-match: \"$(jq .version login.json)\"" -d @- | jq '.notes // .'
 ```
 
-Nobody is signed out by it. While people sign in by the login, or somebody is connected to it, this is an owner's word. With a key the answer is `waits_for_approval`, and an owner says yes on Home. Nobody can try the new certificate before the server uses it, so compare its fingerprint with the one that the server shows.
+`if-match` says which list you read. If somebody changed it since, nothing is saved: read it again. Nobody is signed out by it. While people sign in by the login, or somebody is connected to it, this is an owner's word. With a key the answer is `waits_for_approval`, and an owner says yes on Home. Nobody can try the new certificate before the server uses it, so compare its fingerprint with the one that the server shows.
 
 **2. Have the server sign with the new one,** and sign in once. `last_signed_at` of the new one then has a time.
 
@@ -92,7 +92,7 @@ Nobody is signed out by it. While people sign in by the login, or somebody is co
 
 ```sh
 api "$logins/ID" > login.json
-jq '{saml: {certificates: [.saml.certificates[].fingerprint | select(. != "THE OLD FINGERPRINT")], taken_because: "replaced"}}' login.json | api -X PATCH "$logins/ID" -d @- | jq '.notes // .'
+jq '{saml: {certificates: [.saml.certificates[].fingerprint | select(. != "THE OLD FINGERPRINT")], taken_because: "replaced"}}' login.json | api -X PATCH "$logins/ID" -H "if-match: \"$(jq .version login.json)\"" -d @- | jq '.notes // .'
 ```
 
 | `taken_because` | What it does |

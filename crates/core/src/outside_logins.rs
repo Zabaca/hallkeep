@@ -438,7 +438,7 @@ pub fn could_bring_in_another(changes: &[Change]) -> bool {
     })
 }
 
-pub(crate) fn takes_a_certificate(changes: &[Change]) -> bool {
+pub fn takes_a_certificate(changes: &[Change]) -> bool {
     changes.iter().any(|one| one.field == TAKEN_BECAUSE)
 }
 
@@ -816,6 +816,8 @@ pub enum OutsideLoginFailure {
     NotKept,
     /// It speaks SAML, and the database keeps those off for now.
     OnlyToTry,
+    /// Its certificates change while it is on, and nobody said which version of it was read.
+    VersionWanted,
 }
 
 /// What an outside login let in and what rests on it, in counts. **Of nobody it says by name what else they have to
