@@ -225,7 +225,40 @@ Built 2026-12-29. Somebody signs in from a real Keycloak, SimpleSAMLphp and auth
 - `ForceAuthn` at a real server, and one Keycloak realm by OpenID Connect and by SAML at once.
 - The new scripts have run on a Mac only. The time limit of the job `saml` went from 30 to 45 minutes unmeasured.
 
-**45f-2, still to be built:** section 7 (the names of targets as an input, the count of answers taken, `saml_signed`, the eight hours), the weekly job on `samael`'s issues, and the one try of Shibboleth.
+**45f-2** is below. The weekly job on `samael`'s issues and the one try of Shibboleth are rows of their own in [later.md](../later.md).
+
+## Result of 45f-2, the nights alone
+
+Built 2026-12-29: what section 7 asks for, but for the eight hours themselves. Nobody has run them yet.
+
+Somebody starts them by hand, for the end of a day, once what they are to count for is on `main`:
+
+```sh
+gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer saml_signed saml_their_metadata"
+```
+
+- **Four rounds of two hours, a machine for each target.** A round begins with the inputs that the last one kept. More than four names are refused. All rounds are one run at one commit, and its summary says for which state of `crates/saml` and of the lock file it counts.
+- **Never beside the mutants** (`scripts/turn`). A round waits until no run of theirs is under way. They wait for the round that is, and then go first. Such a run does not count as the usual night, which comes after it.
+- **What a target took is counted,** without what it was given to begin with. One that took nothing is red, in a usual night too. A round that finds something is red whatever the next ones do, and so is a round that is missing.
+- **`saml_signed`.** Its lines say what the server signs, and what whoever carries the answer puts in the place of what: a forged assertion, the signed one again, its signature, a comment inside a name. Either the assertion is signed, or all of the answer. The name, the IDs, the address and the kind of name have to come out letter for letter, and nothing may come out that was signed for another app or address, or is too old.
+- What is found is sealed by the same steps as in a usual night.
+
+**Tried on a Mac:** four rounds of 20 seconds each, with the real fuzzer.
+
+| Target | Tried | Of those taken | Found |
+|---|---|---|---|
+| `saml_answer` | 305,231 | 253 | Nothing |
+| `saml_signed` | 51,731 | 17,761 | Nothing |
+| `saml_their_metadata` | 1,401,252 | 3,103 | Nothing |
+
+`saml_signed` ran for eight minutes besides: 292,308 answers, 99,308 of them taken, nothing found, and its memory stayed under 500 MB. With a reader put in on purpose that takes the name from the document as it came, it found the fault after 18 seconds, from one honest answer. Each line of the scripts that decides was broken by hand, ten of them, and `scripts/test-fuzz-night` noticed each.
+
+**Not done, or not checked**
+
+- The workflow has not run on GitHub. `actionlint` takes it.
+- Section 7 says four targets and names three. Three it is.
+- **The bytes of a few hundred that were taken, against `xmlsec1`.** That belongs to "it has shown enough", and is still to be done with what the eight hours keep. CI does it for the answers that are in the repository.
+- What `saml_signed` makes up is text. It signs no assertion with two names or a second statement in it.
 
 ## On paper (2026-12-29), agreed
 

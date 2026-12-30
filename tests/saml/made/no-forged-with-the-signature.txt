@@ -1,0 +1,14 @@
+assertion
+
+
+
+
+
+
+
+
+
+
+
+
+{signed}|{other}<samlp:Extensions>{signature}{signed}</samlp:Extensions>

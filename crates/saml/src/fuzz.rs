@@ -1,7 +1,10 @@
 //! What the targets in `fuzz/` call: the readers of what strangers send, with what has to hold
 //! whatever that is. Each panics when it does not.
 
-use std::sync::LazyLock;
+mod signed;
+
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -10,6 +13,8 @@ use time::{Duration, OffsetDateTime};
 
 use crate::outside::{Begun, Fault, Login, Returned, SetUp, Theirs};
 use crate::{Address, App, AppMetadata, Asked, Certificate, NewKey, Refusal, Requests, Sent};
+
+pub use signed::signed;
 
 const AT: &str = "https://login.example.com/saml";
 const REGISTERED: [&str; 2] = ["https://wiki.example.com/saml", "http://wiki:8080/?a=b"];
@@ -117,6 +122,22 @@ pub fn metadata(sent: &str) {
     match App::new(read.id, read.addresses, requests) {
         Ok(app) => assert!(app.first_address().is_ok()),
         Err(why) => assert_eq!(why, Refusal::NumberTwice),
+    }
+}
+
+static TAKEN: Mutex<(u64, Option<Instant>)> = Mutex::new((0, None));
+
+/// Counts what was taken: a run that took nothing looked at refusals alone. It says so once a second, and
+/// `scripts/fuzz-night` reads that.
+pub fn count(taken: bool) {
+    let Ok(mut counted) = TAKEN.lock() else {
+        return;
+    };
+    let (count, said) = &mut *counted;
+    *count += u64::from(taken);
+    if taken && said.is_none_or(|said| said.elapsed().as_secs() > 0) {
+        *said = Some(Instant::now());
+        eprintln!("taken: {count}");
     }
 }
 
@@ -340,6 +361,40 @@ mod tests {
         // Twelve good ones, and six with a comment, CDATA or an instruction in them.
         let taken = ANSWERS.iter().filter(|one| answer(one)).count();
         assert_eq!(taken, 18);
+    }
+
+    /// What the nights begin with for answers that are signed here.
+    static MADE: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/saml/made");
+        let files = std::fs::read_dir(folder).unwrap();
+        let read = |file: std::path::PathBuf| {
+            let name = file.file_stem().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read_to_string(file).unwrap())
+        };
+        files.map(|file| read(file.unwrap().path())).collect()
+    });
+
+    #[test]
+    fn an_answer_that_is_signed_here_is_taken_unless_it_says_what_does_not_count() {
+        assert!(signed(""));
+        for (name, made) in MADE.iter() {
+            assert_eq!(signed(made), !name.starts_with("no-"), "{name}");
+        }
+        let taken = MADE.iter().filter(|(name, _)| !name.starts_with("no-"));
+        assert_eq!((MADE.len(), taken.count()), (13, 8));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1000))]
+
+        /// The night's own check is in what is called here.
+        #[test]
+        fn of_an_answer_that_is_signed_here_comes_out_what_was_signed(
+            of in any::<Index>(),
+            changes in changes(),
+        ) {
+            signed(&altered(&of.get::<(String, String)>(MADE.as_slice()).1, &changes));
+        }
     }
 
     proptest! {

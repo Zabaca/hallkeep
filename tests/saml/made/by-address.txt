@@ -1,0 +1,5 @@
+assertion
+_assertion-2
+_asked-2
+zoë.山田&co@example.com
+urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress

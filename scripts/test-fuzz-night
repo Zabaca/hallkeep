@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Does scripts/fuzz-night try every target there is, and is it red for a find, for as long as that is one, and for a
-# target that tried nothing? In a place of its own, with something instead of cargo. Part of `scripts/check source`.
+# target that tried nothing or took nothing? Do some targets alone go on from round to round, and never beside the
+# mutants? In a place of its own, with something instead of cargo and gh. Part of `scripts/check source`.
 set -euo pipefail
-script="$(cd "$(dirname "$0")" && pwd)/fuzz-night"
+scripts="$(cd "$(dirname "$0")" && pwd)"
 
 there="$(mktemp -d)"
 trap 'rm -rf "$there"' EXIT
@@ -15,10 +16,10 @@ wrong() {
 }
 
 mkdir -p bin scripts fuzz/fuzz_targets seeds
-cp "$script" scripts/fuzz-night
+cp "$scripts"/{fuzz-night,turn,due} scripts/
 touch fuzz/fuzz_targets/{one,two,three}.rs
 printf '#!/usr/bin/env bash\necho "host: here"\n' >bin/rustc
-# What a target does is in a file of its name: `finds` something, is `asleep`, or nothing of the kind.
+# What a target does is in a file of its name: `finds` something, is `asleep`, takes `none`, or nothing of the kind.
 cat >bin/cargo <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >>asked
@@ -34,8 +35,11 @@ case "$*" in
   *-max_total_time=*) ;;
   *) [ "$does" != finds ]; exit ;;
 esac
-echo new >"$2/new"
+echo new >>"$2/new"
 [ -z "$does" ] || echo "panicked at a secret place"
+echo "taken: 7"
+printf '#9\tINITED cov: 1\n'
+[ "$does" = none ] || printf 'taken: 8\ntaken: 50\n'
 for one in "$@"; do
   case "$one" in -artifact_prefix=*) prefix="${one#*=}" ;; esac
 done
@@ -52,7 +56,7 @@ unset GITHUB_RUN_ID NIGHTLY FUZZ_FINDS_KEY
 package() {
   local bins
   bins="$(printf '{"kind":["bin"],"name":"%s"},' "$@")"
-  echo "{\"packages\":[{\"targets\":[${bins%,}],\"metadata\":{\"night\":{\"two\":{\"options\":[\"-a=1\"],\"begins_with\":[\"seeds\"]}}}}]}" >package.json
+  echo "{\"packages\":[{\"targets\":[${bins%,}],\"metadata\":{\"night\":{\"two\":{\"options\":[\"-a=1\"],\"begins_with\":[\"seeds\"]},\"three\":{\"counts\":[\"taken\"]}}}}]}" >package.json
 }
 # as_a_night: over two machines.
 as_a_night() {
@@ -77,11 +81,13 @@ grep -q "three" said || wrong "it does not name the target that Cargo does not k
 
 package one two three
 as_a_night || wrong "a night that found nothing is green"
-[ "$(cat planned)" = "machines=[0,1]" ] || wrong "it planned $(cat planned)"
-[ "$(grep -c '| nothing | 5000 | 3600 | 1 |' "$told")" = 3 ] || wrong "three targets share three hours: $(cat "$told")"
+[ "$(cat planned)" = $'machines=[0,1]\nminutes=180' ] || wrong "it planned $(cat planned)"
+[ "$(grep -c '| nothing | 5000 | .* | 3600 | 1 |' "$told")" = 3 ] || wrong "three targets share three hours: $(cat "$told")"
 grep -q -- " two .*/inputs .*/mended .*/seeds -- -a=1 -max_total_time=3600 .*-print_funcs=0" asked ||
   wrong "it leaves out what fuzz/Cargo.toml says of a target"
-[ "$(scripts/fuzz-night plan 9)" = "machines=[0,1,2]" ] || wrong "no machine is without a target"
+[ "$(scripts/fuzz-night plan 9 | head -1)" = "machines=[0,1,2]" ] || wrong "no machine is without a target"
+grep -q '^| three | nothing | 5000 | 43 | ' "$told" || wrong "what it was given counts as taken: $(cat "$told")"
+grep -q '^| two | nothing | 5000 | - | ' "$told" || wrong "it counts for a target that does not"
 
 echo finds >does.two
 if as_a_night; then wrong "a night with a find is not green"; fi
@@ -107,6 +113,9 @@ as_a_night || wrong "a night after a mend is green"
 echo asleep >does.three
 if as_a_night; then wrong "a target that tried next to nothing is not green"; fi
 [ -e target/fuzz-night/finds/three.txt ] || wrong "why a target tried nothing is not kept"
+echo none >does.three
+if as_a_night; then wrong "a target that took nothing is not green"; fi
+grep -q '^| three | \*\*it took nothing' "$told" || wrong "it does not name the target that took nothing"
 rm does.three
 
 # A machine that ended before its time.
@@ -116,6 +125,97 @@ scripts/fuzz-night share 0 2 >/dev/null
 if scripts/fuzz-night end >/dev/null; then wrong "a target that did not run is not green"; fi
 grep -q 'three | \*\*it did not run\*\*' "$told" || wrong "it does not name what did not run"
 [ -e target/fuzz-night/state/three/inputs/new ] || wrong "what did not run loses its inputs"
+
+# Some alone: each has a machine, and four rounds, of which each begins with what the last one left.
+if scripts/fuzz-night plan 4 one four >/dev/null 2>said; then wrong "it plans a target that there is not"; fi
+grep -q "name four" said || wrong "it does not name the target that there is not"
+if scripts/fuzz-night plan 1 one three >/dev/null 2>&1; then wrong "it plans more targets than machines"; fi
+git init -q . && mkdir -p crates/saml && touch crates/saml/lib.rs fuzz/Cargo.lock && git add crates fuzz
+git -c user.name=a -c user.email=a@example.com commit -qm a
+# round <machine> <round>: on a machine that has the plan and what it left the last time.
+round() {
+  rm -rf target/fuzz-night
+  cp -R plan target/fuzz-night
+  [ "$2" = 1 ] || cp -R "left.$1/." target/fuzz-night/
+  MINUTES=240 scripts/fuzz-night share "$1" 2 "$2" >>public 2>&1
+  rm -rf "left.$1"
+  mkdir "left.$1"
+  cp -R target/fuzz-night/found target/fuzz-night/log target/fuzz-night/results."$1" "left.$1/"
+}
+# alone <rounds of the second machine>
+alone() {
+  scripts/fuzz-night plan 4 three one >planned
+  rm -rf plan
+  cp -R target/fuzz-night plan
+  for machine in 0 1; do
+    for n in 1 2 3 4; do
+      [ "$machine" = 0 ] || [ "$n" -le "$1" ] || continue
+      round "$machine" "$n"
+    done
+  done
+  rm -rf target/fuzz-night
+  cp -R plan target/fuzz-night
+  cp -R left.0/. left.1/. target/fuzz-night/
+  scripts/fuzz-night end >>public 2>&1
+}
+rm -f target/fuzz-night/results.*
+: >asked
+had="$(wc -l <target/fuzz-night/state/one/inputs/new)"
+alone 4 || wrong "four rounds that found nothing are green: $(cat "$told")"
+[ "$(cat planned)" = $'machines=[0,1]\nminutes=240' ] || wrong "for two targets alone it planned $(cat planned)"
+grep -q '^| one | nothing | 20000 | - | 28800 | 1 |$' "$told" || wrong "eight hours are four rounds of two: $(cat "$told")"
+grep -q '^| three | nothing | 20000 | 172 | 28800 | 1 |$' "$told" || wrong "it does not count in each round"
+if grep -q "| two |" "$told" || grep -q " two " asked; then wrong "it tries one that was not named"; fi
+[ -e target/fuzz-night/state/two/mended/crash-1 ] || wrong "those that were not named lose what they had"
+grep -q "^$(git rev-parse HEAD:crates/saml)$" "$told" || wrong "it does not say what it counts for"
+[ "$(wc -l <target/fuzz-night/state/one/inputs/new)" -eq $((had + 4)) ] ||
+  wrong "a round does not go on from the inputs of the last one"
+# A round that is done again.
+round 0 4
+cp -R left.0/. target/fuzz-night/
+[ "$(grep -c "^one	" target/fuzz-night/results.0)" = 4 ] || wrong "a round that is done again counts twice"
+if alone 3; then wrong "three rounds of four are not green"; fi
+grep -q '^| three | \*\*it did not run\*\* in each round' "$told" || wrong "it does not say that a round is missing"
+# One round of four finds something, and it does no harm in the next.
+scripts/fuzz-night plan 4 one >/dev/null
+printf 'one\tfind\t9\t9\t1\t-\t1\none\tquiet\t9\t9\t1\t-\t2\n' >target/fuzz-night/results.0
+rm -f target/fuzz-night/results.1
+if scripts/fuzz-night end >>public; then wrong "what one round finds is lost in the next"; fi
+grep -q '^| one | \*\*it failed' "$told" || wrong "what one round finds is not told after the next"
+
+# Whose turn it is. What GitHub says is in `runs.<workflow>` and in `jobs.json`.
+cat >bin/gh <<'FAKE'
+#!/usr/bin/env bash
+[ ! -e no-gh ] || exit 1
+for last in "$@"; do :; done
+case "$1 $2" in
+  "run list") jq -r "$last" "runs.$4" ;;
+  "run view") jq -r "$last" jobs.json ;;
+esac
+FAKE
+chmod +x bin/gh
+export EVERY=0 TRIES=2 GITHUB_RUN_ID=5
+say() { echo "[{\"databaseId\":$2,\"status\":\"$3\",\"conclusion\":\"\",\"createdAt\":\"$(date -u +%FT%TZ)\",\"displayTitle\":\"$4\"}]" >"runs.$1.yml"; }
+its_turn() { scripts/turn "$1" >>turns 2>&1; }
+say mutants 9 in_progress mutants
+if its_turn fuzz; then wrong "a round begins beside the mutants"; fi
+say mutants 9 queued mutants
+if its_turn fuzz; then wrong "a round begins before mutants that wait"; fi
+say mutants 9 completed mutants
+its_turn fuzz || wrong "a round does not begin when the mutants are over"
+touch no-gh
+if its_turn fuzz; then wrong "no answer is taken for a yes"; fi
+rm no-gh
+say fuzz 9 in_progress "Alone: one"
+echo '{"jobs":[{"name":"try (0)","status":"completed"},{"name":"try-2 (0)","status":"in_progress"}]}' >jobs.json
+if its_turn mutants; then wrong "the mutants begin beside a round"; fi
+echo '{"jobs":[{"name":"try-2 (0)","status":"completed"},{"name":"turn-3","status":"in_progress"}]}' >jobs.json
+its_turn mutants || wrong "the mutants wait for a round that waits for them"
+if ! scripts/due fuzz.yml 20 >/dev/null; then wrong "a run of some alone counts as a night"; fi
+echo '{"jobs":[{"name":"try (0)","status":"in_progress"}]}' >jobs.json
+say fuzz 9 in_progress fuzz
+its_turn mutants || wrong "the mutants wait for a usual night"
+if scripts/due fuzz.yml 20 >/dev/null; then wrong "a usual night does not count as one"; fi
 
 # Everybody reads what it prints.
 if grep -n "secret place\|crash-\|138" public; then wrong "it tells strangers of a find"; fi
@@ -134,4 +234,4 @@ sed -i.bak 's/^public=.*/public="public of ours"/' scripts/fuzz-night
 FUZZ_FINDS_KEY=ours scripts/fuzz-night key || wrong "it refuses the key"
 
 [ -z "$bad" ] || exit 1
-echo "The night tries each target, and tells of a find until it is mended."
+echo "The night tries each target, and tells of a find until it is mended. Some alone go on for four rounds, in turn."

@@ -1,19 +1,27 @@
 # Each night: does anything that a stranger can send break one of the readers in fuzz/ (ADR 0010)? Two machines share
 # three hours between all targets, and begin with the inputs that the nights before kept. A find turns the run red, which
 # says how to run it again, and it stays red each night until that is mended. Everybody can read what a run leaves, so
-# whatever tells of a find is sealed first, and only FUZZ_FINDS_KEY opens it. How it is done: scripts/fuzz-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions are pinned by
-# commit, as in touched.yml.
+# whatever tells of a find is sealed first, and only FUZZ_FINDS_KEY opens it. How it is done: scripts/fuzz-night. The
+# sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions are pinned by commit, as in touched.yml.
+#
+# With names of targets it is a run of those alone, a machine for each, and four rounds of two hours that go on from
+# each other. Somebody starts it by hand, for the end of a day. Before each round it waits for the mutants (scripts/turn):
+#
+#   gh workflow run fuzz.yml -f targets="saml_answer saml_signed saml_their_metadata"
 name: fuzz
+run-name: "${{ inputs.targets && format('Alone: {0}', inputs.targets) || 'fuzz' }}"
 
 on:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
+      targets:
+        description: Only these, by name, four at most, for eight hours each
+        type: string
       minutes:
-        description: For how many minutes, all machines together
+        description: For how many minutes, all machines of a round together (180, or 120 for each name)
         type: number
-        default: 180
 
 concurrency:
   # One after the other, since each begins with what the last one left.
@@ -31,13 +39,15 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Ten of it for all but the wait.
+    timeout-minutes: 345
     permissions:
       contents: read
       # To give way, which is to end itself.
       actions: write
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
+      minutes: ${{ steps.plan.outputs.minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,10 +80,13 @@ jobs:
       - id: plan
         run: |
           [ ! -e "$RUNNER_TEMP/state.age" ] || scripts/fuzz-night open "$RUNNER_TEMP/state.age"
-          scripts/fuzz-night plan 2 >>"$GITHUB_OUTPUT"
+          read -ra targets <<<"$TARGETS"
+          if [ ${#targets[@]} -gt 0 ]; then most=4; else most=2; fi
+          scripts/fuzz-night plan "$most" ${targets[@]+"${targets[@]}"} >>"$GITHUB_OUTPUT"
           scripts/fuzz-night seal "$RUNNER_TEMP/plan.age" .
         env:
           FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
+          TARGETS: ${{ inputs.targets }}
       # In one file, since there are thousands of inputs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -81,18 +94,23 @@ jobs:
           path: ${{ runner.temp }}/plan.age
           retention-days: 7
           overwrite: true
+      - run: scripts/turn fuzz
+        if: inputs.targets
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   try:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    strategy:
+    strategy: &machines
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(needs.plan.outputs.machines) }}
     env:
       MACHINE: ${{ matrix.machine }}
-    steps:
+      ROUND: 1
+    steps: &try
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -101,7 +119,12 @@ jobs:
           scripts/get-age "$RUNNER_TEMP/age"
           echo "$RUNNER_TEMP/age" >>"$GITHUB_PATH"
           gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/plan
-          PATH="$RUNNER_TEMP/age:$PATH" scripts/fuzz-night open target/plan/plan.age
+          export PATH="$RUNNER_TEMP/age:$PATH"
+          scripts/fuzz-night open target/plan/plan.age
+          if [ "$ROUND" -gt 1 ]; then
+            gh run download "$GITHUB_RUN_ID" --name "fuzz-found-$MACHINE" --dir target/before
+            scripts/fuzz-night open "target/before/found.$MACHINE.age"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
@@ -110,12 +133,13 @@ jobs:
           rustup toolchain install
           rustup toolchain install "$NIGHTLY" --profile minimal
           cargo install --quiet --locked cargo-fuzz@0.13.2
-      - run: scripts/fuzz-night share "$MACHINE" "$MACHINES"
+      - run: scripts/fuzz-night share "$MACHINE" "$MACHINES" "$ROUND"
         env:
           MACHINES: ${{ strategy.job-total }}
-          MINUTES: ${{ inputs.minutes || 180 }}
+          MINUTES: ${{ inputs.minutes || needs.plan.outputs.minutes }}
       - run: scripts/fuzz-night seal "$RUNNER_TEMP/found.$MACHINE.age" found log "results.$MACHINE"
         if: ${{ !cancelled() }}
+      # Each round puts its own in the place of the last one's.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -124,9 +148,64 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # The other three rounds, when some targets have a run of their own.
+  turn-2:
+    needs: try
+    if: inputs.targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps: &turn
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/turn fuzz
+        env:
+          GH_TOKEN: ${{ github.token }}
+  try-2:
+    needs: [plan, turn-2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy: *machines
+    env:
+      MACHINE: ${{ matrix.machine }}
+      ROUND: 2
+    steps: *try
+
+  turn-3:
+    needs: try-2
+    if: inputs.targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps: *turn
+  try-3:
+    needs: [plan, turn-3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy: *machines
+    env:
+      MACHINE: ${{ matrix.machine }}
+      ROUND: 3
+    steps: *try
+
+  turn-4:
+    needs: try-3
+    if: inputs.targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps: *turn
+  try-4:
+    needs: [plan, turn-4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy: *machines
+    env:
+      MACHINE: ${{ matrix.machine }}
+      ROUND: 4
+    steps: *try
+
   # Also when a machine failed: what the other found still counts.
   end:
-    needs: [plan, try]
+    needs: [plan, try, try-2, try-3, try-4]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
