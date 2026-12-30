@@ -285,3 +285,40 @@ async fn somebody_signed_in_makes_a_passkey_on_the_way_to_the_one_of_their_domai
         }
     }
 }
+
+/// Where each makes their own, somebody new who is invited by one and at the domain of another comes into whichever
+/// they choose. Refusal: an invitation that is withdrawn after they read of it lets them in no more.
+#[tokio::test]
+async fn whoever_is_new_and_invited_by_one_can_choose_the_one_of_their_domain() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", AT).await;
+    place.each_their_own().await;
+    let mut kim = place.kim_makes_hillside().await;
+    place.is_invited(&mut kim, NEW).await;
+    let mut noa = place.server.browser();
+    let name = place.to_the_name(&mut noa, NEW, 1).await;
+    let page = noa.get(&name).await;
+    assert!(page.body.contains(JOIN_OR_MAKE), "{}", page.body);
+    let invited = choice_of(&page, "Hillside Garage");
+    let domains = choice_of(&page, "Harbor Books");
+
+    let page = noa.get(&invited).await;
+    place.withdraws_all().await;
+    let refused = says_name(&mut noa, &name, &page).await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert!(refused.body.contains(CHANGED), "{}", refused.body);
+    assert_eq!(place.is_at(NEW).await, "");
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE invitations SET revoked_at = NULL",
+        )
+        .await;
+
+    let page = noa.get(&domains).await;
+    let says = "Your address is at a domain of Harbor Books, so you join it.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let on = says_name(&mut noa, &name, &page).await.onward();
+    assert!(Place::is_opened(&mut noa, &on).await, "{on}");
+    assert_eq!(place.is_at(NEW).await, "Harbor Books");
+}

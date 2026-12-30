@@ -105,7 +105,7 @@ impl Place {
     }
 
     /// Kim, who makes Hillside Garage by signing up.
-    async fn kim_makes_hillside(&self) -> Browser {
+    pub(super) async fn kim_makes_hillside(&self) -> Browser {
         let mut kim = self.server.browser();
         let name = self.to_the_name(&mut kim, KIM, 0).await;
         let sent = [("name", "Kim"), ("into", "own"), ("organization", HILLSIDE)];
@@ -115,7 +115,7 @@ impl Place {
     }
 
     /// Has Kim invite this address there, with the app.
-    async fn is_invited(&self, kim: &mut Browser, address: &str) {
+    pub(super) async fn is_invited(&self, kim: &mut Browser, address: &str) {
         self.is_invited_to(kim, HILLSIDE, address).await;
     }
 
@@ -141,7 +141,7 @@ impl Place {
         .await;
     }
 
-    async fn withdraws_all(&self) {
+    pub(super) async fn withdraws_all(&self) {
         self.run("UPDATE invitations SET revoked_at = now()").await;
     }
 }

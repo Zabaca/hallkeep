@@ -426,7 +426,9 @@ impl Tx<Anywhere> {
                 tx = after;
                 // An invitation says more than the domain does.
                 by_domain.retain(|one| offered.all.iter().all(|to| to.id != one.organization));
-                match offered.all.is_empty() {
+                // And whoever has chosen one of the domain goes on to it, whoever else invites them.
+                let theirs = |one: &ByDomain| wants == WantsInto::Invited(one.organization);
+                match offered.all.is_empty() || by_domain.iter().any(theirs) {
                     true => uninvited(takes, rules, address, by_domain),
                     false => MaySignUp::Choose {
                         address,
