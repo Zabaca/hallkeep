@@ -731,9 +731,9 @@ async fn the_button_is_there_for_the_customers_alone() {
             .unwrap()
     );
 
-    let made = async || {
+    let made = async |number: u8| {
         let id = OrganizationId::new();
-        let new = crate::customers::tests::customer(a.app, id.as_uuid().as_bytes()[15]);
+        let new = crate::customers::tests::customer(a.app, number);
         let by = inside(store, a, &a.admin).await;
         store
             .make_customer(&by, &hallkeep_core::NewCustomer { id, ..new }, None, now())
@@ -741,8 +741,8 @@ async fn the_button_is_there_for_the_customers_alone() {
             .unwrap();
         store.customer_takes(id, a.outside).await.unwrap()
     };
-    assert!(made().await);
+    assert!(made(201).await);
     opens(&fixture, a.outside, false).await.unwrap();
-    assert!(!made().await);
+    assert!(!made(202).await);
     assert_eq!(buttons(WhoseLogins::App(a.app)).await, [None]);
 }

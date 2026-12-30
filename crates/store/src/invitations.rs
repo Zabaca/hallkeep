@@ -1477,20 +1477,7 @@ impl Tx<InOrganization> {
             Some(person) => tx.place_of(person).await?,
             None => None,
         };
-        // Two questions, so that the first one is asked of an index.
-        let (somebody_has_it, left): (bool, Option<OffsetDateTime>) = sqlx::query_as(
-            "SELECT coalesce(bool_or(has_it AND ended_at IS NULL), false),
-                max(greatest(ended_at, last_ended_at)) FILTER (WHERE ended_at IS NOT NULL)
-            FROM (SELECT ended_at, last_ended_at, true AS has_it FROM memberships
-                    WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")
-                UNION ALL SELECT ended_at, last_ended_at, false FROM memberships
-                    WHERE organization_id = $1 AND earlier_addresses IS NOT NULL
-                        AND lower($2 COLLATE \"C\") = ANY (earlier_addresses)) AS had",
-        )
-        .bind(tx.organization())
-        .bind(&used.address)
-        .fetch_one(tx.connection())
-        .await?;
+        let (somebody_has_it, left) = tx.had_here(&used.address).await?;
         let is_theirs = matches!(place, Some((_, None)));
         if used.by_app_key && somebody_has_it && !is_theirs {
             return Ok((tx, false));
@@ -1498,6 +1485,37 @@ impl Tx<InOrganization> {
         let left = left.max(place.and_then(|(_, ended_at)| ended_at));
         let takes = left.is_none_or(|left| used.brings_back(left));
         Ok((tx, takes))
+    }
+
+    /// Whether somebody who belongs here has this address, and when the last of those was ended who had it, at the end or
+    /// before. Each way in for somebody new asks this: by a link, by signing up, and by an account at another server.
+    pub(crate) async fn had_here(
+        &mut self,
+        address: &str,
+    ) -> Result<(bool, Option<OffsetDateTime>)> {
+        // Two questions, so that the first one is asked of an index. The end is by the clock here, as an invitation is.
+        let had = sqlx::query_as(
+            "SELECT coalesce(bool_or(has_it AND ended_at IS NULL), false),
+                max(coalesce(last_ended_at, ended_at)) FILTER (WHERE ended_at IS NOT NULL)
+            FROM (SELECT ended_at, last_ended_at, true AS has_it FROM memberships
+                    WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")
+                UNION ALL SELECT ended_at, last_ended_at, false FROM memberships
+                    WHERE organization_id = $1 AND earlier_addresses IS NOT NULL
+                        AND lower($2 COLLATE \"C\") = ANY (earlier_addresses)) AS had",
+        )
+        .bind(self.organization())
+        .bind(address);
+        Ok(had.fetch_one(self.connection()).await?)
+    }
+
+    /// Whether somebody who was ended here had this address, and this invitation, if there is one, is not from since.
+    pub(crate) async fn had_before(
+        &mut self,
+        address: &str,
+        invited: Option<&Used>,
+    ) -> Result<bool> {
+        let (_, left) = self.had_here(address).await?;
+        Ok(left.is_some_and(|left| !invited.is_some_and(|used| used.brings_back(left))))
     }
 
     /// The app that this one brings, while the app is open here.
@@ -1761,8 +1779,7 @@ impl Tx<InOrganization> {
         person: PersonId,
     ) -> Result<Option<(MembershipId, Option<OffsetDateTime>)>> {
         let row: Option<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(
-            "SELECT id, CASE WHEN ended_at IS NOT NULL
-                THEN greatest(ended_at, last_ended_at) END
+            "SELECT id, CASE WHEN ended_at IS NOT NULL THEN coalesce(last_ended_at, ended_at) END
             FROM memberships WHERE organization_id = $1 AND person_id = $2",
         )
         .bind(self.organization())

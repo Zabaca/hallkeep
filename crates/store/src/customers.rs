@@ -367,6 +367,9 @@ impl Customers for Store {
                             return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
                         }
                         (tx, invited) = tx.invited_at(address, brings, now).await?;
+                        if tx.had_before(address, invited.as_ref()).await? {
+                            return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
+                        }
                         if invited.is_none() && brings.is_none() {
                             let why_not;
                             (tx, why_not) =
@@ -712,10 +715,11 @@ impl Tx<Anywhere> {
                     Some(person) => {
                         let stays_out = inside.stays_out(person).await?.is_some()
                             || inside.who_left(address).await?.is_some();
-                        match stays_out {
-                            true => (inside, None),
-                            false => inside.invited_at(address, Some(app), now).await?,
-                        }
+                        let found;
+                        (inside, found) = inside.invited_at(address, Some(app), now).await?;
+                        let is_out =
+                            stays_out || inside.had_before(address, found.as_ref()).await?;
+                        (inside, found.filter(|_| !is_out))
                     }
                 };
             }
@@ -1295,21 +1299,14 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, ByAddress)> {
         let here = OrganizationId::from_uuid(self.organization());
-        let (is_here, mut left): (Option<bool>, Option<OffsetDateTime>) = sqlx::query_as(
-            "SELECT bool_or(ended_at IS NULL), max(greatest(ended_at, last_ended_at))
-            FROM memberships WHERE organization_id = $1 AND address_key = lower($2 COLLATE \"C\")",
-        )
-        .bind(self.organization())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await?;
+        let (is_here, mut left) = self.had_here(address).await?;
         let finding = self.enter(System::FindPerson).await?;
         let (finding, holder) = finding.holder(address).await?;
         let mut tx = finding.in_organization(here).await?;
         match holder {
             AddressOf::Stays => return Ok((tx, ByAddress::Known)),
             // Whoever joined by a link that was given by hand has not shown it.
-            _ if is_here == Some(true) => return Ok((tx, ByAddress::WasThere)),
+            _ if is_here => return Ok((tx, ByAddress::WasThere)),
             AddressOf::Left(person) => {
                 if let Some((_, ended)) = tx.place_of(person).await? {
                     left = left.max(ended);
@@ -1446,6 +1443,9 @@ impl Tx<InOrganization> {
                     return Ok((inside, SignedUp::HasLeft));
                 }
                 (inside, invited) = inside.invited_at(address, brings, now).await?;
+                if inside.had_before(address, invited.as_ref()).await? {
+                    return Ok((inside, SignedUp::HasLeft));
+                }
                 if invited.is_none() && brings.is_some() {
                     return Ok((inside, SignedUp::NotOpen));
                 }
