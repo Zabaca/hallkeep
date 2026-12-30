@@ -2026,6 +2026,14 @@ fn no_file_turns_an_outside_login_on() {
     let methods = "[rules]\nmethods = [\"passkey\", \"outside_login\"]";
     let text = text.replace("[rules]\nmethods = [\"passkey\"]", methods);
     assert!(plan(&is, &removing(&text)).tells.is_empty());
+    // However long ago it was tried, also when that would not do to turn it on now: what is written out fits.
+    for tried_at in [None, Some(NOW - time::Duration::days(4000))] {
+        let mut is = is.clone();
+        is.outside_logins.get_mut(&id).unwrap().tried_at = tried_at;
+        let written = hallkeep_config::write(&is);
+        assert!(written.contains("enabled = true"), "{written}");
+        assert!(plan(&is, &removing(&written)).tells.is_empty());
+    }
 }
 
 /// It is said by name, with what becomes of the rules, and it takes something away.
