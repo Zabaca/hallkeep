@@ -6264,3 +6264,105 @@ async fn two_apps_are_not_connected_at_one_place() {
         .await;
     assert_eq!(made.good()["state"], "setting_up");
 }
+
+#[tokio::test]
+async fn the_people_of_one_role_are_listed_for_whoever_sees_roles_there() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let owners = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{o}', '{}', '{r}'), ('{o}', '{}', '{r}')",
+        a.admin.membership,
+        a.member.membership,
+        o = a.organization,
+        r = a.roles.owner
+    );
+    api.fixture.database.run(owners).await;
+    let people = "/api/v1/organizations/org-a/people";
+    let filtered = format!("{people}?role=owner");
+    let ids = |said: &Value| -> BTreeSet<String> {
+        let items = said["items"].as_array().unwrap().iter();
+        items
+            .map(|one| one["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let owners = BTreeSet::from([
+        a.admin.membership.to_string(),
+        a.member.membership.to_string(),
+    ]);
+
+    // The filter tells nothing that the list does not: whoever reads it reads everybody's roles. So does an app's key.
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (_, helper) = api.key(a.organization, Role::Helper).await;
+    let session = api.console(a.admin.person).await;
+    let secret = RandomToken::new(TokenKind::Key).unwrap();
+    let key = NewKey {
+        agent: "app".to_owned(),
+        role: Some(Role::Admin),
+        read_only: false,
+        apps: Some(vec![Ref::Id(a.app)]),
+        expires_at: OffsetDateTime::now_utc() + Duration::HOUR,
+        may_end_sooner: false,
+        hash: *secret.hash().as_bytes(),
+    };
+    let by = Acting::operator(a.organization);
+    let now = OffsetDateTime::now_utc();
+    api.fixture
+        .store
+        .add_key(&by, &key, None, now)
+        .await
+        .unwrap();
+    let app = As::Key(secret.expose().to_owned());
+    for by in [&auditor, &helper, &session, &app] {
+        let all = api.get(people, by).await.good();
+        for one in all["items"].as_array().unwrap() {
+            assert!(one["roles"].is_array(), "{one}");
+        }
+        let said = api.get(&filtered, by).await.good();
+        assert_eq!(
+            (ids(&said), said["total"].as_u64()),
+            (owners.clone(), Some(2))
+        );
+    }
+
+    // It goes on where it stopped.
+    let first = api
+        .get(&format!("{filtered}&limit=1"), &auditor)
+        .await
+        .good();
+    let next = first["next"].as_str().unwrap();
+    let second = format!("{filtered}&limit=1&after={next}");
+    let second = api.get(&second, &auditor).await.good();
+    assert_eq!(second["next"], Value::Null);
+    assert_eq!(&ids(&first) | &ids(&second), owners);
+
+    // Whoever does not read the list does not read it so either.
+    let (_, member) = api.key(a.organization, Role::Member).await;
+    for by in [&member, &As::Nobody] {
+        let (without, with) = (api.get(people, by).await, api.get(&filtered, by).await);
+        assert_eq!(
+            (with.status, with.problem()),
+            (without.status, without.problem())
+        );
+        assert_ne!(with.status, 200);
+    }
+
+    // Said as every wrong parameter is.
+    for wrong in ["boss", "Owner", "owner,admin", ""] {
+        let said = api.get(&format!("{people}?role={wrong}"), &auditor).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (422, "request_wrong"),
+            "{wrong}"
+        );
+        let fault = &said.json()["faults"][0];
+        assert_eq!(fault["field"], "role", "{}", said.text);
+        for role in Role::ALL {
+            assert!(
+                fault["fix"].as_str().unwrap().contains(role.as_str()),
+                "{}",
+                said.text
+            );
+        }
+    }
+}
