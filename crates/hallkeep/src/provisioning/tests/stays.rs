@@ -1500,7 +1500,7 @@ async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspac
 async fn a_yes_to_turning_off_deletes_nothing_when_the_app_did_not_do_it() {
     let refused = async |peer: &StandIn, world: &World, _: &str| {
         let refuses = Way::new(peer, async |_, method| {
-            (!matches!(method, Method::Get { .. })).then(|| says(400).unwrap())
+            (!matches!(method, Method::Get)).then(|| says(400).unwrap())
         });
         world.hours(&refuses).await;
     };

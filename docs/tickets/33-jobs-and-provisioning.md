@@ -581,7 +581,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **An agent sees who waits and what a yes would mean,** and nothing that the app says. It can send a yes with `read`, which a person then allows, and is shown the account.
 - **A file has none of the four** (`LEFT_OUT`): each is a yes to what somebody has read, once.
 
-**Tried:** 15 guards of the word on a workspace and of who waits were taken out one at a time. 12 made a test fail, and for three there is a test now.
+**Tried:** 15 guards of the word on a workspace and of who waits were taken out one at a time. 12 made a test fail, and for three there is a test now. Seven of how much a yes was to: each made one fail.
 
 **Known**
 

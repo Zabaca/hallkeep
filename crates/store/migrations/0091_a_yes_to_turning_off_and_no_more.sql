@@ -3,9 +3,12 @@
 -- said yes to more, their account is not deleted without a person being asked.
 ALTER TABLE app_accounts ADD COLUMN only_off boolean NOT NULL DEFAULT false;
 
+-- For the yeses that are there already. Whoever owns the table reads nothing behind its wall either.
+ALTER TABLE app_accounts NO FORCE ROW LEVEL SECURITY;
 UPDATE app_accounts SET only_off = true
 WHERE coalesce(waits #>> '{agreed,step,close,how}', waits #>> '{refused,step,close,how}',
     waits #>> '{given_up,step,close,how}') = 'deactivate';
+ALTER TABLE app_accounts FORCE ROW LEVEL SECURITY;
 
 -- Each yes says it anew, whichever version of the program writes it.
 CREATE FUNCTION a_yes_says_how_much() RETURNS trigger LANGUAGE plpgsql AS $$
