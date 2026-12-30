@@ -2,7 +2,7 @@
 // a stand-in that speaks SCIM (scim.ts); Hallkeep is the real program.
 
 import type { Locator, Page } from "@playwright/test";
-import { ask, beside, northwind, pictures } from "./console.ts";
+import { ask, beside, northwind, pictures, pressedTwice } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 import { AccountsApp, by } from "./scim.ts";
 
@@ -295,6 +295,10 @@ const nowOf = (page: Page, hallkeep: Hallkeep, path: string) =>
 /** A question that has just taken the place of another takes no press yet, which a second click would be. */
 const inViewForAMoment = (page: Page) => page.waitForTimeout(700);
 
+/** Looked for at each frame, for what has to follow within half a second. `expect` looks again after up to a whole one. */
+const appears = (page: Page, text: string) =>
+  page.waitForFunction((what) => document.querySelector("main")?.textContent?.includes(what), text);
+
 const question = (page: Page) => section(page).getByRole("heading", { level: 4 });
 
 test("whoever is asked about is answered one by one, with both sides beside it", async ({
@@ -497,11 +501,7 @@ test("the second click of a double click is no yes to the next question", async 
   page.on("request", (one) => {
     if (one.url().endsWith("/waiting/yes")) sent.push(one.postData() ?? "");
   });
-  const box = await yes.boundingBox();
-  if (box === null) throw new Error("There is no button.");
-  await page.mouse.click(box.x + 30, box.y + 20);
-  await expect(here).toContainText("1 of 1");
-  await page.mouse.click(box.x + 30, box.y + 20);
+  await pressedTwice(page, yes, 30, 20);
   // One that is held down since before counts as little when it is let go.
   await page.mouse.down();
   await page.waitForTimeout(700);
@@ -728,7 +728,7 @@ test("the word that an account is not theirs is about the one that was read, and
   await inViewForAMoment(page);
   await trigger.click();
   await dialog.getByRole("button", { name: "Yes, it is not Jonas Weber's" }).dblclick();
-  await expect(question(page)).toContainText("Sam Whitlock's");
+  await appears(page, "Sam Whitlock's account in Patient recall");
   const box = await trigger.boundingBox();
   if (box === null) throw new Error("There is no button.");
   await page.mouse.click(box.x + 20, box.y + 15);
