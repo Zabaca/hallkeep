@@ -1145,28 +1145,67 @@ async fn another_organizations_weaker_rules_connect_no_account() {
             a.shared.session.as_uuid()
         )
     };
-    let came = comes(&all, &shared, "somebody", ADDRESS).await;
-    let (at, page) = unknown(&all, &shared, &came).await;
-    // Whether they have more than that or not.
-    let less = format!(
-        "DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
+    let first = format!("first {}", a.shared.person.as_uuid());
+    let digits = r#"["passkey", "email_code"]"#;
+    let password = r#"["passkey", "password"]"#;
+    // Whether they have connected an account there already or not, and whether they have a passkey or not.
+    for has_one in [false, true] {
+        if has_one {
+            database.run(proven("passkey")).await;
+            location(&connects(&all, &shared, "first").await);
+        }
+        let is_there = if has_one { first.as_str() } else { "" };
+        for (method, takes) in [("email_code", digits), ("password", password)] {
+            let takes = format!(
+                "UPDATE organizations SET rules = jsonb_set(rules, '{{methods}}', '{takes}') WHERE id = '{}'",
+                b.organization
+            );
+            // The page is there from before, and what they have shown by now is less.
+            database.run(proven("passkey")).await;
+            let came = comes(&all, &shared, "somebody", ADDRESS).await;
+            let (at, page) = unknown(&all, &shared, &came).await;
+            database.run(format!("{}; {takes}", proven(method))).await;
+            let again = all.asks(&shared, &at, None).await;
+            assert!(!again.body.contains("/connect\""), "{}", again.body);
+            let pressed = press(&all, &shared, &at, &page.body, "connect").await;
+            let to = location(&pressed);
+            assert!(
+                to.starts_with(&format!("{ISSUER}/sign-in?request=")),
+                "{to}"
+            );
+            assert_eq!(connected(&all).await, is_there, "{method}");
+        }
+    }
+    // Whoever gets digits by mail and has nothing else reads what helps, and is not sent round.
+    let kept = format!(
+        "CREATE TABLE kept AS SELECT * FROM passkeys WHERE person_id = '{0}'; DELETE FROM passkeys WHERE person_id = '{0}';
+        DELETE FROM second_steps WHERE person_id = '{0}';
+        DELETE FROM passwords WHERE person_id = '{0}'",
         a.shared.person.as_uuid()
     );
-    for less in ["", &less] {
-        database
-            .run(format!("{}; {less}", proven("email_code")))
-            .await;
-        let pressed = press(&all, &shared, &at, &page.body, "connect").await;
-        assert!(
-            location(&pressed).starts_with(&format!("{ISSUER}/sign-in?request=")),
-            "{}",
-            location(&pressed)
-        );
-        assert_eq!(connected(&all).await, "");
-    }
+    database
+        .run(format!("{}; {kept}", proven("email_code")))
+        .await;
+    let own = all.asks(&shared, "/ways-in", None).await;
+    assert_eq!(
+        own.status,
+        403,
+        "{:?} {}",
+        own.headers.get("location"),
+        own.body
+    );
+    assert!(
+        own.body
+            .contains("if you belong to several, an admin of each"),
+        "{}",
+        own.body
+    );
+    database
+        .run("INSERT INTO passkeys SELECT * FROM kept")
+        .await;
     database.run(proven("passkey")).await;
-    location(&press(&all, &shared, &at, &page.body, "connect").await);
-    let theirs = format!("somebody {}", a.shared.person.as_uuid());
+    location(&connects(&all, &shared, "somebody").await);
+    let theirs = format!("{first}, somebody {}", a.shared.person.as_uuid());
     assert_eq!(connected(&all).await, theirs);
 }
 
