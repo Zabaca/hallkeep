@@ -74,6 +74,10 @@ export const toProblem = (thrown: unknown): Problem => {
   return thrown instanceof TypeError ? words.unreachable : words.unexpected;
 };
 
+/** Whether nobody can say that what was asked for was not done: no answer came, or the API was broken off. */
+export const mayBeDone = ({ code }: Pick<Problem, "code">): boolean =>
+  /^(unreachable|took_too_long|database_interrupted)$/.test(code);
+
 /** Whether a fault is about this field, one of its lines, or a part of it. */
 const isAt = (fault: string, field: string): boolean =>
   fault === field || (fault.startsWith(field) && "[.".includes(fault.charAt(field.length)));

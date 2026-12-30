@@ -7,6 +7,7 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
+import { mayBeDone, toProblem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
@@ -41,20 +42,43 @@ export const Confirm = ({
   no: string;
   /** While what goes is still being read: the yes waits for it, or it would be given blind. */
   waits?: boolean;
-  /** The page took it away while it was open and nobody had answered it. Whoever read it is told so there. */
-  onGone?: () => void;
+  /**
+   * The page took it away while it was open and no yes had come through. Whoever read it is told so there. `isUnsure` when
+   * a yes was given and no answer came to it: then it may have been done all the same.
+   */
+  onGone?: (isUnsure: boolean) => void;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const unsure = useRef(false);
+  const isAway = useRef(false);
   const gone = useRef<() => void>(undefined);
-  gone.current = open && !busy ? onGone : undefined;
-  useEffect(() => () => gone.current?.(), []);
+  const tell = () => onGone?.(unsure.current);
+  gone.current = open && !busy ? tell : undefined;
+  useEffect(() => {
+    isAway.current = false;
+    return () => {
+      isAway.current = true;
+      gone.current?.();
+    };
+  }, []);
+  const act = async () => {
+    try {
+      await yes.action();
+    } catch (thrown) {
+      unsure.current ||= mayBeDone(toProblem(thrown));
+      // It went while the yes was on its way, so the problem has no other place.
+      if (isAway.current) tell();
+      throw thrown;
+    }
+  };
   return (
     <DialogTrigger
       isOpen={open}
       onOpenChange={(next) => {
         if (busy) return;
         clear();
+        unsure.current = false;
         setOpen(next);
       }}
     >
@@ -78,7 +102,7 @@ export const Confirm = ({
                 aria-disabled={waits}
                 busyLabel={yes.busyLabel}
                 onClick={async () => {
-                  if (await run(yes.action)) setOpen(false);
+                  if (await run(act)) setOpen(false);
                 }}
               >
                 {yes.label}
