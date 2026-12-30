@@ -18,14 +18,14 @@ const YES: Answer = Answer::Yes {
     role: None,
 };
 
-fn only(domains: &[&str]) -> SignUpRulesChange {
+pub(super) fn only(domains: &[&str]) -> SignUpRulesChange {
     SignUpRulesChange {
         domains: Some(domains.iter().map(|one| (*one).to_owned()).collect()),
         ..AS_IT_IS
     }
 }
 
-const WAIT: SignUpRulesChange = SignUpRulesChange {
+pub(super) const WAIT: SignUpRulesChange = SignUpRulesChange {
     waits: Some(true),
     ..AS_IT_IS
 };
@@ -36,7 +36,7 @@ const WAIT_NO_MORE: SignUpRulesChange = SignUpRulesChange {
 };
 
 impl Open {
-    async fn set(&self, rules: &SignUpRulesChange) -> SignUpSet {
+    pub(super) async fn set(&self, rules: &SignUpRulesChange) -> SignUpSet {
         let (store, a) = (&self.fixture.store, &self.fixture.a);
         let by = inside(store, a, &a.admin).await;
         let app = Ref::Id(a.app);
@@ -86,7 +86,7 @@ impl Open {
     }
 
     /// A code for an address that somebody typed right in this browser, `minutes` ago.
-    async fn showed(&self, address: &str, purpose: &str, browser: u8, minutes: i32) {
+    pub(super) async fn showed(&self, address: &str, purpose: &str, browser: u8, minutes: i32) {
         self.run(&format!(
             "INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, used_at, shown_until, expires_at)
             VALUES (gen_random_uuid(), decode(repeat('{browser:02x}', 32), 'hex'), '{address}', '{purpose}',
@@ -189,7 +189,7 @@ impl Open {
         inside.unwrap().unwrap()
     }
 
-    async fn strangers(&self) -> String {
+    pub(super) async fn strangers(&self) -> String {
         self.value(
             "SELECT coalesce(string_agg(address, ' ' ORDER BY address), '') FROM memberships
             WHERE is_stranger",

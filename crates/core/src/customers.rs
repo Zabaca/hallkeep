@@ -313,6 +313,9 @@ pub enum SignsUpTo {
     Customer(OrganizationId),
     /// One that is made in the same step and has this title. They are its owner.
     New(String),
+    /// A customer of the app that has proven the domain of their address and lets people there join (42g). They are a
+    /// plain member there, or what an open invitation says, and nobody says yes first.
+    ByDomain(OrganizationId),
 }
 
 #[derive(Clone)]

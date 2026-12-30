@@ -12,12 +12,13 @@ CREATE TABLE domains (
     seen_at timestamptz,
     -- What the log said last: that it counts, or that it counts no more.
     told_proven boolean NOT NULL DEFAULT false,
-    -- Whether new people with an address there may join, which nothing sets yet.
+    -- Whether people with an address there may join without being invited, while it is proven.
     joins boolean NOT NULL DEFAULT false,
     PRIMARY KEY (organization_id, domain)
 );
 -- The daily look takes those that were looked at longest ago.
 CREATE INDEX domains_looked_at ON domains (looked_at NULLS FIRST);
+CREATE INDEX domains_that_join ON domains (domain) WHERE joins;
 CREATE TRIGGER one_way BEFORE UPDATE ON domains FOR EACH ROW EXECUTE FUNCTION one_way();
 
 ALTER TABLE domains ENABLE ROW LEVEL SECURITY;
@@ -28,6 +29,10 @@ CREATE POLICY jobs_reads ON domains FOR SELECT USING (
     scope_purpose() = 'jobs' AND (looked_at IS NULL OR looked_at < now() - interval '1 day')
     AND NOT EXISTS (SELECT FROM organization_ends e
         WHERE e.organization_id = domains.organization_id AND e.taken_back_at IS NULL));
+
+-- Whoever signs up to an app asks which of its customers lets in an address of this domain, and sees no domain that
+-- nobody joins by.
+CREATE POLICY find_app ON domains FOR SELECT USING (scope_purpose() = 'find_app' AND joins);
 
 -- The two policies for removal, as 0050 asks of every table of an organization.
 CREATE POLICY removal_reads ON domains FOR SELECT

@@ -284,7 +284,8 @@ impl Event {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. }
-            | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
+            | Self::CustomerMakingTurnedOn { .. }
+            | Self::DomainJoinsChanged { joins: true, .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
             }
@@ -419,6 +420,7 @@ impl Event {
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
             | Self::DomainRemoved { .. }
+            | Self::DomainJoinsChanged { joins: false, .. }
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
             // Only whoever runs the machine does the last two, once an owner has said yes in person.

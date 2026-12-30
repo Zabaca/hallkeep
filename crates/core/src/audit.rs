@@ -246,6 +246,9 @@ pub enum Event {
     SignedUp {
         member: Named<MembershipId>,
         app: Mention<AppId>,
+        /// Where the organization let them in by the domain of their address (42g).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain: Option<String>,
     },
     /// Somebody whom nobody had invited came by an outside login that lets in everybody, and belongs here since.
     JoinedByOutsideLogin {
@@ -364,6 +367,11 @@ pub enum Event {
     },
     DomainRemoved {
         domain: String,
+    },
+    /// Whether people with an address there can join without being invited.
+    DomainJoinsChanged {
+        domain: String,
+        joins: bool,
     },
     /// The name and the address of somebody who had left were taken out of what the organization keeps.
     NameRemoved {
@@ -1201,6 +1209,7 @@ impl Event {
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
             | Self::DomainRemoved { .. }
+            | Self::DomainJoinsChanged { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }
@@ -1285,6 +1294,7 @@ impl Event {
         "domain_proven",
         "domain_lost",
         "domain_removed",
+        "domain_joins_changed",
         "name_removed",
         "departure_ticked",
         "departure_unticked",
@@ -1769,6 +1779,13 @@ mod tests {
                     domain: "northwind.example".to_owned(),
                 },
                 json!({ "kind": "domain_removed", "domain": "northwind.example" }),
+            ),
+            (
+                Event::DomainJoinsChanged {
+                    domain: "northwind.example".to_owned(),
+                    joins: true,
+                },
+                json!({ "kind": "domain_joins_changed", "domain": "northwind.example", "joins": true }),
             ),
             (
                 Event::NameRemoved {
@@ -2478,6 +2495,7 @@ mod tests {
                 Event::SignedUp {
                     member: member.clone(),
                     app: app.clone(),
+                    domain: None,
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
             ),

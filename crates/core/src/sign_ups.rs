@@ -198,6 +198,9 @@ pub enum MaySignUp {
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,
+        /// The customers of the app that let them in by the domain of their address, in place of `takes`. None for
+        /// whoever is invited.
+        by_domain: Vec<ByDomain>,
     },
     /// The app takes nobody any more.
     NotOpen,
@@ -207,6 +210,22 @@ pub enum MaySignUp {
     NotWithThis,
     /// Those digits are over, were used, or are another browser's.
     Over,
+}
+
+/// A customer of the app that has proven the domain of an address, and lets people there join (42g).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByDomain {
+    pub organization: OrganizationId,
+    pub title: String,
+}
+
+/// Where somebody who is signed in would join by the domain of an address of theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinsByDomain {
+    Nowhere,
+    /// Somewhere, once they have shown the address again. Which organizations is not said before.
+    ShowAgain,
+    To(Vec<ByDomain>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,6 +279,17 @@ pub trait SignUps: Storage {
         code: ShownCode,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
+
+    /// Which customers of the app would let this person in by the domain of an address that counts as theirs.
+    /// Those that they belong to, or did, are not among them.
+    fn joins_by_domain(
+        &self,
+        person: PersonId,
+        app: AppId,
+        address: &str,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<JoinsByDomain, Self::Error>> + Send;
 
     fn sign_up_set(
         &self,

@@ -106,6 +106,8 @@ pub struct OwnDomain {
     pub found: Option<Found>,
     /// When the record was last there.
     pub seen_at: Option<OffsetDateTime>,
+    /// People with an address there can join without being invited, while it is proven.
+    pub joins: bool,
 }
 
 impl OwnDomain {
@@ -129,6 +131,13 @@ pub enum DomainFailure {
     LookedJustNow,
     #[error("the organization has had its domains looked at too often")]
     LookedOften,
+    #[error("nobody joins by a domain that is not proven")]
+    NotProven,
+}
+
+/// The domain of an address, as it would stand here. None where it is nothing that can be added.
+pub fn domain_of(address: &str) -> Option<DomainName> {
+    DomainName::of(address.rsplit_once('@')?.1)
 }
 
 /// What Hallkeep keeps of them.
@@ -160,6 +169,16 @@ pub trait Domains: Storage {
         by: &Acting,
         domain: &DomainName,
         found: Found,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
+
+    /// Lets people with an address there join, or no longer. Turning it on takes a proven domain, and of whoever
+    /// is signed in a sign-in from the last minutes.
+    fn set_joins(
+        &self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
 

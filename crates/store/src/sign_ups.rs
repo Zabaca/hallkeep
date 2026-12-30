@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Acting, AppId, AsWhoTheyAre, CameTo, Event, Failure, InvitedThere, MaySignUp, Mention,
-    NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode, SignUpFailure, SignUpRules,
-    SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
+    Acting, AppId, AsWhoTheyAre, ByDomain, CameTo, Event, Failure, InvitedThere, JoinsByDomain,
+    MaySignUp, Mention, NewCustomer, OrganizationId, Permission, PersonId, Ref, ShownCode,
+    SignUpFailure, SignUpRules, SignUpRulesChange, SignUpSet, SignUps, TakesPeople,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -122,6 +122,14 @@ impl SignUps for Store {
             };
             let there = finding.in_organization(takes.into).await?;
             let (there, brought) = there.brought_by(&address, now).await?;
+            let (there, by_domain) = match brought {
+                ByAddress::Nobody if rules.takes(&address) => {
+                    there
+                        .lets_in_at(takes.app.id, &address, takes.into, now)
+                        .await?
+                }
+                _ => (there, Vec::new()),
+            };
             let may = match brought {
                 ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
                 ByAddress::Nobody => MaySignUp::Yes {
@@ -129,6 +137,7 @@ impl SignUps for Store {
                     takes,
                     invited: None,
                     waits: rules.waits,
+                    by_domain,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
@@ -138,10 +147,51 @@ impl SignUps for Store {
                         name: used.name,
                     }),
                     waits: false,
+                    by_domain,
                 },
                 ByAddress::Known | ByAddress::WasThere => MaySignUp::NotWithThis,
             };
             Ok((there.anywhere(), may))
+        })
+        .await
+    }
+
+    async fn joins_by_domain(
+        &self,
+        person: PersonId,
+        app: AppId,
+        address: &str,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<JoinsByDomain> {
+        self.system(System::FindApp, |mut tx| async move {
+            let mut found = tx.apps_that_take_people(&[app.as_uuid()]).await?;
+            if found.remove(&app.as_uuid()).is_none() {
+                return Ok((tx.anywhere(), JoinsByDomain::Nowhere));
+            }
+            let mut to = Vec::new();
+            for one in tx.joins_by(app, address, now).await? {
+                let mut there = tx.in_organization(one.organization).await?;
+                // Whoever belongs there, or did, gains nothing.
+                if there.place_of(person).await?.is_none()
+                    && there.who_left(address).await?.is_none()
+                {
+                    to.push(one);
+                }
+                tx = there.enter(System::FindApp).await?;
+            }
+            if to.is_empty() {
+                return Ok((tx.anywhere(), JoinsByDomain::Nowhere));
+            }
+            // Which organizations these are is said to nobody who has not just read a letter at the domain.
+            let mut signing_in = tx.anywhere().enter(System::SignIn).await?;
+            let has_shown = signing_in.has_shown_lately(address, browser, now).await?;
+            let joins = if has_shown {
+                JoinsByDomain::To(to)
+            } else {
+                JoinsByDomain::ShowAgain
+            };
+            Ok((signing_in.anywhere(), joins))
         })
         .await
     }
@@ -293,6 +343,28 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
+    /// Those customers of the app that let somebody new with this address join by its domain, and in which nobody
+    /// with the address was before. `here` is where the app takes people in, to which the transaction comes back.
+    async fn lets_in_at(
+        self,
+        app: AppId,
+        address: &str,
+        here: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Vec<ByDomain>)> {
+        let mut finding = self.enter(System::FindApp).await?;
+        let mut lets_in = Vec::new();
+        for one in finding.joins_by(app, address, now).await? {
+            let there = finding.in_organization(one.organization).await?;
+            let (there, brought) = there.brought_by(address, now).await?;
+            if matches!(brought, ByAddress::Nobody | ByAddress::Invited(_)) {
+                lets_in.push(one);
+            }
+            finding = there.enter(System::FindApp).await?;
+        }
+        Ok((finding.in_organization(here).await?, lets_in))
+    }
+
     /// Whoever makes an organization of their own by signing up to this app holds this together with all others who do,
     /// until theirs is saved. What the app says of it stays so until then.
     pub(crate) async fn signs_up_to(&mut self, app: AppId) -> Result<()> {
@@ -416,6 +488,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    mod by_domain;
     mod own;
     mod who;
 

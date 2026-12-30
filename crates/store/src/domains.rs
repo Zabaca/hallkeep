@@ -2,8 +2,9 @@
 //! begins a look, asks, and says what was found.
 
 use hallkeep_core::{
-    Acting, Actor, DomainFailure, DomainName, Domains, Event, Failure, Found, LOOKS_APART,
-    MOST_DOMAINS, MayTry, OrganizationId, OwnDomain, Permission, SEEN_WITHIN, Thing,
+    Acting, Actor, AppId, ApprovalFailure, ByDomain, DomainFailure, DomainName, Domains, Event,
+    Failure, Found, LOOKS_APART, MOST_DOMAINS, MayTry, OrganizationId, OwnDomain, Permission,
+    SEEN_WITHIN, Thing, Through,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,7 +22,7 @@ pub const DOMAINS_DUE_AT_A_TIME: usize = 100;
 macro_rules! select_domains {
     ($($rest:expr),*) => {
         concat!(
-            "SELECT domain, value, added_at, looked_at, found, seen_at, told_proven
+            "SELECT domain, value, added_at, looked_at, found, seen_at, told_proven, joins
             FROM domains WHERE organization_id = $1 ",
             $($rest),*
         )
@@ -69,6 +70,7 @@ fn own_domain(row: &PgRow) -> Result<OwnDomain> {
         looked_at: row.try_get("looked_at")?,
         found: found.transpose()?,
         seen_at: row.try_get("seen_at")?,
+        joins: row.try_get("joins")?,
     })
 }
 
@@ -130,6 +132,65 @@ impl Tx<InOrganization> {
             self.record(by, &event).await?;
         }
         Ok(self.domain_row(domain).await?.0)
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Whether this organization lets whoever has this address join without being invited (R73). The domain is held
+    /// until the change is saved, so that it is not taken back meanwhile.
+    pub(crate) async fn lets_join(&mut self, address: &str, now: OffsetDateTime) -> Result<bool> {
+        let Some(domain) = hallkeep_core::domain_of(address) else {
+            return Ok(false);
+        };
+        let lets = sqlx::query(
+            "SELECT FROM domains WHERE organization_id = $1 AND domain = $2 AND joins AND seen_at >= $3
+            FOR SHARE",
+        )
+        .bind(self.organization())
+        .bind(domain.as_str())
+        .bind(now - SEEN_WITHIN)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(lets.is_some())
+    }
+}
+
+/// How many customers of one app are offered to somebody, of those that let them in by one domain.
+const MOST_OFFERED: i64 = 20;
+
+impl Tx<System> {
+    /// Only in [`System::FindApp`]. The customers of the app that let whoever has this address join by its domain.
+    /// What else the app says of who signs up is not asked here.
+    pub(crate) async fn joins_by(
+        &mut self,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ByDomain>> {
+        let Some(domain) = hallkeep_core::domain_of(address) else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+            "SELECT o.served_organization_id, o.served_title::text
+            FROM domains d
+            JOIN app_organizations o ON o.served_organization_id = d.organization_id AND o.app_id = $1
+                AND o.made_for_app
+            WHERE d.domain = $2 AND d.joins AND d.seen_at >= $3
+                AND NOT EXISTS (SELECT FROM organization_ends e
+                    WHERE e.organization_id = d.organization_id AND e.taken_back_at IS NULL)
+            ORDER BY o.served_title, o.served_organization_id LIMIT $4",
+        )
+        .bind(app.as_uuid())
+        .bind(domain.as_str())
+        .bind(now - SEEN_WITHIN)
+        .bind(MOST_OFFERED)
+        .fetch_all(self.connection())
+        .await?;
+        let all = rows.into_iter().map(|(organization, title)| ByDomain {
+            organization: OrganizationId::from_uuid(organization),
+            title,
+        });
+        Ok(all.collect())
     }
 }
 
@@ -240,6 +301,46 @@ impl Domains for Store {
     ) -> Result<OwnDomain> {
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
             let is = tx.keep_found(by.actor(), domain, found, now).await?;
+            Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn set_joins(
+        &self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
+        now: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            let was = tx.domain_row(domain).await?.0;
+            if was.joins == joins {
+                return Ok((tx, was));
+            }
+            if joins {
+                if !was.is_proven(now) {
+                    return Err(refused(DomainFailure::NotProven));
+                }
+                // It opens the organization to people, so whoever is signed in shows that it is them now.
+                if let Through::Session { person, session } = by.through()
+                    && !tx.signed_in_lately(person, session, now).await?
+                {
+                    return Err(ApprovalFailure::SignInAgain.into());
+                }
+            }
+            sqlx::query("UPDATE domains SET joins = $3 WHERE organization_id = $1 AND domain = $2")
+                .bind(tx.organization())
+                .bind(domain.as_str())
+                .bind(joins)
+                .execute(tx.connection())
+                .await?;
+            let event = Event::DomainJoinsChanged {
+                domain: domain.as_str().to_owned(),
+                joins,
+            };
+            tx.record(by.actor(), &event).await?;
+            let is = tx.domain_row(domain).await?.0;
             Ok((tx, is))
         })
         .await
@@ -546,6 +647,47 @@ mod tests {
             ))
             .await;
         assert!(store.domains_due().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn joining_is_turned_on_for_a_proven_domain_by_somebody_who_just_signed_in() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let member = inside(store, a, &a.member).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        let on = || store.set_joins(&admin, &lakeside, true, now());
+        says(on().await, DomainFailure::NotProven);
+        store
+            .looked(&admin, &lakeside, Found::Here, now())
+            .await
+            .unwrap();
+        assert!(
+            store
+                .set_joins(&member, &lakeside, true, now())
+                .await
+                .is_err()
+        );
+        let long_ago = "UPDATE session_proofs SET proven_at = now() - interval '1 hour'";
+        fixture.database.run(long_ago).await;
+        let again = Error::from(ApprovalFailure::SignInAgain);
+        assert_eq!(on().await.map(|_| ()), Err(again));
+        let just_now = "UPDATE session_proofs SET proven_at = now()";
+        fixture.database.run(just_now).await;
+        assert!(on().await.unwrap().joins);
+        on().await.unwrap();
+        assert_eq!(entries(&fixture, "domain_joins_changed").await, "1");
+
+        // Turning it off takes no new sign-in, and no proof.
+        fixture.database.run(long_ago).await;
+        let much_later = now() + time::Duration::days(30);
+        let off = store.set_joins(&admin, &lakeside, false, much_later).await;
+        assert!(!off.unwrap().joins);
+        assert_eq!(entries(&fixture, "domain_joins_changed").await, "2");
     }
 
     #[tokio::test]
