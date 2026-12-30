@@ -125,6 +125,7 @@ export const words = {
     whose: (name: string, address: string | null) =>
       address === null ? name : `${name}, ${address}`,
     nobody: "An account without a name",
+    saidNotTheirs: (whose: string) => `${whose}. Somebody had said that this account is not theirs`,
     more: (n: number) =>
       n === 1
         ? "1 more, who stands in the list behind this"
@@ -155,13 +156,21 @@ export const words = {
     from: (app: string, own: string, deletes: boolean) =>
       `From then on, the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking, also if somebody outside ${own} uses it.`,
     /** To whoever is no owner. */
+    ownersWait: (n: number) =>
+      n === 1
+        ? "1 account of an owner waits, and waits on after this."
+        : `${count.format(n)} accounts of owners wait, and wait on after this.`,
     ownersStay: "The accounts of owners are still asked about. For those, an owner has to say it.",
     yes: (own: string) => `Yes, only ${own} uses it`,
     no: "Go on asking",
     busy: "Saying so…",
     said: (own: string, app: string, deletes: boolean) =>
       `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking.`,
-    /** The API does not say who it was. */
+    ownersStill: (n: number) =>
+      n === 1
+        ? "1 account of an owner still waits, since it was not an owner who said so."
+        : `${count.format(n)} accounts of owners still wait, since it was not an owner who said so.`,
+    /** While none of them waits, the API does not say who it was. */
     unlessOwner:
       "If it was not an owner who said it, the accounts of owners are still asked about.",
     forOwner:

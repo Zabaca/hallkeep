@@ -41,6 +41,10 @@ export const areFew = (counts: Preview["counts"]): boolean =>
 /** What a yes to the whole covers, as the API has it: never what is asked about one by one, nor what is deleted. */
 const COVERED = ["make", "match", "change", "turn_off"] as const;
 
+/** Whether some yes is asked for on such a line: the one to the whole, that to the deletions, or one by one. */
+export const takesYes = (kind: Kind): boolean =>
+  kind === "asks" || kind === "delete" || COVERED.some((one) => one === kind);
+
 /**
  * What the button says. The first yes is one to looking after them at all, so there is something to say yes to also
  * where nothing would be done now.

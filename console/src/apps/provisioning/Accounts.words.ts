@@ -128,6 +128,8 @@ export const words = {
   noName: "without a name",
   closed: "turned off",
   strange: (address: string) => `${address} is not known as theirs.`,
+  saidNotTheirs: (name: string) => `Somebody had said that this is not ${name}'s account.`,
+  takesBack: "A yes to it takes that back.",
   others: (names: string) => `It has to do with ${names} too.`,
   fields: {
     external_id: "Our id",

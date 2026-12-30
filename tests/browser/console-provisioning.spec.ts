@@ -346,7 +346,7 @@ test("an account that is not theirs is said to be so, and stays as it is", async
   page,
 }) => {
   test.setTimeout(120_000);
-  const { at, path } = await recall(hallkeep, page);
+  const { at, path, people } = await recall(hallkeep, page);
   const also = (address: string) => ({ emails: [{ value: address }, { value: "desk@example.org" }] });
   const app = await AccountsApp.open([
     by("ana.duarte@example.com", "The front desk", also("ana.duarte@example.com")),
@@ -385,7 +385,15 @@ test("an account that is not theirs is said to be so, and stays as it is", async
   await expect(here).toContainText("1 of 1");
   expect(app.writes.slice(writes)).toEqual([]);
   expect(names()).toEqual(three);
-  expect(app.accounts.find((one) => one.userName.startsWith("ana"))?.active).toBe(true);
+  const anas = app.accounts.find((one) => one.userName.startsWith("ana"));
+  expect(anas?.active).toBe(true);
+  // Something new points to her by now. Whoever would say yes reads first what somebody had said.
+  if (anas !== undefined) anas.externalId = people.get("Ana Duarte");
+  await expect(here).not.toContainText("Somebody had said");
+  await here.getByRole("button", { name: "Read them again" }).click();
+  const had = here.getByText("Somebody had said that this is not Ana Duarte's account.");
+  await expect(had).toContainText("A yes to it takes that back.", { timeout: 20_000 });
+  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-accounts-had-said.png" });
   app.close();
 });
 
@@ -742,7 +750,7 @@ test("after an admin's word on the workspace, the account of an owner still wait
   page,
 }) => {
   test.setTimeout(120_000);
-  const { at, path } = await recall(hallkeep, page);
+  const { at, path, groups, people } = await recall(hallkeep, page);
   const app = await AccountsApp.open();
   await lookedAfter(page, hallkeep, path, app);
   await page.goto(at);
@@ -756,17 +764,42 @@ test("after an admin's word on the workspace, the account of an owner still wait
   await here.getByRole("button", { name: "Ask about each again" }).click();
   await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
 
-  // The same page for an admin.
-  await hallkeep.database`
+  // Sam is an owner too, and loses the app. The same page for an admin.
+  const becomes = (role: string, name: string) => hallkeep.database`
     UPDATE membership_roles SET role_id = (
-      SELECT id FROM roles r WHERE key = 'admin' AND r.organization_id IS NOT DISTINCT FROM
-        (SELECT organization_id FROM roles WHERE id = role_id))`;
+      SELECT id FROM roles r WHERE key = ${role} AND r.organization_id IS NOT DISTINCT FROM
+        (SELECT organization_id FROM roles WHERE id = role_id))
+    WHERE membership_id = (SELECT id FROM memberships WHERE name = ${name})`;
+  await ask(page, hallkeep, "POST", `/people/${people.get("Sam Whitlock")}/roles`, { role: "owner" });
+  const known = async () => (await ask<{ known: number }>(page, hallkeep, "GET", path)).known;
+  await expect.poll(known, { timeout: 20_000 }).toBe(3);
+  await ask(page, hallkeep, "DELETE", `/groups/${groups.get("front-desk")}/members/${people.get("Sam Whitlock")}`);
+  const waits = async () => (await ask<{ waiting: number }>(page, hallkeep, "GET", path)).waiting;
+  await expect.poll(waits, { timeout: 20_000 }).toBe(1);
+  await becomes("admin", "Robin Vega");
   await page.reload();
   await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  await expect(dialog).toContainText("1 account of an owner waits, and waits on after this.");
   await expect(dialog).toContainText("The accounts of owners are still asked about. For those, an owner has to say it.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  await expect(here).toContainText("the accounts of owners are still asked about");
+  await expect(here).toContainText("1 account of an owner still waits, since it was not an owner who said so.");
   await expect(here).not.toContainText("say it yourself");
+  const isOn = () => app.accounts.find((one) => one.userName.startsWith("sam"))?.active;
+  expect(isOn()).toBe(true);
+
+  // An owner takes it back and says it anew, and then it holds for the accounts of owners too.
+  await becomes("owner", "Robin Vega");
+  await page.reload();
+  await expect(here).toContainText("1 account of an owner still waits");
+  await expect(here).toContainText("then say it yourself, as an owner.");
+  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-accounts-owners-wait.png" });
+  await here.getByRole("button", { name: "Ask about each again" }).click();
+  await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
+  await expect(dialog).not.toContainText("of an owner");
+  await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
+  await expect(here).not.toContainText("still waits");
+  await expect.poll(isOn, { timeout: 20_000 }).toBe(false);
   app.close();
 });
 
@@ -802,7 +835,17 @@ test("deletions above the limit of a day wait, and take one yes together", async
   await here.getByRole("button", { name: "See what differs now" }).click();
   await expect(here).toContainText("2 accounts would be deleted for good", { timeout: 20_000 });
   expect(app.accounts.length).toBe(2);
+  // As if somebody had said of one that it is not theirs. The yes to all says so by its name.
+  await page.route("**/lines?**", async (route) => {
+    const answer = await route.fetch();
+    const { items, ...rest } = await answer.json();
+    const [first, ...more] = items;
+    await route.fulfill({ response: answer, json: { items: [{ ...first, said_not_theirs: true }, ...more], ...rest } });
+  });
+  await page.reload();
   await here.getByRole("button", { name: "Delete 2 accounts for good" }).click();
+  const named = page.getByRole("alertdialog").getByRole("listitem");
+  await expect(named.filter({ hasText: "Somebody had said that this account is not theirs" })).toHaveCount(1);
   await page.getByRole("alertdialog").getByRole("button", { name: "Yes, delete for good" }).click();
   const agreed = /Somebody said yes today at .* to deleting 2 accounts for good\./;
   await expect(here).toContainText(agreed);

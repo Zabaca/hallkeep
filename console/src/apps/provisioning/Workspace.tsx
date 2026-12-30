@@ -36,7 +36,9 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
     return (
       <>
         <p>
-          {say.said(own, app, deletes)} {say.unlessOwner} {role === "owner" && say.forOwner}
+          {say.said(own, app, deletes)}{" "}
+          {is.waiting_for_owner > 0 ? say.ownersStill(is.waiting_for_owner) : say.unlessOwner}{" "}
+          {role === "owner" && say.forOwner}
         </p>
         <ActionButton
           label={say.back}
@@ -57,7 +59,12 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
           lost={[
             ...(is.closed_when_said > 0 ? [say.waiting(is.closed_when_said, deletes)] : []),
             say.from(app, own, deletes),
-            ...(role === "owner" ? [] : [say.ownersStay]),
+            ...(role === "owner"
+              ? []
+              : [
+                  ...(is.waiting_for_owner > 0 ? [say.ownersWait(is.waiting_for_owner)] : []),
+                  say.ownersStay,
+                ]),
           ]}
           isLoss={false}
           note={say.look(app)}

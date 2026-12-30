@@ -11,12 +11,12 @@ import { words } from "./Questions.words.ts";
 /** So many are named in the dialog. */
 const NAMED = 10;
 
-const nameOf = ({ person, address, step }: Line): string => {
-  const { whose, nobody } = words.deletions;
+const nameOf = ({ person, address, step, said_not_theirs }: Line): string => {
+  const { whose, nobody, saidNotTheirs } = words.deletions;
   const account = step?.account;
-  return person === null
-    ? whose(account?.name ?? nobody, account?.user_name ?? null)
-    : whose(person.name, address);
+  if (person === null) return whose(account?.name ?? nobody, account?.user_name ?? null);
+  const name = whose(person.name, address);
+  return said_not_theirs ? saidNotTheirs(name) : name;
 };
 
 /** What a preview would delete: the names, and a yes of its own, which counts after the one to the rest. */

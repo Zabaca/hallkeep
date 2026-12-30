@@ -5,6 +5,7 @@ import {
   isAsked,
   kindsIn,
   type Preview,
+  takesYes,
   troublesIn,
   yesTo,
 } from "./looked.ts";
@@ -95,4 +96,9 @@ test("what the app refused is counted by its reason, and is nobody's question", 
     ["Away.", 2],
     ["Full.", 1],
   ]);
+});
+
+test("a line says that a yes takes something back only where a yes is asked for", () => {
+  const all = Object.keys(none) as (keyof typeof none)[];
+  expect(all.filter(takesYes)).toEqual(["asks", "delete", "make", "match", "change", "turn_off"]);
 });
