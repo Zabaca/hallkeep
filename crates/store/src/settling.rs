@@ -482,7 +482,7 @@ impl Tx<InOrganization> {
         let owner = OrganizationId::from_uuid(self.organization());
         // What happens after this is counted, so it is read first.
         let row = sqlx::query(
-            "SELECT wanted, account_id, known_as, other_id, unsure_since,
+            "SELECT wanted, account_id, known_as, other_id, unsure_since, only_off,
                 waits::text, clock_timestamp() AS read_at
             FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
         )
@@ -553,6 +553,7 @@ impl Tx<InOrganization> {
             shown,
             unsure_since: row.try_get("unsure_since")?,
             waits: row.try_get("waits")?,
+            only_off: row.try_get("only_off")?,
             wanted: row.try_get("wanted")?,
             read_at: row.try_get("read_at")?,
         };
@@ -621,7 +622,7 @@ impl Tx<InOrganization> {
         sqlx::query(
             "UPDATE app_accounts k SET
                 seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
-                seen_at = now(), waits = n.waits,
+                seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END
             FROM (SELECT membership_id, CASE

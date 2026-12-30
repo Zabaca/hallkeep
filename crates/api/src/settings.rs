@@ -207,8 +207,10 @@ fn one(change: &Change) -> (String, Option<String>) {
         }
         "provisioning.closes" => {
             let now = match to {
-                "1" => "1 account that waits for that is closed by it.".to_owned(),
-                many => format!("Up to {many} accounts that wait for that are closed by it."),
+                "1" => "1 account that waits for that is turned off or deleted by it.".to_owned(),
+                many => format!(
+                    "Up to {many} accounts that wait for that are turned off or deleted by it."
+                ),
             };
             return (now, None);
         }
@@ -610,13 +612,13 @@ mod tests {
                 "closes",
                 "0",
                 "3",
-                "Up to 3 accounts that wait for that are closed by it.",
+                "Up to 3 accounts that wait for that are turned off or deleted by it.",
             ),
             (
                 "closes",
                 "0",
                 "1",
-                "1 account that waits for that is closed by it.",
+                "1 account that waits for that is turned off or deleted by it.",
             ),
             (
                 "token",

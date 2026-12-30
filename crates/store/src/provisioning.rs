@@ -50,9 +50,9 @@ macro_rules! step_of {
     };
 }
 
-/// Whether somebody waits for nothing but that it cannot be told whether their account is still used. Also one whom the app
-/// did not turn off when somebody had said yes: it is told to again. How `Waits` of the crate `scim` is written, and the same
-/// as `was_only_whether_used` of the program, which reads it.
+/// Whether somebody waits for nothing but that it cannot be told whether their account is still used. How `Waits` of the crate
+/// `scim` is written, and the same as `was_only_whether_used` of the program, which reads it. Where the app did not turn it off
+/// when somebody had said yes to that (`only_off`), a person is asked about deleting it once the rest is said.
 macro_rules! waits_only_for_whose {
     () => {
         concat!(
@@ -533,7 +533,7 @@ impl Tx<InOrganization> {
                     count(*) FILTER (WHERE waits ? 'agreed') AS being_done,
                     count(*) FILTER (WHERE ",
             waits_only_for_whose!(),
-            ") AS only_that
+            " AND NOT only_off) AS only_that
                 FROM app_accounts WHERE organization_id = $1 AND app_id = $2) k
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",

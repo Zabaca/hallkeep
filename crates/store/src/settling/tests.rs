@@ -1540,6 +1540,36 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
     assert!(!setup.is_said_whose().await);
 }
 
+/// Refusal R40. That somebody has said yes to turning an account off, and to no more, outlasts that yes until its person has
+/// the app again.
+#[tokio::test]
+async fn a_yes_to_no_more_is_over_when_they_have_the_app_again() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    let kim = setup.a().shared.membership;
+    let is = async |set: &str| {
+        let sql = format!("UPDATE app_accounts SET {set} WHERE membership_id = '{kim}'");
+        setup.fixture.database.run(sql).await;
+        let member = setup.read(kim).await;
+        let all = setup
+            .store()
+            .who_is_to_read(setup.a().organization, setup.a().app);
+        let all = all.await.unwrap();
+        let listed = all.iter().find(|one| one.known.member == kim).unwrap();
+        assert_eq!(member.only_off, listed.only_off);
+        member.only_off
+    };
+    let agreed = r#"waits = '{ "agreed": { "step": { "close": { "how": "deactivate" } }, "until": 1 } }', waits_since = now()"#;
+    assert!(!is("wanted = wanted").await);
+    assert!(is(agreed).await);
+    assert!(is("waits = NULL, waits_since = NULL").await);
+    // They have the app all the while, so whatever is done next is done for somebody who has it.
+    is("wanted = wanted + 1").await;
+    setup.begin().await;
+    setup.settle_all().await;
+    assert!(!is("wanted = wanted").await);
+}
+
 /// Refusal R40. Whoever says that the workspace is the organization's alone has read how many accounts are closed by that, and
 /// it is said of no other number. Only those who wait for nothing else are looked at again. When it is taken back, or the token
 /// is another one, that is in the log, and no yes from before counts.
@@ -1599,6 +1629,23 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
         );
         setup.fixture.database.run(is).await;
         assert_eq!(read().await.closed_when_said, closed, "{should}");
+    }
+    // Whoever has said yes to turning it off has said no more, whatever became of that since. It is over with the next yes, or
+    // once they have the app again.
+    let only_off = "SELECT only_off FROM app_accounts";
+    let agreed = |step: &Value| json!({ "agreed": { "step": step, "until": 4_000_000_000_u64 } });
+    let no = json!({ "refused": { "why": "The app says no.", "step": only_that } });
+    let delete = closes("delete", "external_id", true, json!([]));
+    for (next, is_only_off, closed) in [
+        (agreed(&only_that), "true", 0),
+        (no.clone(), "true", 0),
+        (json!({ "step": only_that }), "true", 0),
+        (agreed(&delete), "false", 0),
+        (no, "false", 1),
+    ] {
+        waits(kim.membership, next.clone()).await;
+        assert_eq!(setup.value(only_off).await, is_only_off, "{next}");
+        assert_eq!(read().await.closed_when_said, closed, "{next}");
     }
     let by_address = closes("deactivate", "address", true, json!([]));
     waits(robin.membership, json!({ "step": by_address })).await;

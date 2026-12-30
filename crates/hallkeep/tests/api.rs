@@ -5654,7 +5654,7 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
     assert!(
         waits
             .text
-            .contains("1 account that waits for that is closed by it."),
+            .contains("1 account that waits for that is turned off or deleted by it."),
         "{}",
         waits.text
     );

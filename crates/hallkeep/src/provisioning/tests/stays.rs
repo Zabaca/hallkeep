@@ -1493,6 +1493,98 @@ async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspac
     }
 }
 
+/// Refusal R40. Somebody has said yes to turning an account off, and the app refuses that, or is away for a day, or somebody
+/// turns the account on again there. Whenever it is said that the workspace is the organization's alone, that is no yes to
+/// deleting this one: a person is asked about that, and only their yes does it.
+#[tokio::test]
+async fn a_yes_to_turning_off_deletes_nothing_when_the_app_did_not_do_it() {
+    let refused = async |peer: &StandIn, world: &World, _: &str| {
+        let refuses = Way::new(peer, async |_, method| {
+            (!matches!(method, Method::Get { .. })).then(|| says(400).unwrap())
+        });
+        world.hours(&refuses).await;
+    };
+    let away = async |peer: &StandIn, world: &World, _: &str| {
+        let away = Way::new(peer, async |_, _| says(503));
+        world.looks().await;
+        world.does_kind(&away, "find_accounts").await;
+        world.later().await;
+        world
+            .run("UPDATE jobs SET created_at = now() - interval '25 hours'")
+            .await;
+        world.does_kind(&away, "close_account").await;
+        world.later().await;
+    };
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        for is_said_first in [false, true] {
+            for what in ["refused", "away", "changed", "on again"] {
+                let which = format!("{:?} {is_said_first} {what}", quirks.external_ids);
+                let (peer, world, id) = all_have_one(quirks, Closes::Delete).await;
+                world.said_whose(false).await;
+                world.kim_leaves(false).await;
+                world.hours(&peer).await;
+                let asked = world.asked().await;
+                world.yes_to(&[&asked[0]]).await.unwrap();
+                let app = world.app();
+                // It counts nobody whose account is not deleted by it.
+                let is_own = async || {
+                    let said = world
+                        .store()
+                        .say_whose_workspace(&world.by, &app, None, Some(0));
+                    said.await.unwrap();
+                };
+                if is_said_first {
+                    is_own().await;
+                }
+                match what {
+                    "refused" => refused(&peer, &world, &id).await,
+                    "away" => away(&peer, &world, &id).await,
+                    // Then it is another question than the one that somebody had said yes to.
+                    "changed" => {
+                        refused(&peer, &world, &id).await;
+                        peer.alter(&id, json!({ "displayName": "Kim of the office" }))
+                            .await;
+                        world.is_a_day_later().await;
+                        world.is_night(&peer).await;
+                    }
+                    _ => {
+                        world.hours(&peer).await;
+                        assert!(!is_open(&peer, &id).await, "{which}");
+                        peer.alter(&id, json!({ "active": true })).await;
+                    }
+                }
+                assert!(is_open(&peer, &id).await, "{which}");
+                if !is_said_first {
+                    is_own().await;
+                }
+                // Nor does a preview say that it is deleted by itself.
+                let shown = world.reads(&peer).await;
+                let lines = world.lines(shown).await;
+                let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+                assert!(kinds.contains(&Kind::Delete), "{which} {kinds:?}");
+                assert!(!kinds.contains(&Kind::DeleteAtOnce), "{which}");
+                for _ in 0..2 {
+                    world.wants().await;
+                    world.hours(&peer).await;
+                    world.is_a_day_later().await;
+                    world.is_night(&peer).await;
+                }
+                let is_there = async || {
+                    let all = peer.all().await;
+                    all.iter().any(|one| one["id"] == id.as_str())
+                };
+                assert!(is_there().await, "{which}");
+                let asked = world.asked().await;
+                assert_eq!(asked.len(), 1, "{which}");
+                assert_eq!(asked[0].answer, Some(YesTo::Delete), "{which}");
+                world.yes_to(&[&asked[0]]).await.unwrap();
+                world.hours(&peer).await;
+                assert!(!is_there().await, "{which}");
+            }
+        }
+    }
+}
+
 /// Refusal R40. Somebody has said yes to turning an account off, and before that is done it is said that the workspace is the
 /// organization's alone, in an app that deletes. The yes is carried out, and what was agreed to is all that is done.
 #[tokio::test]
