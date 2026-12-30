@@ -196,7 +196,7 @@ impl Said {
         (
             Self::AccountTakenOff,
             "account-taken-off",
-            "The account signs you in no more. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
+            "The account signs you in no more. You are signed out of Hallkeep everywhere else, and your sign-ins to the apps of its organization are over, also here. An app may keep you signed in until you sign out in it too.",
         ),
         (
             Self::SecondStepSet,

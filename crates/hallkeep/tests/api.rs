@@ -3777,6 +3777,26 @@ async fn an_outside_login_opens_nothing_of_other_organizations() {
     assert_eq!(said("org-b").await, said("org-c").await);
 }
 
+/// How many an outside login let in is for whoever may ask for that, and not for whoever only reads what waits.
+#[tokio::test]
+async fn a_reader_of_a_removal_is_not_told_how_many_came_by_the_login() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let off = "UPDATE outside_logins SET disabled_at = now()";
+    api.fixture.database.run(off).await;
+    let asker = api.key(a.organization, Role::Admin).await.1;
+    let login = format!("{HERE}/outside-logins/{}", a.outside.id);
+    let asked = api.delete(&login, &asker).await;
+    let asked = asked.json()["approval"]["id"].as_str().unwrap().to_owned();
+    let asked = format!("{HERE}/approvals/{asked}");
+    let admin = api.console(a.admin.person).await;
+    let said = api.get(&asked, &admin).await.good();
+    assert!(said.to_string().contains("connected to it"), "{said}");
+    let auditor = api.key(a.organization, Role::Auditor).await.1;
+    let said = api.get(&asked, &auditor).await.good();
+    assert!(!said.to_string().contains("connected to it"), "{said}");
+}
+
 /// Where the organization of side A is.
 const HERE: &str = "/api/v1/organizations/org-a";
 
