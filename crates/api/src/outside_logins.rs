@@ -1655,7 +1655,7 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
                 "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. Nothing was done.",
-                "An owner sets up a passkey, or a second step beside their password, whichever the sign-in rules want, on their own page at /ways-in, and then does this themselves, signed in. A certificate can also go once an owner has signed in, or tried the login, by one that stays. When none can do that, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner does it.",
+                "An owner who signs in by something of their own adds what is missing, a passkey or a second step beside their password, on their own page at /ways-in, and then does this themselves, signed in. One who comes by an outside login alone can add nothing there: whoever runs Hallkeep makes them a link with \"hallkeep recover-owner\", and they do this once they have a way in of their own. A certificate can also go once somebody has come in by one that stays, or an owner has tried the login with it. When their server just uses another one now, that has to be after the one that goes last signed.",
             ),
             OutsideLoginFailure::VersionWanted => crate::route::no_version(),
             OutsideLoginFailure::NameOfAnother => Fault::new(

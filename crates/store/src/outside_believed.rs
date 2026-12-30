@@ -231,3 +231,20 @@ async fn a_yes_is_for_the_list_that_was_shown() {
     assert!(!tried.is().await.on);
     assert_eq!(says_yes(&now_is.seen).await, Ok(true));
 }
+
+/// Refusal R69: an owner who is disabled says nothing any more, so what they tried shows an agent's owner nothing.
+#[tokio::test]
+async fn the_try_of_an_owner_who_is_disabled_counts_no_more() {
+    let tried = start().await;
+    let (fixture, a) = (&tried.fixture, &tried.fixture.a);
+    let admin = inside(&fixture.store, a, &a.admin).await;
+    let owner = inside(&fixture.store, a, &a.member).await;
+    let (with_key, _) = key_by(&fixture.store, &admin, "watcher", [5; 32]).await;
+    tries(&tried, &owner, 1).await;
+    waits(turns_on(&tried, &with_key, &[2]).await);
+    let person = a.member.person.as_uuid();
+    let disabled = format!("UPDATE people SET disabled_at = now() WHERE id = '{person}'");
+    fixture.database.run(disabled).await;
+    let asks = turns_on(&tried, &with_key, &[2]).await;
+    assert_eq!(asks, failed(OutsideLoginFailure::TriedByAnother));
+}

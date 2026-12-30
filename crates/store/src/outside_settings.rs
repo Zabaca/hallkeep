@@ -9,8 +9,8 @@ use hallkeep_core::{
     NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginNoted, OutsideLoginSettings,
     OutsideLoginToTry, OutsideLogins, Permission, Role, SamlHistory, SealedOutsideSecret,
-    TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside, WAITING_OF_A_PERSON, WhoCameBy,
-    WhoSet, takes_a_certificate, takes_a_known_key,
+    TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside, WAITING_OF_A_PERSON,
+    WhoCameBy, WhoSet, takes_a_certificate, takes_a_known_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -476,7 +476,9 @@ impl Tx<InOrganization> {
         }
         if is.on
             && takes_a_certificate(&changes)
-            && !self.goes_on_signing(&is, had.as_deref()).await?
+            && !self
+                .goes_on_signing(&is, had.as_deref(), change.saml.taken_because)
+                .await?
         {
             self.leaves_an_owner_without(by, login, OffsetDateTime::now_utc())
                 .await?;
@@ -495,40 +497,61 @@ impl Tx<InOrganization> {
         Ok((self, is))
     }
 
-    /// Whether a certificate that stays, or another one with its key, is known to be the server's: somebody came in by
-    /// it, or an owner tried it. An admin's own try shows nothing, since they may have put it there themselves.
+    /// Whether a certificate that stays, or another one with its key, is known to be the server's (see [`Self::signs`]).
+    /// When the server has another one now, it has to have signed after each one that goes, or that is not so. When
+    /// somebody else may have the key, they could sign with it once more to keep it here, so then it is not asked.
     async fn goes_on_signing(
         &mut self,
         is: &OutsideLoginSettings,
         had: Option<&[TheirCertificate]>,
+        because: Option<TakenBecause>,
     ) -> Result<bool> {
-        let stay = is
-            .kind
-            .saml()
-            .map_or(&[][..], |server| &server.certificates);
-        for one in had.unwrap_or_default() {
-            if one.last_signed_at.is_none() || !stay.iter().any(|stays| stays.key == one.key) {
-                continue;
-            }
-            match &one.last_tried_by {
-                Some(tried_by) if !self.is_owner(tried_by.id).await? => {}
-                _ => return Ok(true),
+        let server = is.kind.saml();
+        let stay = server.map_or(&[][..], |server| &server.certificates);
+        let (stays, goes): (Vec<_>, Vec<_>) = had
+            .unwrap_or_default()
+            .iter()
+            .partition(|one| stay.iter().any(|stays| stays.key == one.key));
+        let last = goes.iter().filter_map(|one| one.last_signed_at).max();
+        let last = last.filter(|_| because != Some(TakenBecause::KeyMayBeKnown));
+        for one in stays {
+            if one.last_signed_at > last && self.signs(one).await? {
+                return Ok(true);
             }
         }
         Ok(false)
     }
 
-    /// Whether this person is an owner here now.
+    /// Whether this one is known to be the server's: somebody came in by it, or an owner tried it. An admin's own try
+    /// shows nothing, since they may have put it there themselves.
+    async fn signs(&mut self, one: &TheirCertificate) -> Result<bool> {
+        Ok(match &one.last_tried_by {
+            Some(tried_by) => self.is_owner(tried_by.id).await?,
+            None => one.last_signed_at.is_some(),
+        })
+    }
+
+    /// Whether somebody who is connected to this login is let in by it, as far as anybody can know here.
+    pub(crate) async fn lets_them_in(&mut self, login: OutsideLoginId) -> Result<bool> {
+        let is = self.outside_login(login).await?;
+        let Some(server) = is.kind.saml() else {
+            return Ok(true);
+        };
+        for one in &server.certificates {
+            if self.signs(one).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether this person is an owner here now, and not disabled.
     pub(crate) async fn is_owner(&mut self, member: MembershipId) -> Result<bool> {
-        let is_owner = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM membership_roles h
-                JOIN memberships m ON m.organization_id = h.organization_id AND m.id = h.membership_id
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = $1 AND h.membership_id = $2 AND m.ended_at IS NULL AND r.key = 'owner')",
-        )
-        .bind(self.organization())
-        .bind(member.as_uuid());
-        Ok(is_owner.fetch_one(self.connection()).await?)
+        let Some(whom) = self.member(member).await? else {
+            return Ok(false);
+        };
+        let owners = self.owners(None).await?;
+        Ok(owners.contains(&whom.person))
     }
 
     /// Whether somebody comes in by it once it is on, or goes on who was let in by it.
@@ -822,7 +845,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let change = OutsideLoginChange {
         saml: TheirSamlChange {
             certificates: Some(Vec::new()),
-            taken_because: Some(hallkeep_core::TakenBecause::KeyMayBeKnown),
+            taken_because: Some(TakenBecause::KeyMayBeKnown),
             ..TheirSamlChange::default()
         },
         ..OutsideLoginChange::default()

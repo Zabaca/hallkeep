@@ -382,9 +382,12 @@ impl Tx<InOrganization> {
         let mut loses = false;
         for owner in self.owners(None).await? {
             let logins = self.comes_by(owner).await?;
-            // The rules take it still where another one is on.
-            if logins.iter().any(|one| *one != login.as_uuid()) {
-                return Ok(());
+            // The rules take it still where another one is on. One by SAML is no way in before a certificate of it is
+            // known to be the server's.
+            for one in logins.iter().filter(|one| **one != login.as_uuid()) {
+                if self.lets_them_in(OutsideLoginId::from_uuid(*one)).await? {
+                    return Ok(());
+                }
             }
             loses |= logins.contains(&login.as_uuid());
         }

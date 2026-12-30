@@ -372,6 +372,18 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
     assert_eq!(words().await, " ");
 }
 
+/// The login is on, and the owner has been here for long and comes in by outside logins alone.
+fn by_logins_alone(tried: &Tried) -> String {
+    format!(
+        "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{}';
+        UPDATE memberships SET created_at = now() - interval '30 days';
+        UPDATE organizations SET rules = '{{\"methods\": [\"outside_login\", \"passkey\"]}}';
+        DELETE FROM passkeys WHERE person_id = '{1}'; DELETE FROM passwords WHERE person_id = '{1}'",
+        tried.login,
+        tried.fixture.a.member.person.as_uuid()
+    )
+}
+
 /// Refusal R69: where the owners come in by it alone, none of its certificates goes unless one stays by which somebody
 /// came in, or which an owner tried. An admin can have put the other one there, and tried it, themselves.
 #[tokio::test]
@@ -380,13 +392,7 @@ async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
     let (store, a) = (&tried.fixture.store, &tried.fixture.a);
     let (database, id) = (&tried.fixture.database, tried.login);
     tried.make_owner(a, &a.member).await;
-    let alone = format!(
-            "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{id}';
-            UPDATE memberships SET created_at = now() - interval '30 days';
-            UPDATE organizations SET rules = '{{\"methods\": [\"outside_login\", \"passkey\"]}}';
-            DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
-            a.member.person.as_uuid()
-        );
+    let alone = by_logins_alone(&tried);
     for because in TakenBecause::ALL {
         tried.set(Is::Connected).await;
         database.run(alone.clone()).await;
@@ -460,4 +466,65 @@ async fn certificates_of_one_that_is_on_change_only_as_they_were_read() {
     assert_eq!(of(&tried.is().await.kind), [1, 2, 3]);
     tried.set(Is::Off).await;
     assert_eq!(does(None).await.unwrap(), [1]);
+}
+
+/// Refusal R69: another login that is on is a way in for the owners only once a certificate of it is known to be the
+/// server's. Otherwise two steps would do what one may not.
+#[tokio::test]
+async fn a_login_whose_certificates_never_signed_is_no_other_way_in() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    tried.make_owner(a, &a.member).await;
+    let other = "SELECT id FROM outside_logins WHERE NOT by_saml AND organization_id";
+    let other = database.value(format!("{other} = '{}'", a.organization));
+    let other: uuid::Uuid = other.await.parse().unwrap();
+    let both = format!(
+        "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{other}';
+        INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+        VALUES (gen_random_uuid(), '{}', '{}', '{other}', 'https://other.example.com', 'b', now())",
+        a.organization,
+        a.member.person.as_uuid()
+    );
+    let other = OutsideLoginId::from_uuid(other);
+    let admin = inside(store, a, &a.admin).await;
+    let turns_off = async || {
+        let off = store.turn_off_outside_login(&admin, other, &[], now());
+        off.await.map(|is| is.on)
+    };
+
+    // The server's own certificate goes, and the owner has the other login.
+    tried.set(Is::Connected).await;
+    database
+        .run([both.clone(), by_logins_alone(&tried)].join(";"))
+        .await;
+    let second = What::Certificates(&[2], Some(TakenBecause::Replaced));
+    assert_eq!(tried.does(&admin, &second).await.unwrap(), [2]);
+    let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
+    assert_eq!(turns_off().await, no_owner);
+    // Somebody came in by the one that stayed.
+    let signs = "UPDATE outside_certificates SET last_signed_at = now()";
+    database.run(signs.to_owned()).await;
+    assert_eq!(turns_off().await, Ok(false));
+}
+
+/// Refusal R69: one that signed long ago shows nothing where the server signed with the other one since. Somebody else
+/// who has a key could sign with it to keep it here, so for that reason it is not asked.
+#[tokio::test]
+async fn one_that_signed_before_the_one_that_goes_is_not_the_servers_new_one() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    tried.make_owner(a, &a.member).await;
+    tried.set(Is::Connected).await;
+    let long_ago = "UPDATE outside_certificates SET last_signed_at = now() - interval '300 days'
+        WHERE certificate = '\\x02'";
+    let ready = [&by_logins_alone(&tried), long_ago].join(";");
+    database.run(ready).await;
+    let admin = inside(store, a, &a.admin).await;
+    let goes = |because| What::Certificates(&[2], Some(because));
+    let replaced = tried.does(&admin, &goes(TakenBecause::Replaced)).await;
+    assert_eq!(replaced, failed(OutsideLoginFailure::NoOwnerLeft));
+    let known = goes(TakenBecause::KeyMayBeKnown);
+    assert_eq!(tried.does(&admin, &known).await.unwrap(), [2]);
 }
