@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs a program with at most 4 GiB of memory, on Linux. scripts/mutants has cargo start every test by this one: a line
+# that is changed there can take the end from a loop that keeps what it reads, and fill the machine within seconds.
+# The compiler has no such limit, since it needs more than that for the crate `store`.
+set -euo pipefail
+ulimit -d $((4 * 1024 * 1024))
+exec "$@"
