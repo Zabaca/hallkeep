@@ -6,6 +6,8 @@ export const words = {
   otherWords: "new invite invitation colleague user create",
   invitation: "Invitation",
   leaving: "Leaving",
+  severalLeaving: "Several are leaving",
+  severalWords: "offboard end memberships remove many leave",
   notCome: "Who has not come yet",
   isLeaving: (name: string) => `${name} is leaving`,
   told: {

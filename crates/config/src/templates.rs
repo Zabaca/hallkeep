@@ -609,6 +609,11 @@ impl Oidc {
         let ready = self.hallkeep == "ready";
         (!ready).then(|| self.why.as_deref().unwrap_or_default())
     }
+
+    /// Whether the app does without PKCE, since it cannot use it.
+    pub fn is_without_pkce(&self) -> bool {
+        !self.add.pkce_required
+    }
 }
 
 impl<'a> Filled<'a> {

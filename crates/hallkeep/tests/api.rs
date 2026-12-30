@@ -197,6 +197,13 @@ impl DrawsPreview for Draws {
 }
 
 /// What a request is made of.
+fn asked_of(path: &str, body: Value) -> Asked {
+    Asked {
+        path: path.to_owned(),
+        body: Some(body),
+    }
+}
+
 #[derive(Clone, Default)]
 struct Asked {
     path: String,
@@ -385,17 +392,28 @@ impl Api {
             if route.method == Method::GET && route.id != "whoami" {
                 let asked = asked(&route, &ids, &ids["organization"]);
                 let mut said = self.ask(&Method::GET, &asked, by).await.good();
-                // Reading is a use of the key, and is written down again after five minutes.
-                let items = said.get_mut("items").and_then(Value::as_array_mut);
-                for key in items.into_iter().flatten() {
-                    if let Some(used) = key.get_mut("last_used_at") {
-                        *used = Value::Null;
-                    }
-                }
+                forget_last_used(&mut said);
                 all.push(said);
             }
         }
         all
+    }
+}
+
+/// Reading is a use of the key, which is written down again after five minutes: in a list, and where one key is read.
+fn forget_last_used(said: &mut Value) {
+    match said {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if name == "last_used_at" {
+                    *value = Value::Null;
+                } else {
+                    forget_last_used(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(forget_last_used),
+        _ => {}
     }
 }
 
@@ -431,6 +449,10 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
         for one in people.into_iter().flatten() {
             if let Some(person) = one.get_mut("person") {
                 *person = json!(ids["person"]);
+            }
+            // Or the list is of the ids of those who are ended.
+            if one.is_string() && route.id != "write_to_not_come" {
+                *one = json!(ids["person"]);
             }
         }
         // Taken by the fixture itself.
@@ -679,7 +701,7 @@ async fn no_route_reaches_another_organization() {
         }
     }
     let others: usize = PARTS.iter().map(|part| part.held).sum();
-    assert_eq!(held, 2 * (16 + others));
+    assert_eq!(held, 2 * (18 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -955,12 +977,19 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
         .filter(|route| route.for_customer().is_none())
         .collect();
     // Their own place goes last, and the session with it.
-    good.sort_by_key(|route| (route.id == "end_membership", route.method == Method::DELETE));
+    good.sort_by_key(|route| {
+        let their_own = route.id == "end_membership";
+        let others = route.id == "end_memberships";
+        (their_own, others, route.method == Method::DELETE)
+    });
     let mut ended = BTreeSet::new();
     for route in good {
-        let said = api
-            .ask(&route.method, &asked(&route, &ids, "org-a"), &ours)
-            .await;
+        let mut right = asked(&route, &ids, "org-a");
+        // Somebody else, or the session would end before the last.
+        if let ("end_memberships", Some(body)) = (route.id, &mut right.body) {
+            body["people"] = json!([a.member.membership.to_string()]);
+        }
+        let said = api.ask(&route.method, &right, &ours).await;
         if said.status >= 400 {
             ended.insert(said.problem());
         }
@@ -1559,7 +1588,7 @@ async fn the_description_is_true() {
     routes.sort_by_key(|route| {
         let first = ["remove_access", "remove_group_member", "remove_group"];
         let of_parts = PARTS.iter().flat_map(|part| part.last.iter().copied());
-        let holds = ["remove_app", "end_membership"];
+        let holds = ["remove_app", "end_memberships", "end_membership"];
         let mut last = first.into_iter().chain(of_parts).chain(holds);
         last.position(|id| id == route.id).map_or(0, |at| at + 1)
     });
@@ -1610,8 +1639,12 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // Another than the one whom the route for one ends after it.
+        if let ("end_memberships", Some(body)) = (route.id, &mut right.body) {
+            body["people"] = json!([a.shared.membership.to_string()]);
+        }
         // The example's day comes, and a date has to be still to come.
-        if let ("set_leave_date", Some(body)) = (route.id, &mut right.body) {
+        if let ("set_leave_date" | "set_leave_dates", Some(body)) = (route.id, &mut right.body) {
             let at = OffsetDateTime::now_utc() + Duration::days(30);
             body["at"] = at.format(&Rfc3339).unwrap().into();
         }
@@ -1660,6 +1693,7 @@ async fn the_description_is_true() {
             | "let_app_make_customers"
             | "write_to_not_come"
             | "set_leave_date"
+            | "set_leave_dates"
             | "take_back_leave_date"
             | "turn_off_outside_login"
             | "say_whose_workspace"
@@ -4896,6 +4930,76 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     let (_, owner) = api.key(a.organization, Role::Owner).await;
     assert_eq!(api.delete(&admin, &agent).await.problem(), "role_above_own");
     assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
+}
+
+/// All of a list or none of it, and each that is refused is named at its place.
+#[tokio::test]
+async fn several_leave_at_once_or_none_does() {
+    use hallkeep_core::MembershipId;
+
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (departures, leaving) = (format!("{HERE}/departures"), format!("{HERE}/leaving"));
+    let [admin, member, shared] =
+        [a.admin.membership, a.member.membership, a.shared.membership].map(|one| one.to_string());
+    let nobody = MembershipId::new().to_string();
+
+    let none = api.post(&departures, json!({ "people": [] }), &agent).await;
+    assert_eq!(none.problem(), "request_wrong");
+    let many: Vec<_> = (0..51).map(|_| MembershipId::new().to_string()).collect();
+    let many = api
+        .post(&departures, json!({ "people": many }), &agent)
+        .await;
+    assert_eq!(many.problem(), "request_wrong");
+    let one = json!({ "people": [member] });
+    let refused = api.post(&departures, one, &auditor).await;
+    assert_eq!(refused.problem(), "not_permitted");
+
+    // Who is not here is not found, and nobody of the others ends.
+    let people = json!({ "people": [member, nobody] });
+    let refused = api.post(&departures, people, &agent).await;
+    assert_eq!(refused.problem(), "person_not_found");
+    assert_eq!(refused.json()["faults"][0]["field"], "people[1]");
+    api.make_owner(a, &a.admin.membership).await;
+    let people = json!({ "people": [member, admin] });
+    let refused = api.post(&departures, people.clone(), &agent).await;
+    assert_eq!(refused.problem(), "some_refused");
+    let fault = &refused.json()["faults"][0];
+    assert_eq!(
+        (&fault["field"], &fault["code"]),
+        (&json!("people[1]"), &json!("role_above_own"))
+    );
+    let here = api.get(&format!("{HERE}/people/{member}"), &agent).await;
+    assert_eq!(here.good()["ended_at"], Value::Null);
+
+    // A date for a list is the same.
+    let in_a_week = (OffsetDateTime::now_utc() + Duration::days(7))
+        .format(&Rfc3339)
+        .unwrap();
+    let dated = json!({ "people": [member, nobody], "at": in_a_week });
+    let person = api.console(a.admin.person).await;
+    let dated = asked_of(&leaving, dated);
+    let refused = api.ask(&Method::PUT, &dated, &person).await;
+    assert_eq!(refused.problem(), "person_not_found");
+    let dated = json!({ "people": [member, shared], "at": in_a_week });
+    let dated = asked_of(&leaving, dated);
+    let set = api.ask(&Method::PUT, &dated, &person).await.good();
+    let of: Vec<_> = set["items"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        (&of[0]["person"]["id"], &of[1]["person"]["id"]),
+        (&json!(member), &json!(shared))
+    );
+    assert_eq!(of[0]["date"]["held"], false);
+
+    let people = json!({ "people": [member, shared] });
+    let left = api.post(&departures, people, &agent).await.good();
+    let of: Vec<_> = left["departures"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        (&of[0]["person"]["id"], &of[1]["person"]["id"]),
+        (&json!(member), &json!(shared))
+    );
 }
 
 /// Whoever may read the log reads the report. What would end is for those who can end it.
