@@ -35,6 +35,17 @@ export default function Home() {
 
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
+type Outside = Answer<"get", "/outside-logins">;
+/** Those by which people come in, and whose last certificate ends soon. When that is, the API says. */
+const endingOf = ({ logins }: Outside) =>
+  logins.flatMap(({ id, title, enabled, notes, saml }) => {
+    const ends = saml?.certificates
+      .map((one) => one.ends_at)
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    const isSoon = enabled && notes.some((note) => note.code === "certificate_ends");
+    return isSoon && ends !== undefined ? [{ id, title, ends }] : [];
+  });
+
 type NotCome = Answer<"get", "/not-come/counts">;
 const useNotCome = () => useRead("/not-come/counts", {});
 
@@ -44,6 +55,7 @@ const WhoeverAnswers = () => (
     agents={useWaiting()}
     dates={useRead("/leaving", {})}
     saml={useRead("/saml", {})}
+    outside={useRead("/outside-logins", {})}
     notCome={useNotCome()}
   />
 );
@@ -63,12 +75,14 @@ const Shown = ({
   agents,
   dates,
   saml,
+  outside,
   notCome,
 }: {
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
   dates?: Dates;
   saml?: Read<Login>;
+  outside?: Read<Outside>;
   notCome?: Read<NotCome>;
 }) => {
   const organization = useOrganization();
@@ -93,8 +107,8 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = [load, asked?.load, agents?.load, dates?.load, saml?.load, notCome?.load].every(
-    (one) => one?.state !== "loading",
+  const settled = [asked, agents, dates, saml, outside, notCome, log].every(
+    (one) => one?.load.state !== "loading",
   );
   const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
@@ -103,11 +117,15 @@ const Shown = ({
     organization.may("manage_apps") && saml?.load.state === "ready"
       ? owedOf(saml.load.value)
       : undefined;
+  const ending =
+    organization.may("change_organization") && outside?.load.state === "ready"
+      ? endingOf(outside.load.value)
+      : [];
   const write = brought?.is_due === true && organization.may("start_recovery");
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
   const theirs = [trusted !== undefined, unverified, onePasskey, write];
-  const owed = list || !settled ? 0 : theirs.filter(Boolean).length;
+  const owed = list || !settled ? 0 : theirs.filter(Boolean).length + ending.length;
   return (
     <Page
       title={words.title}
@@ -132,6 +150,11 @@ const Shown = ({
       ) : settled ? (
         <>
           {trusted !== undefined && <Trusted of={trusted} organization={organization.name} />}
+          {ending.map(({ id, title, ends }) => (
+            <div key={id} className="home-owed">
+              <p>{words.theirCertificate(title, theDate(ends), Date.parse(ends) <= Date.now())}</p>
+            </div>
+          ))}
           {unverified && (
             <div className="home-owed stack-tight">
               <p>{words.unverified}</p>

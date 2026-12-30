@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId,
+    BegunOutside, BegunSignIn, BegunTry, CameFrom, MembershipId, OrganizationId, OutsideLoginId,
     OutsideLoginSettings, Storage,
 };
 
@@ -53,6 +53,8 @@ pub struct SamlCounts {
     pub until: OffsetDateTime,
     /// The certificate that signed it, by its fingerprint.
     pub certificate: [u8; 32],
+    /// Whose try it was. None for a sign-in.
+    pub tried_by: Option<MembershipId>,
 }
 
 impl fmt::Debug for SamlAnswer {
@@ -109,7 +111,8 @@ pub trait OutsideSaml: Storage {
     ) -> impl Future<Output = Result<Option<SamlReturned>, Self::Error>> + Send;
 
     /// Takes it out together with the request that waited, and writes the assertion down. **True for one who asks,
-    /// and for nobody after them,** nor for an assertion that counted at this login before.
+    /// and for nobody after them,** nor for an assertion that counted at this login before, nor for one signed by a
+    /// certificate that was taken away since it was read.
     fn take_saml_answer(
         &self,
         value: [u8; 32],

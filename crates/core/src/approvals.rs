@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Method, Named,
+    Holder, InUse, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Method, Named,
     OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted,
     Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
@@ -338,10 +338,11 @@ impl Event {
                 Some(Risk::ChangesSignInRules)
             }
             Self::OutsideLoginTurnedOn { .. } => Some(Risk::BelievesOthers),
-            // The other server may not know the new secret.
-            Self::OutsideLoginChanged { .. } => {
-                self.changes_login_in_use().then_some(Risk::StopsSignIn)
-            }
+            Self::OutsideLoginChanged { .. } => self.of_login_in_use().map(|does| match does {
+                InUse::BelievesAnother => Risk::BelievesOthers,
+                InUse::EndsWhatItProved => Risk::ChangesSignInRules,
+                InUse::MayStop { .. } => Risk::StopsSignIn,
+            }),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -472,6 +473,7 @@ impl Event {
             | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginUsed { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. }
@@ -550,7 +552,7 @@ impl Event {
             | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideAccountRemoved { .. } => true,
             Self::OutsideLoginRemoved { let_in, .. } => was_used(let_in.as_ref()),
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            Self::OutsideLoginChanged { .. } => self.of_login_in_use().is_some(),
             // An owner had everybody come through the outside login, and from then on nobody has to.
             Self::SignInRulesChanged { changes } => changes
                 .iter()
@@ -562,10 +564,14 @@ impl Event {
         }
     }
 
-    /// Whether an outside login by which people come in gets another secret.
-    fn changes_login_in_use(&self) -> bool {
-        matches!(self, Self::OutsideLoginChanged { changes, set_up, .. }
-            if set_up.on && changes.iter().any(|change| change.field != "title"))
+    /// What it does to an outside login by which people come in, or somebody is connected.
+    fn of_login_in_use(&self) -> Option<InUse> {
+        match self {
+            Self::OutsideLoginChanged {
+                changes, set_up, ..
+            } => InUse::of(changes, set_up),
+            _ => None,
+        }
     }
 
     /// Whether somebody may be able to open an app by it who could open none before.
@@ -813,7 +819,9 @@ impl Event {
             | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
             Self::OrganizationEnded { .. } | Self::OutsideLoginTurnedOn { .. } => true,
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            Self::OutsideLoginChanged { .. } => {
+                self.of_login_in_use().is_some_and(InUse::takes_an_owner)
+            }
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }
@@ -2113,6 +2121,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         let google = || Named {
             id: crate::OutsideLoginId::new(),
@@ -2122,6 +2132,17 @@ mod tests {
             login: google(),
             changes: vec![change(field, "", "given")],
             set_up: crate::OutsideLoginNoted { on, ..at_google() },
+        };
+        let taken_away = |because: &str| Event::OutsideLoginChanged {
+            login: google(),
+            changes: vec![
+                change("taken_because", "", because),
+                change("certificates", "A, B", "B"),
+            ],
+            set_up: crate::OutsideLoginNoted {
+                connected: true,
+                ..at_google()
+            },
         };
         assert!(in_use(true, "client_secret").always_waits());
         let ways = |from: &str| Event::SignInRulesChanged {
@@ -2262,6 +2283,17 @@ mod tests {
             ),
             (in_use(true, "title"), None, admin),
             (in_use(false, "client_secret"), None, admin),
+            (
+                in_use(true, "certificates"),
+                Some(Risk::BelievesOthers),
+                owner,
+            ),
+            (taken_away("replaced"), Some(Risk::StopsSignIn), admin),
+            (
+                taken_away("key_may_be_known"),
+                Some(Risk::ChangesSignInRules),
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
@@ -2825,6 +2857,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {

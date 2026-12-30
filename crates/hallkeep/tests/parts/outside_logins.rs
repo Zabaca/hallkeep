@@ -97,6 +97,10 @@ DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{ou
             r#"{ "login": { "id": "{id}", "name": "Google" }, "address": "robin@example.com" }"#,
         ),
         (
+            "outside_login_used",
+            r#"{ "login": { "id": "{id}", "name": "Northwind" }, "certificate": "AB:CD" }"#,
+        ),
+        (
             "outside_login_disconnected",
             r#"{ "login": { "id": "{id}", "name": "Google" } }"#,
         ),

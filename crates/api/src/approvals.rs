@@ -784,7 +784,9 @@ const PERHAPS_SO: [Code; 6] = [
 /// Whether what this was done to is found no more once it is done.
 fn is_over_when_gone(event: &Event) -> bool {
     match event {
-        Event::AppSecretMade { .. } | Event::ProxyKeyMade { .. } => false,
+        Event::AppSecretMade { .. }
+        | Event::ProxyKeyMade { .. }
+        | Event::OutsideLoginChanged { .. } => false,
         Event::AppOfferAnswered { .. } => true,
         event => event.takes_away(),
     }

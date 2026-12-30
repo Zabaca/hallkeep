@@ -195,6 +195,7 @@ fn theirs(certificate: &Certificate) -> Result<TheirCertificate, Refusal> {
         ends_at: certificate.ends()?,
         added_at: None,
         last_signed_at: None,
+        last_tried_by: None,
     })
 }
 
@@ -322,6 +323,7 @@ mod tests {
             certificates: Some(Vec::new()),
             address_in: Some(text("mail")),
             name_in: Some(None),
+            ..TheirSamlChange::default()
         };
         assert_eq!(setup.unfit_of_theirs(&sent), []);
         for sign_in in [
@@ -332,9 +334,9 @@ mod tests {
             let all = TheirSamlChange {
                 issuer: text("a b"),
                 sign_in: text(sign_in),
-                certificates: None,
                 address_in: Some(text("")),
                 name_in: Some(text("a\nb")),
+                ..TheirSamlChange::default()
             };
             let unfit = setup.unfit_of_theirs(&all);
             let fields: Vec<_> = unfit.iter().map(|one| one.field).collect();

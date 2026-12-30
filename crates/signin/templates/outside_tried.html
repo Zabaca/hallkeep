@@ -25,8 +25,9 @@
 {% else %}<p>Hallkeep knows somebody again by that id alone.</p>
 {% endif %}<h2>Which certificate signed it</h2>
 <dl><dt>This one</dt><dd><code>{{ saml.signed }}</code></dd></dl>
-{% if !saml.never.is_empty() %}<dl><dt>{% if saml.never.len() == 1 %}This one has{% else %}These have{% endif %} never signed anything</dt><dd>{% for one in &saml.never %}<code>{{ one }}</code>{% if !loop.last %}<br>{% endif %}{% endfor %}</dd></dl>
-<p>Whoever has its key can come in as anybody here who uses this login. If your server is not about to use it, take it out.</p>
+{% if !saml.others.is_empty() %}<h2>What did not sign it</h2>
+<dl>{% for one in &saml.others %}<dt>{% if one.has_the_key %}This one has the same key as the one that signed{% else %}This one did not{% endif %}</dt><dd><code>{{ one.fingerprint }}</code><br>{% if let Some(last) = &one.last %}It last signed on {{ last|safe }}, {% if let Some(who) = &one.tried_by %}when <bdi>{{ who }}</bdi> tried the login.{% else %}for somebody who signed in.{% endif %}{% else %}It has never signed anything.{% endif %}</dd>{% endfor %}</dl>
+<p>Whoever has the key of one of them can come in as anybody here who uses this login. Take out what is not your server's, or is not about to be. With the same key one goes as the other does.</p>
 {% endif %}{% else %}<p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
 {% endif %}<h2>Who that would be here</h2>
 <p>{{ came.here }}</p>

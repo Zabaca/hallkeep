@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::looks_like::reads_as;
 use crate::manage::Setter;
-use crate::saml_keys::shown_fingerprint;
+use crate::saml_keys::{SAML_KEY_TOLD_AHEAD, shown_fingerprint};
 use crate::{
     Acting, Agent, AgentId, Change, Made, Maker, MembershipId, Named, Once, OrganizationId,
     OutsideLoginId, PersonId, Storage,
@@ -165,6 +165,8 @@ pub struct TheirCertificate {
     pub added_at: Option<OffsetDateTime>,
     /// When an answer was last taken by it.
     pub last_signed_at: Option<OffsetDateTime>,
+    /// In whose try that was. None for somebody who came to sign in.
+    pub last_tried_by: Option<Named<MembershipId>>,
 }
 
 /// What to change of such a server. What is None stays as it is.
@@ -174,18 +176,49 @@ pub struct TheirSamlChange {
     pub sign_in: Option<String>,
     /// All that it is to have. One that is there already stays as it was added.
     pub certificates: Option<Vec<TheirCertificate>>,
+    /// Why it takes some away, which a login in use has to be told.
+    pub taken_because: Option<TakenBecause>,
     pub address_in: Option<Option<String>>,
     pub name_in: Option<Option<String>>,
+}
+
+/// Why a certificate is taken away. **Nobody is told which of the two is usual,** since one signs nobody out and the
+/// other one everybody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakenBecause {
+    /// Their server signs with another one now.
+    Replaced,
+    /// Somebody else may have its key. So each certificate with that key goes, and whoever came in by the login does so
+    /// again.
+    KeyMayBeKnown,
+}
+
+impl TakenBecause {
+    pub const ALL: [Self; 2] = [Self::Replaced, Self::KeyMayBeKnown];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::KeyMayBeKnown => "key_may_be_known",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.as_str() == name)
+    }
 }
 
 /// What a change names as it, in the log and wherever else it is told.
 const SIGN_IN: &str = "sign_in_address";
 const CERTIFICATES: &str = "certificates";
+const TAKEN_BECAUSE: &str = "taken_because";
+const SECRET: &str = "client_secret";
 
 impl TheirSaml {
     fn apply(
         &mut self,
         change: &TheirSamlChange,
+        is_in_use: bool,
         set: &mut Setter<'_>,
     ) -> Result<(), OutsideLoginFailure> {
         if self.issuer.is_some() && change.issuer.is_some() && self.issuer != change.issuer {
@@ -197,13 +230,45 @@ impl TheirSaml {
             &mut self.sign_in,
             &change.sign_in.clone().map(Some),
         );
-        let certificates = change.certificates.as_ref().map(|all| self.with(all));
+        let because = change.taken_because;
+        let all = change.certificates.as_ref();
+        let certificates = all.map(|all| self.with(all));
+        let goes = |one: &&TheirCertificate| {
+            let becomes = certificates.as_ref();
+            becomes.is_some_and(|becomes| !is_in(becomes, one))
+        };
+        let gone: Vec<_> = self.certificates.iter().filter(goes).cloned().collect();
+        let certificates = match (gone.is_empty(), because) {
+            (true, Some(_)) => return Err(OutsideLoginFailure::NoneTaken),
+            (false, None) if is_in_use => return Err(OutsideLoginFailure::TakenWhy),
+            (false, Some(TakenBecause::KeyMayBeKnown)) => {
+                let is_known = |one: &TheirCertificate| gone.iter().any(|gone| gone.key == one.key);
+                let mut becomes = certificates.unwrap_or_default();
+                if becomes
+                    .iter()
+                    .any(|one| one.added_at.is_none() && is_known(one))
+                {
+                    return Err(OutsideLoginFailure::KeyComesBack);
+                }
+                becomes.retain(|one| !is_known(one));
+                Some(becomes)
+            }
+            _ => certificates,
+        };
         set.set(
             CERTIFICATES,
             &mut self.certificates,
             certificates.as_ref(),
             |all| fingerprints(all).join(", "),
         );
+        if let Some(because) = because {
+            // It is no setting: the log says once why they went.
+            set.0.push(Change {
+                field: TAKEN_BECAUSE.to_owned(),
+                from: String::new(),
+                to: because.as_str().to_owned(),
+            });
+        }
         set.maybe(
             "address_attribute",
             &mut self.address_in,
@@ -211,6 +276,13 @@ impl TheirSaml {
         );
         set.maybe("name_attribute", &mut self.name_in, &change.name_in);
         Ok(())
+    }
+
+    /// The one that ends last, when that is as soon as our own is told of. It goes on counting after that day, so it is
+    /// told of until there is another.
+    pub fn ends_soon(&self, now: OffsetDateTime) -> Option<&TheirCertificate> {
+        let last = self.certificates.iter().max_by_key(|one| one.ends_at);
+        last.filter(|one| one.ends_at - now <= SAML_KEY_TOLD_AHEAD)
     }
 
     /// Whether these name one as known that is not there any more. Somebody took it away meanwhile, and nobody puts it
@@ -224,9 +296,6 @@ impl TheirSaml {
 
     /// These and no others, each once. Those that are there already come first, as they are.
     fn with(&self, all: &[TheirCertificate]) -> Vec<TheirCertificate> {
-        let is_in = |all: &[TheirCertificate], one: &TheirCertificate| {
-            all.iter().any(|other| other.fingerprint == one.fingerprint)
-        };
         let stay = self.certificates.iter().filter(|one| is_in(all, one));
         let mut becomes: Vec<_> = stay.cloned().collect();
         for one in all {
@@ -238,6 +307,10 @@ impl TheirSaml {
     }
 }
 
+fn is_in(all: &[TheirCertificate], one: &TheirCertificate) -> bool {
+    all.iter().any(|other| other.fingerprint == one.fingerprint)
+}
+
 fn fingerprints(certificates: &[TheirCertificate]) -> Vec<String> {
     let each = certificates.iter();
     each.map(|one| shown_fingerprint(&one.fingerprint))
@@ -245,11 +318,69 @@ fn fingerprints(certificates: &[TheirCertificate]) -> Vec<String> {
 }
 
 /// Whether one of these changes would let somebody come in as whoever is connected, or have them type their password
-/// at another place.
+/// at another place. A certificate that goes lets nobody in.
 pub fn could_bring_in_another(changes: &[Change]) -> bool {
+    changes.iter().any(|one| match one.field.as_str() {
+        SIGN_IN => true,
+        CERTIFICATES => {
+            let mut was = one.from.split(", ");
+            one.to
+                .split(", ")
+                .any(|is| !is.is_empty() && !was.any(|was| was == is))
+        }
+        _ => false,
+    })
+}
+
+pub(crate) fn takes_a_certificate(changes: &[Change]) -> bool {
+    changes.iter().any(|one| one.field == TAKEN_BECAUSE)
+}
+
+/// Whether these take a certificate away since somebody else may have its key.
+pub fn takes_a_known_key(changes: &[Change]) -> bool {
+    let known = TakenBecause::KeyMayBeKnown.as_str();
     changes
         .iter()
-        .any(|one| [SIGN_IN, CERTIFICATES].contains(&one.field.as_str()))
+        .any(|one| one.field == TAKEN_BECAUSE && one.to == known)
+}
+
+/// What a change does to a login by which people come in, or could since they are connected to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InUse {
+    /// Somebody else can say who anybody is.
+    BelievesAnother,
+    /// Everybody who came in by it does so again.
+    EndsWhatItProved,
+    /// Whoever comes by it may come no more: by another secret, or without a certificate that signs.
+    MayStop { by_owner: bool },
+}
+
+impl InUse {
+    /// None for what does none of these, and where nobody is connected to a login that is off.
+    pub fn of(changes: &[Change], set_up: &OutsideLoginNoted) -> Option<Self> {
+        if !set_up.on && !set_up.connected {
+            return None;
+        }
+        if could_bring_in_another(changes) {
+            return Some(Self::BelievesAnother);
+        }
+        if takes_a_known_key(changes) {
+            return Some(Self::EndsWhatItProved);
+        }
+        let has = |field: &str| changes.iter().any(|one| one.field == field);
+        if set_up.on && has(SECRET) {
+            return Some(Self::MayStop { by_owner: true });
+        }
+        has(CERTIFICATES).then_some(Self::MayStop { by_owner: false })
+    }
+
+    /// Whoever could say who somebody is reaches the owners too, so only they may.
+    pub fn takes_an_owner(self) -> bool {
+        matches!(
+            self,
+            Self::BelievesAnother | Self::MayStop { by_owner: true }
+        )
+    }
 }
 
 /// Whom a login brings in.
@@ -333,6 +464,28 @@ pub struct OutsideLoginNoted {
     /// Whether people came in by it when this was done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
+    /// Whether somebody was connected to one by SAML that was off when it was changed, or an agent that it let in went
+    /// on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connected: bool,
+    /// Whether none of the certificates that stayed when others went had ever signed anything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub none_signed: bool,
+}
+
+impl OutsideLoginNoted {
+    /// The same after a change.
+    pub fn after(login: &OutsideLoginSettings, changes: &[Change], is_connected: bool) -> Self {
+        let signed = |server: &TheirSaml| {
+            let mut all = server.certificates.iter();
+            all.any(|one| one.last_signed_at.is_some())
+        };
+        Self {
+            connected: is_connected && !login.on,
+            none_signed: takes_a_certificate(changes) && !login.kind.saml().is_some_and(signed),
+            ..login.into()
+        }
+    }
 }
 
 impl From<&OutsideLoginSettings> for OutsideLoginNoted {
@@ -347,6 +500,8 @@ impl From<&OutsideLoginSettings> for OutsideLoginNoted {
             only: login.only.as_ref().map(OnlyIf::in_a_line),
             lets_in: login.lets_in.as_str().to_owned(),
             on: login.on,
+            connected: false,
+            none_signed: false,
         }
     }
 }
@@ -401,10 +556,19 @@ impl OutsideLoginSettings {
         }
     }
 
-    /// Makes the change, and gives each setting that differs from what it was.
+    /// Makes the change of one that nobody is connected to, and gives each setting that differs from what it was.
     pub fn apply(
         &mut self,
         change: &OutsideLoginChange,
+    ) -> Result<Vec<Change>, OutsideLoginFailure> {
+        self.apply_in_use(change, false)
+    }
+
+    /// The same, where it may be that somebody is connected.
+    pub fn apply_in_use(
+        &mut self,
+        change: &OutsideLoginChange,
+        is_connected: bool,
     ) -> Result<Vec<Change>, OutsideLoginFailure> {
         let is_saml = self.kind.saml().is_some();
         let has_client = change.client_id.is_some() || change.secret.is_some();
@@ -427,7 +591,10 @@ impl OutsideLoginSettings {
             .lets_in
             .or(is_another.then_some(LetsIn::HereOrInvited));
         if let OutsideKind::Saml(server) = &mut self.kind {
-            server.apply(&change.saml, &mut set)?;
+            server.apply(&change.saml, self.on || is_connected, &mut set)?;
+            if self.on && server.certificates.is_empty() {
+                return Err(OutsideLoginFailure::LastCertificate);
+            }
         }
         let client_id = change.client_id.clone().map(Some);
         set.maybe("client_id", &mut self.client_id, &client_id);
@@ -438,15 +605,16 @@ impl OutsideLoginSettings {
         set.set("lets_in", &mut self.lets_in, lets_in.as_ref(), |who| {
             who.as_str().to_owned()
         });
-        // What else there is says who is believed and who may come, and what they proved would end with it. By another
-        // secret the same server knows us, so it ends nothing.
-        if self.on && changes.iter().any(|one| one.field != "title") {
+        // What else there is says who may come. By another secret the same server knows us, and one that speaks SAML has
+        // other certificates every few years: that cannot wait until nobody comes.
+        let waits = |one: &Change| ["client_id", "only", "lets_in"].contains(&one.field.as_str());
+        if self.on && changes.iter().any(waits) {
             return Err(OutsideLoginFailure::IsOn);
         }
         if change.secret.is_some() {
             // What it is does not go into a log, only that it was given.
             changes.push(Change {
-                field: "client_secret".to_owned(),
+                field: SECRET.to_owned(),
                 from: String::new(),
                 to: "given".to_owned(),
             });
@@ -505,20 +673,27 @@ pub enum OutsideLoginFailure {
     AnotherServer,
     /// Another login of the organization leads to this server by SAML already.
     SameServer,
-    /// People come in by it, so it is turned off before anything but its title or its secret changes.
+    /// People come in by it, so it is turned off before it is changed who may.
     IsOn,
     /// The member has no such account, or no more.
     NoSuchAccount,
     /// Somebody's own is theirs to take off, on their own page.
     OwnAccount,
-    /// Only an owner turns one on, or gives one that is on another secret.
+    /// Only an owner turns one on, gives one that is on another secret, or says by which certificate and at which address
+    /// a server is believed that somebody is connected to.
     ByOwner,
     /// Nobody went there and came back with all of it as it is now.
     NotTried,
     /// The sign-in rules ask for a second step, which nobody is asked for who comes by it.
     SecondStep,
-    /// Somebody is connected by it, so whoever could sign for its server could come in as them.
-    IsConnected,
+    /// A certificate is taken away from a login in use, and nobody says why.
+    TakenWhy,
+    /// It says why, and takes none away.
+    NoneTaken,
+    /// Another certificate is to come with the key that somebody else may have.
+    KeyComesBack,
+    /// It is on, and would take no answers any more.
+    LastCertificate,
     /// Without it no owner could come in any more.
     NoOwnerLeft,
 }
@@ -712,13 +887,14 @@ pub trait OutsideLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Writes down that a try went well. False when the login was changed on the way: then it was another one
-    /// that was tried.
+    /// Writes down that a try went well, and the fingerprint of the certificate that signed it, where one did. False
+    /// when the login was changed on the way: then it was another one that was tried.
     fn outside_login_tried(
         &self,
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
+        signed: Option<[u8; 32]>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
@@ -824,6 +1000,175 @@ mod tests {
             };
             let changed = login.apply(&change).map(|changes| changes.len());
             assert_eq!(changed, expected, "{change:?}");
+        }
+    }
+
+    /// Refusal R69: one that is taken away from a login in use goes with a word of why, and by that word alone go those
+    /// that have its key.
+    #[test]
+    fn a_certificate_goes_from_a_login_in_use_with_a_word_of_why() {
+        use OutsideLoginFailure::{KeyComesBack, LastCertificate, NoneTaken, TakenWhy};
+        use TakenBecause::{KeyMayBeKnown, Replaced};
+        let there = |of: u8, key: u8, signed: bool| TheirCertificate {
+            added_at: Some(OffsetDateTime::UNIX_EPOCH),
+            last_signed_at: signed.then_some(OffsetDateTime::UNIX_EPOCH),
+            ..certificate(of, key)
+        };
+        let [one, twin, two] = [there(1, 1, true), there(2, 1, false), there(3, 3, false)];
+        let all = [&one, &twin, &two].map(Clone::clone).to_vec();
+        let (new, same_key) = (certificate(4, 4), certificate(5, 1));
+        for (then, because, expected) in [
+            (vec![&twin, &two], None, Err(TakenWhy)),
+            (vec![], None, Err(TakenWhy)),
+            (vec![&twin, &two, &new], None, Err(TakenWhy)),
+            (vec![&twin, &two], Some(Replaced), Ok(vec![2, 3])),
+            // Its twin goes with it, whether it is named or not.
+            (vec![&twin, &two], Some(KeyMayBeKnown), Ok(vec![3])),
+            (vec![&two], Some(KeyMayBeKnown), Ok(vec![3])),
+            (
+                vec![&two, &same_key],
+                Some(KeyMayBeKnown),
+                Err(KeyComesBack),
+            ),
+            (vec![&two, &same_key], Some(Replaced), Ok(vec![3, 5])),
+            (vec![&new], Some(KeyMayBeKnown), Ok(vec![4])),
+            (vec![], Some(Replaced), Err(LastCertificate)),
+            (vec![&twin], Some(KeyMayBeKnown), Err(LastCertificate)),
+            (vec![&one, &twin, &two, &new], None, Ok(vec![1, 2, 3, 4])),
+            (vec![&one, &twin, &two], Some(Replaced), Err(NoneTaken)),
+            (
+                vec![&one, &twin, &two, &new],
+                Some(KeyMayBeKnown),
+                Err(NoneTaken),
+            ),
+        ] {
+            let mut login = OutsideLoginSettings {
+                on: true,
+                ..login(OutsideKind::Saml(TheirSaml {
+                    certificates: all.clone(),
+                    ..TheirSaml::default()
+                }))
+            };
+            let change = by_saml(TheirSamlChange {
+                certificates: Some(then.into_iter().cloned().collect()),
+                taken_because: because,
+                ..TheirSamlChange::default()
+            });
+            let of_one_that_is_off = |is_connected| {
+                let mut login = OutsideLoginSettings {
+                    on: false,
+                    ..login.clone()
+                };
+                login.apply_in_use(&change, is_connected).map(|_| {
+                    let left = &login.kind.saml().unwrap().certificates;
+                    left.iter().map(|one| one.der[0]).collect::<Vec<_>>()
+                })
+            };
+            // Whoever is connected comes in by it once it is on again. Only the last one may go, since it is off.
+            let connected = of_one_that_is_off(true);
+            match expected {
+                Err(LastCertificate) => assert_eq!(connected, Ok(Vec::new())),
+                _ => assert_eq!(connected, expected, "{change:?}"),
+            }
+            if because.is_none() {
+                assert!(of_one_that_is_off(false).is_ok(), "{change:?}");
+            }
+            let changed = login.apply(&change);
+            let is = login.kind.saml().unwrap().certificates.iter();
+            let is = is.map(|one| one.der[0]).collect::<Vec<_>>();
+            assert_eq!(changed.clone().map(|_| is.clone()), expected, "{change:?}");
+            let Ok(changes) = changed else { continue };
+            assert_eq!(takes_a_known_key(&changes), because == Some(KeyMayBeKnown));
+            let is_new = is.iter().any(|one| *one > 3);
+            assert_eq!(could_bring_in_another(&changes), is_new, "{changes:?}");
+            let noted = OutsideLoginNoted::after(&login, &changes, true);
+            assert!(!noted.connected);
+            assert_eq!(noted.none_signed, because.is_some());
+        }
+    }
+
+    #[test]
+    fn a_certificate_is_told_of_before_it_ends_until_there_is_another() {
+        let end = OffsetDateTime::UNIX_EPOCH + Duration::days(1000);
+        let ends = |of: u8, ends_at| TheirCertificate {
+            ends_at,
+            ..certificate(of, of)
+        };
+        let with = |certificates: &[&TheirCertificate]| TheirSaml {
+            certificates: certificates.iter().copied().cloned().collect(),
+            ..TheirSaml::default()
+        };
+        let [one, next] = [ends(1, end), ends(2, end + Duration::days(900))];
+        let first = end - SAML_KEY_TOLD_AHEAD;
+        let alone = with(&[&one]);
+        assert_eq!(alone.ends_soon(first - Duration::SECOND), None);
+        for now in [first, end, end + Duration::days(300)] {
+            assert_eq!(alone.ends_soon(now), Some(&one));
+            assert_eq!(with(&[&next, &one]).ends_soon(now), None);
+        }
+        assert_eq!(with(&[]).ends_soon(end), None);
+    }
+
+    /// Refusal R69: who may do what to a login by which people come in, or by which somebody is known who is connected.
+    #[test]
+    fn what_is_changed_of_a_login_in_use_says_who_may() {
+        let of = |field: &str, from: &str, to: &str| Change {
+            field: field.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        let because = |why: TakenBecause| of("taken_because", "", why.as_str());
+        let owner = Some(InUse::BelievesAnother);
+        let stops = |by_owner| Some(InUse::MayStop { by_owner });
+        let known = Some(InUse::EndsWhatItProved);
+        for (changes, on, connected) in [
+            (vec![of("certificates", "", "A")], owner, owner),
+            (vec![of("certificates", "A", "A, B")], owner, owner),
+            (vec![of("certificates", "A, B", "B, C")], owner, owner),
+            (vec![of("sign_in_address", "a", "b")], owner, owner),
+            (
+                vec![
+                    of("certificates", "A, B", "C"),
+                    because(TakenBecause::KeyMayBeKnown),
+                ],
+                owner,
+                owner,
+            ),
+            (
+                vec![
+                    of("certificates", "A, B", "B"),
+                    because(TakenBecause::KeyMayBeKnown),
+                ],
+                known,
+                known,
+            ),
+            (
+                vec![
+                    of("certificates", "A, B", "A"),
+                    because(TakenBecause::Replaced),
+                ],
+                stops(false),
+                stops(false),
+            ),
+            (vec![of("client_secret", "", "given")], stops(true), None),
+            (vec![of("title", "a", "b")], None, None),
+            (vec![of("address_attribute", "", "mail")], None, None),
+        ] {
+            let set_up = |on, connected| OutsideLoginNoted {
+                on,
+                connected,
+                ..OutsideLoginNoted::from(&login(OutsideKind::Google))
+            };
+            assert_eq!(InUse::of(&changes, &set_up(true, false)), on, "{changes:?}");
+            let is = InUse::of(&changes, &set_up(false, true));
+            assert_eq!(is, connected, "{changes:?}");
+            assert_eq!(InUse::of(&changes, &set_up(false, false)), None);
+            let takes = is.is_some_and(InUse::takes_an_owner);
+            assert_eq!(takes, connected == owner, "{changes:?}");
+        }
+        assert!(InUse::MayStop { by_owner: true }.takes_an_owner());
+        for why in TakenBecause::ALL {
+            assert_eq!(TakenBecause::from_name(why.as_str()), Some(why));
         }
     }
 
@@ -981,6 +1326,7 @@ mod tests {
             ends_at: OffsetDateTime::UNIX_EPOCH,
             added_at: None,
             last_signed_at: None,
+            last_tried_by: None,
         }
     }
 
@@ -1098,7 +1444,7 @@ mod tests {
             sign_in: Some("https://sso.example.com/in".to_owned()),
             ..TheirSamlChange::default()
         });
-        assert_eq!(login.apply(&sent), Err(OutsideLoginFailure::IsOn));
+        assert_eq!(login.apply(&sent).unwrap().len(), 1);
     }
 
     #[test]
