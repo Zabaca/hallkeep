@@ -11,6 +11,7 @@ import { byName } from "../lib/by-name.ts";
 import { loading, ready } from "../lib/load.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Apps.words.ts";
+import { Offers } from "./Offers.tsx";
 
 type Listed = Answer<"get", "/apps">["items"][number];
 
@@ -35,7 +36,10 @@ export default function Apps() {
   const none = all && load.value.length === 0;
   // An organization may have only what others opened to it, and "No apps yet" would be wrong there.
   const onlyOthers = none && others.state === "ready" && others.value.length > 0;
-  const own = none && others.state === "loading" ? loading : load;
+  // What is offered stands above them, and would push them down when it came later.
+  const offers = useAll("/offers", {}).load;
+  const waits = offers.state === "loading" || (none && others.state === "loading");
+  const own = waits ? loading : load;
 
   return (
     <Page title={words.title}>
@@ -49,6 +53,7 @@ export default function Apps() {
             </Button>
           )}
         </PageHead>
+        <Offers of={offers} />
         {!onlyOthers && (
           <RuledList
             label={words.title}

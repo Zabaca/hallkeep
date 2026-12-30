@@ -224,6 +224,16 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **Giving up names who loses it first,** five people and the number of the others; while it is turned off, whoever was let in. It says that every sign-in from here ends, that an app which does not listen for sign-outs, or uses SAML, is told nothing and keeps whoever is in it until it ends that itself, and that only the other organization can open it again. The API and the command said that everybody is signed out, for giving up, for closing and for somebody who leaves; they say the same as the page now.
 - A link to such an app from a person, a group or an agent leads to this page.
 
-**Left out:** saying yes to an offer in the console; the command and the page for a yes do that.
+**Left out:** saying yes to an offer in the console; the command and the page for a yes do that. (Built since, below.)
+
+**Result of 46b-5b, first piece: an offer is answered in the console**
+
+- **Where.** On the page of apps, above one's own apps, and only while something is offered. The list of apps waits for that answer, so that it does not move down under a press.
+- **Accepting is one press,** since nobody gets in by it. Before it stands that the other organization learns what this one is called, and that both names are its own words. Then the app's page opens, where somebody is let in.
+- **Refusing asks first:** every other offer of that organization goes too, and it can make none for a day. An offer gives the name of its organization and no id, and two can have one name. So the others are listed as "also offered under the name", not as the ones that go.
+- **Whoever may not manage apps** sees what is offered, and no button.
+- **An offer that was answered meanwhile** opens nothing, and the page says so.
+
+**Left out:** Home does not name an offer that waits, and nobody is told of one by mail.
 
 **Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.

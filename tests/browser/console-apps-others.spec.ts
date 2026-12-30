@@ -4,8 +4,8 @@ import type { Page } from "@playwright/test";
 import { ask, beside, held, northwind, title } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
-/** Northwind with two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
-async function opened(hallkeep: Hallkeep, page: Page) {
+/** Northwind, offered two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
+async function offeredTwo(hallkeep: Hallkeep, page: Page) {
   const filled = await northwind(hallkeep, page);
   await hallkeep.agentsWaitForNobody();
   const here = (await ask(page, hallkeep, "GET", "")).id;
@@ -27,9 +27,23 @@ async function opened(hallkeep: Hallkeep, page: Page) {
   hallkeep.run("app-role", "add", "notes", "editor", "--title", "Editor");
   hallkeep.run("app-role", "add", "notes", "viewer", "--title", "Viewer");
   ours();
-  for (const offer of offers) hallkeep.run("offer", "accept", offer);
-  return { ...filled, notes: ids.get("notes") ?? "", theirs, ours };
+  return { ...filled, here, offers, notes: ids.get("notes") ?? "", theirs, ours };
 }
+
+/** The same, once both are accepted. */
+async function opened(hallkeep: Hallkeep, page: Page) {
+  const filled = await offeredTwo(hallkeep, page);
+  for (const offer of filled.offers) hallkeep.run("offer", "accept", offer);
+  return filled;
+}
+
+/** Whoever is signed in can look at everything from now on, and change nothing. */
+const onlyLooks = (hallkeep: Hallkeep) => hallkeep.database`
+  UPDATE membership_roles SET role_id = (
+    SELECT id FROM roles r WHERE key = 'auditor' AND r.organization_id IS NOT DISTINCT FROM
+      (SELECT organization_id FROM roles WHERE id = role_id))`;
+
+const waiting = (page: Page) => page.getByRole("list", { name: "Offered by other organizations" });
 
 const others = (page: Page) => page.getByRole("list", { name: "From other organizations" });
 const users = (page: Page) => beside(page).getByRole("list", { name: "Who can use it", exact: true });
@@ -39,6 +53,74 @@ const offered = (page: Page) =>
 const letIn = (page: Page, who: string, label: string) =>
   offered(page).getByRole("listitem").filter({ hasText: who }).getByRole("button", { name: label, exact: true });
 const find = (page: Page) => beside(page).getByLabel("Let someone in");
+
+test("an app that is offered is accepted, and then somebody is let in", async ({ hallkeep, device: _, page }) => {
+  const { home, notes } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
+  const one = waiting(page).getByRole("listitem").filter({ hasText: "Lakeside Software offers you Notes." });
+  await expect(one).toContainText("nobody gets in until you let them in");
+  await expect(one).toContainText("Lakeside Software learns what this organization is called.");
+  await one.getByRole("button", { name: "Accept Notes" }).click();
+
+  // Its page opens, where the next thing is to let somebody in.
+  await expect(title(page)).toHaveText("Notes");
+  await expect(beside(page).getByText("Nobody can use Notes yet")).toBeVisible();
+  await expect(find(page)).toBeVisible();
+  await expect(others(page).getByRole("listitem")).toHaveText([/Notes/]);
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you Rota/]);
+  const open = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/apps-from-others");
+  expect(open.items.map((app) => app.id)).toEqual([notes]);
+});
+
+test("an offer is refused, with what else goes said before", async ({ hallkeep, device: _, page }) => {
+  const { home, here, theirs, ours } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  const trigger = waiting(page).getByRole("button", { name: "Refuse Notes" });
+  await trigger.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Also offered under the name Lakeside Software: Rota.");
+  await expect(dialog).toContainText("For a day it can offer you nothing more.");
+  await expect(dialog.getByRole("button", { name: "Keep the offer" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(trigger).toBeFocused();
+  await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
+
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Yes, refuse Notes" }).click();
+  await expect(waiting(page)).toHaveCount(0);
+  const said = page.getByText("Notes was refused. Lakeside Software can offer you nothing more for a day.");
+  await expect(said).toBeFocused();
+  // What the page said is what is so.
+  expect((await ask<{ items: unknown[] }>(page, hallkeep, "GET", "/offers")).items).toEqual([]);
+  theirs();
+  expect(() => hallkeep.run("offer", "make", "rota", "--to", here, "--json")).toThrow();
+  ours();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Add an app" })).toBeVisible();
+  await expect(page.getByText("Offered by other organizations")).toHaveCount(0);
+});
+
+test("an offer that was answered meanwhile opens nothing, and says so", async ({ hallkeep, device: _, page }) => {
+  const { home, offers } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  const accept = waiting(page).getByRole("button", { name: "Accept Notes" });
+  await expect(accept).toBeVisible();
+  hallkeep.run("offer", "refuse", offers[0] ?? "");
+  await accept.click();
+  await expect(waiting(page).getByRole("listitem").first()).toContainText("There is no such offer here");
+  await expect(beside(page)).toHaveCount(0);
+  await expect(others(page)).toHaveCount(0);
+});
+
+test("whoever only looks sees what is offered, and no button", async ({ hallkeep, device: _, page }) => {
+  const { home } = await offeredTwo(hallkeep, page);
+  await onlyLooks(hallkeep);
+  await page.goto(`${home}/apps`);
+  await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
+  await expect(waiting(page)).toContainText("Whoever manages the apps here answers this.");
+  await expect(waiting(page).getByRole("button", { name: /Accept|Refuse/ })).toHaveCount(0);
+});
 
 test("an app of another organization is found, and given with a role and without", async ({
   hallkeep,
@@ -129,10 +211,7 @@ test("one that is renamed and turned off, taken away and given up", async ({ hal
 test("whoever only looks sees who has it, and no button", async ({ hallkeep, device: _, page }) => {
   const { home, notes } = await opened(hallkeep, page);
   await ask(page, hallkeep, "POST", "/access", { app: notes, group: "front-desk", role: "editor" });
-  await hallkeep.database`
-    UPDATE membership_roles SET role_id = (
-      SELECT id FROM roles r WHERE key = 'auditor' AND r.organization_id IS NOT DISTINCT FROM
-        (SELECT organization_id FROM roles WHERE id = role_id))`;
+  await onlyLooks(hallkeep);
   await page.goto(`${home}/apps`);
   await others(page).getByRole("button", { name: /Notes/ }).click();
   await expect(users(page).getByRole("listitem")).toHaveText(/Front desk as Editor/);
@@ -186,7 +265,7 @@ test("one of one's own asks as what, and by the keyboard alone", async ({ hallke
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`every page at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
-      const { home, notes, theirs } = await opened(hallkeep, page);
+      const { home, here, notes, theirs, ours } = await opened(hallkeep, page);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
       const at = `${width}-${colorScheme}`;
@@ -210,6 +289,17 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto(`${home}/apps?open=app-from-other.${notes}`);
       await expect(beside(page).getByText(/has turned .* off/)).toBeVisible();
       await held(page, "other-off", at, true);
+      const long = "A board with an exceedingly long title".repeat(3).replaceAll(" ", "");
+      hallkeep.run("app", "add", "board", "--title", long, "--redirect", "https://board.example.com/callback");
+      hallkeep.run("app", "add", "plan", "--title", "Plan", "--redirect", "https://plan.example.com/callback");
+      for (const name of ["board", "plan"]) hallkeep.run("offer", "make", name, "--to", here);
+      ours();
+      await page.goto(`${home}/apps`);
+      await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
+      await held(page, "offers", at, true);
+      await waiting(page).getByRole("button", { name: "Refuse Plan" }).click();
+      await expect(page.getByRole("alertdialog")).toContainText(long);
+      await held(page, "offer-refuse", at);
     });
   }
 }
