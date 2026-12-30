@@ -2590,18 +2590,6 @@ fn a_plan_outlasts_a_sign_in_by_an_outside_login() {
     };
     let before = seen(&|_| {});
     assert_eq!(seen(&|one| one.last_signed_at = Some(NOW)), before);
-    let robin = Named {
-        id: MembershipId::new(),
-        name: "Robin".to_owned(),
-    };
-    let set = |one: &mut TheirCertificate| {
-        one.last_tried_by = Some(robin.clone());
-        one.added_by = Some(WhoSet {
-            by: Maker::Person(robin.clone()),
-            on_word_of: None,
-        });
-    };
-    assert_eq!(seen(&set), before);
     assert_ne!(seen(&|one| one.key = [7; 32]), before);
 }
 

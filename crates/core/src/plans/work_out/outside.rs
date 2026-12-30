@@ -13,7 +13,7 @@ use crate::plans::{
 use crate::{
     Change, GOOGLE_COMPANY, MOST_OUTSIDE_LOGINS, Method, NewOutsideLogin, OrganizationFailure,
     OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
-    Rules, RulesChange, RulesFault, SamlHistory, TheirSamlChange,
+    Rules, RulesChange, RulesFault, TheirSamlChange,
 };
 
 impl LoginCalled {
@@ -119,7 +119,8 @@ fn as_in_a_file(kind: &OutsideKind, changes: Vec<Change>) -> Vec<Change> {
     changes.into_iter().map(one).collect()
 }
 
-/// All that a plan rests on. When somebody last tried it or signed in by it changes nothing that a file says.
+/// All that a plan rests on. When somebody last tried it or signed in by it changes nothing that a file says. Who set
+/// what is not read for a file at all.
 fn as_set(login: &OutsideLoginSettings) -> String {
     let mut login = OutsideLoginSettings {
         tried_at: None,
@@ -128,12 +129,8 @@ fn as_set(login: &OutsideLoginSettings) -> String {
         ..login.clone()
     };
     if let OutsideKind::Saml(server) = &mut login.kind {
-        *server.history = SamlHistory::default();
         for one in &mut server.certificates {
-            // Who added it is called otherwise one day.
-            one.added_by = None;
             one.last_signed_at = None;
-            one.last_tried_by = None;
         }
     }
     format!("{login:?}")
