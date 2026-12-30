@@ -80,6 +80,7 @@ pub async fn finish<S: Storage>(
     Part(id): Part<Uuid>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
+    app.counts_digits(&here, id).await?;
     let Step::SignUp {
         state,
         request,
@@ -100,7 +101,7 @@ pub async fn finish<S: Storage>(
         request,
         ..Asked::default()
     };
-    let page = app.may_go_on(&here, id, &asked, place.wants()).await?;
+    let page = app.goes_on(&here, id, &asked, place.wants()).await?;
     let page = page.map_err(|_| Problem::from(&CHANGED))?;
     let to = place.to_go_to(&page.takes.into)?;
     let to = to.map_err(|_| Problem::StepOver)?;

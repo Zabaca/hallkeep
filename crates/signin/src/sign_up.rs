@@ -350,8 +350,25 @@ impl<S: Storage> App<S> {
         asked: &Asked,
         wants: WantsInto,
     ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
+        self.counts_digits(here, id).await?;
+        self.goes_on(here, id, asked, wants).await
+    }
+
+    /// Before anything is looked up for whoever comes with an id of digits: anybody can write one.
+    async fn counts_digits(&self, here: &Here, id: Uuid) -> Result<(), Problem> {
+        self.may_try(here.attempt(Try::EmailCode, Some(id.as_bytes())))
+            .await
+    }
+
+    /// The same once that was counted, which is given back where the digits are good.
+    async fn goes_on(
+        &self,
+        here: &Here,
+        id: Uuid,
+        asked: &Asked,
+        wants: WantsInto,
+    ) -> Result<Result<NamePage, Box<ChoosePage>>, Problem> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
-        self.may_try(attempt).await?;
         let may = self.storage.may_sign_up(shown(here, id), wants, now());
         let may = may.await;
         let send_to = format!("/sign-up/{id}/name");
