@@ -5808,8 +5808,34 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
     let note = notes
         .find(|one| one["code"] == "owners_accounts_wait")
         .unwrap();
-    let words = "One account of an owner still waits, since it was not an owner who said whose the workspace is.";
-    assert_eq!(note["detail"], words);
+    let words = "a person is still asked about each. One waits now.";
+    assert!(note["detail"].as_str().unwrap().ends_with(words), "{note}");
+
+    // An owner says it on top, with how many that closes. The same from an admin changes nothing.
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.shared.membership, a.roles.owner
+    );
+    run(owner).await;
+    let owner = api.console(a.shared.person).await;
+    let reads = async |by| {
+        let is = api.get(&path, by).await.good();
+        let is_told = is["notes"].to_string().contains("owners_accounts_wait");
+        (is["closed_when_said"].clone(), is_told)
+    };
+    assert_eq!(reads(&person).await, (json!(0), true));
+    assert_eq!(reads(&owner).await, (json!(1), true));
+    let says = async |closes: u32, by| {
+        let said = api
+            .post(&say, json!({ "own": true, "closes": closes }), by)
+            .await;
+        said.status
+    };
+    assert_eq!(says(0, &person).await, 200);
+    assert_eq!(says(0, &owner).await, 409);
+    assert_eq!(reads(&owner).await, (json!(1), true));
+    assert_eq!(says(1, &owner).await, 200);
+    assert_eq!(reads(&owner).await, (json!(0), false));
 }
 
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to

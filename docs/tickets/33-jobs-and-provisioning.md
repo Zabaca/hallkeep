@@ -745,7 +745,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A later yes takes it back,** by name or to a whole preview. So does an account that the app has just made for them with the same id.
 - **It goes with the connection:** at another place the same id can be another account.
 - **A preview from before is old for a yes that covers such an account.** Each line keeps what was said of that person's accounts when it was worked out. When that is no longer the same, the yes to its part is refused and the app is read again. Whoever only waited is not asked the same again by it. A line of a later preview says that somebody had said so (`said_not_theirs`), since a yes to it takes that back.
-- **The word on a workspace goes as far as the role of whoever says it.** After an admin's word a person is still asked about the account of an owner, or of somebody who was one when they left (`said_by_owner`, in 0088 too). `closed_when_said` counts for whoever reads it, and `waiting_for_owner` says how many wait for an owner, also in the answer to the word.
+- **The word on a workspace goes as far as the role of whoever says it.** After an admin's word a person is still asked about the account of an owner, or of somebody who was one when they left (`said_by_owner`, in 0088 too). `closed_when_said` counts for whoever reads it, and `waiting_for_owner` says how many wait for an owner, also in the answer to the word. An owner can say it on top, with how many that closes, and until then a note says that it does not count for owners.
 - **What an app calls somebody by an address is named among what stays of them** after their name is taken out, also where it is only the id of an account that is not theirs, or that was theirs once.
 - **What the app shows at the last read before an account is deleted counts.** Where it went to somebody else after the yes, it stays and a person is asked anew.
 - **A token goes with its address, or with the version that was read.** Alone it is refused, and the refusal names the address that is kept.
@@ -769,6 +769,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - When our id newly appears in such an account, the reason says that nothing but an address leads to it.
 - An app that gives the id out again for an account with the same address of theirs is not asked about.
 - Of more than 50 such accounts of one person, the first are asked about again.
+- An account that goes to somebody else in the app after the last read, right as it is deleted, is still deleted.
 
 ## Result of 33g-2b
 

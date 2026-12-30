@@ -141,7 +141,9 @@ impl Provisioning for Store {
             tx.hold_connection(id).await?;
             let was = tx.provisioned(id).await?;
             let was = was.ok_or(ProvisioningFailure::NotConnected)?;
-            if was.own_workspace == closes.is_some() {
+            // An owner says it for owners too, when it was said for everybody else.
+            let by_owner = closes.is_some() && own.reaches(Role::Owner);
+            if was.own_workspace == closes.is_some() && (was.said_by_owner || !by_owner) {
                 return Ok((tx, was));
             }
             let closed = was.closed_by_word_of(own.role());
@@ -155,7 +157,7 @@ impl Provisioning for Store {
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(closes.is_some())
-            .bind(closes.is_some() && own.reaches(Role::Owner))
+            .bind(by_owner)
             .execute(tx.connection())
             .await?;
             if closes.is_some() {
@@ -544,9 +546,8 @@ impl Tx<InOrganization> {
     pub(crate) async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
         let row = sqlx::query(concat!(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
-                c.puts_right, c.agreed_at, c.stopped, c.own_workspace, k.known, k.waiting, k.being_done,
-                k.only_that > 0 AND NOT (c.own_workspace AND c.said_by_owner) AS owners_may_wait,
-                CASE WHEN c.own_workspace THEN 0 ELSE k.only_that END AS closed_when_said
+                c.puts_right, c.agreed_at, c.stopped, c.own_workspace, c.own_workspace AND c.said_by_owner AS said_by_owner,
+                k.known, k.waiting, k.being_done, k.only_that
             FROM provisioning c
             CROSS JOIN (SELECT count(*) FILTER (WHERE account_id IS NOT NULL OR known_as <> '{}') AS known,
                     count(*) FILTER (WHERE waits IS NOT NULL AND NOT waits ? 'agreed'
@@ -577,7 +578,8 @@ impl Tx<InOrganization> {
                 being_done: many("being_done")?,
                 forgotten: 0,
                 own_workspace: row.try_get("own_workspace")?,
-                closed_when_said: many("closed_when_said")?,
+                said_by_owner: row.try_get("said_by_owner")?,
+                closed_when_said: many("only_that")?,
                 of_owners: 0,
             })
         };
@@ -585,8 +587,13 @@ impl Tx<InOrganization> {
             return Ok(None);
         };
         let mut found = read(&row)?;
-        if row.try_get("owners_may_wait")? {
+        if found.said_by_owner {
+            found.closed_when_said = 0;
+        } else if found.closed_when_said > 0 {
             found.of_owners = self.owners_who_wait_for_that(app).await?;
+        }
+        if found.own_workspace {
+            found.closed_when_said = found.of_owners;
         }
         Ok(Some(found))
     }

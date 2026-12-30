@@ -1439,7 +1439,7 @@ async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
         let is = store.provisioning(&setup.by, &app).await.unwrap().unwrap();
         (is.closed_when_said, is.of_owners)
     };
-    assert_eq!(wait().await, (0, 1));
+    assert_eq!(wait().await, (1, 1));
     // Nor when they have left.
     let left = format!(
         "SET session_replication_role = replica; DELETE FROM membership_roles WHERE membership_id = '{kim}';
@@ -1447,6 +1447,21 @@ async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
     );
     setup.fixture.database.run(left).await;
     assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+
+    // An owner says it on top, once, and it is written down as the first time.
+    let log =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.own_workspace%'
+        AND details::text LIKE '%provisioning.closes%'";
+    assert_eq!(setup.value(log).await, "1");
+    assert_eq!(says(&owner, Some(0)).await, closes(1));
+    for _ in 0..2 {
+        assert_eq!(says(&owner, Some(1)).await, Ok(true));
+        assert_eq!(used().await, [StillUsed::No; 2]);
+        assert_eq!(setup.value(log).await, "2");
+    }
+    // An admin's word on top of that takes nothing from it.
+    assert_eq!(says(&setup.by, Some(0)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No; 2]);
 
     assert_eq!(says(&setup.by, None).await, Ok(false));
     assert_eq!(says(&owner, Some(1)).await, closes(2));
