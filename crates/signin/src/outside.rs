@@ -302,6 +302,7 @@ pub struct Came {
     /// Who they would be here.
     pub here: &'static str,
     pub who_could_come: String,
+    pub next: &'static str,
 }
 
 /// What only an answer by SAML has to be asked about.
@@ -323,8 +324,19 @@ pub fn who_here(lets_in: LetsIn) -> &'static str {
             "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would need an invitation."
         }
         LetsIn::Everybody => {
-            "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would be let in."
+            "Nobody yet. Whoever is here already would be asked to sign in once with what they have, and somebody new would join as a plain member, with no role, group or app."
         }
+    }
+}
+
+/// What there is to do once it was tried, with whether it is on.
+pub fn what_is_next(login: &OutsideLoginSettings) -> &'static str {
+    if login.on {
+        "Nothing. It is on, and people sign in by it. An owner or an admin can turn it off at any time."
+    } else if login.kind.saml().is_some() {
+        "Nothing for now. It is off, and this version of Hallkeep can only try a login by SAML. Whoever changes more of it than its title has to try it again."
+    } else {
+        "It is off, so nobody signs in by it yet. An owner can turn it on now, by the API. Whoever changes more of it than its title has to try it again first."
     }
 }
 
@@ -342,6 +354,7 @@ impl Came {
             by_saml: None,
             here: who_here(login.lets_in),
             who_could_come: who_could_come(&login.kind, login.only.as_ref()),
+            next: what_is_next(login),
         })
     }
 }

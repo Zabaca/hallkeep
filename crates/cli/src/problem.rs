@@ -535,6 +535,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"without_ids=true\"", "--without-ids");
     let text = text.replace("\"another_account\": true", "--another-account");
     let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
     let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
@@ -637,6 +638,12 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
+        }
         ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
         ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
         ("GET", ["outside-logins", login, "let-in"]) => {
@@ -644,6 +651,9 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-on"]) => {
+            format!("hallkeep outside-login turn-on {login}")
+        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }

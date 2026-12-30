@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::commands::Once;
 use crate::place::Place;
 use crate::problem::Problem;
-use crate::run::{Done, Said, maker, named, notes};
+use crate::run::{Done, Said, maker, named, notes, person_id};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, pairs, table, text, time};
 
@@ -64,6 +64,15 @@ pub enum OutsideCommand {
         #[command(flatten)]
         version: AsRead,
     },
+    /// Turn one on, so that people sign in by it. Whoever runs the other server can come in from then on as anybody
+    /// who is connected to it, so only an owner does it. From a key it waits for an owner's yes.
+    TurnOn {
+        /// Its id, from "hallkeep outside-login list"
+        login: String,
+        /// The version that you read with "show": it is turned on only as you read it
+        #[arg(long, value_name = "NUMBER")]
+        if_version: i64,
+    },
     /// Turn one off at once. Whoever is signed in by it alone is asked to sign in again.
     TurnOff {
         /// Its id, from "hallkeep outside-login list"
@@ -76,6 +85,20 @@ pub enum OutsideCommand {
     LetIn {
         /// Its id, from "hallkeep outside-login list"
         login: String,
+    },
+    /// The accounts at outside logins that a person is known by, also those that they have taken off.
+    Accounts {
+        /// Their email address or id
+        person: String,
+    },
+    /// Remove an account from a person, because it was never theirs. Whoever had signed in by it as them is signed out
+    /// of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free
+    /// for another to connect.
+    RemoveAccount {
+        /// Their email address or id
+        person: String,
+        /// The account's id, from "accounts"
+        account: String,
     },
     /// Remove one that is off, with its secret.
     Remove {
@@ -218,6 +241,20 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let ask = Ask::get(&["outside-logins", named(login)?, "let-in"]);
             return Ok(Said::new(server.ask(ask).await?, let_in));
         }
+        OutsideCommand::Accounts { person } => {
+            let person = person_id(server, person).await?;
+            let ask = Ask::get(&["people", &person, "outside-accounts"]);
+            return Ok(Said::new(server.ask(ask).await?, accounts));
+        }
+        OutsideCommand::RemoveAccount { person, account } => {
+            let person = person_id(server, person).await?;
+            let path = ["people", &person, "outside-accounts", named(account)?];
+            let removed = server.ask(Ask::delete(&path)).await?;
+            return Ok(Said::new(removed, |_| {
+                "The account is removed from them: whoever had signed in by it as them is signed out of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free for another to connect, signed in by their own means."
+                    .to_owned()
+            }));
+        }
         OutsideCommand::Show { login } => Ask::get(&["outside-logins", named(login)?]),
         OutsideCommand::Add {
             kind,
@@ -260,6 +297,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             }
             let ask = Ask::patch(&["outside-logins", login], Value::Object(body));
             ask.if_version(version.if_version)
+        }
+        OutsideCommand::TurnOn { login, if_version } => {
+            let path = ["outside-logins", named(login)?, "turn-on"];
+            Ask::post(&path, json!({})).if_version(Some(*if_version))
         }
         OutsideCommand::TurnOff { login, end_agents } => {
             let path = ["outside-logins", named(login)?, "turn-off"];
@@ -318,6 +359,47 @@ fn listed(said: &Value) -> String {
     table(["NAME", "KIND", "STATE", "ID"], rows)
 }
 
+fn accounts(said: &Value) -> String {
+    let accounts = items(said, "/accounts");
+    if accounts.is_empty() {
+        return "They are known by no account at another server.".to_owned();
+    }
+    let rows = accounts
+        .iter()
+        .map(|one| {
+            let login = text(one, "/login/title");
+            let login = if login.is_empty() {
+                let removed = one.pointer("/login_removed").and_then(Value::as_bool);
+                let why = if removed == Some(true) {
+                    "the login was removed"
+                } else {
+                    "taken off"
+                };
+                format!("{why}, {}", text(one, "/issuer"))
+            } else {
+                login
+            };
+            [
+                login,
+                text(one, "/address"),
+                time(one, "/connected_at"),
+                text(one, "/id"),
+            ]
+        })
+        .collect();
+    table(["LOGIN", "ADDRESS THERE", "SINCE", "ID"], rows)
+}
+
+/// Who did something to a login, where the answer says it.
+fn by_whom(login: &Value, at: &str) -> Option<String> {
+    let by = login.pointer(at)?;
+    Some(match text(by, "/kind").as_str() {
+        "operator" => "somebody at the machine".to_owned(),
+        "agent" => format!("the agent {}", text(by, "/name")),
+        _ => text(by, "/name"),
+    })
+}
+
 fn shown(login: &Value) -> String {
     let or = |at: &str, none: &str| {
         let said = text(login, at);
@@ -330,7 +412,9 @@ fn shown(login: &Value) -> String {
     let tried = if text(login, "/tried_at").is_empty() {
         "not since it was last changed".to_owned()
     } else {
-        time(login, "/tried_at")
+        let by = by_whom(login, "/tried_by");
+        let by = by.map_or_else(String::new, |by| format!(" by {by}"));
+        format!("{}{by}", time(login, "/tried_at"))
     };
     let who = match text(login, "/lets_in").as_str() {
         "everybody" => "whoever comes by it",
@@ -342,9 +426,15 @@ fn shown(login: &Value) -> String {
         "not given"
     };
     let mut about = vec![("Kind", kind_of(login).to_owned()), ("State", state(login))];
-    if !text(login, "/issuer").is_empty() {
-        about.push(("Server", text(login, "/issuer")));
-    }
+    // Whoever turns it on takes the word of this server, and of whoever set it up.
+    let server = text(login, "/issuer");
+    let server = if server.is_empty() {
+        kind_of(login).to_owned()
+    } else {
+        server
+    };
+    about.push(("Server", server));
+    about.extend(by_whom(login, "/set_up_by").map(|by| ("Set up by", by)));
     if !text(login, "/only_domain").is_empty() {
         about.push(("Only of", text(login, "/only_domain")));
     }

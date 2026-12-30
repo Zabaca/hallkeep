@@ -746,7 +746,19 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "remove_provisioning",
         "It leaves accounts open that nothing here closes after, so it is done by hand.",
     ),
+    (
+        "say_whose_workspace",
+        "It is said by somebody who has looked in the app, and closes accounts that wait for it.",
+    ),
     ("preview_accounts", "It only looks."),
+    (
+        "agree_to_preview",
+        "It is a yes to what somebody has read, once.",
+    ),
+    (
+        "agree_to_accounts",
+        "It is a yes to what somebody has read, once.",
+    ),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (
@@ -883,7 +895,15 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_outside_login", "As for adding one."),
     ("read_outside_login_metadata", "It only looks."),
+    (
+        "remove_outside_account",
+        "It mends one mistake, and no file says which account somebody has.",
+    ),
     ("remove_outside_login", "As for adding one."),
+    (
+        "turn_on_outside_login",
+        "It takes an owner who reads what it does, and who is there.",
+    ),
     (
         "turn_off_outside_login",
         "As for adding one. It cannot wait for a file either.",
@@ -894,4 +914,13 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It says what a change would do and sets nothing.",
     ),
     ("apply_plan", "It is how a file is used."),
+    (
+        "add_domain.domain",
+        "A domain counts once a record is set in its DNS, with a value that Hallkeep gives when it is added, so a file cannot set one up by itself.",
+    ),
+    (
+        "check_domain",
+        "It looks for that record, and sets nothing up.",
+    ),
+    ("remove_domain", "As for adding one."),
 ];

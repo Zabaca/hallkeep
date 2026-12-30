@@ -20,8 +20,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     BegunSignIn, Connected, FAULT_BY_SAML, NobodyCame, OrganizationId, OutsideAccount,
-    OutsideButton, OutsideLogin, OutsideLoginId, OutsideWay, PendingRequest, Proven, Session,
-    SignInRefusal, SignedInBy, Try, UnknownAccount, WhoseLogins,
+    OutsideButton, OutsideLogin, OutsideLoginId, OutsideWay, PendingRequest, PersonId, Proven,
+    Session, SignInRefusal, SignedInBy, Try, UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
@@ -629,38 +629,63 @@ pub async fn came_in<S: Storage>(
     let page = match why {
         SignInRefusal::OutsideLoginChanged => over(here, Fault::Over)?,
         SignInRefusal::NotAMember => {
-            // Whoever can do something about it is an admin there, so it is that organization's log that has it.
-            let reference = new_reference().map_err(Problem::failed)?;
-            let noted = app.storage.outside_login_refused(login, person, &reference);
-            noted.await.map_err(Problem::stored::<S>)?;
-            let page = belongs_no_more(app, here, &way.place, going, Some(reference));
-            show_as(StatusCode::FORBIDDEN, &page)?
+            // Whether it is theirs, and brings them back, is looked at on the page that this leads to.
+            if new::invited_to(app, here, way, going).await?.is_some()
+                && let Ok(came) = came()
+            {
+                waits(app, here, login, &came).await?
+            } else {
+                let reference = noted(app, login, person).await?;
+                let detail = format!(
+                    "If that is wrong, ask an admin there to invite you, and open the link of that invitation. If you had only this account here, choose \"Join with {}\" there. If you had anything else, such as a passkey, sign in there with that.",
+                    way.login.settings.title
+                );
+                let page = belongs_no_more(here, &way.place, going, detail, Some(reference));
+                show_as(StatusCode::FORBIDDEN, &page)?
+            }
         }
         why => return Err(app.no_session(here, person, why).await?),
     };
     Ok((page, false))
 }
 
-/// For whoever belonged there, and does not any more. The account does not bring them back, also with an invitation, so
-/// it says what does.
-fn belongs_no_more<S: Storage>(
+/// Writes down that somebody was not let in, and gives the number to ask by. Whoever can do something about it is an
+/// admin there, so it is that organization's log that has it.
+async fn noted<S: Storage>(
     app: &App<S>,
+    login: OutsideLogin,
+    person: PersonId,
+) -> Result<String, Problem> {
+    let reference = new_reference().map_err(Problem::failed)?;
+    let noted = app.storage.outside_login_refused(login, person, &reference);
+    noted.await.map_err(Problem::stored::<S>)?;
+    Ok(reference)
+}
+
+/// What brings back somebody whom the account alone does not, also with an invitation.
+fn without_the_account<S: Storage>(app: &App<S>, here: &Here) -> String {
+    let or_by_code = if app.sends_mail && here.site.takes.email_code {
+        " or by a code to your email address"
+    } else {
+        ""
+    };
+    format!(
+        "If that is wrong, ask an admin there to invite you at the address that you had there, and open the link of that invitation. If you had anything else, such as a passkey, sign in there with that{or_by_code}. If you cannot, you can join there as somebody new. Apps do not know you from before then, and this account does not sign you in."
+    )
+}
+
+/// For whoever belonged there, and does not any more.
+fn belongs_no_more(
     here: &Here,
     place: &str,
     going: &Going,
+    detail: String,
     reference: Option<String>,
 ) -> NotInPage {
-    let sign_in = if app.sends_mail && here.site.takes.email_code {
-        "Sign in there by a code to your email address, or with what else you had here. If you cannot,"
-    } else {
-        "Sign in there with what you had here besides this account. If that was nothing,"
-    };
     NotInPage {
         frame: Frame::of(here),
         title: format!("You do not belong to {place} any more"),
-        detail: format!(
-            "If that is wrong, ask an admin there to invite you, and open the link of that invitation. {sign_in} choose \"I am new here, or cannot sign in that way any more\" and make a passkey."
-        ),
+        detail,
         reference,
         again: None,
         another_way: going.another_way(here),

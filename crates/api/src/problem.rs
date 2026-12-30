@@ -97,6 +97,13 @@ codes! {
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
     OwnAmongOthers "own_among_others" CONFLICT "You are among them",
     SomeRefused "some_refused" CONFLICT "Some of them are refused",
+    // 42g
+    DomainNotFound "domain_not_found" NOT_FOUND "There is no such domain here",
+    DomainForAnybody "domain_for_anybody" UNPROCESSABLE_ENTITY "Nobody has this domain to themselves",
+    DomainAddedBefore "domain_added_before" CONFLICT "The organization has this domain already",
+    TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
+    DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
+    DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -123,6 +130,7 @@ codes! {
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
     GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
+    IdsNotKept "ids_not_kept" CONFLICT "The app would know nobody again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -263,7 +271,12 @@ codes! {
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
+    OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginByOwner "outside_login_by_owner" FORBIDDEN "Only an owner turns an outside login on",
+    OutsideLoginNotTried "outside_login_not_tried" CONFLICT "Nobody has tried this outside login as it is now",
+    OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
@@ -522,9 +535,12 @@ impl Problem {
                 "customer of the app",
                 "apps/{app}/customers",
             ),
+            // 42g
+            Thing::Domain => (Code::DomainNotFound, "domain", "domains"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
+            Thing::Domain => "name",
             Thing::Person
             | Thing::Access
             | Thing::Key
@@ -874,6 +890,18 @@ impl From<Failure> for Problem {
                     crate::log::kinds_of(&goes)
                 ),
             ),
+            Failure::IdsNotKept(of) => Self::new(
+                Code::IdsNotKept,
+                format!(
+                    "{} from another login server and can open this app, and no id is kept by which it knows them. With a new login it would take each of them for somebody new, or let nobody in. No secret was made.",
+                    if of == 1 {
+                        "1 person came".to_owned()
+                    } else {
+                        format!("{of} people came")
+                    }
+                ),
+                "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids=true\".",
+            ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,
                 "Nothing was changed.",
@@ -956,6 +984,7 @@ impl From<Failure> for Problem {
             Failure::Provisioning(why) => why.into(),
             Failure::OutsideLogin(why) => why.into(),
             Failure::SignUp(why) => why.into(),
+            Failure::Domain(why) => why.into(),
         }
     }
 }

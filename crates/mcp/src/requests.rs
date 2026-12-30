@@ -167,6 +167,12 @@ fn known(request: &str) -> Option<String> {
         ("DELETE", ["people", person, "departure", "ticks"]) => {
             format!("departure_report with person={person} and untick")
         }
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
+        }
         // Who is in it is told with each person.
         ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
         ("GET", ["groups", ..]) => shows("groups"),
@@ -212,9 +218,14 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-on"]) => {
+            format!("hallkeep outside-login turn-on {login}")
+        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }
+        // Through the API and the console: an admin sets a record in their DNS by hand (ticket 42, part g).
+        (_, ["domains", ..]) => NO_TOOL.to_owned(),
         // A login by SAML is set up with ticket 45.
         ("POST", ["outside-logins", "metadata"]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.

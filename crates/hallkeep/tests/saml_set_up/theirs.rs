@@ -33,7 +33,11 @@ async fn a_login_by_saml_is_set_up_from_what_the_other_server_says() {
     assert_eq!(read["sign_in_host"], "sso.northwind.example");
     // It saves nothing.
     let at = format!("{LOGINS}/{id}");
-    assert_eq!(api.get(&at, &admin).await.good(), login);
+    let mut now = api.get(&at, &admin).await.good();
+    // Only read by itself does it say whose word it is.
+    let by = now.as_object_mut().unwrap().remove("set_up_by");
+    assert_eq!(by.unwrap()["name"], "admin");
+    assert_eq!(now, login);
 
     let pem = &read["certificates"][0]["pem"];
     let sent = json!({

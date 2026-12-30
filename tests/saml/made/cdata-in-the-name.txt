@@ -1,0 +1,14 @@
+whole
+
+
+robin@example.com.evil.example
+urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress
+
+
+
+
+
+
+
+
+robin@ex|<![CDATA[robin@ex]]>

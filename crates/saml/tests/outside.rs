@@ -856,6 +856,8 @@ fn a_certificate_that_may_sign_others_counts_beside_one_that_may_not() {
     let given = |name: &str| case["given"][name].as_str().unwrap();
     let text = String::from_utf8(file(SENT, given("certificate"))).unwrap();
     let theirs = Certificate::from_text(&text).unwrap();
+    assert!(theirs.is_authority());
+    assert!(!KEY.certificate.is_authority());
     let login = Login::new(SetUp {
         id: *LOGIN,
         them: given("them"),

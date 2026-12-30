@@ -658,6 +658,7 @@ const HELD: &[(&str, Held)] = &[
         "customers::takes_shown",
         Not("someone whose digits were right"),
     ),
+    ("domains::domains_due", Not("the machine itself")),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
     ("sign_ups::as_who_they_are", Not("someone who is signed in")),
     (
@@ -678,6 +679,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who joins by a link that works"),
     ),
     (
+        "invitations::takes_in_new",
+        Not("someone who joins by a link that works"),
+    ),
+    (
         "invitations::take_back",
         Not("someone who joins by a link that works, and the machine itself"),
     ),
@@ -694,6 +699,7 @@ const HELD: &[(&str, Held)] = &[
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::who_has_shown_theirs", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
@@ -763,6 +769,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_new::joins_by_account",
         Not("someone who came with an account, and was looked at first"),
+    ),
+    (
+        "outside_new::may_come_back",
+        Not("someone whose account was somebody's who left, with a link that was looked at first"),
     ),
     (
         "outside_new::whose_account",
@@ -870,7 +880,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who may read who asks for access, or the program itself"),
     ),
     (
-        "settling::still_used_by_others",
+        "settling::or_used_by_an_address",
         Not("someone who manages the app, or the program itself"),
     ),
     ("signing::check_key_ring", Not("the program itself")),

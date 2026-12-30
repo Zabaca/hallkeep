@@ -683,7 +683,7 @@ impl<'a> Work<'a> {
                 tx.end_front_check(taking, by, &Ref::Id(id), None).await?;
             }
             Step::NewSecret(id, hash) => {
-                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash)
+                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash, None)
                     .await?;
             }
             Step::NewProxyKey(id, hash) => {

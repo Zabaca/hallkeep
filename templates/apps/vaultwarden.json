@@ -40,6 +40,7 @@
         { "claim": "email_verified", "for": "A new account is refused without it, unless SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION is on.", "required": true },
         { "claim": "preferred_username", "for": "A new account's name. Hallkeep sends none.", "required": false }
       ],
+      "moving": "It knows each person by the issuer and the id together. With new settings alone it refuses everybody who was in it, unless its own link to the login before is changed as well.",
       "from": ["sso", "env", "code", "login"]
     }
   ],

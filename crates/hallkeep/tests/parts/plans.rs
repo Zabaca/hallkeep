@@ -224,7 +224,7 @@ async fn whoever_changes_what_a_file_sets_is_told() {
         } else {
             assert!(
                 told.starts_with("The configuration file \"f\\u{fc}r ")
-                    && told.contains("Change it there as well"),
+                    && told.contains("change it there as well"),
                 "{} changes what a file sets and says {told:?}. See \"pointed\" in crates/api/src/plans.rs.",
                 route.id
             );

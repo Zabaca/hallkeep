@@ -21,11 +21,18 @@ cargo-fuzz = true
 [package.metadata.night.picture]
 options = ["-rss_limit_mb=512"]
 
+# One that `counts` says how many it took, and a night in which that is none is red.
 [package.metadata.night.saml_answer]
 begins_with = ["tests/saml/hostile/answers", "tests/saml/sent"]
+counts = ["taken"]
+
+[package.metadata.night.saml_signed]
+begins_with = ["tests/saml/made"]
+counts = ["taken"]
 
 [package.metadata.night.saml_their_metadata]
 begins_with = ["tests/saml/metadata"]
+counts = ["taken"]
 
 [dependencies]
 hallkeep-look = { path = "../crates/look", features = ["fuzz"] }
@@ -108,6 +115,13 @@ bench = false
 [[bin]]
 name = "saml_answer"
 path = "fuzz_targets/saml_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_signed"
+path = "fuzz_targets/saml_signed.rs"
 test = false
 doc = false
 bench = false

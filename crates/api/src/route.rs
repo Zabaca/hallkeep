@@ -21,8 +21,8 @@ use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
     Acting, ActingForApp, Actor, AppId, ByName, DrawsPreview, ForCustomer, NotForCustomer, Once,
-    OrganizationId, Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
-    let_in_at_customer, without_marks,
+    OrganizationId, Page, Permission, Postbox, ReadsRecords, Ref, SamlSetup, Thing, Through, Words,
+    json_takes, let_in_at_customer, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use hallkeep_look::picture;
@@ -97,6 +97,8 @@ pub struct Route<S> {
     pub creates: bool,
     /// Whether it takes an `If-Match`.
     pub versioned: bool,
+    /// Whether it does nothing without one.
+    pub needs_version: bool,
     /// Whether the answer has the version of what it shows as its `ETag`.
     pub tells_version: bool,
     /// Whether the answer is one of these on each line.
@@ -206,6 +208,7 @@ impl<S: Storage> Route<S> {
             takes_picture: false,
             creates: false,
             versioned: false,
+            needs_version: false,
             tells_version: false,
             in_lines: false,
             answers_nothing: false,
@@ -252,6 +255,15 @@ impl<S: Storage> Route<S> {
     pub fn versioned(self) -> Self {
         Self {
             versioned: true,
+            ..self
+        }
+    }
+
+    /// For what somebody answers for as they read it.
+    pub fn at_a_version_only(self) -> Self {
+        Self {
+            versioned: true,
+            needs_version: true,
             ..self
         }
     }
@@ -481,6 +493,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            records: app.records.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -551,6 +564,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            records: app.records.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -662,11 +676,18 @@ impl<S: Storage> Route<S> {
         }))
     }
 
+    fn at_any_version(&self) -> Result<Option<i64>, Problem> {
+        if self.needs_version {
+            return Err(no_version());
+        }
+        Ok(None)
+    }
+
     fn version(&self, parts: &Parts) -> Result<Option<i64>, Problem> {
         const NAME: &str = "If-Match";
         let mut sent = parts.headers.get_all(NAME).into_iter();
         let Some(first) = sent.next() else {
-            return Ok(None);
+            return self.at_any_version();
         };
         if !self.versioned {
             return Err(Fault::new(
@@ -679,7 +700,7 @@ impl<S: Storage> Route<S> {
         }
         let text = first.to_str().unwrap_or_default().trim();
         if text == "*" {
-            return Ok(None);
+            return self.at_any_version();
         }
         let number = text.trim_start_matches("W/").trim_matches('"').parse();
         match (number, sent.next()) {
@@ -693,6 +714,17 @@ impl<S: Storage> Route<S> {
             .into()),
         }
     }
+}
+
+/// It is done only to what somebody has read.
+pub fn no_version() -> Problem {
+    Fault::new(
+        "If-Match",
+        Code::FieldMissing,
+        "This header has to name the version that you read, since you answer for it as it is. Nothing was done.",
+        "Read it first, look at what it says, and send its \"version\" in quotes, such as If-Match: \"3\".",
+    )
+    .into()
 }
 
 pub fn no_route() -> Problem {
@@ -793,6 +825,7 @@ pub struct Call<S> {
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
     pub draws: Arc<dyn DrawsPreview>,
+    pub records: Arc<dyn ReadsRecords>,
     pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,

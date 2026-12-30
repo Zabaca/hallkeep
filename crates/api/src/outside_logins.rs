@@ -13,6 +13,7 @@ use hallkeep_core::{
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
     Fault as Unfit, Kind, Login, Secret, WHOEVER_RUNS_IT, found_at, they_learn, who_could_come,
+    who_joins,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -25,10 +26,11 @@ use crate::approvals::AgentShown;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
+use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Route};
+use crate::route::{Answer, Call, Route, no_version};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
-use crate::shown::Note;
+use crate::shown::{ActorShown, Note};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -48,7 +50,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginsShown>(),
             list,
         )
-        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. In this version one can be set up and tried, and nobody can sign in with it yet. The secret is never shown."),
+        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. It is set up and tried, and then an owner turns it on. With SAML it can only be tried in this version. The secret is never shown."),
         Route::inside(
             Method::POST,
             "/outside-logins",
@@ -93,7 +95,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title and its secret change. Another secret takes an owner then, as turning it on does. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -106,8 +108,20 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody is connected to it or an agent that it let in goes on: by it they are found.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first. Those who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`.")
         .versioned(),
+        Route::inside(
+            Method::POST,
+            "/outside-logins/{outside_login}/turn-on",
+            "turn_on_outside_login",
+            "Turns an outside login on, so that people sign in by it.",
+            Permission::ChangeOrganization,
+            Shape::of::<OutsideLoginShown>(),
+            turn_on,
+        )
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it.")
+        .at_a_version_only()
+        .tells_version(),
         Route::inside(
             Method::POST,
             "/outside-logins/{outside_login}/turn-off",
@@ -132,6 +146,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
     ]
 }
 
+/// What an owner can do where the rules ask for a second step and a login is to be on.
+pub const WITHOUT_A_SECOND_STEP: &str = "A passkey is two steps in one. So let the rules take \"passkey\" as the only one of the \"methods\" that is people's own, with \"second_step\" false, by \"PATCH /api/v1/organizations/{organization}/rules\". Whoever has no passkey makes one first. Whether somebody shows a second step who comes by the other login is up to its server.";
+
 /// Which server says who somebody is.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -142,7 +159,7 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
-    /// Any that speaks SAML, by its issuer.
+    /// Any that speaks SAML, by its issuer. This version can only try one, and nobody signs in by it.
     Saml,
 }
 
@@ -247,6 +264,15 @@ struct OutsideLoginShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
     tried_at: Option<OffsetDateTime>,
+    /// Who last changed what counts of it. Only where one login is asked for, to whoever may read the audit log, and
+    /// as far as that log goes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    set_up_by: Option<ActorShown>,
+    /// Who tried it since. Given as `set_up_by` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    tried_by: Option<ActorShown>,
     /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
     #[schema(example = 1)]
     version: i64,
@@ -465,22 +491,45 @@ struct OutsideLoginToChange {
 fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     let organization = call.organization();
     let mut notes = Vec::new();
-    if !login.on {
-        let detail = if login.kind.saml().is_some() {
-            "Nobody can sign in with it: this version of Hallkeep can only try a login by SAML."
-        } else {
-            "Nobody can sign in with it: this version of Hallkeep can only try an outside login."
-        };
-        notes.push(Note::new(
-            "only_to_try",
-            detail,
-            "Nothing is to be done about that.",
-        ));
-    }
-    let at = format!(
-        "\"PATCH /api/v1/organizations/{organization}/outside-logins/{}\"",
+    let path = format!(
+        "/api/v1/organizations/{organization}/outside-logins/{}",
         login.id
     );
+    notes.push(if login.on {
+        Note::new(
+            "others_are_believed",
+            "Whoever runs its server can come in as anybody who is connected to it, an owner too.",
+            format!("If that server may have been broken into, send \"POST {path}/turn-off\" first and look into it then."),
+        )
+    } else if login.kind.saml().is_some() {
+        Note::new(
+            "only_to_try",
+            "Nobody signs in by it: this version of Hallkeep can only try a login by SAML.",
+            "Nothing is to be done about that.",
+        )
+    } else {
+        Note::new(
+            "is_off",
+            "Nobody signs in by it.",
+            format!("Once somebody has tried it, an owner turns it on with \"POST {path}/turn-on\"."),
+        )
+    });
+    let at = format!("\"PATCH {path}\"");
+    let is_open = login.lets_in == LetsIn::Everybody;
+    if login.on || is_open {
+        let only = login.only.as_ref().map(|only| quoted(&only.in_a_line()));
+        let fix = match (is_open, login.on) {
+            (false, _) => "Nothing is to be done about that.".to_owned(),
+            (true, true) => format!(
+                "To let in only people who are here or invited, turn it off with \"POST {path}/turn-off\" and set \"lets_in\" with {at}."
+            ),
+            (true, false) => format!(
+                "To let in only people who are here or invited, set \"lets_in\" with {at} before it is turned on."
+            ),
+        };
+        let who = who_joins(login.lets_in.as_str(), only.as_deref());
+        notes.push(Note::new("who_joins", who, fix));
+    }
     if let OutsideKind::Saml(server) = &login.kind {
         notes.extend(to_do(
             server,
@@ -540,6 +589,8 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         enabled: login.on,
         who_could_come,
         tried_at: login.tried_at,
+        set_up_by: None,
+        tried_by: None,
         version: login.version,
         notes,
     }
@@ -984,7 +1035,16 @@ async fn there<S: Storage>(call: &Call<S>) -> Result<OutsideLoginSettings, Probl
 async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let login = there(&call).await?;
     let version = login.version;
-    Ok(Answer::of(&shown(&call, login)).at_version(version))
+    let (id, tried) = (login.id, login.tried_at.is_some());
+    let mut shown = shown(&call, login);
+    // Whoever turns it on takes the word of its server, and of whoever set it up.
+    if call.by.may(Permission::ReadAuditLog) {
+        let who = call.storage.who_set_up_outside_login(&call.by, id).await;
+        let (set_up_by, tried_by) = who.map_err(failed)?;
+        shown.set_up_by = set_up_by.map(Into::into);
+        shown.tried_by = tried_by.filter(|_| tried).map(Into::into);
+    }
+    Ok(Answer::of(&shown).at_version(version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1058,6 +1118,16 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&was))
 }
 
+async fn turn_on<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let read = call.version.ok_or_else(no_version)?;
+    let on = call
+        .storage
+        .turn_on_outside_login(&call.by, wanted(&call)?, read);
+    let login = on.await.map_err(failed)?;
+    let version = login.version;
+    Ok(Answer::of(&shown(&call, login)).at_version(version))
+}
+
 async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let login = wanted(&call)?;
     let mut body = std::mem::take(&mut call.body);
@@ -1080,14 +1150,7 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let off = call
         .storage
         .turn_off_outside_login(&call.by, login, &end, call.now);
-    let login = off.await.map_err(|why| match failed(why) {
-        // Whoever comes by the login alone could sign in again by it for ever.
-        again if again.code == Code::SignInAgain => Problem {
-            fix: "Sign in again by something of your own, such as a passkey, then turn it off. An outside login does not count for this. If you have nothing else, ask an owner or another admin to do it.".to_owned(),
-            ..again
-        },
-        problem => problem,
-    })?;
+    let login = off.await.map_err(failed)?;
     Ok(Answer::of(&shown(&call, login)))
 }
 
@@ -1141,13 +1204,33 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::IsOn => Self::new(
                 Code::OutsideLoginIsOn,
-                "People sign in by it, so only its title can be changed. Nothing was changed.",
+                "People sign in by it, so only its title and its secret can be changed. Nothing was changed.",
                 "Turn it off first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Everybody who is signed in by it alone is out then.",
             ),
-            OutsideLoginFailure::WasUsed => Self::new(
-                Code::OutsideLoginWasUsed,
-                "Somebody is connected to it, or an agent that it let in goes on, and they are found by it. Nothing was removed.",
-                "It is off and lets nobody in, so it can stay. \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\" lists them.",
+            OutsideLoginFailure::ByOwner => Self::new(
+                Code::OutsideLoginByOwner,
+                "Whoever runs the other server can come in as anybody who is connected, an owner too. So only an owner turns an outside login on, or gives one that is on another secret. Nothing was changed.",
+                "Ask an owner to do it, signed in. Or have an agent ask for it: then an owner is shown what it does, and says yes or no.",
+            ),
+            OutsideLoginFailure::NotTried => Self::new(
+                Code::OutsideLoginNotTried,
+                "Nobody has gone there and come back with it as it is now, so nobody knows that it works, or it speaks SAML, which this version of Hallkeep can only try. It stays off.",
+                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on. One that speaks SAML stays off.",
+            ),
+            OutsideLoginFailure::SecondStep => Self::new(
+                Code::OutsideLoginSecondStep,
+                "The sign-in rules ask for a second step, and nobody is asked for one who comes by an outside login. It stays off.",
+                format!("{WITHOUT_A_SECOND_STEP} Then turn it on."),
+            ),
+            OutsideLoginFailure::NoSuchAccount => Self::new(
+                Code::OutsideAccountNotFound,
+                "The person has no such account, or has it no more. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/people/{person}/outside-accounts\" lists those there are.",
+            ),
+            OutsideLoginFailure::OwnAccount => Self::new(
+                Code::OutsideAccountIsYours,
+                "This account is your own. Nothing was changed.",
+                "Take it off on your own page at /ways-in, signed in.",
             ),
             OutsideLoginFailure::IsConnected => Self::new(
                 Code::OutsideLoginWasUsed,

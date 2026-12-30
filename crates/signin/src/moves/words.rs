@@ -580,7 +580,7 @@ fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
         WhyStays::AddressNotSaid => (
             "has not confirmed their address here",
             "have not confirmed their address here",
-            "Somebody with this address uses the new login already. Ask them to sign in here and to confirm it. After that they can come.",
+            "Somebody with this address uses the new login already, and it was never shown here that the address is theirs. That can be you. They sign in here and confirm it by a letter. If they typed it here themselves, whoever runs the move can vouch for it too. After that a new page has them come.",
         ),
         WhyStays::LeftHere => (
             "has the address of somebody who left",
