@@ -8,10 +8,11 @@ use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
     InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, RolesToTake, SIGN_UP_OWN, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
-    host_in, saml_place,
+    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, RolesToTake,
+    SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp,
+    by_others, day_and_time, host_in, saml_place,
 };
+use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
@@ -136,6 +137,23 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OutsideLoginTurnedOff { login, .. } => {
             format!("Turn off the outside login {}", short(&login.name))
         }
+        Event::OutsideLoginRemoved { login, .. } => {
+            format!("Remove the outside login {}", short(&login.name))
+        }
+        Event::OutsideAccountRemoved { member: one, login } => {
+            let at = login.as_ref();
+            let at = at.map_or_else(String::new, |login| format!(" at {}", short(&login.name)));
+            format!("Remove an account{at} from {}", member(one))
+        }
+        Event::OutsideLoginTurnedOn { login, .. } => {
+            format!("Let people in by the outside login {}", short(&login.name))
+        }
+        Event::OutsideLoginChanged { login, .. } => {
+            format!(
+                "Give the outside login {} another secret",
+                short(&login.name)
+            )
+        }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
         }
@@ -180,7 +198,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
-        Event::AppSecretMade { app } => format!("Give {} another secret", short(&app.title)),
+        Event::AppSecretMade { app, .. } => format!("Give {} another secret", short(&app.title)),
         Event::AppRemoved { app, .. } => format!("Remove {} for good", short(&app.title)),
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
@@ -472,25 +490,69 @@ pub fn makes_unasked(app: &str) -> String {
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
-    let has_counts = |event: &Event| {
-        matches!(
-            event,
-            Event::OutsideLoginTurnedOff {
-                let_in: Some(_),
-                ..
-            }
-        )
-    };
-    if by.may(Permission::ChangeOrganization) || !asked.events.iter().any(has_counts) {
+    if by.may(Permission::ChangeOrganization) {
         return Cow::Borrowed(asked);
     }
     let mut asked = asked.clone();
     for event in &mut asked.events {
-        if let Event::OutsideLoginTurnedOff { let_in, .. } = event {
-            *let_in = None;
+        match event {
+            Event::OutsideLoginTurnedOff { let_in, .. }
+            | Event::OutsideLoginRemoved { let_in, .. } => *let_in = None,
+            Event::OutsideLoginTurnedOn {
+                before: Some(before),
+                ..
+            } => before.owners = None,
+            _ => {}
         }
     }
     Cow::Owned(asked)
+}
+
+/// Who set an outside login up and tried it, and which owners it lets in at once, in counts.
+fn what_was_before(before: &OutsideBefore) -> String {
+    let by = |who: &Option<Maker>| match who {
+        Some(Maker::Person(one)) => quoted(&one.name),
+        Some(Maker::Agent(one)) => format!("the agent {}", quoted(&one.name)),
+        Some(Maker::Operator) => "somebody at the machine".to_owned(),
+        None => "somebody whom the audit log does not have any more".to_owned(),
+    };
+    let mut says = vec![format!(
+        "It was set up as it is by {}, and tried by {} on {}.",
+        by(&before.set_up_by),
+        by(&before.tried_by),
+        day_and_time(before.tried_at)
+    )];
+    let Some(owners) = before.owners else {
+        says.push("How many owners come in by it is told to an admin.".to_owned());
+        return says.join(" ");
+    };
+    let count = |count: u64, one: &str, many: &str| {
+        (count > 0).then(|| match count {
+            1 => format!("1 {one}"),
+            _ => format!("{count} {many}"),
+        })
+    };
+    says.extend(count(
+        owners.people,
+        "owner is connected to it from before, and it signs them in at once.",
+        "owners are connected to it from before, and it signs them in at once.",
+    ));
+    says.extend(count(
+        owners.no_way,
+        "owner can come in only by this login.",
+        "owners can come in only by this login.",
+    ));
+    says.extend(count(
+        owners.joined_lately,
+        "of them joined lately and is not counted.",
+        "of them joined lately and are not counted.",
+    ));
+    says.extend(count(
+        owners.address_not_said,
+        "of them has not said yet that their address is theirs, and is not counted.",
+        "of them have not said yet that their addresses are theirs, and are not counted.",
+    ));
+    says.join(" ")
 }
 
 /// So many that there is little to say of are told one by one, and more are put together.
@@ -1331,9 +1393,14 @@ fn will(event: &Event, known: &[Known]) -> String {
                 first_of(&beside)
             )
         }
-        Event::AppSecretMade { app } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.",
-            of(app)
+        Event::AppSecretMade { app, without_ids } => format!(
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            of(app),
+            if *without_ids {
+                " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
+            } else {
+                ""
+            }
         ),
         Event::AccessGiven { app, to, role, .. } => format!(
             "Give {} access to the app {}{}.",
@@ -1481,6 +1548,71 @@ fn will(event: &Event, known: &[Known]) -> String {
                 it_let_in,
             );
             [vec![whole], let_in].concat().join(" ")
+        }
+        Event::OutsideLoginRemoved {
+            login,
+            set_up,
+            let_in,
+        } => {
+            let whole = format!(
+                "Remove the outside login {}, which leads to {}, with its settings and its secret.",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            );
+            let mut says = vec![whole];
+            if let Some(let_in) = let_in {
+                if let_in.people > 0 {
+                    says.push("Whoever is connected to it loses this way in.".to_owned());
+                }
+                says.extend(it_let_in(let_in));
+                if let_in.agents > 0 {
+                    says.push("No agent that it let in can be found by it any more.".to_owned());
+                }
+            } else {
+                says.push("How many come in by it is told to an admin.".to_owned());
+            }
+            says.join(" ")
+        }
+        Event::OutsideAccountRemoved { member, login } => {
+            let at = login.as_ref();
+            let at = at.map_or_else(String::new, |login| format!(" at {}", quoted(&login.name)));
+            let who = person(member);
+            format!(
+                "Remove an account{at} from {who}, as it was not theirs. Whoever had signed in by it as them is signed out of Hallkeep, and their sign-ins to apps end. An app may keep somebody signed in until they sign out there too. The account is free for another to connect."
+            )
+        }
+        Event::OutsideLoginTurnedOn {
+            login,
+            set_up,
+            before,
+        } => {
+            let leads_to = quoted(log::where_to(set_up));
+            let mut says = vec![format!(
+                "Let people in by the outside login {}, which leads to {leads_to}. From then on, whoever connects their account there signs in by it, and is asked for no second step. Whoever runs that server can come in as anybody who is connected, owners too, and do all that they can.",
+                quoted(&login.name)
+            )];
+            if let Some(only) = &set_up.only {
+                says.push(format!("Only accounts with {} are believed.", quoted(only)));
+            }
+            let only = set_up.only.as_deref().map(quoted);
+            says.push(who_joins(&set_up.lets_in, only.as_deref()));
+            says.extend(before.iter().map(|before| what_was_before(before)));
+            says.join(" ")
+        }
+        Event::OutsideLoginChanged {
+            login,
+            set_up,
+            changes,
+        } if set_up.on => {
+            let titled = changes.iter().find(|change| change.field == "title");
+            let titled = titled.map_or_else(String::new, |title| {
+                format!(" It is called {} then.", quoted(&title.to))
+            });
+            format!(
+                "Give the outside login {}, by which people sign in at {}, another secret. If that server does not know the new one, nobody comes in by it until it is put right.{titled}",
+                quoted(&login.name),
+                quoted(log::where_to(set_up))
+            )
         }
         Event::AppRoleAdded { app, role } => {
             format!("Add the role {} to the app {}.", quoted(role), of(app))
@@ -2363,7 +2495,10 @@ mod tests {
                 to: "45".to_owned(),
             }],
         };
-        let secret = || Event::AppSecretMade { app: app("Wiki") };
+        let secret = || Event::AppSecretMade {
+            app: app("Wiki"),
+            without_ids: false,
+        };
         assert_eq!(title(&asked(vec![rules()])), "Change how everyone signs in");
         let two = asked(vec![secret(), rules()]);
         assert_eq!(
@@ -2966,6 +3101,104 @@ mod tests {
         assert_eq!(
             title(&asked),
             "Turn off the outside login \"Work\", and 1 more thing"
+        );
+    }
+
+    /// Either removal says what goes with it, in the question and in the button that says yes to it.
+    #[test]
+    fn a_removal_says_what_goes_with_it() {
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Work".to_owned(),
+        };
+        let removed = Event::OutsideLoginRemoved {
+            login: login(),
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "open_id", "issuer": "https://login.northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            let_in: Some(OutsideLetIn {
+                people: 4,
+                no_way: 1,
+                agents: 2,
+                ..OutsideLetIn::default()
+            }),
+        };
+        assert_eq!(
+            will(&removed, &[]),
+            "Remove the outside login \"Work\", which leads to \"https://login.northwind.example\", with its settings and its secret. Whoever is connected to it loses this way in. 4 people here are connected to it. 1 of them has nothing else that gets them in, and needs a recovery. 2 agents have a key that was made by somebody who had come in by it, and go on. No agent that it let in can be found by it any more."
+        );
+        let mut of_it = asked(vec![removed]);
+        of_it.risks = [Risk::ChangesSignInRules].into();
+        assert_eq!(title(&of_it), "Remove the outside login \"Work\"");
+        let account = Event::OutsideAccountRemoved {
+            member: Named {
+                id: hallkeep_core::MembershipId::new(),
+                name: "Jonas".to_owned(),
+            },
+            login: Some(login()),
+        };
+        let mut of_it = asked(vec![account]);
+        of_it.risks = [Risk::ChangesWhoIsWho].into();
+        assert_eq!(
+            title(&of_it),
+            "Remove an account at \"Work\" from \"Jonas\""
+        );
+    }
+
+    /// Refusal R60: whoever says yes to one reads where it leads, what that server can do from then on, who had to do
+    /// with it, and of the owners only how many.
+    #[test]
+    fn turning_on_an_outside_login_says_who_is_believed_from_then_on() {
+        let on = |set_up_by, owners| Event::OutsideLoginTurnedOn {
+            login: Named {
+                id: hallkeep_core::OutsideLoginId::new(),
+                name: "Work".to_owned(),
+            },
+            set_up: serde_json::from_value(serde_json::json!({
+                "kind": "google", "only": "hd: northwind.example", "lets_in": "everybody",
+            }))
+            .unwrap(),
+            before: Some(Box::new(OutsideBefore {
+                set_up_by,
+                tried_by: Some(Maker::Operator),
+                tried_at: time::macros::datetime!(2026-12-29 10:05 UTC),
+                owners,
+            })),
+        };
+        let says = will(&on(None, Some(OutsideLetIn::default())), &[]);
+        for told in [
+            "Let people in by the outside login \"Work\", which leads to \"",
+            "can come in as anybody who is connected, owners too, and do all that they can.",
+            "Only accounts with \"hd: northwind.example\" are believed.",
+            "set up as it is by somebody whom the audit log does not have any more, and tried by somebody at the machine on ",
+        ] {
+            assert!(says.contains(told), "{told}: {says}");
+        }
+        assert!(!says.contains("connected to it from before"), "{says}");
+        let agent = Maker::Agent(Named {
+            id: AgentId::new(),
+            name: "watcher".to_owned(),
+        });
+        // Nobody else is asked about strangers once it is on.
+        let joins = "While it is on, anybody with an account there of which that server says \"hd: northwind.example\" joins by it without an invitation, as a plain member: with no role, no group and no app.";
+        assert!(says.contains(joins), "{says}");
+        let some = OutsideLetIn {
+            people: 5,
+            joined_lately: 2,
+            address_not_said: 1,
+            no_way: 1,
+            ..OutsideLetIn::default()
+        };
+        let says = will(&on(Some(agent), Some(some)), &[]);
+        assert!(says.contains("by the agent \"watcher\""), "{says}");
+        let counted = "5 owners are connected to it from before, and it signs them in at once. 1 owner can come in only by this login. 2 of them joined lately and are not counted. 1 of them has not said yet that their address is theirs, and is not counted.";
+        assert!(says.ends_with(counted), "{says}");
+        // Whoever only reads the list of requests is told no counts.
+        let says = will(&on(None, None), &[]);
+        assert!(
+            says.ends_with("How many owners come in by it is told to an admin."),
+            "{says}"
         );
     }
 

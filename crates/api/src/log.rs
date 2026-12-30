@@ -239,6 +239,9 @@ pub struct Details {
     /// Of which domains an address has to be to sign up. Not there when each could.
     #[schema(nullable = false, example = json!(["northwind.example"]))]
     domains: Option<Vec<String>>,
+    /// The domain that the organization added, proved or removed (42g).
+    #[schema(nullable = false, example = "northwind.example")]
+    domain: Option<String>,
     /// Whether whoever signs up waits for a yes. Not there when they did not.
     #[schema(nullable = false)]
     waits: Option<bool>,
@@ -894,8 +897,10 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         agent,
         address,
         role,
+        outside_login,
         ..
     } = about;
+    let outside = outside_login.as_ref().map(|one| &one.name);
     let member = member.as_ref().map(|one| one.name.as_str());
     let app = app.as_ref().map(|one| format!("the app {}", one.title));
     let asked = match (what, member, address, app) {
@@ -911,6 +916,12 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(role) => format!("make {member} no longer {}", words::a(*role)),
             None => format!("end the membership of {member}"),
         }),
+        ("believes_others", ..) => {
+            outside.map(|name| format!("let people in by the outside login {name}"))
+        }
+        ("stops_sign_in", ..) if outside.is_some() => {
+            outside.map(|name| format!("give the outside login {name} another secret"))
+        }
         ("hands_link", _, Some(address), _) => {
             Some(format!("be handed a link to join as {address}"))
         }
@@ -1241,6 +1252,14 @@ pub fn did(event: &Event) -> String {
             ticked(line),
             member.name
         ),
+        Event::DomainAdded { domain } => format!("added the domain {domain}"),
+        Event::DomainProven { domain } => {
+            format!("found the record of the domain {domain}, which is proven by it")
+        }
+        Event::DomainLost { domain } => format!(
+            "found that the record of the domain {domain} has not been there for three days, so it is not proven any more"
+        ),
+        Event::DomainRemoved { domain } => format!("removed the domain {domain}"),
         Event::NameRemoved { member, stays } => {
             let stays = if *stays {
                 ", and what apps call them stays"
@@ -1274,9 +1293,17 @@ pub fn did(event: &Event) -> String {
                 lost(for_good)
             )
         }
-        Event::AppSecretMade { app: one } => {
+        Event::AppSecretMade {
+            app: one,
+            without_ids,
+        } => {
+            let without = if *without_ids {
+                ", though no id of another login server was kept for it"
+            } else {
+                ""
+            };
             format!(
-                "made a new secret for {}, in place of the one before",
+                "made a new secret for {}, in place of the one before{without}",
                 app(one)
             )
         }
@@ -1359,8 +1386,19 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTried { login } => {
             format!("tried the outside login {}", login.name)
         }
-        Event::OutsideLoginRemoved { login, set_up } => {
+        // Whose the account is stays unsaid: it is not theirs, and the log is kept longer than it was.
+        Event::OutsideAccountRemoved { member, login } => format!(
+            "removed an account{} that was not {}'s",
+            login
+                .as_ref()
+                .map_or_else(String::new, |login| format!(" at {}", login.name)),
+            member.name
+        ),
+        Event::OutsideLoginRemoved { login, set_up, .. } => {
             format!("removed the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginTurnedOn { login, set_up, .. } => {
+            format!("turned on the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))

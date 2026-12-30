@@ -30,7 +30,8 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Most of it for the last step, which waits.
+    timeout-minutes: 345
     permissions:
       contents: read
       actions: write
@@ -73,6 +74,8 @@ jobs:
           path: target/night
           retention-days: 7
           overwrite: true
+      # Never beside a round of fuzz targets that have a run of their own.
+      - run: scripts/turn mutants
 
   judge:
     needs: plan

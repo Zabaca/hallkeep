@@ -1646,6 +1646,17 @@ fn about_a_person(
             )),
             json!({ "their_id": "guess@example.com" }),
         )],
+        ("post", "/apps/{app}/provisioning/workspace") => {
+            vec![(None, json!({ "own": false }))]
+        }
+        // Whom an app may be told of goes by what they have said here.
+        ("post", "/apps/{app}/provisioning/preview/{preview}/yes") => {
+            vec![(None, json!({ "part": "usual" }))]
+        }
+        ("post", "/apps/{app}/provisioning/waiting/yes") => vec![(
+            None,
+            json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
@@ -1724,6 +1735,7 @@ fn about_a_person(
             | "/outside-logins"
             | "/outside-logins/metadata"
             | "/outside-logins/{outside_login}/turn-off"
+            | "/outside-logins/{outside_login}/turn-on"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
@@ -1731,6 +1743,8 @@ fn about_a_person(
         | ("post" | "delete", "/apps/{app}/customer-making")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
+        | ("post", "/domains" | "/domains/{own_domain}/check")
+        | ("delete", "/domains/{own_domain}")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {
             Vec::new()
         }

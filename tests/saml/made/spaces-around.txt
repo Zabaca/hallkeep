@@ -1,0 +1,15 @@
+assertion
+
+
+
+
+
+
+
+
+
+
+
+
+<samlp:Status>|<!-- a --><samlp:Status>
+ Destination=|  Destination=

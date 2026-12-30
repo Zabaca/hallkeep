@@ -34,6 +34,9 @@ pub struct ToSettle {
     pub unsure_since: Option<OffsetDateTime>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`] of the last time.
     pub waits: Option<String>,
+    /// Whether the last yes about their account was to turning it off, and to no more. Then it is not deleted without a
+    /// person being asked, also when that yes is over.
+    pub only_off: bool,
     /// How many things have happened that the account may have to follow. When it is another number in the end,
     /// what was read here is not how it is any more.
     pub wanted: i64,

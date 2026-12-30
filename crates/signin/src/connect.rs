@@ -133,6 +133,8 @@ struct AskPage {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trouble {
     SignInAgain,
+    /// By something of their own: they came by an outside login alone.
+    SignInByOwnMeans,
     /// It is not what they were shown before.
     Changed,
 }
@@ -404,10 +406,16 @@ async fn answer<S: Storage, L: LetsAgentsIn>(
             format!("The program from {} can work for you now", program.host),
             back,
         ),
-        Err(Failure::Approval(ApprovalFailure::SignInAgain)) => {
+        Err(Failure::Approval(
+            why @ (ApprovalFailure::SignInAgain | ApprovalFailure::SignInByOwnMeans),
+        )) => {
             // They come back to it, so there has to be one again.
             let request = app.keep(&here, Some(session.person), came.wants).await?;
-            again(request, program, Trouble::SignInAgain)
+            let first = match why {
+                ApprovalFailure::SignInByOwnMeans => Trouble::SignInByOwnMeans,
+                _ => Trouble::SignInAgain,
+            };
+            again(request, program, first)
         }
         Err(Failure::TooManyKeys) => not_let_in(
             &here,

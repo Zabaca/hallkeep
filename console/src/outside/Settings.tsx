@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Body } from "../api/client.ts";
-import { useApi } from "../api/organization.ts";
+import { useApi, useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Choice } from "../apps/Choice.tsx";
 import { Advanced } from "../kit/Advanced.tsx";
@@ -30,6 +30,7 @@ const wrong = (field: string, title: string) =>
  */
 export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) => {
   const api = useApi();
+  const organization = useOrganization();
   const [secret, setSecret] = useState("");
   const [keep, setKeep] = useState<readonly string[]>([]);
   const saves = useRef(0);
@@ -79,6 +80,8 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
     },
   });
   const on = login.enabled;
+  // A secret for one that is on says whom the other server is believed by, as turning it on does.
+  const mayHaveSecret = !on || organization.role === "owner";
   const typed = saving.field("secret_typed");
   const only = saving.field("only_domain");
   const claimed = saving.field("only_with");
@@ -145,14 +148,17 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
       }
     >
       {on && <p className="soft">{words.one.whileOn}</p>}
+      {!mayHaveSecret && <p className="soft">{words.one.ownerSecret}</p>}
       {!on && <Field {...clientId} label={words.one.clientId} mono />}
-      {!on && (
+      {mayHaveSecret && (
         <Field
           name="client_secret"
           type="password"
+          autoComplete="new-password"
           label={words.one.secret}
           help={login.has_secret ? words.one.secretKept : words.one.secretNone}
-          value={secret}
+          // Gone with what was put back.
+          value={typed.value === "" ? "" : secret}
           onChange={(value) => {
             setSecret(value);
             typed.onChange(value === "" ? "" : `typed ${saves.current}`);

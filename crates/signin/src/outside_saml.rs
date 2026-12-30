@@ -46,7 +46,8 @@ use crate::approvals::stored_or_missing;
 use crate::coming::Going;
 use crate::hashing::network;
 use crate::outside::{
-    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, leading_nowhere, not_gone, who_here,
+    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, leading_nowhere, not_gone, what_is_next,
+    who_here,
 };
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::Problem;
@@ -699,6 +700,7 @@ fn came(said: &Said, login: &OutsideLoginSettings) -> Came {
                 .collect(),
         }),
         here: who_here(login.lets_in),
+        next: what_is_next(login),
         who_could_come: who_could_come(&login.kind, None),
     }
 }

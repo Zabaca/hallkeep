@@ -44,6 +44,26 @@ pub fn turned_off(before: &Waits) -> Option<AccountId> {
     }
 }
 
+/// The step as it was agreed to, where somebody has said yes to turning this account off and by now it would be deleted: since
+/// then it was said whose the workspace is. Nothing is deleted by a yes to less.
+pub fn only_turned_off(agreed: &Step, now: &Step) -> Option<Step> {
+    let Step::Close {
+        account: seen,
+        how: Closing::Deactivate,
+        ..
+    } = agreed
+    else {
+        return None;
+    };
+    let mut off = now.clone();
+    let Step::Close { account, how, .. } = &mut off else {
+        return None;
+    };
+    let is_it = seen.id == account.id && account.is_open && *how == Closing::Delete;
+    *how = Closing::Deactivate;
+    is_it.then_some(off)
+}
+
 /// Whether a person was asked about this account for no other reason than that it could not be told whether somebody still
 /// uses it, and nobody has answered. When that can be told, nothing is left to ask, and it is closed as any other.
 pub fn was_only_whether_used(before: &Waits, step: &Step) -> bool {

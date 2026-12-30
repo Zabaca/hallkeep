@@ -27,5 +27,6 @@ while read -r name element; do
   count=$((count + 1))
 done <taken
 # Twelve good ones, thirteen hostile ones that speak of nobody else, and nine of real servers.
-[ "$count" -eq 34 ] || fail "$count answers were taken, and not 34"
+wanted="${WANTED:-34}"
+[ "$count" -eq "$wanted" ] || fail "$count answers were taken, and not $wanted"
 echo "xmlsec1: of $count answers it hashed the very bytes that were read"

@@ -21,6 +21,9 @@ pub trait AppSetup: Send + Sync {
 
     /// A line of a preview, from the JSON that is kept. None for what another version wrote.
     fn step(&self, kept: &str) -> Option<StepTold>;
+
+    /// What somebody's account waits with, in the same way.
+    fn waits(&self, kept: &str) -> Option<StepTold>;
 }
 
 /// Why an app cannot be connected like this.
@@ -49,7 +52,7 @@ pub struct AccountTold {
     pub is_open: bool,
 }
 
-/// What would be done for somebody.
+/// What would be done for somebody, or what is asked about them.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct StepTold {
     pub account: Option<AccountTold>,
@@ -58,6 +61,8 @@ pub struct StepTold {
     pub strange: Vec<StrangeTold>,
     /// Why somebody has to look, where the kind does not say it.
     pub why: Option<Puzzle>,
+    /// What went wrong the last time, in a sentence of ours.
+    pub trouble: Option<String>,
 }
 
 /// An address that is not known as theirs.
@@ -89,6 +94,8 @@ pub enum Puzzle {
     NoLongerFits,
     LeftOut,
     NoFullName,
+    /// Whether one was made for them before they were to have none, nobody knows.
+    MayBeThere,
     /// Nothing but an address says that it is theirs.
     ByAddress,
     /// It has an address that is not known as theirs.

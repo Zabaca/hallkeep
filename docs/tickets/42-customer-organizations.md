@@ -130,6 +130,30 @@ A record `_hallkeep.<domain>` in TXT with a value of the organization's own; loo
 
 **It is a part of its own, 42g, after 41 and before 45,** which leans on one. Its look at DNS goes by the program's one way out, with limits as for all that comes from outside.
 
+#### 42g, on paper (2026-12-29)
+
+Where this differs from what is above, this is newer.
+
+1. **An admin of a customer,** under Sign-in, "Your domains", adds `lakeside.example`. The page gives one TXT record to set, `_hallkeep.lakeside.example` with a value of this organization's own, and "Check now". Refused: an address, a whole ending such as `co.uk`, and every domain of the large mail services, of the list of throwaway domains and of the operator's lines, and what is under one of those.
+2. **Found, it reads "Proven", with the day it was last seen.** Not found, it says which: no record there, only other values, or the name server did not answer.
+3. **Then, and only if they say so,** "People with an address there can join without being invited", off until turned on. It takes a fresh sign-in, and an agent waits. The log has each: added, proven, joining on or off, the record gone, the domain removed.
+4. **What it changes:** somebody who signs up at the app with a shown address at the domain comes into this organization, at once. It goes around the yes and nothing else: not around "ended there", the limits, or the maker's domains. It opens no sign-up: where the maker has it off, nobody new comes. Invited, known and belonging there already go as now.
+5. **The look:** once a day, and when asked. Somebody comes in only while the record was seen in the last 72 hours. So an outage of a day changes nothing, after three days nobody new comes in, and whoever is in stays. Seen again, it lets in again without a new yes. A domain that was sold lets the buyer's people in for at most those 72 hours, unless the admin removes it.
+6. **Two organizations may prove one domain,** each with its own value beside the other's, and neither is told. Who has shown an address there is asked which, as among several. It counts for one app's customers only, and a domain is meant exactly, as in 41's part 6.
+7. **The question** goes to the machine's own name servers, asks for TXT of the whole name and nothing else, and is over in 5 seconds with 2 tries. At most 20 records are read, each compared whole. One look a minute for a domain, 30 an hour for an organization, 10 domains in one. Nothing of the answer is shown or written down but found or not.
+8. **The library: `hickory-resolver` 0.26.4** (MIT or Apache-2.0), without its defaults: no DNSSEC, no DNS over HTTPS or QUIC, no cache. It brings 13 crates that are not here yet, about 75,000 lines. `simple-dns` (MIT, one crate) only reads and writes messages, so ids, ports, TCP and time limits would be our own code: not that.
+9. **Kept:** one table (0090) by organization and domain: the value, when last seen, whether it lets join. It is removed with its organization. R73: nobody comes in by a domain that is not proven now, is another organization's, another app's, or where the organization did not say so.
+
+**In two parts, each of which can go to `main` alone.** **42g-1 proves a domain:** 0090 with the whole table, the four routes (list, add, check, remove), the daily look, and the log's words in the API and the console. Nothing is let in by it, so nothing of point 4 or R73 is there yet, and the lock of point 3 has nothing to lock. **42g-2 joins through it:** point 3's setting, the sign-up page that asks which one, the console's "Your domains", and R73.
+
+##### Result of 42g-1 (2026-12-29)
+
+- An owner or an admin adds a domain, sets the record it names, and checks it; a helper and an auditor see the list. Hallkeep looks by itself once a day. The log says when a domain begins to count and when it stops.
+- Refused: what is not a domain, a domain that anybody can have an address at, the same one twice, an eleventh, a look within a minute of the last, the 31st in an hour. Another organization's domain is not there for whoever asks.
+- A configuration file cannot set a domain up: its value is given when it is added, and the record is set by hand.
+- The path says `{own_domain}`, because the list of requests for access has a filter named `domain`.
+- There is no command for it: the program's commands are for whoever runs the machine, and an admin of a customer is not that.
+
 ### 6. The cut
 
 Lines are a guess, with tests. Each can go to `main` alone.

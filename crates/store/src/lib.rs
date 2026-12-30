@@ -32,6 +32,7 @@ mod codes;
 mod customers;
 mod deletions;
 mod departures;
+mod domains;
 mod ending;
 mod error;
 mod explain;
@@ -53,6 +54,7 @@ mod moving;
 mod not_come;
 mod oidc;
 mod organization;
+mod outside_accounts;
 mod outside_answers;
 #[cfg(test)]
 mod outside_logins;
@@ -89,6 +91,7 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use domains::{DOMAINS_DUE_AT_A_TIME, Due as DueDomain};
 pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;

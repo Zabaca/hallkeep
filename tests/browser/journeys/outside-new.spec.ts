@@ -119,6 +119,29 @@ test("an invitation is taken by an outside login, whose host stands on the butto
     { name: "Kim Lind", is_stranger: false, kinds: ["outside_login_connected"] },
   ]);
   await context.close();
+
+  // Ended and invited again, they come back by it as who they were.
+  const places = () => hallkeep.database`SELECT id, person_id, ended_at FROM memberships
+    WHERE address = 'kim@example.com'`;
+  const was = await places();
+  hallkeep.run("person", "end", "kim@example.com", "--yes");
+  hallkeep.run("person", "invite", "kim@example.com");
+  const again = await hallkeep.mailbox.invitation("kim@example.com", 2);
+  const later = await browser.newContext();
+  const back = await later.newPage();
+  await comesBack(hallkeep, back, github, "kim@elsewhere.example");
+  await back.goto(again);
+  await expect(back.getByText("If that was you, sign in as you did then.")).toBeVisible();
+  await look(back, "invitation-back");
+  await follow(back, "Join with GitHub");
+  await follow(back, "Yes");
+  await expect(back.getByText("come back as who you were")).toBeVisible();
+  await expect(back.getByLabel("Your name")).toHaveCount(0);
+  await look(back, "outside-join-back");
+  await press(back, "Join");
+  await expect(back).toHaveURL(`${hallkeep.address}/apps`);
+  expect(await places()).toEqual(was);
+  await later.close();
 });
 
 test("whoever comes uninvited shows an address by six digits, and joins", async ({

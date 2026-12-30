@@ -22,6 +22,10 @@ export const words = {
     sign_in_rules_changed: "changed the sign-in rules: {changes}",
     mail_settings_changed: "changed how invitations are sent",
     mail_settings_removed: "removed the organization's mail server",
+    domain_added: "added the domain {domain}",
+    domain_proven: "found the record of the domain {domain}, which proves it",
+    domain_lost: "found no record of the domain {domain} for three days: it is not proven any more",
+    domain_removed: "removed the domain {domain}",
   },
   changed: {
     methods: "the ways to sign in",
