@@ -3813,7 +3813,7 @@ async fn an_outside_login_opens_nothing_of_other_organizations() {
 async fn a_reader_of_a_removal_is_not_told_how_many_came_by_the_login() {
     let api = Api::start().await;
     let a = &api.fixture.a;
-    let off = "UPDATE outside_logins SET disabled_at = now()";
+    let off = "DELETE FROM customer_logins; UPDATE outside_logins SET disabled_at = now()";
     api.fixture.database.run(off).await;
     let asker = api.key(a.organization, Role::Admin).await.1;
     let login = format!("{HERE}/outside-logins/{}", a.outside.id);
