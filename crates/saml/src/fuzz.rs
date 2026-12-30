@@ -188,8 +188,21 @@ pub fn their_metadata(sent: &str) -> bool {
             .trim_start_matches(['?', '&'])
             .starts_with("SAMLRequest=")
     );
-    assert_eq!(address.matches("SAMLRequest=").count(), 1);
+    // Their server finds the request by its name, so nothing else there has that one. What another name has in it, or
+    // the path, is nothing to it.
+    assert_eq!(called(&address, "SAMLRequest"), 1);
+    assert!(!address.contains('#'));
     true
+}
+
+/// How many of an address's parameters have this name, for a server that reads names in either case or takes `;` for
+/// `&`.
+fn called(address: &str, name: &str) -> usize {
+    let (_, query) = address.split_once('?').unwrap_or_default();
+    let names = query
+        .split(['&', ';'])
+        .filter_map(|one| one.split('=').next());
+    names.filter(|one| one.eq_ignore_ascii_case(name)).count()
 }
 
 /// 2027-01-10T12:01:00Z.
@@ -328,6 +341,30 @@ mod tests {
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));
         assert!(their_metadata(THEIRS));
+    }
+
+    #[test]
+    fn an_address_may_have_our_parameters_name_in_it_where_it_is_none() {
+        let theirs = "https://sso.northwind.example/sign-in?a=b";
+        assert!(THEIRS.contains(theirs));
+        for (sign_in, taken) in [
+            ("https://sso.northwind.example/inSAMLRequest=b", true),
+            ("https://sso.northwind.example/in?a.SAMLRequest=b", true),
+            ("https://sso.northwind.example/in?a=SAMLRequest=b", true),
+            ("https://sso.northwind.example/in?SAMLRequest=b", false),
+            (
+                "https://sso.northwind.example/in?a=b&amp;samlrequest=b",
+                false,
+            ),
+            ("https://sso.northwind.example/in?%53AMLRequest=b", false),
+            ("https://sso.northwind.example/in?a=b;SAMLRequest=b", false),
+            ("https://sso.northwind.example/in#SAMLRequest=b", false),
+        ] {
+            let sent = THEIRS.replace(theirs, sign_in);
+            assert_eq!(their_metadata(&sent), taken, "{sign_in}");
+        }
+        let twice = "https://sso.northwind.example/in?SAMLRequest=a&samlrequest=b;SAMLRequest=c";
+        assert_eq!(called(twice, "SAMLRequest"), 3);
     }
 
     /// The answers of `tests/saml/hostile`, good ones among them.
