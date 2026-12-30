@@ -393,7 +393,6 @@ test("an account that is not theirs is said to be so, and stays as it is", async
   await here.getByRole("button", { name: "Read them again" }).click();
   const had = here.getByText("Somebody had said that this is not Ana Duarte's account.");
   await expect(had).toContainText("A yes to it takes that back.", { timeout: 20_000 });
-  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-accounts-had-said.png" });
   app.close();
 });
 
@@ -792,7 +791,6 @@ test("after an admin's word on the workspace, the account of an owner still wait
   await page.reload();
   await expect(here).toContainText("1 account of an owner still waits");
   await expect(here).toContainText("then say it yourself, as an owner.");
-  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-accounts-owners-wait.png" });
   await here.getByRole("button", { name: "Ask about each again" }).click();
   await here.getByRole("button", { name: "Nobody else uses it" }).click();
   await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
