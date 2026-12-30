@@ -10,7 +10,7 @@ use hallkeep_core::{
     Acting, KeyId, Management, MembershipId, NewKey, OrganizationId, PersonId, Role, Sessions,
     SignedInBy,
 };
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side};
 use reqwest::Method;
@@ -752,6 +752,112 @@ async fn an_agent_is_handed_no_link_that_lets_somebody_in() {
 }
 
 /// Before anybody said yes there is no invitation, and the agent has its link already (refusal R45).
+/// The new secret of an app, and the new key of its proxy, are in the answer that says that they wait, and nowhere
+/// afterwards. So neither is lost, and the one before is good until the yes.
+#[tokio::test]
+async fn a_new_secret_is_shown_when_it_is_asked_for_and_is_good_after_the_yes() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let database = &place.server.database;
+    let org = place.a.organization;
+    // It knows nobody again who came from another login server, and more than ten people have it.
+    database
+        .run(format!(
+            "SET session_replication_role = replica;
+            DELETE FROM app_person_ids; DELETE FROM last_opened;
+            CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, 'reader' || n AS name FROM generate_series(1, 12) n;
+            INSERT INTO people (id, name) SELECT id, name FROM new;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT id, '{org}', id, name, name || '@example.com' FROM new;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), '{org}', apps.id, new.id FROM new, apps
+                WHERE apps.organization_id = '{org}' AND apps.name = 'wiki'"
+        ))
+        .await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let of_wiki =
+        format!("(SELECT id FROM apps WHERE organization_id = '{org}' AND name = 'wiki')");
+    let shown = async |asked: &Said| {
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        let secret = asked.body["secret"].as_str().unwrap().to_owned();
+        let fix = asked.body["fix"].as_str().unwrap();
+        for part in [
+            "The secret in this answer is good only once a person has said yes",
+            "until then the one before is",
+        ] {
+            assert!(fix.contains(part), "{fix}");
+        }
+        secret
+    };
+
+    // What counts is the hash that is kept.
+    let hash = |kind: TokenKind, secret: &str| {
+        let hash = TokenHash::of_presented(kind, secret).unwrap();
+        let hex = hash.as_bytes().iter().map(|byte| format!("{byte:02x}"));
+        hex.collect::<String>()
+    };
+    let one = format!(
+        "SELECT encode(client_secret_hash, 'hex') FROM oidc_connections WHERE app_id = {of_wiki}"
+    );
+    let works =
+        async |secret: &str| database.value(&one).await == hash(TokenKind::AppSecret, secret);
+    let new_secret = "/apps/wiki/secret?without_ids=true";
+    let first = place.post(new_secret, json!({}), &agent).await;
+    let before = shown(&first).await;
+    // The same again finds the same one, and says where the secret was.
+    let again = place.post(new_secret, json!({}), &agent).await;
+    assert_eq!(again.page(), first.page());
+    assert!(again.body.get("secret").is_none(), "{}", again.body);
+    let fix = again.body["fix"].as_str().unwrap();
+    assert!(fix.contains("The secret was in the first answer"), "{fix}");
+    assert!(!works(&before).await);
+    let page = admin.get(&first.page()).await;
+    let has_it = "The agent that asked has that already.";
+    assert!(page.body.contains(has_it), "{}", page.body);
+    assert_eq!(answers(&mut admin, &first.page(), "yes").await.status, 303);
+    assert!(works(&before).await);
+    let id = first.body["approval"]["id"].as_str().unwrap();
+    let is = place.get(&format!("/approvals/{id}"), &agent).await;
+    assert!(is["says"][0].as_str().unwrap().contains(has_it), "{is}");
+
+    // Now the app has one that somebody knows. It goes on while another waits, and after a no.
+    let refused = place.post(new_secret, json!({}), &agent).await;
+    let never = shown(&refused).await;
+    assert_eq!((works(&before).await, works(&never).await), (true, false));
+    assert_eq!(answers(&mut admin, &refused.page(), "no").await.status, 303);
+    assert_eq!((works(&before).await, works(&never).await), (true, false));
+    // Nor does one count that nobody answered in time.
+    let late = place.post(new_secret, json!({}), &agent).await;
+    let too_late = shown(&late).await;
+    let ran_out = "UPDATE approvals SET expires_at = now() WHERE answered_at IS NULL";
+    database.run(ran_out).await;
+    let page = admin.get(&late.page()).await;
+    let is_over = "Nobody answered in time. Nothing was changed.";
+    assert!(page.body.contains(is_over), "{}", page.body);
+    assert_eq!(
+        (works(&before).await, works(&too_late).await),
+        (true, false)
+    );
+    let asked = place.post(new_secret, json!({}), &agent).await;
+    let after = shown(&asked).await;
+    assert!(works(&before).await);
+    assert_eq!(answers(&mut admin, &asked.page(), "yes").await.status, 303);
+    assert_eq!((works(&before).await, works(&after).await), (false, true));
+
+    // The key of its proxy goes the same way.
+    let front = "/apps/wiki/front-check/proxy-key";
+    let key =
+        format!("SELECT encode(proxy_key_hash, 'hex') FROM front_checks WHERE app_id = {of_wiki}");
+    let was = database.value(&key).await;
+    let asked = place.post(front, json!({}), &agent).await;
+    let new = shown(&asked).await;
+    assert_eq!(database.value(&key).await, was);
+    assert_eq!(answers(&mut admin, &asked.page(), "yes").await.status, 303);
+    assert_eq!(database.value(&key).await, hash(TokenKind::ProxyKey, &new));
+    let kept = "SELECT count(*) FROM approvals WHERE (encode(request, 'escape') || change::text) ~ 'hk_(app|proxy)_'";
+    assert_eq!(database.value(kept).await, "0");
+}
+
 #[tokio::test]
 async fn a_link_that_waits_for_a_yes_says_so_and_nothing_else() {
     let place = Place::new().await;

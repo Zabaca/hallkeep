@@ -20,7 +20,7 @@ use crate::plans::words::{called, count};
 use crate::route::Parameter;
 
 /// What to do before an app gets a secret with which it would know nobody again.
-const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now.";
+const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more: it keeps the ids of each app that has the short name here that is in its file from there. For an app with another one it keeps none and says nothing: give it that short name first, with \"hallkeep app change\" and --name, or add it from that file.";
 /// The same where somebody opened it from here already.
 const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
 

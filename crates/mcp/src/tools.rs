@@ -733,6 +733,8 @@ pub fn waits(said: &Value) -> Value {
     // It works from the moment that a person allows it, and is not shown again.
     if let Some(secret) = said.get("secret").and_then(Value::as_str) {
         put(&mut answer, "secret", secret.into());
+        let good = "Only once a person has allowed it. What it takes the place of, if anything, works until then. It is shown this once: keep it.";
+        put(&mut answer, "when_the_secret_works", good.into());
     }
     answer
 }
