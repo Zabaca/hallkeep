@@ -190,6 +190,12 @@ const Question = ({
 }) => {
   const { show } = useOpen();
   const anew = usePressedAnew(isInPlace, title);
+  /** The dialog of the other answer was open when this was not what is asked any more. */
+  const [isGone, setGone] = useState(false);
+  const gone = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (isGone) moveFocus(gone.current);
+  }, [isGone]);
   const app = is.app.title;
   const asked = askedOf(one);
   const yes = yesOf(one);
@@ -215,7 +221,9 @@ const Question = ({
       <p className="soft">{words.since(moment(one.since))}</p>
       {isOver ? (
         <>
-          <p role="status">{words.meanwhile}</p>
+          <p ref={gone} tabIndex={-1} role="status">
+            {words.meanwhile} {isGone && words.notTheirsToo.gone}
+          </p>
           <div className="buttons">
             <Button onClick={goOn}>{words.goOn}</Button>
           </div>
@@ -240,7 +248,9 @@ const Question = ({
               )}
             </ActionButton>
           )}
-          {one.may_say_not_theirs && <NotTheirs one={one} app={app} say={sayNotTheirs} />}
+          {one.may_say_not_theirs && (
+            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={() => setGone(true)} />
+          )}
           {next !== undefined && (
             <>
               <ActionButton label={words.next} busyLabel={words.asking} action={next} />
@@ -255,7 +265,17 @@ const Question = ({
 };
 
 /** The other answer. The page has no way back from it, so what comes of it is said before. */
-const NotTheirs = ({ one, app, say }: { one: Waiting; app: string; say: () => Promise<void> }) => {
+const NotTheirs = ({
+  one,
+  app,
+  say,
+  onGone,
+}: {
+  one: Waiting;
+  app: string;
+  say: () => Promise<void>;
+  onGone: () => void;
+}) => {
   const its = words.notTheirsToo;
   const { name } = one.person;
   const closes = one.answer === "turn_off" || one.answer === "delete";
@@ -274,6 +294,7 @@ const NotTheirs = ({ one, app, say }: { one: Waiting; app: string; say: () => Pr
         note={its.nothing(app)}
         yes={{ label: its.yes(name), busyLabel: its.busy, action: say }}
         no={its.no}
+        onGone={onGone}
       />
     </div>
   );

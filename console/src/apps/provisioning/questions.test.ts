@@ -145,12 +145,12 @@ test("a higher role is named only where it could answer", () => {
   expect(isAboveTheirRole({ ...mia, ...none, answer: "theirs", step: names })).toBe(true);
 });
 
-test("in an account that changes hands each address is marked that is not theirs here", () => {
+test("in an account that changes hands an address is not said to be unknown, only that it is another one", () => {
   const kim = one("Kim", { answer: "hand_over", had_by: who("Robin") });
   const robin = { name: "Robin", address: "robin@example.com" };
   expect(strangeIn(kim, "Kim@example.com", robin)).toBeUndefined();
-  expect(strangeIn(kim, "robin@example.com", robin)).toBe("not known as Kim's, it is Robin's");
-  expect(strangeIn(kim, "desk@example.org", robin)).toBe("not known as Kim's");
+  expect(strangeIn(kim, "robin@example.com", robin)).toBe("not Kim's address here, it is Robin's");
+  expect(strangeIn(kim, "desk@example.org", robin)).toBe("not Kim's address here");
   // Of any other the API says itself what is not theirs, and an address of before is theirs.
   expect(strangeIn(one("Kim"), "kim.before@example.com")).toBeUndefined();
 });

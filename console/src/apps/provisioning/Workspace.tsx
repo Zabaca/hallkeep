@@ -14,7 +14,7 @@ import { words } from "./Questions.words.ts";
  */
 export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) => {
   const api = useApi();
-  const own = useOrganization().title;
+  const { title: own, role } = useOrganization();
   const say = words.workspace;
   const app = is.app.title;
   const deletes = is.connection?.closing === "delete";
@@ -35,7 +35,9 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
   if (is.own_workspace) {
     return (
       <>
-        <p>{say.said(own, app, deletes)}</p>
+        <p>
+          {say.said(own, app, deletes)} {say.unlessOwner} {role === "owner" && say.forOwner}
+        </p>
         <ActionButton
           label={say.back}
           busyLabel={say.takingBack}
@@ -55,6 +57,7 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
           lost={[
             ...(is.closed_when_said > 0 ? [say.waiting(is.closed_when_said, deletes)] : []),
             say.from(app, own, deletes),
+            ...(role === "owner" ? [] : [say.ownersStay]),
           ]}
           isLoss={false}
           note={say.look(app)}

@@ -779,6 +779,10 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A dialog where nothing is lost says "What comes of it"** (`isLoss` of `Confirm`). The one on whose the workspace is has it too.
 - **Whose role it takes** is said also of a question without a yes, since "It is not theirs" takes the same role.
 - **The log calls an answer an answer:** "A question about someone's account in an app was answered", since it is no yes any more in each case.
+- **The dialog is about the account that it was opened on.** When that is not what is asked any more, it closes, and the page says that nothing was said of the account. The next question does not come into it.
+- **A second click counts for it as for a yes:** where the next question takes the place of the last, its button opens nothing for half a second.
+- **In an account that goes from another system or person to somebody,** an address is called "not Kim's address here", and no more "not known as Kim's". The API says of such a question nothing about any address, also not which was theirs before.
+- **An admin's word on the workspace leaves out the accounts of owners.** The dialog says so to whoever is no owner. Afterwards the page says "if it was not an owner who said it", since the API does not say who it was, and tells an owner the two ways: answer by name, or take it back and say it anew.
 
 **Known**
 

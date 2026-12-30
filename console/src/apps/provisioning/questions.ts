@@ -56,9 +56,9 @@ const isSame = (one: string, other: string | null | undefined): boolean =>
   one.toLowerCase() === other?.toLowerCase();
 
 /**
- * What is wrong with one address in an account, or undefined where it is known as theirs. The API says it of accounts that
- * fit one person. Where one goes from somebody or something else to them, it names none, and only the address that they
- * have here is known to be theirs. `had` is whoever had it.
+ * What is wrong with one address in an account, or undefined where nothing is. The API says it of accounts that fit one
+ * person. Where one goes from somebody or something else to them, it says nothing of any, also not which are theirs from
+ * before. So of each other than the one that they have here, that is all that is said. `had` is whoever had it.
  */
 export const strangeIn = (
   one: Waiting,
@@ -70,7 +70,7 @@ export const strangeIn = (
     const changesHands = one.answer === "hand_over" || one.answer === "take_over";
     if (!changesHands || isSame(address, one.address)) return undefined;
     const whose = had && isSame(address, had.address) ? [words.ofOthers([had.name])] : [];
-    return [words.notTheirs(one.person.name), ...whose].join(", ");
+    return [words.notHere(one.person.name), ...whose].join(", ");
   }
   return [
     words.notTheirs(one.person.name),

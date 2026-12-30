@@ -55,6 +55,7 @@ export const words = {
     no: "Go on asking",
     busy: "Saying so…",
     said: (name: string) => `It is kept that this is not ${whose(name)} account.`,
+    gone: "So your question about it was closed, and nothing was said of the account.",
   },
   forGood: "Whatever is in it goes with it, and nothing brings it back.",
   lost: (name: string, app: string, at: string, group: string | null) =>
@@ -82,6 +83,8 @@ export const words = {
   },
   closed: "It is turned off.",
   notTheirs: (name: string) => `not known as ${whose(name)}`,
+  /** Where the API does not say what is known as theirs: it can be one of theirs from before. */
+  notHere: (name: string) => `not ${whose(name)} address here`,
   ofOthers: (names: string[]) => `it is ${list.format(names.map(whose))}`,
   invited: "somebody is invited by it",
   after: "What a yes changes in it",
@@ -151,11 +154,18 @@ export const words = {
     },
     from: (app: string, own: string, deletes: boolean) =>
       `From then on, the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking, also if somebody outside ${own} uses it.`,
+    /** To whoever is no owner. */
+    ownersStay: "The accounts of owners are still asked about. For those, an owner has to say it.",
     yes: (own: string) => `Yes, only ${own} uses it`,
     no: "Go on asking",
     busy: "Saying so…",
     said: (own: string, app: string, deletes: boolean) =>
       `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking.`,
+    /** The API does not say who it was. */
+    unlessOwner:
+      "If it was not an owner who said it, the accounts of owners are still asked about.",
+    forOwner:
+      "Answer those one by one. Or have each asked about again, and then say it yourself, as an owner.",
     back: "Ask about each again",
     takingBack: "Taking it back…",
   },

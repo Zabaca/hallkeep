@@ -365,6 +365,7 @@ test("an account that is not theirs is said to be so, and stays as it is", async
   const three = ["ana.duarte@example.com", "jonas.weber@example.com", "sam.whitlock@example.com"];
   await expect.poll(names, { timeout: 20_000 }).toEqual(three);
   const writes = app.writes.length;
+  await inViewForAMoment(page);
   await here.getByRole("button", { name: "It is not theirs" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("The account stays in Patient recall as it is, also when Ana Duarte leaves.");
@@ -525,8 +526,8 @@ test("an account that fits two people is not said to be known as either's", asyn
   });
   const [, whose = ""] = (await question(page).innerText()).match(/Is it (.+)'s\?/) ?? [];
   const other = whose === "Ana Duarte" ? "Sam Whitlock" : "Ana Duarte";
-  await expect(here).toContainText(`desk@example.org not known as ${whose}'s`);
-  await expect(here).toContainText(`@example.com not known as ${whose}'s, it is ${other}'s`);
+  await expect(here).toContainText(`desk@example.org not ${whose}'s address here`);
+  await expect(here).toContainText(`@example.com not ${whose}'s address here, it is ${other}'s`);
   await expect(here.getByRole("button", { name: `Yes, it is ${whose}'s` })).toBeVisible();
   app.close();
 });
@@ -660,6 +661,112 @@ test("a question that changes under the reader takes no yes, and who may say it 
   await expect(here.getByRole("button", { name: /^Yes|not theirs/ })).toHaveCount(0);
   expect(sent).toEqual([]);
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  app.close();
+});
+
+test("the word that an account is not theirs is about the one that was read, and a double click says it once", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  const one = (name: string, read: string) => ({
+    person: { id: people.get(name), name },
+    ...{ address: null, since: new Date().toISOString(), answer: null, alone: false, may_answer: false },
+    ...{ may_say_not_theirs: true, needs_role: "admin", had_by: null, others: [], lost: null, read },
+    step: {
+      account: { id: read, external_id: null, name, user_name: name, addresses: [], open: true },
+      ...{ changes: [], strange: [], why: null, trouble: null },
+    },
+  });
+  const [ana, jonas, sam] = [one("Ana Duarte", "1"), one("Jonas Weber", "2"), one("Sam Whitlock", "3")];
+  let items = [ana, jonas, sam];
+  await page.route("**/provisioning/waiting?**", (route) => route.fulfill({ json: { items, next: null } }));
+  await page.route(`**${path}`, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), waiting: items.length } });
+  });
+  const sent: string[] = [];
+  await page.route("**/provisioning/waiting/not-theirs", async (route) => {
+    const { read } = route.request().postDataJSON();
+    sent.push(read);
+    items = items.filter((other) => other.read !== read);
+    await route.fulfill({ json: {} });
+  });
+  await page.setViewportSize({ width: 1440, height: 2000 });
+  await page.goto(at);
+  const here = section(page);
+  const trigger = here.getByRole("button", { name: "It is not theirs" });
+  const dialog = page.getByRole("alertdialog");
+  await expect(question(page)).toContainText("Ana Duarte's");
+  await trigger.click();
+  await expect(dialog).toContainText("Is this not Ana Duarte's account?");
+
+  // Somebody else has answered it. The next one does not come into the dialog that is open.
+  items = [jonas, sam];
+  await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+  const gone = here.getByText("nothing was said of the account");
+  await expect(gone).toBeFocused();
+  await expect(gone).toContainText("This is not what is asked any more");
+  await expect(question(page)).toContainText("Ana Duarte's");
+  await expect(trigger).toHaveCount(0);
+  expect(sent).toEqual([]);
+
+  // Both clicks of a double click on the yes, and one more where the next question has the same button by then.
+  await here.getByRole("button", { name: "Go on with what is asked now" }).click();
+  await expect(question(page)).toContainText("Jonas Weber's");
+  await inViewForAMoment(page);
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Yes, it is not Jonas Weber's" }).dblclick();
+  await expect(question(page)).toContainText("Sam Whitlock's");
+  const box = await trigger.boundingBox();
+  if (box === null) throw new Error("There is no button.");
+  await page.mouse.click(box.x + 20, box.y + 15);
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual(["2"]);
+  // Pressed anew it opens, about this one.
+  await inViewForAMoment(page);
+  await trigger.click();
+  await expect(dialog).toContainText("Is this not Sam Whitlock's account?");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  app.close();
+});
+
+test("after an admin's word on the workspace, the account of an owner still waits, and an owner reads what to do", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  await page.goto(at);
+  const here = section(page);
+  const dialog = page.getByRole("alertdialog");
+  await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  await expect(dialog).not.toContainText("For those, an owner has to say it.");
+  await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
+  await expect(here).toContainText("If it was not an owner who said it, the accounts of owners are still asked about.");
+  await expect(here).toContainText("then say it yourself, as an owner.");
+  await here.getByRole("button", { name: "Ask about each again" }).click();
+  await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
+
+  // The same page for an admin.
+  await hallkeep.database`
+    UPDATE membership_roles SET role_id = (
+      SELECT id FROM roles r WHERE key = 'admin' AND r.organization_id IS NOT DISTINCT FROM
+        (SELECT organization_id FROM roles WHERE id = role_id))`;
+  await page.reload();
+  await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  await expect(dialog).toContainText("The accounts of owners are still asked about. For those, an owner has to say it.");
+  await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
+  await expect(here).toContainText("the accounts of owners are still asked about");
+  await expect(here).not.toContainText("say it yourself");
   app.close();
 });
 
