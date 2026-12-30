@@ -1067,14 +1067,18 @@ mod tests {
         assert_eq!(answered.map(drop), Err(refused));
     }
 
-    /// Refusal R58: whoever was ended and belongs nowhere any more is not taken in by the key's invitation as
-    /// somebody new, at an address that they have shown to be theirs.
+    /// Refusal R58: whoever was ended is not taken in by the key's invitation as somebody new, at an address that they
+    /// have shown to be theirs. Nor where they belong to another organization still, and the customer's own mail server
+    /// sent the letter, which shows nothing.
     #[tokio::test]
     async fn an_invitation_of_the_key_takes_in_no_ended_person_as_somebody_new() {
-        for (renamed, written, admins) in [
-            (false, "robin.home@example.com", false),
-            (true, ADDRESS, false),
-            (false, "robin.home@example.com", true),
+        for (renamed, written, admins, stays_elsewhere, by_mail) in [
+            (false, "robin.home@example.com", false, false, true),
+            (true, ADDRESS, false, false, true),
+            (false, "robin.home@example.com", true, false, true),
+            (false, "robin.home@example.com", false, true, true),
+            (false, "robin.home@example.com", false, true, false),
+            (true, ADDRESS, false, true, false),
         ] {
             let there = there().await;
             let store = &there.fixture.store;
@@ -1096,7 +1100,9 @@ mod tests {
             let everywhere = format!(
                 "UPDATE memberships SET ended_at = now() WHERE person_id = '{person}' AND ended_at IS NULL"
             );
-            there.fixture.database.run(everywhere).await;
+            if !stays_elsewhere {
+                there.fixture.database.run(everywhere).await;
+            }
             let letter = |hash: u8| {
                 let id = JobId::new();
                 let job = NewJob {
@@ -1110,7 +1116,7 @@ mod tests {
                 let through = MailRoute::Installation;
                 NewLink {
                     hash: [hash; 32],
-                    letter: Some(Letter { job, through }),
+                    letter: by_mail.then_some(Letter { job, through }),
                     handed: false,
                 }
             };
@@ -1150,7 +1156,15 @@ mod tests {
             } else {
                 Accepted::LinkOver
             };
-            assert_eq!(joined, Ok(expected), "{written} {admins}");
+            let case = format!("{written} {admins} {stays_elsewhere} {by_mail}");
+            assert_eq!(joined, Ok(expected), "{case}");
+            if !admins {
+                // Nor somebody else who is signed in and has the link.
+                let other = &there.fixture.b.admin;
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, link, &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{case}");
+            }
         }
     }
 

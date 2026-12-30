@@ -308,14 +308,9 @@ impl Invitations for Store {
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
             }
-            // Nor does the key's take in as somebody new whoever was ended here, as with signing up.
-            let mut tx = tx;
-            if used.by_app_key {
-                let brought;
-                (tx, brought) = tx.brought_by(&used.address, now).await?;
-                if matches!(brought, ByAddress::WasThere) {
-                    return Ok((tx.anywhere(), Accepted::LinkOver));
-                }
+            let (tx, takes) = tx.takes_in_new(&used, now).await?;
+            if !takes {
+                return Ok((tx.anywhere(), Accepted::LinkOver));
             }
             let brings = Brings {
                 person: new.id,
@@ -365,7 +360,14 @@ impl Invitations for Store {
                 Some((_, Some(last_ended_at))) if !used.brings_back(last_ended_at) => {
                     return Ok((tx, Accepted::LinkOver));
                 }
-                _ => {}
+                Some(_) => {}
+                None => {
+                    let takes;
+                    (tx, takes) = tx.takes_in_new(&used, now).await?;
+                    if !takes {
+                        return Ok((tx, Accepted::LinkOver));
+                    }
+                }
             }
             let settles = Settles { by, keeps, passkey };
             let (mut own, why_not) = tx.settle(&settles, &used.address, now).await?;
@@ -1387,6 +1389,35 @@ impl Tx<InOrganization> {
         let (tx, found) = self.invited(link).await?;
         let found = found.filter(|(_, expires_at)| now < *expires_at);
         Ok((tx, found.map(|(used, _)| used)))
+    }
+
+    /// Whether it takes in somebody who was never here. An app's key does not where its address is of somebody who was
+    /// ended here ([`Used::brings_back`]), also with another address, and wherever else they belong. Each way to join
+    /// by a link asks this.
+    pub(crate) async fn takes_in_new(
+        self,
+        used: &Used,
+        now: OffsetDateTime,
+    ) -> Result<(Self, bool)> {
+        if !used.by_app_key {
+            return Ok((self, true));
+        }
+        let here = OrganizationId::from_uuid(self.organization());
+        let (tx, brought) = self.brought_by(&used.address, now).await?;
+        match brought {
+            ByAddress::WasThere => Ok((tx, false)),
+            ByAddress::Known => {
+                let mut finding = tx.enter(System::FindPerson).await?;
+                let whose = finding.person_at(&used.address).await?;
+                let mut tx = finding.in_organization(here).await?;
+                let place = match whose {
+                    Some(person) => tx.place_of(person).await?,
+                    None => None,
+                };
+                Ok((tx, !matches!(place, Some((_, Some(_))))))
+            }
+            ByAddress::Invited(_) | ByAddress::Nobody => Ok((tx, true)),
+        }
     }
 
     /// The app that this one brings, while the app is open here.
