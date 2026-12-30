@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 
 use super::StillUsed;
 use crate::saml::words;
-use crate::{EntryId, MembershipId, Named};
+use crate::{Acting, AppId, EntryId, MembershipId, Named, Ref, Role, Storage};
 
 /// For how many somebody can say yes at once, when it is the same for all of them.
 pub const ANSWERED_AT_ONCE: usize = 100;
@@ -52,17 +52,23 @@ pub struct Lost {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     pub member: Named<MembershipId>,
+    /// Theirs here, as the organization shows it.
+    pub address: Option<String>,
     pub since: OffsetDateTime,
     /// What a yes would mean. None where nobody can say it here: something has to be put right in the app first.
     pub answer: Option<YesTo>,
+    /// Somebody else here is asked whether the same account is theirs, and until that is answered nobody has it deleted.
+    pub comes_after: bool,
     /// Whether it names somebody else here. Then it is answered by itself, by whoever has read both names.
     pub is_alone: bool,
+    /// The lowest role that can say the yes: it reaches everybody whom the question names, also as they were when they left.
+    pub needs: Role,
     /// Of somebody who should have none. None where the log does not say.
     pub lost: Option<Lost>,
     /// Whose the account was here until now, whom a yes takes it from, or whose id is in it and who has left.
     pub had_by: Option<Named<MembershipId>>,
-    /// Others here who have one of the addresses in it.
-    pub beside: Vec<Named<MembershipId>>,
+    /// Everybody else here whom the question names: who has the same address, or one that is in the account.
+    pub others: Vec<Named<MembershipId>>,
     /// Whether somebody still uses the account without this organization: whose it is or was, or whose address is in it. Who
     /// it is, and whether they belong here, is not said beyond the names above. None where the question names no single
     /// account and nothing is known: that nobody uses them is not said then.
@@ -92,6 +98,34 @@ pub struct AccountShown {
     pub user_name: String,
     #[serde(default)]
     pub addresses: Vec<String>,
+}
+
+/// Whose accounts wait for a person, for whoever reads it and says yes by name.
+pub trait AsksPeople: Storage {
+    /// Those who have waited longest first, after this one of the page before.
+    fn accounts_that_wait(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        after: Option<(OffsetDateTime, MembershipId)>,
+        limit: u16,
+    ) -> impl Future<Output = Result<Vec<Waiting>, Self::Error>> + Send;
+
+    /// Somebody's yes to the accounts of these people, each as it was read. It counts for
+    /// [`AGREED_FOR`](super::AGREED_FOR), and only as long as the account is as it was. What somebody has said of the same
+    /// account for another person before counts no more. It is a question again, since a deletion that has waited for a
+    /// person's word is never done without one.
+    ///
+    /// All of them or none: [`QuestionOld`](super::ProvisioningFailure::QuestionOld),
+    /// [`OneByOne`](super::ProvisioningFailure::OneByOne) and [`StillUsed`](super::ProvisioningFailure::StillUsed). It takes
+    /// a role that reaches that of everybody whom it names: whoever has somebody's account in an app is them there.
+    fn agree_to_accounts(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        whom: &[(MembershipId, Read)],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 impl fmt::Debug for AccountShown {

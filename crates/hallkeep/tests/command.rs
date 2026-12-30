@@ -2798,3 +2798,133 @@ async fn a_picture_is_set_from_a_file_and_taken_away_again() {
         .types("look picture nowhere.png")
         .bad(2, "file_not_read");
 }
+
+/// Ticket 44: an outside login is set up, looked at, changed and removed with the command. Its secret comes from a
+/// file and is printed nowhere, and whoever runs the command is told of commands.
+#[tokio::test]
+async fn an_outside_login_is_set_up_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let none = owner.types("outside-login list").good();
+    assert!(none.contains("There is no outside login."), "{none}");
+    let added = owner
+        .types("outside-login add google --only-domain example.com")
+        .good();
+    for part in [
+        "/outside/back/",
+        "not given",
+        "hallkeep outside-login set ",
+        "Whoever has an account that Google manages for example.com.",
+    ] {
+        assert!(added.contains(part), "{part}: {added}");
+    }
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let id = listed["logins"][0]["id"].as_str().unwrap().to_owned();
+
+    let file = owner.home.path().join("secret");
+    let file = file.to_str().unwrap().to_owned();
+    std::fs::write(&file, "a-secret-of-theirs\n").unwrap();
+    let set = ["outside-login", "set", &id, "--client-id", "hallkeep"];
+    let set = [&set[..], &["--secret-file", &file]].concat();
+    let said = owner.types_words(&set).good();
+    assert!(!said.contains("a-secret-of-theirs"), "{said}");
+    assert!(said.contains("here, and not shown"), "{said}");
+    // Trying it has no command: the page is named.
+    assert!(said.contains("/outside/try/"), "{said}");
+
+    let set = format!("outside-login set {id}");
+    owner.types(&set).bad(2, "nothing_to_change");
+    owner
+        .types(&format!("{set} --claim department"))
+        .bad(2, "value_wrong");
+    let wide = owner.types(&format!("{set} --any-domain")).good();
+    assert!(wide.contains("Everybody with a Google account."), "{wide}");
+    let old = owner.types(&format!("{set} --title Staff --if-version 1"));
+    assert_ne!(old.exit, 0);
+    assert!(old.err.contains("[version_old]"), "{}", old.err);
+    let nowhere = owner.types("outside-login add open-id");
+    assert_eq!(nowhere.exit, 2, "{}", nowhere.out);
+    assert!(nowhere.err.contains("--issuer"), "{}", nowhere.err);
+
+    // What it says to type is all of it, with the version that was read.
+    let shown = owner.types(&format!("outside-login show {id}")).good();
+    // Whoever turns it on reads whose word they take: the server, and who set it up.
+    let about = |name: &str| {
+        let mut lines = shown.lines().map(str::trim_start);
+        let line = lines.find_map(|line| line.strip_prefix(name));
+        line.map(str::trim).unwrap_or_default().to_owned()
+    };
+    assert_eq!(about("Server"), "Google", "{shown}");
+    assert!(about("Set up by").starts_with("the agent "), "{shown}");
+    let turns_on = format!("hallkeep outside-login turn-on {id} --if-version ");
+    let typed = shown.split_once(&turns_on).expect(&shown).1;
+    let version = typed.split('"').next().unwrap();
+    // It was not tried since it was changed, and from a key that is what keeps it off.
+    let waits = owner.types(&format!(
+        "outside-login turn-on {id} --if-version {version}"
+    ));
+    assert_eq!(waits.exit, 6, "{}{}", waits.out, waits.err);
+    assert!(
+        waits.err.contains("[outside_login_not_tried]"),
+        "{}",
+        waits.err
+    );
+    server
+        .database
+        .run(
+            r#"UPDATE outside_logins SET tried_at = now();
+            UPDATE organizations SET rules = '{"methods": ["passkey"], "second_step": false}'"#
+                .to_owned(),
+        )
+        .await;
+    let waits = owner.types(&format!(
+        "outside-login turn-on {id} --if-version {version}"
+    ));
+    // An owner says the yes, also where agents wait for nothing else.
+    assert_eq!(waits.exit, 9, "{}{}", waits.out, waits.err);
+    assert!(waits.out.contains("/approvals/"), "{}", waits.out);
+    assert!(waits.out.contains("leads to \"Google\""), "{}", waits.out);
+
+    let let_in = owner.types(&format!("outside-login let-in {id}")).good();
+    assert!(
+        let_in.contains("No agent goes on that it let in."),
+        "{let_in}"
+    );
+    owner.types(&format!("outside-login turn-off {id}")).good();
+    let removed = owner.types(&format!("outside-login remove {id}")).good();
+    assert!(removed.contains("is removed"), "{removed}");
+    assert!(
+        owner
+            .types("outside-login list")
+            .good()
+            .contains("no outside login")
+    );
+
+    // What somebody is known by there, and removing one that was not theirs.
+    let none = owner
+        .types("outside-login accounts robin@example.com")
+        .good();
+    assert!(none.contains("no account at another server"), "{none}");
+    let person = owner.types("person show robin@example.com --json").good();
+    let person: serde_json::Value = serde_json::from_str(&person).unwrap();
+    let person = person["id"].as_str().unwrap();
+    let account = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, address, connected_at)
+        SELECT gen_random_uuid(), organization_id, person_id, 'https://accounts.google.com', 'x',
+            'somebody@example.com', now() FROM memberships WHERE id = '{person}'"
+    );
+    server.database.run(account).await;
+    let accounts = owner
+        .types("outside-login accounts robin@example.com --json")
+        .good();
+    let accounts: serde_json::Value = serde_json::from_str(&accounts).unwrap();
+    let account = accounts["accounts"][0]["id"].as_str().unwrap();
+    // An agent waits for a person, also here where agents wait for nothing else.
+    let waits = owner.types(&format!(
+        "outside-login remove-account robin@example.com {account}"
+    ));
+    assert_eq!(waits.exit, 9, "{}{}", waits.out, waits.err);
+    assert!(waits.out.contains("/approvals/"), "{}", waits.out);
+}

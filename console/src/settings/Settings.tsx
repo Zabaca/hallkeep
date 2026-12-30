@@ -8,6 +8,8 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { type Load, ready } from "../lib/load.ts";
 import { words as lookWords } from "../look/Look.words.ts";
 import { summary } from "../look/look.ts";
+import { words as outsideWords } from "../outside/area.words.ts";
+import { summary as outsideNow } from "../outside/outside.ts";
 import { domainsNow, lastingNow, signInNow } from "./summaries.ts";
 import { notUsual } from "./usual.ts";
 import { words } from "./words.ts";
@@ -35,6 +37,7 @@ export default function Settings() {
   const rules = useRead("/rules", {});
   const mail = useRead("/mail", {});
   const look = useRead("/look", {});
+  const outside = useRead("/outside-logins", {});
   const saml = useRead("/saml", {});
   const domains = useRead("/domains", {});
   // The others are shown without it where it does not come.
@@ -46,6 +49,7 @@ export default function Settings() {
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
     domains.load.state === "ready" &&
+    outside.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
           (() => {
@@ -71,6 +75,13 @@ export default function Settings() {
                 id: "setting.domains",
                 title: words.groups.domains,
                 now: domainsNow(domains.load.value),
+                unusual: false,
+                setBy: null,
+              },
+              {
+                id: "outside-logins",
+                title: outsideWords.all,
+                now: outsideNow(outside.load.value.logins),
                 unusual: false,
                 setBy: null,
               },
@@ -154,7 +165,9 @@ export default function Settings() {
               ? look.load
               : domains.load.state === "failed"
                 ? domains.load
-                : { state: "loading" };
+                : outside.load.state === "failed"
+                  ? outside.load
+                  : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

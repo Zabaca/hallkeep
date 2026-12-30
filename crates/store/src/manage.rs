@@ -4,11 +4,11 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
-    Event, Failure, ForGood, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Lacking,
-    Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown,
-    MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, OidcConnection,
-    Once, OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId,
-    Session, Sorted, Thing, Through, Whoami, Words,
+    Event, Failure, ForGood, Grant, GrantFilter, Group, GroupId, Holder, IdsMissing, Key, KeyId,
+    Lacking, Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter,
+    MemberKnown, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS,
+    OidcConnection, Once, OrganizationFailure, OrganizationId, Page, Permission, PlanFailure, Ref,
+    Role, RoleId, Session, Sorted, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -517,6 +517,8 @@ impl Tx<InOrganization> {
         Ok(ended)
     }
 
+    /// With `asked`, whether it is right without the ids that another login server had for people: a file is written by
+    /// whoever has the secret already, and is not held to that.
     pub(crate) async fn new_app_secret(
         &mut self,
         _: &TakingAway,
@@ -524,17 +526,31 @@ impl Tx<InOrganization> {
         app: &Ref<AppId>,
         version: Option<i64>,
         secret: &[u8; 32],
-    ) -> Result<App> {
+        asked: Option<(bool, OffsetDateTime)>,
+    ) -> Result<(App, Option<IdsMissing>)> {
         let app = self.app_to_change(app, version).await?;
         if of_oidc(&app)?.public {
             return Err(Failure::AppIsPublic.into());
         }
+        let missing = match asked {
+            Some((_, now)) => self.ids_missing(app.id, now).await?,
+            None => None,
+        };
+        let nobody = missing.filter(|ids| ids.missing == ids.of);
+        let without_ids = asked.is_some_and(|(without_ids, _)| without_ids);
+        if let Some(ids) = nobody
+            && !without_ids
+        {
+            return Err(Failure::IdsNotKept(ids.of).into());
+        }
         self.set_app_secret(app.id, secret).await?;
         let event = Event::AppSecretMade {
             app: app_named(&app),
+            without_ids: nobody.is_some(),
         };
         self.record(by.actor(), &event).await?;
-        self.app(&Ref::Id(app.id)).await
+        let missing = missing.filter(|ids| ids.missing > 0 && !without_ids);
+        Ok((self.app(&Ref::Id(app.id)).await?, missing))
     }
 }
 
@@ -828,11 +844,14 @@ impl Management for Store {
         app: &Ref<AppId>,
         version: Option<i64>,
         secret: [u8; 32],
-    ) -> Result<App> {
+        without_ids: bool,
+        now: OffsetDateTime,
+    ) -> Result<(App, Option<IdsMissing>)> {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
-            let app = tx.new_app_secret(&taking, by, app, version, &secret);
-            let app = app.await?;
-            Ok((tx, app, Ended::no_access()))
+            let asked = Some((without_ids, now));
+            let made = tx.new_app_secret(&taking, by, app, version, &secret, asked);
+            let made = made.await?;
+            Ok((tx, made, Ended::no_access()))
         })
         .await
     }
@@ -1232,7 +1251,9 @@ pub(crate) mod tests {
         let change = enabled(true);
         let on = store.change_app(by, &app_ref, None, &change, now);
         walk.did("change_app on", on.await).await;
-        let done = store.new_app_secret(by, &app_ref, None, [3; 32]).await;
+        let done = store
+            .new_app_secret(by, &app_ref, None, [3; 32], false, now)
+            .await;
         walk.did("new_app_secret", done).await;
         let done = store.remove_grant(by, access).await;
         walk.did("remove_grant", done).await;
@@ -1266,7 +1287,9 @@ pub(crate) mod tests {
         let change = titled("Other");
         let late = store.change_app(&by, &notes, read, &change, now).await;
         assert_eq!(late.err(), Some(old.clone()));
-        let late = store.new_app_secret(&by, &notes, read, [3; 32]).await;
+        let late = store
+            .new_app_secret(&by, &notes, read, [3; 32], false, now)
+            .await;
         assert_eq!(late.err(), Some(old.clone()));
         let late = store.remove_app(&by, &notes, read).await;
         assert_eq!(late.err(), Some(old));

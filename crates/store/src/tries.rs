@@ -23,9 +23,9 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, FEW_LETTERS_OF_OWN_CUSTOMER, Failure,
-    Growing, LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref,
-    Storage, TRIES_OF_APPS, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing,
+    LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref, Storage,
+    TRIES_OF_APPS, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -451,13 +451,13 @@ fn after(wait: Duration) -> MayTry {
 }
 
 impl<S> Tx<S> {
-    /// Counts one more letter of an organization that somebody made by signing up to this app and that has sent
-    /// `sent` within a day. When there is none left it says from when on there is. It is counted with the change that
+    /// Counts one more letter of an organization that came of somebody who signed up to this app, with those that all of
+    /// them have sent. `is_one_of_few` when it goes out also where all together have none left. When there is none left it says from when on there is. It is counted with the change that
     /// sends it: whatever undoes that gives it back.
     pub(crate) async fn counts_with_all_own(
         self,
         app: Uuid,
-        sent: i64,
+        is_one_of_few: bool,
         now: OffsetDateTime,
     ) -> Result<(Tx<Anywhere>, Option<OffsetDateTime>)> {
         let mut tx = self.enter(System::Tries).await?;
@@ -465,7 +465,7 @@ impl<S> Tx<S> {
         sqlx::query("SET LOCAL synchronous_commit TO DEFAULT")
             .execute(tx.connection())
             .await?;
-        let leaves = match sent < FEW_LETTERS_OF_OWN_CUSTOMER {
+        let leaves = match is_one_of_few {
             true => -i32::try_from(LETTERS_OF_OWN.at_once).unwrap_or(i32::MAX),
             false => 0,
         };

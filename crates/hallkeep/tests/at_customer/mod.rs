@@ -229,6 +229,7 @@ async fn all_refused(
         let asked = Asked {
             path: change(&path),
             body,
+            version: None,
         };
         let said = there.api.ask(&method, &asked, by).await;
         assert_eq!(
@@ -341,7 +342,11 @@ async fn a_key_does_at_a_customer_what_its_role_lets_it() {
                 }
                 body
             });
-            let asked = Asked { path, body };
+            let asked = Asked {
+                path,
+                body,
+                version: None,
+            };
             let said = there.api.ask(&method, &asked, &key).await;
             if may {
                 let good = if method == Method::DELETE { 204 } else { 200 };
@@ -369,6 +374,7 @@ async fn the_value_of_a_domain_names_the_server_that_asks_for_it() {
             api.fixture.a.organization
         ),
         body: Some(json!({ "domain": "lakeside.example" })),
+        version: None,
     };
     let added = api.ask(&Method::POST, &asked, &admin).await;
     assert_eq!(added.status, 200, "{}", added.text);
@@ -404,7 +410,11 @@ async fn an_apps_key_has_no_domain_looked_at() {
     let before = database.value(as_it_is).await;
     for (method, of) in [(Method::POST, "/check"), (Method::DELETE, "/joining")] {
         let path = format!("{path}{of}");
-        let said = api.ask(&method, &Asked { path, body: None }, &key).await;
+        let asked = Asked {
+            path,
+            ..Asked::default()
+        };
+        let said = api.ask(&method, &asked, &key).await;
         assert_eq!(said.status, 403, "{of}: {}", said.text);
         assert_eq!(said.json()["code"], "other_apps", "{of}");
     }
@@ -426,6 +436,7 @@ async fn what_the_key_sends_wrong_changes_nothing() {
             let asked = Asked {
                 path: person(id),
                 body,
+                version: None,
             };
             let said = there.api.ask(&method, &asked, &key).await;
             // A removal of an id is answered alike for whoever is not there, has left or has nothing.
@@ -469,6 +480,7 @@ async fn what_the_key_sends_wrong_changes_nothing() {
         let asked = Asked {
             path: path.clone(),
             body: (method == Method::PUT).then(|| json!({})),
+            version: None,
         };
         let said = there.api.ask(&method, &asked, &key).await;
         assert_eq!(said.status, 422, "{path}: {}", said.text);
@@ -656,6 +668,7 @@ async fn the_key_gives_and_takes_what_is_by_name() {
     let put = |body: Value| Asked {
         path: robin.clone(),
         body: Some(body),
+        version: None,
     };
     let given = there
         .api
@@ -678,6 +691,7 @@ async fn the_key_gives_and_takes_what_is_by_name() {
     let delete = Asked {
         path: robin.clone(),
         body: None,
+        version: None,
     };
     let gone = there.api.ask(&Method::DELETE, &delete, &key).await;
     assert_eq!((gone.status, gone.text.as_str()), (204, ""));
@@ -750,6 +764,7 @@ async fn the_key_goes_past_neither_a_wait_nor_a_no() {
     let put = Asked {
         path: robin,
         body: Some(json!({})),
+        version: None,
     };
     let given = there.api.ask(&Method::PUT, &put, &key).await;
     assert_eq!(given.problem(), "their_admin_decides");
@@ -794,6 +809,7 @@ async fn the_key_does_not_give_what_an_admin_there_has_to_say() {
         let put = Asked {
             path: there.path(&format!("/people/{}", there.robin)),
             body: Some(json!({})),
+            version: None,
         };
         let given = there.api.ask(&Method::PUT, &put, &key).await;
         assert_eq!(given.problem(), "their_admin_decides", "{told_no}");

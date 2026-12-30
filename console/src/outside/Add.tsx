@@ -1,0 +1,105 @@
+import { useApi } from "../api/organization.ts";
+import { useRead } from "../api/read.ts";
+import { thingId } from "../app/areas.ts";
+import { Thing } from "../app/Page.tsx";
+import { NotFound } from "../frame/States.tsx";
+import { useOpen } from "../frame/use-open.ts";
+import { Checks, Field } from "../kit/Form.tsx";
+import { ProblemError } from "../lib/problem.ts";
+import { SavingForm } from "../save/SavingForm.tsx";
+import { useAdding } from "../save/use-saving.ts";
+import { words } from "./area.words.ts";
+import { words as text } from "./Outside.words.ts";
+
+type Adds = "google" | "github" | "open_id";
+
+const isOne = (kind: string): kind is Adds => ["google", "github", "open_id"].includes(kind);
+
+/** What is known of a kind before one is added, and the little that adding it takes. */
+export default function AddOutside({ id }: { id: string }) {
+  const read = useRead("/outside-logins", {});
+  if (!isOne(id)) return <NotFound home="." />;
+  return (
+    <Thing of={read.load} kind={words.one} title={() => text.add.title(text.names[id])}>
+      {({ kinds }) => {
+        const told = kinds.find((one) => one.kind === id);
+        return (
+          <>
+            {told !== undefined && (
+              <div className="stack-tight">
+                <p>{told.they_learn}</p>
+                <p>
+                  {id === "google" ? "" : `${told.who_could_come} `}
+                  <b>{told.whoever_runs_it}</b>
+                </p>
+              </div>
+            )}
+            <New kind={id} />
+          </>
+        );
+      }}
+    </Thing>
+  );
+}
+
+const wrong = (field: string, title: string, code = "value_wrong") =>
+  new ProblemError({ code, title, detail: "", field });
+
+const New = ({ kind }: { kind: Adds }) => {
+  const api = useApi();
+  const { show } = useOpen();
+  const adding = useAdding({
+    name: `new-outside.${kind}`,
+    empty: { domain: "", any: [] as readonly string[], issuer: "" },
+    send: async ({ domain, any, issuer }, once) => {
+      const sent = { domain: domain.trim(), issuer: issuer.trim(), any: any.length > 0 };
+      if (kind === "google" && sent.domain === "" && !sent.any) {
+        throw wrong("only_domain", text.add.noDomain, "value_missing");
+      }
+      if (kind === "google" && sent.domain !== "" && sent.any) {
+        throw wrong("only_domain", text.add.both);
+      }
+      if (kind === "open_id" && sent.issuer === "")
+        throw wrong("issuer", text.add.noAddress, "value_missing");
+      const body = {
+        kind,
+        ...(kind === "google" && !sent.any ? { only_domain: sent.domain } : {}),
+        ...(kind === "open_id" ? { issuer: sent.issuer } : {}),
+      };
+      return api.post("/outside-logins", {}, body, { once });
+    },
+    onMade: (login) => show(thingId("outside", login.id)),
+  });
+  const domain = adding.field("domain");
+  const any = adding.field("any");
+  const issuer = adding.field("issuer");
+  return (
+    <SavingForm
+      saving={adding}
+      label={text.add.form(text.names[kind])}
+      submit={text.add.submit}
+      busy={text.add.busy}
+      labels={{ domain: text.add.domain, any: text.add.anybody, issuer: text.add.address }}
+    >
+      {kind === "google" && (
+        <>
+          <Field
+            {...domain}
+            name="only_domain"
+            label={text.add.domain}
+            help={text.add.domainHelp}
+          />
+          <Checks
+            {...any}
+            legend={text.add.anybody}
+            under
+            options={[{ id: "any", label: text.add.everybody, note: text.add.everybodyNote }]}
+          />
+        </>
+      )}
+      {kind === "open_id" && (
+        <Field {...issuer} label={text.add.address} help={text.add.addressHelp} type="url" />
+      )}
+    </SavingForm>
+  );
+};

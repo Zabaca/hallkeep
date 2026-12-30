@@ -8,6 +8,7 @@ This page is how to begin. The others are in [docs](docs), and all of it is at h
 
 - [an app of your own](docs/apps/README.md), with [a page for the agent that adds it](docs/apps/agents.md) and [an example](examples/app/README.md), [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
 - [the setup of an organization in a file](docs/configuration-files/README.md)
+- [a company's own login, by SAML](docs/saml-login/README.md), which can be tried and not turned on yet
 - [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
 - [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
 - [when the key ring is lost](docs/signing-key.md)
@@ -100,6 +101,8 @@ Whoever manages the app says who can sign up to it:
 
 - `hallkeep app sign-up wiki --only northwind.example` takes only addresses at that domain, and none below it. Say it once for each domain. The page tells everybody that only certain domains can sign up, and not which. Whoever is known here shows the address by a code again, since they may have left that company. `--all-domains` takes every address.
 - `hallkeep app sign-up wiki --wait` lets nobody open the app until somebody in the organization of those who sign up gives them access. Its admins get a letter when the first one waits, and find them in the console or with `hallkeep access-request list`. `hallkeep access-request decline --domain bad.example` says no to all from one domain who signed up by themselves. `--no-wait` ends the waiting for whoever comes next. Whoever waits already goes on waiting, and the command says how many do.
+
+The console has the same on the app's page, under "Signing up", and a [configuration file](docs/configuration-files/README.md) in `[apps.wiki.sign_up]`.
 
 Neither holds up somebody who was invited there. An agent waits for a person's word before it lets more people sign up, and before it lets in somebody who came by themselves.
 

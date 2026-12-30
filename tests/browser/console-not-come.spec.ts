@@ -228,3 +228,45 @@ test("a page from before somebody came as them asks what becomes of that, once i
   await expect(bea).toHaveURL(`${hallkeep.address}/apps`);
   await context.close();
 });
+
+/** Refusal R41: the page gives no secret that the command refuses, and says the way on. */
+test("an app that would know nobody again gets a new secret only by a tick", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const people = await brought(hallkeep, [{ name: "Bea Lindqvist" }, { name: "Carl Moreau" }]);
+  const wiki = apps.get("wiki") ?? "";
+  for (const person of people.values()) {
+    await ask(page, hallkeep, "POST", "/access", { app: wiki, person });
+  }
+  await page.goto(`${home}/apps?open=app.${wiki}`);
+  const dialog = page.getByRole("alertdialog");
+  const make = dialog.getByRole("button", { name: "Yes, make a new secret" });
+  const tick = dialog.getByRole("checkbox", { name: /It never was at the other login server/ });
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  // Whoever moved nothing never sees it, so it is there only once it is refused.
+  await expect(tick).toHaveCount(0);
+  await make.click();
+  await expect(dialog.getByText("ids_not_kept")).toBeVisible();
+  await expect(dialog).toContainText("2 people came from another login server");
+  await expect(dialog).toContainText("Ask whoever runs the move to keep the ids");
+  await expect(dialog).not.toContainText("without_ids");
+  await expect(make).toHaveAttribute("aria-disabled", "true");
+  await shown(page, "secret-without-ids");
+  // On a wide page the note stands under the words, and does not press them together.
+  const says = await dialog.getByText("It never was at the other login server").boundingBox();
+  expect(says?.height).toBeLessThan(60);
+  // Whoever goes away and comes back has said nothing yet.
+  await tick.check();
+  await dialog.getByRole("button", { name: "Keep the one it has" }).click();
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await expect(tick).toHaveCount(0);
+  await make.click();
+  await expect(tick).not.toBeChecked();
+  await tick.focus();
+  await page.keyboard.press("Space");
+  await make.click();
+  await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+});

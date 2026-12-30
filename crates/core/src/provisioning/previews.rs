@@ -112,6 +112,8 @@ pub struct ToRead {
     pub name_there: Option<String>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
     pub waits: Option<String>,
+    /// As [`ToSettle`](super::ToSettle) has it.
+    pub only_off: bool,
 }
 
 /// One line of a preview.
@@ -214,6 +216,20 @@ pub trait Previews: Storage {
         from: u32,
         limit: u16,
     ) -> impl Future<Output = Result<Vec<ShownLine>, Self::Error>> + Send;
+
+    /// Somebody's yes to a part of what was shown. After the first one the accounts are looked after. Each step that
+    /// it covers is done once if it is still right by then, within [`AGREED_FOR`].
+    ///
+    /// Nothing is agreed to when the preview is not how it is any more:
+    /// [`PreviewOld`](super::ProvisioningFailure::PreviewOld).
+    fn agree_to_preview(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: PreviewId,
+        part: Part,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[cfg(test)]

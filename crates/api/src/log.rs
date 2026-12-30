@@ -10,11 +10,11 @@ use futures_util::stream;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
     Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId, Mention, Named,
-    NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page, Permission,
-    PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount,
-    SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp, day_and_time,
-    decide_inside, host_in,
+    Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId,
+    Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page,
+    Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS,
+    SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp,
+    day_and_time, decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -848,6 +848,9 @@ fn fields(changes: &[Change]) -> String {
         "help_address" => "the address for help".to_owned(),
         "terms_address" => "the address of the terms".to_owned(),
         "privacy_address" => "the address of the privacy notice".to_owned(),
+        "sign_in_address" => "the address where people sign in".to_owned(),
+        "address_attribute" => "the attribute with the email address".to_owned(),
+        "name_attribute" => "the attribute with the name".to_owned(),
         SIGN_UP_DOMAINS => "of which domains".to_owned(),
         SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
         SIGN_UP_OWN => "whether each makes an organization of their own".to_owned(),
@@ -897,8 +900,10 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         agent,
         address,
         role,
+        outside_login,
         ..
     } = about;
+    let outside = outside_login.as_ref().map(|one| &one.name);
     let member = member.as_ref().map(|one| one.name.as_str());
     let app = app.as_ref().map(|one| format!("the app {}", one.title));
     let asked = match (what, member, address, app) {
@@ -914,6 +919,12 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(role) => format!("make {member} no longer {}", words::a(*role)),
             None => format!("end the membership of {member}"),
         }),
+        ("believes_others", ..) => {
+            outside.map(|name| format!("let people in by the outside login {name}"))
+        }
+        ("stops_sign_in", ..) if outside.is_some() => {
+            outside.map(|name| format!("give the outside login {name} another secret"))
+        }
         ("hands_link", _, Some(address), _) => {
             Some(format!("be handed a link to join as {address}"))
         }
@@ -1296,9 +1307,17 @@ pub fn did(event: &Event) -> String {
                 lost(for_good)
             )
         }
-        Event::AppSecretMade { app: one } => {
+        Event::AppSecretMade {
+            app: one,
+            without_ids,
+        } => {
+            let without = if *without_ids {
+                ", though no id of another login server was kept for it"
+            } else {
+                ""
+            };
             format!(
-                "made a new secret for {}, in place of the one before",
+                "made a new secret for {}, in place of the one before{without}",
                 app(one)
             )
         }
@@ -1381,8 +1400,19 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginTried { login } => {
             format!("tried the outside login {}", login.name)
         }
-        Event::OutsideLoginRemoved { login, set_up } => {
+        // Whose the account is stays unsaid: it is not theirs, and the log is kept longer than it was.
+        Event::OutsideAccountRemoved { member, login } => format!(
+            "removed an account{} that was not {}'s",
+            login
+                .as_ref()
+                .map_or_else(String::new, |login| format!(" at {}", login.name)),
+            member.name
+        ),
+        Event::OutsideLoginRemoved { login, set_up, .. } => {
             format!("removed the outside login {}", leads_to(login, set_up))
+        }
+        Event::OutsideLoginTurnedOn { login, set_up, .. } => {
+            format!("turned on the outside login {}", leads_to(login, set_up))
         }
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
@@ -1406,8 +1436,11 @@ pub fn did(event: &Event) -> String {
             why,
             brought_by_browser,
         } => {
-            let fault = hallkeep_outside::Fault::named(why);
-            let why = fault.map_or(why.clone(), |fault| fault.to_string());
+            let says = match why.strip_prefix(FAULT_BY_SAML) {
+                Some(why) => hallkeep_saml::outside::Fault::named(why).map(|fault| fault.to_string()),
+                None => hallkeep_outside::Fault::named(why).map(|fault| fault.to_string()),
+            };
+            let why = says.unwrap_or_else(|| why.clone());
             let login = &login.name;
             if *brought_by_browser {
                 format!(
@@ -2182,6 +2215,35 @@ mod tests {
     use hallkeep_core::{AgentId, SamlNameHeld};
 
     use super::*;
+
+    /// Two crates have a fault of this name, and each says something else.
+    #[test]
+    fn why_nobody_came_in_is_told_in_the_words_of_the_way_they_came() {
+        let told = |why: &str| {
+            let login =
+                json!({ "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "name": "Northwind" });
+            let details = json!({ "login": login, "why": why });
+            did(&event("outside_login_failed", &details).unwrap())
+        };
+        for (why, says) in [
+            (
+                "saml_not_signed",
+                "The answer is not signed as Hallkeep needs it",
+            ),
+            ("saml_too_old-437", "The answer counted until 7 minutes ago"),
+            (
+                "not_signed",
+                &hallkeep_outside::Fault::NotSigned.to_string(),
+            ),
+            // Of a later version.
+            ("saml_of_a_later_version", "saml_of_a_later_version"),
+            ("another_of_a_later_version", "another_of_a_later_version"),
+        ] {
+            let told = told(why);
+            let begins = format!("could not come in by the outside login Northwind. {says}");
+            assert!(told.starts_with(&begins), "{told}");
+        }
+    }
 
     /// What was written down before the log had whom it is about, or by a later version, is still told.
     #[test]

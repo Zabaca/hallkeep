@@ -24,7 +24,7 @@ mod previews;
 mod settling;
 mod setup;
 
-pub use answers::{ANSWERED_AT_ONCE, AccountShown, Lost, Read, Waiting, YesTo};
+pub use answers::{ANSWERED_AT_ONCE, AccountShown, AsksPeople, Lost, Read, Waiting, YesTo};
 pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use previews::{
@@ -190,6 +190,8 @@ mod field {
     pub const KNOWN: &str = "provisioning.known";
     pub const CLOSING: &str = "provisioning.closing";
     pub const PUTS_RIGHT: &str = "provisioning.puts_right";
+    pub const OWN_WORKSPACE: &str = "provisioning.own_workspace";
+    pub const CLOSES: &str = "provisioning.closes";
     pub const EXTERNAL_IDS: &str = "provisioning.external_ids";
     pub const KEEPS_USER_NAME: &str = "provisioning.keeps_user_name";
     pub const FINDS_BY_EXTERNAL_ID: &str = "provisioning.finds_by_external_id";
@@ -391,6 +393,31 @@ pub fn forgotten(known: u32) -> Option<Change> {
     })
 }
 
+/// How it is written down that somebody has said that the workspace at an app is the organization's alone, by which so many
+/// accounts are closed that waited for nothing else, or that nobody says so any more.
+pub fn whose_workspace(closes: Option<u32>) -> Vec<Change> {
+    let is_own = closes.is_some();
+    let mut changes = vec![Change {
+        field: field::OWN_WORKSPACE.to_owned(),
+        from: (!is_own).to_string(),
+        to: is_own.to_string(),
+    }];
+    let closes = closes.filter(|many| *many > 0);
+    changes.extend(closes.map(|many| Change {
+        field: field::CLOSES.to_owned(),
+        from: "0".to_owned(),
+        to: many.to_string(),
+    }));
+    changes
+}
+
+/// Whether accounts are closed from then on that somebody was asked about until now, as far as an organization says of
+/// itself that nobody else uses them.
+pub(crate) fn says_whose_workspace(changes: &[Change]) -> bool {
+    let says = |change: &Change| change.field == field::OWN_WORKSPACE && change.to != "false";
+    changes.iter().any(says)
+}
+
 /// Whether a change says how many accounts were known, which is another number from one hour to the next.
 pub(crate) fn is_count(change: &Change) -> bool {
     change.field == field::KNOWN
@@ -410,7 +437,7 @@ pub(crate) fn decides_over_accounts(changes: &[Change]) -> bool {
         field::ADDRESS => !is_first && !change.to.is_empty(),
         // Whatever is not one of these two is a word that a later version wrote.
         field::CLOSING => change.to != Closing::Deactivate.as_str(),
-        field::PUTS_RIGHT => change.to != "false",
+        field::PUTS_RIGHT | field::OWN_WORKSPACE => change.to != "false",
         field::EXTERNAL_IDS => !is_first,
         field::KNOWN => true,
         _ => false,
@@ -441,9 +468,18 @@ pub struct ProvisionedApp {
     /// Of how many people an account in it is known, or an address by which there can be one. Each account stays as
     /// it is when the connection is removed, and nothing here can close it after that.
     pub known: u32,
+    /// How many wait for somebody's word. It can be a few more than are listed: whoever is asked about the same account as
+    /// somebody who got a yes is in no list while that yes counts.
+    pub waiting: u32,
+    /// For how many somebody has said yes, and nobody got to it yet.
+    pub being_done: u32,
     /// How many were known at the host before, when it was changed to another one just now. They stay as they are
     /// there, and nothing is known of them any more.
     pub forgotten: u32,
+    /// [`OwnConnection::own_workspace`].
+    pub own_workspace: bool,
+    /// How many wait for nothing but that somebody says it, at most: whoever has the app elsewhere is among them.
+    pub closed_when_said: u32,
 }
 
 /// The connection with what it takes to be let in, for whatever asks the app.
@@ -510,6 +546,8 @@ pub enum ProvisioningFailure {
     /// it is. These are the members whose questions were about such accounts, in the order in which they were given. Who
     /// uses them is not said.
     StillUsed(Vec<MembershipId>),
+    /// So many accounts are closed when somebody says whose the workspace is, and not as many as they have read.
+    ClosesOthers(u32),
     /// This app of the organization is connected at the same place already. Whoever loses the one and keeps the other would
     /// be closed out of both.
     SamePlace(Mention<AppId>),
@@ -548,6 +586,18 @@ pub trait Provisioning: Storage {
         app: &Ref<AppId>,
         version: Option<i64>,
         change: &ConnectionChange,
+    ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
+
+    /// Says that nobody outside the organization uses the workspace at the app that the connection leads to, or, without
+    /// `closes`, that nobody says so any more. From then on the account of whoever loses the app is closed without a
+    /// question, and so are those of whoever waits for nothing else. `closes` is how many those are, as whoever says it
+    /// has read it: with another number nothing is said ([`ProvisioningFailure::ClosesOthers`]).
+    fn say_whose_workspace(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        closes: Option<u32>,
     ) -> impl Future<Output = Result<ProvisionedApp, Self::Error>> + Send;
 
     /// Forgets the connection and all that was known of the accounts. It closes none of them. Gives it as it

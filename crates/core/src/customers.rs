@@ -12,9 +12,9 @@ use time::OffsetDateTime;
 
 use crate::{
     Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
-    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Made, MembershipId, Mention, Method, NameParts,
-    NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId, Ref, Role,
-    RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
+    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Look, Made, MembershipId, Mention, Method,
+    NameParts, NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId,
+    Ref, Role, RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -303,6 +303,26 @@ pub struct SignsUp<'a> {
     pub name: String,
     pub parts: NameParts,
     pub who: WhoSignsUp<'a>,
+    /// What they agree to by it, where the app has terms. It is written down with the sign-up.
+    pub agreed: Option<Agreed>,
+}
+
+/// Where the app's terms and privacy notice stood on the page on which somebody pressed the button to sign up. What
+/// stood at those addresses that day is not known here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agreed {
+    pub terms: String,
+    pub privacy: Option<String>,
+}
+
+impl Agreed {
+    /// What a page with this look asks them to agree to. Nothing without terms.
+    #[must_use]
+    pub fn to(look: &Look) -> Option<Self> {
+        let terms = look.terms_address.clone()?;
+        let privacy = look.privacy_address.clone();
+        Some(Self { terms, privacy })
+    }
 }
 
 /// Where whoever signs up belongs from then on.
@@ -311,11 +331,21 @@ pub enum SignsUpTo {
     /// The one that the app takes people into, which was made for it and has kept it open. They are a plain member
     /// there, or what an open invitation says.
     Customer(OrganizationId),
+    /// Another customer of an app that has each make their own. Only by an invitation there that is open for the
+    /// address and brings the app.
+    Invited(OrganizationId),
     /// One that is made in the same step and has this title. They are its owner.
     New(String),
     /// A customer of the app that has proven the domain of their address and lets people there join (42g). They are a
     /// plain member there, or what an open invitation says, and nobody says yes first.
     ByDomain(OrganizationId),
+}
+
+impl SignsUpTo {
+    /// The app that an invitation has to bring, where nothing else lets anybody in.
+    pub fn brings(&self, app: AppId) -> Option<AppId> {
+        matches!(self, Self::Invited(_)).then_some(app)
+    }
 }
 
 #[derive(Clone)]

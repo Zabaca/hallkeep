@@ -10,7 +10,7 @@ const AT: &str = "lakeside.example";
 const NEW: &str = "noa@lakeside.example";
 const SHOW: &str = "/sign-up/as-i-am/show";
 const WHICH: &str = "Which one do you join?";
-const GONE: &str = "You can no longer join that way";
+const CHANGED: &str = "Something here has changed";
 
 impl Place {
     /// A customer of the app that has proven the domain and lets whoever is there join.
@@ -100,7 +100,7 @@ async fn of_two_they_choose_one_and_a_button_names_none_that_lets_them_in_no_mor
         .await;
     let refused = says_name(&mut noa, &name, &page).await;
     assert_eq!(refused.status, 409, "{}", refused.body);
-    assert!(refused.body.contains(GONE), "{}", refused.body);
+    assert!(refused.body.contains(CHANGED), "{}", refused.body);
     assert_eq!(place.is_at(NEW).await, "");
     // The one that is left is offered, and no other.
     let page = noa.get(&name).await;
@@ -133,7 +133,7 @@ async fn whoever_is_signed_in_shows_the_address_and_then_reads_where_they_go() {
     let page = place.owner.get(&back).await;
     let says = "Your address is at a domain of Harbor Books, so you join it.";
     assert!(page.body.contains(says), "{}", page.body);
-    assert!(!field(&page.body, "join").is_empty());
+    assert!(!field(&page.body, "into").is_empty());
     let on = press(&mut place.owner, &page, |_| true).await.onward();
     assert!(Place::is_opened(&mut place.owner, &on).await, "{on}");
     assert_eq!(

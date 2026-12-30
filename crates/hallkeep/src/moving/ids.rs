@@ -286,7 +286,7 @@ fn none_was_to_come(app: &AppComes) -> Option<Tried> {
 /// What to do about an id that is another by now.
 fn put_right(one: &KeptOtherwise) -> &'static str {
     if one.told {
-        "The app was told of them by it already, or can have been, so it stays. Change it back there, or join the two in the app itself."
+        "The app was told of them by it already, or can have been, so it stays. Change it back there, or add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     } else {
         "No app was told of them by it. If the one there is right, ask an owner anew, with the same command without --move: the next yes puts it right, where nobody else keeps it."
     }

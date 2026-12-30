@@ -9,10 +9,10 @@ use uuid::Uuid;
 use crate::provisioning::{Kind, Part, YesTo};
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, ForGood, GroupId, HadBy, Holder, InvitationId,
-    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideLetIn, OutsideLoginId,
-    OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, ReportLine, Role, SamlAppBefore,
-    SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp, SignInRefusal,
-    SignedInBy,
+    KeyId, Maker, MembershipId, Mention, MoveId, OrganizationId, OutsideBefore, OutsideLetIn,
+    OutsideLoginId, OutsideLoginNoted, PlanId, PreviewId, Proven, Reason, ReportLine, Role,
+    SamlAppBefore, SamlFault, SamlGiven, SamlIdHolder, SamlKeyId, SamlNameHeld, SamlSetUp,
+    SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -423,6 +423,9 @@ pub enum Event {
     /// The one before stopped working.
     AppSecretMade {
         app: Mention<AppId>,
+        /// Whoever asked said that it is right without the ids of another login server, of which none was kept.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_ids: bool,
     },
     AccessGiven {
         app: Mention<AppId>,
@@ -918,6 +921,24 @@ pub enum Event {
     OutsideLoginRemoved {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
+        /// As in [`Event::OutsideLoginTurnedOff`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        let_in: Option<OutsideLetIn>,
+    },
+    /// Whoever did this took an account off somebody else, because it was not theirs. It belongs to nobody now.
+    OutsideAccountRemoved {
+        member: Named<MembershipId>,
+        /// None where they had taken it off, or the login was gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<Named<OutsideLoginId>>,
+    },
+    /// Whoever is connected to it comes in by it from then on, and whoever runs the other server as any of them.
+    OutsideLoginTurnedOn {
+        login: Named<OutsideLoginId>,
+        set_up: OutsideLoginNoted,
+        /// For whoever says yes to an agent, and in no entry of the log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<Box<OutsideBefore>>,
     },
     /// Nobody comes in by it from then on, and what it proved counts for nothing.
     OutsideLoginTurnedOff {
@@ -951,7 +972,7 @@ pub enum Event {
     /// Somebody wanted to come in by it, and something is wrong with how it is set up or with the other server.
     OutsideLoginFailed {
         login: Named<OutsideLoginId>,
-        /// The name of the fault in the crate for outside logins.
+        /// As [`NobodyCame::fault`](crate::NobodyCame) has it.
         why: String,
         /// A browser brought it in the address, where anybody can write it. The other server did not tell Hallkeep.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1167,12 +1188,15 @@ impl Event {
             // 44
             | Self::OutsideLoginRemoved { .. }
             | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideAccountRemoved { .. }
             // 12
             | Self::RecoveryStopped { .. }
             // 41
             | Self::SignUpTurnedOff { .. }
             // 42e
-            | Self::CustomerMakingTurnedOff { .. } => true,
+            | Self::CustomerMakingTurnedOff { .. }
+            // 42g
+            | Self::DomainRemoved { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
@@ -1212,7 +1236,6 @@ impl Event {
             | Self::DomainAdded { .. }
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
-            | Self::DomainRemoved { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }
@@ -1268,6 +1291,7 @@ impl Event {
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
+            | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideLoginConnected { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
@@ -1404,6 +1428,8 @@ impl Event {
         "outside_login_changed",
         "outside_login_tried",
         "outside_login_removed",
+        "outside_account_removed",
+        "outside_login_turned_on",
         "outside_login_turned_off",
         "outside_login_connected",
         "outside_login_disconnected",
@@ -1872,8 +1898,18 @@ mod tests {
                 json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3, "accounts_known": true } }),
             ),
             (
-                Event::AppSecretMade { app: app.clone() },
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: false,
+                },
                 json!({ "kind": "app_secret_made", "app": wiki }),
+            ),
+            (
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: true,
+                },
+                json!({ "kind": "app_secret_made", "app": wiki, "without_ids": true }),
             ),
             (
                 Event::AccessGiven {
@@ -2566,8 +2602,35 @@ mod tests {
                 Event::OutsideLoginRemoved {
                     login: google.clone(),
                     set_up: whole.clone(),
+                    let_in: None,
                 },
                 json!({ "kind": "outside_login_removed", "login": named_google, "set_up": told_whole }),
+            ),
+            (
+                Event::OutsideAccountRemoved {
+                    member: member.clone(),
+                    login: Some(google.clone()),
+                },
+                json!({
+                    "kind": "outside_account_removed", "member": { "id": id, "name": "Robin" },
+                    "login": named_google,
+                }),
+            ),
+            (
+                Event::OutsideLoginTurnedOn {
+                    login: google.clone(),
+                    set_up: whole.clone(),
+                    before: Some(Box::new(OutsideBefore {
+                        set_up_by: None,
+                        tried_by: Some(Maker::Operator),
+                        tried_at: OffsetDateTime::UNIX_EPOCH,
+                        owners: None,
+                    })),
+                },
+                json!({
+                    "kind": "outside_login_turned_on", "login": named_google, "set_up": told_whole,
+                    "before": { "tried_by": "Operator", "tried_at": "1970-01-01T00:00:00Z" },
+                }),
             ),
             (
                 Event::OutsideLoginTurnedOff {
@@ -2753,6 +2816,7 @@ mod tests {
                 json!({ "domain": "lakeside.example", "joins": false }),
             ),
             ("session_ended", json!({})),
+            ("domain_removed", json!({ "domain": "example.com" })),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
             (
@@ -2837,6 +2901,7 @@ mod tests {
                     "expires_at": "2032-01-09T12:00:00Z", "back": false }),
             ),
             ("saml_key_ended", json!({ "key": id })),
+            ("outside_account_removed", json!({ "member": named })),
             (
                 "outside_login_removed",
                 json!({ "login": named, "set_up": { "kind": "google", "lets_in": "everybody" } }),

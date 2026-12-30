@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
+    Acting, AppId, Change, FullySignedIn, Look, MeansVersion, Mention, NewCustomer, OrganizationId,
+    PersonId, Ref, Role, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage, title,
 };
 
 /// So many domains an app can name.
@@ -110,6 +110,8 @@ pub struct SignUpRulesChange {
     /// The word of whoever sets it that the app keeps its customers apart, by the organization that it is told with
     /// each person. It is needed each time that `own` begins to hold.
     pub keeps_apart: bool,
+    /// Of the app, as whoever says this has read it. With another one nothing is changed.
+    pub version: Option<i64>,
 }
 
 impl SignUpRulesChange {
@@ -139,13 +141,62 @@ pub struct TakesPeople {
     /// What the organization is called that the app belongs to. It sees who uses the app.
     pub owner_title: String,
     /// Where they belong from then on.
-    pub into: OrganizationId,
-    pub into_title: String,
+    pub into: GoesInto,
     /// Only addresses of some domains can sign up. Which is told to nobody here: they are the companies that use
     /// the app.
     pub is_for_some: bool,
     /// See [`SignUpRules::waits`].
     pub waits: bool,
+    /// How the app looks: its links are on every page of signing up, and what they agree to is taken from it.
+    /// Whoever draws a page asks for it, as for every page of the way in, and whatever else reads this leaves it
+    /// empty.
+    pub look: Look,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoesInto {
+    /// The one that the app takes everybody into.
+    OneForAll { id: OrganizationId, title: String },
+    /// Another customer of an app that has each make their own. An invitation there is open for their address.
+    Invited { id: OrganizationId, title: String },
+    /// One that they make, as its owner.
+    TheirOwn,
+    /// A customer of the app that lets them in by the domain of their address, in place of the one for all (42g).
+    ByDomain { id: OrganizationId, title: String },
+}
+
+impl GoesInto {
+    /// The organization, where there is one already.
+    pub fn there(&self) -> Option<(OrganizationId, &str)> {
+        match self {
+            Self::OneForAll { id, title }
+            | Self::Invited { id, title }
+            | Self::ByDomain { id, title } => Some((*id, title)),
+            Self::TheirOwn => None,
+        }
+    }
+
+    /// The same for the change that signs them up. The title is for one that they make.
+    pub fn with(&self, title: &str) -> SignsUpTo {
+        match self {
+            Self::OneForAll { id, .. } => SignsUpTo::Customer(*id),
+            Self::Invited { id, .. } => SignsUpTo::Invited(*id),
+            Self::ByDomain { id, .. } => SignsUpTo::ByDomain(*id),
+            Self::TheirOwn => SignsUpTo::New(title.to_owned()),
+        }
+    }
+}
+
+/// What whoever signs up has said of where they go, to an app that has each make their own. For any other it says
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WantsInto {
+    /// Nothing yet, so whoever is invited is asked.
+    Unsaid,
+    TheirOwn,
+    /// The customer that has this id, where an invitation is open to them, or that lets them in by the domain of
+    /// their address.
+    Invited(OrganizationId),
 }
 
 /// Whether people can sign up to an app, as whoever looks after it reads it.
@@ -160,6 +211,17 @@ pub struct SignUpSet {
     pub rules: SignUpRules,
     /// How many have signed up there and wait for a yes, also when nobody new does.
     pub waiting: u64,
+    /// The app's, which goes up with each change of this as well.
+    pub version: i64,
+}
+
+/// As much of it as a file can say, so nothing that changes by itself when somebody signs up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignUpThere {
+    pub is_on: bool,
+    /// Whether there is an organization that everybody goes into. No file makes one.
+    pub has_organization: bool,
+    pub rules: SignUpRules,
 }
 
 /// What the organization is called that is made for whoever signs up to an app.
@@ -202,6 +264,11 @@ pub enum MaySignUp {
         /// whoever is invited.
         by_domain: Vec<ByDomain>,
     },
+    /// They are invited to others already, and say first which it is to be, or that they make their own.
+    Choose {
+        takes: Box<TakesPeople>,
+        offered: Offered,
+    },
     /// The app takes nobody any more.
     NotOpen,
     /// It takes addresses of other domains.
@@ -233,6 +300,52 @@ pub struct InvitedThere {
     pub role: Role,
     /// As whoever invited them wrote it.
     pub name: Option<String>,
+    pub by: WhoInvited,
+}
+
+/// Who invited somebody, as far as the letter says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WhoInvited {
+    /// What they are called there.
+    Person(String),
+    /// The server of the app, by its key.
+    App,
+    Unsaid,
+}
+
+/// The customers of an app where an invitation is open to somebody. Anybody can make one, call it what they like and
+/// invite whom they like, so none of them goes before another, or before one of their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    /// The oldest first, so that no newer one takes its place.
+    pub all: Vec<InvitedInto>,
+    /// There are more than are told of here.
+    pub are_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedInto {
+    pub id: OrganizationId,
+    pub title: String,
+    pub there: InvitedThere,
+}
+
+impl Offered {
+    /// The one that they have chosen, while it is open.
+    pub fn chosen(&self, wants: WantsInto) -> Option<&InvitedInto> {
+        self.all
+            .iter()
+            .find(|one| wants == WantsInto::Invited(one.id))
+    }
+}
+
+impl InvitedInto {
+    pub fn into(&self) -> GoesInto {
+        GoesInto::Invited {
+            id: self.id,
+            title: self.title.clone(),
+        }
+    }
 }
 
 /// What stands between somebody who is known and signing up to an app.
@@ -258,13 +371,23 @@ pub trait SignUps: Storage {
 
     /// Whether somebody can sign up to an app as who they are, where people come into this organization. To be
     /// asked only for a session with a sign-in of its own
-    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)).
+    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)). None for `into` where they make their own.
     fn as_who_they_are(
         &self,
         person: PersonId,
         app: AppId,
-        into: OrganizationId,
+        into: Option<OrganizationId>,
     ) -> impl Future<Output = Result<AsWhoTheyAre, Self::Error>> + Send;
+
+    /// Where each makes their own: the customers of the app that an open invitation brings them into, by an address
+    /// that counts as theirs.
+    fn invited_elsewhere(
+        &self,
+        by: &FullySignedIn,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Offered, Self::Error>> + Send;
 
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(
@@ -277,6 +400,7 @@ pub trait SignUps: Storage {
     fn may_sign_up(
         &self,
         code: ShownCode,
+        wants: WantsInto,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
 
@@ -383,6 +507,7 @@ mod tests {
                 into: None,
                 rules: is,
                 waiting: 0,
+                version: 1,
             };
             assert_eq!(change.of(&set), comes, "{set:?} {change:?}");
         }
@@ -396,6 +521,7 @@ mod tests {
             into: None,
             rules: own(one()),
             waiting: 0,
+            version: 1,
         };
         assert_eq!(waits.of(&set), Err(NobodySaysYes));
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use reqwest::{Client, Method};
+use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 
 pub const PEOPLE: usize = 200;
@@ -297,9 +297,17 @@ impl Authentik {
     }
 
     pub async fn get(&self, path: &str) -> Value {
-        let answer = self.request(Method::GET, path).send().await.unwrap();
-        assert!(answer.status().is_success(), "{path}: {}", answer.status());
-        answer.json().await.unwrap()
+        // It has said once, after some thousand questions, that it is not there, and nothing in its log says why.
+        for again in 0..6 {
+            let answer = self.request(Method::GET, path).send().await.unwrap();
+            if answer.status() != StatusCode::SERVICE_UNAVAILABLE {
+                assert!(answer.status().is_success(), "{path}: {}", answer.status());
+                return answer.json().await.unwrap();
+            }
+            println!("{path}: authentik is not there, try {again}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        panic!("{path}: authentik was not there for half a minute");
     }
 
     /// What was made.

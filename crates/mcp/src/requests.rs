@@ -151,6 +151,8 @@ fn known(request: &str) -> Option<String> {
         // Its command comes with 33e-2.
         (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
+        ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
+        (_, ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
@@ -164,6 +166,12 @@ fn known(request: &str) -> Option<String> {
         }
         ("DELETE", ["people", person, "departure", "ticks"]) => {
             format!("departure_report with person={person} and untick")
+        }
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
         }
         // Who is in it is told with each person.
         ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
@@ -202,8 +210,24 @@ fn known(request: &str) -> Option<String> {
         ("PUT", ["people", _, "leaving"]) => "person_leaves with on".to_owned(),
         ("DELETE", ["people", _, "leaving"]) => "person_leaves with stays".to_owned(),
         ("GET", ["leaving"]) => shows("people"),
-        // Its command comes with the rest of ticket 44.
-        (_, ["outside-logins", ..]) => NO_TOOL.to_owned(),
+        ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
+        ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
+        ("GET", ["outside-logins", login, "let-in"]) => {
+            format!("hallkeep outside-login let-in {login}")
+        }
+        ("POST", ["outside-logins"]) => "hallkeep outside-login add".to_owned(),
+        ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
+        ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-on"]) => {
+            format!("hallkeep outside-login turn-on {login}")
+        }
+        ("POST", ["outside-logins", login, "turn-off"]) => {
+            format!("hallkeep outside-login turn-off {login}")
+        }
+        // Through the API and the console: an admin sets a record in their DNS by hand (ticket 42, part g).
+        (_, ["domains", ..]) => NO_TOOL.to_owned(),
+        // A login by SAML is set up with ticket 45.
+        ("POST", ["outside-logins", "metadata"]) => NO_TOOL.to_owned(),
         // What a person has to do by hand, or no file can say.
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),

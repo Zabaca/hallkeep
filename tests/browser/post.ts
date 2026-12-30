@@ -91,8 +91,8 @@ export class Mailbox {
     return this.found(to, /(https?:\/\/\S+\/recover\/[\w-]+)/, 1);
   }
 
-  invitation(to: string): Promise<string> {
-    return this.found(to, /(https?:\/\/\S+\/invitation\/[\w-]+)/, 1);
+  invitation(to: string, count = 1): Promise<string> {
+    return this.found(to, /(https?:\/\/\S+\/invitation\/[\w-]+)/, count);
   }
 
   /** The link to the console in the letter that somebody asks for access. */

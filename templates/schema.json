@@ -219,6 +219,10 @@
           }
         },
         "roles": { "description": "How somebody gets a role there.", "$ref": "#/$defs/text" },
+        "moving": {
+          "description": "What has to change in the product beside its settings when it moves to Hallkeep from another login server and the ids of its people are kept. Said before it is switched. docs/moving has how it is done.",
+          "$ref": "#/$defs/text"
+        },
         "from": { "$ref": "#/$defs/from" }
       },
       "if": { "properties": { "hallkeep": { "enum": ["not_yet", "no"] } } },

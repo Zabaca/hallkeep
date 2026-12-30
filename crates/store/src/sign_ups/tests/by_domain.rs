@@ -40,7 +40,11 @@ impl Open {
     async fn offered(&self, address: &str) -> Vec<OrganizationId> {
         let (store, app) = (&self.fixture.store, self.fixture.a.app);
         let code = shown(store, app, address).await;
-        match store.may_sign_up(code, now()).await.unwrap() {
+        match store
+            .may_sign_up(code, WantsInto::Unsaid, now())
+            .await
+            .unwrap()
+        {
             MaySignUp::Yes { by_domain, .. } => {
                 by_domain.into_iter().map(|one| one.organization).collect()
             }

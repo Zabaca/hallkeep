@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
-use hallkeep_core::provisioning::{AppSetup, Previews, Provisioning};
+use hallkeep_core::provisioning::{AppSetup, AsksPeople, Previews, Provisioning};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Arrivals, Asking, Customers, Departures, Domains,
     DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage, LeaveDates, Looks,
@@ -56,6 +56,7 @@ mod mail;
 mod me;
 mod not_come;
 mod organization;
+mod outside_accounts;
 mod outside_logins;
 mod people;
 mod plans;
@@ -107,6 +108,7 @@ pub trait Storage:
     + OutsideLogins
     + Provisioning
     + Previews
+    + AsksPeople
     + Clone
     + 'static
 {
@@ -141,6 +143,7 @@ impl<S> Storage for S where
         + OutsideLogins
         + Provisioning
         + Previews
+        + AsksPeople
         + Clone
         + 'static
 {
@@ -215,6 +218,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         saml_keys::routes(),
         saml::routes(),
         outside_logins::routes(),
+        outside_accounts::routes(),
         provisioning::routes(),
         domains::routes(),
     ]
@@ -240,6 +244,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         saml_keys::NAMES,
         customers::NAMES,
         outside_logins::NAMES,
+        outside_accounts::NAMES,
         provisioning::NAMES,
         domains::NAMES,
     ]

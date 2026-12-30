@@ -19,8 +19,8 @@ use hallkeep_core::{
     MayJoin, MaySignUp, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson,
     OrganizationId, OutsideLogin, OutsideLoginId, OutsideNew, OutsidePeople, OutsideSaml,
     PendingRequest, PersonId, RequestId, SamlApps, SamlLogins, Sessions, ShownCode, SignInRefusal,
-    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, WhoseLogins,
-    Work,
+    SignIns, SignUps, StaysOut, StepId, Tokens, Tries, Try, Visitor, Waiting, WantsInto, Whose,
+    WhoseLogins, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -162,6 +162,40 @@ const BEGIN_OUTSIDE_SIGN_IN: Ask = |store, _| {
         assert!(kept.is_err());
     })
 };
+const BEGIN_SAML_SIGN_IN: Ask = |store, _| {
+    Box::pin(async move {
+        let begun = hallkeep_core::BegunSignIn {
+            id: Uuid::now_v7(),
+            state: made_up(),
+            login: made_up_login(),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = store.begin_saml_sign_in(&begun, None, now).await;
+        assert!(kept.is_err());
+    })
+};
+const SAML_BEGUN: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let begun = store
+            .saml_begun(OutsideLoginId::new(), made_up(), now)
+            .await;
+        assert_eq!(begun, Ok(None));
+    })
+};
+const TAKE_SAML_ANSWER: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let counts = hallkeep_core::SamlCounts {
+            assertion: made_up(),
+            until: now,
+            certificate: made_up(),
+        };
+        let taken = store.take_saml_answer(made_up(), &counts, now).await;
+        assert_eq!(taken, Ok(false));
+    })
+};
 const TAKE_OUTSIDE_BEGUN: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -200,6 +234,7 @@ const PERSON_OF_ACCOUNT: Ask = |store, known| {
         let account = hallkeep_core::OutsideAccount {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
+            by_saml: false,
         };
         let now = OffsetDateTime::now_utc();
         let found = store.person_of_account(login, &account, now).await;
@@ -236,6 +271,7 @@ const JOIN_BY_ACCOUNT: Ask = |store, known| {
         let account = hallkeep_core::OutsideAccount {
             issuer: "https://accounts.google.com".to_owned(),
             subject: Uuid::now_v7().to_string(),
+            by_saml: false,
         };
         let code = hallkeep_core::ShownCode {
             id: Uuid::now_v7(),
@@ -437,7 +473,10 @@ const SHOWN: Ask = |store, _| {
         let browser = made_up();
         let code = ShownCode { id, browser };
         assert_eq!(store.code_to_sign_up_was_right(code, now).await, Ok(None));
-        assert_eq!(store.may_sign_up(code, now).await, Ok(MaySignUp::Over));
+        assert_eq!(
+            store.may_sign_up(code, WantsInto::Unsaid, now).await,
+            Ok(MaySignUp::Over)
+        );
     })
 };
 const ASK_RECOVERY: Ask = |store, _| {
@@ -608,9 +647,18 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
+        "customers::app_to_sign_up_to",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::invited_to_customers",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
         "customers::takes_shown",
         Not("someone whose digits were right"),
     ),
+    ("domains::domains_due", Not("the machine itself")),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
     ("sign_ups::as_who_they_are", Not("someone who is signed in")),
     ("sign_ups::joins_by_domain", Not("someone who is signed in")),
@@ -619,12 +667,16 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who has shown that an address is theirs"),
     ),
     (
-        "customers::app_of_sign_up",
+        "customers::app_by_domain",
         Not("someone who has shown that an address is theirs"),
     ),
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),
+    ),
+    (
+        "sign_ups::may_make_own",
+        Not("someone who has shown that an address is theirs"),
     ),
     ("sign_ups::may_sign_up", After(&[Try::EmailCode], &[SHOWN])),
     (
@@ -633,6 +685,10 @@ const HELD: &[(&str, Held)] = &[
     ),
     (
         "invitations::let_go",
+        Not("someone who joins by a link that works"),
+    ),
+    (
+        "invitations::takes_in_new",
         Not("someone who joins by a link that works"),
     ),
     (
@@ -652,6 +708,7 @@ const HELD: &[(&str, Held)] = &[
     ("ending::remove_one", Not("the program itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
+    ("moving::who_has_shown_theirs", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     (
@@ -667,16 +724,23 @@ const HELD: &[(&str, Held)] = &[
         After(&[Try::SignInBegun], &[SAML_ANSWER]),
     ),
     (
+        "outside_answers::saml_begun",
+        After(&[Try::SignInBegun], &[SAML_BEGUN]),
+    ),
+    (
         "outside_answers::take_saml_answer",
-        Not("the owner or the admin whose try it is"),
+        After(&[Try::SignInBegun], &[TAKE_SAML_ANSWER]),
     ),
     (
         "outside_settings::begin_try",
         Not("an owner or an admin who is signed in"),
     ),
     (
-        "outside_people::begin_outside_sign_in",
-        After(&[Try::SignInBegun], &[BEGIN_OUTSIDE_SIGN_IN]),
+        "outside_people::begin_sign_in",
+        After(
+            &[Try::SignInBegun],
+            &[BEGIN_OUTSIDE_SIGN_IN, BEGIN_SAML_SIGN_IN],
+        ),
     ),
     ("outside_people::buttons", Together(&[OUTSIDE_BUTTONS])),
     (
@@ -714,6 +778,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_new::joins_by_account",
         Not("someone who came with an account, and was looked at first"),
+    ),
+    (
+        "outside_new::may_come_back",
+        Not("someone whose account was somebody's who left, with a link that was looked at first"),
     ),
     (
         "outside_new::whose_account",
@@ -821,7 +889,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who may read who asks for access, or the program itself"),
     ),
     (
-        "settling::still_used_by_others",
+        "settling::or_used_by_an_address",
         Not("someone who manages the app, or the program itself"),
     ),
     ("signing::check_key_ring", Not("the program itself")),

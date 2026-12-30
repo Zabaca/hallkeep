@@ -217,6 +217,7 @@ fn asked_of(path: &str, body: Value) -> Asked {
     Asked {
         path: path.to_owned(),
         body: Some(body),
+        version: None,
     }
 }
 
@@ -224,6 +225,8 @@ fn asked_of(path: &str, body: Value) -> Asked {
 struct Asked {
     path: String,
     body: Option<Value>,
+    /// Where it does nothing without one.
+    version: Option<String>,
 }
 
 impl Api {
@@ -299,6 +302,25 @@ impl Api {
         self.key(of.organization, Role::Admin).await.1
     }
 
+    /// It was tried, the rules want no second step, and the admin is an owner. Says its version.
+    async fn can_be_turned_on(&self, login: &str) -> i64 {
+        let a = &self.fixture.a;
+        let ready = format!(
+            "UPDATE outside_logins SET disabled_at = now(), client_id = 'hallkeep' WHERE NOT by_saml;
+            INSERT INTO outside_secrets (organization_id, login_id, sealed)
+                SELECT organization_id, id, 'sealed' FROM outside_logins WHERE NOT by_saml
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE NOT by_saml;
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING",
+            a.organization, a.admin.membership, a.roles.owner
+        );
+        self.fixture.database.run(ready).await;
+        let version = format!("SELECT version::text FROM outside_logins WHERE id = '{login}'");
+        self.fixture.database.value(version).await.parse().unwrap()
+    }
+
     async fn console(&self, person: PersonId) -> As {
         let token = RandomToken::new(TokenKind::Session).unwrap();
         let now = OffsetDateTime::now_utc();
@@ -344,6 +366,9 @@ impl Api {
         let mut request = self.request(method, &asked.path, by);
         if let Some(body) = &asked.body {
             request = request.json(body);
+        }
+        if let Some(version) = &asked.version {
+            request = request.header("if-match", version);
         }
         self.send(request).await
     }
@@ -485,6 +510,7 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
     Asked {
         path,
         body: Some(body).filter(Value::is_object),
+        version: route.needs_version.then(|| etag(1)),
     }
 }
 
@@ -926,7 +952,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
         // whoever may turn off a login may read what of people is counted by it.
         let is_read = route.method == Method::GET
             && route.needs() != Some(Permission::ManageApps)
-            && route.id != "get_outside_login_let_in";
+            && route.id != "get_outside_login_let_in"
+            && route.id != "list_outside_accounts";
         if is_read || route.id == "make_plan" {
             said.good();
         } else {
@@ -1375,6 +1402,44 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
     assert_eq!(taken, expected);
 }
 
+/// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
+/// asks a person for nothing before it has said so either.
+#[tokio::test]
+async fn one_is_turned_on_only_at_the_version_that_was_read() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let login = a.outside.id.to_string();
+    let version = api.can_be_turned_on(&login).await;
+    let path = format!("/api/v1/organizations/org-a/outside-logins/{login}/turn-on");
+    let owner = api.console(a.admin.person).await;
+    let turn_on = async |by: &As, version: Option<&str>| {
+        let asked = Asked {
+            path: path.clone(),
+            body: None,
+            version: version.map(str::to_owned),
+        };
+        api.ask(&Method::POST, &asked, by).await
+    };
+    for by in [&owner, &api.admin(a).await] {
+        for none in [None, Some("*")] {
+            let said = turn_on(by, none).await;
+            assert_eq!(said.status, 422, "{}", said.text);
+            let said = said.json();
+            assert_eq!(said["field"], "If-Match", "{said}");
+            assert_eq!(said["faults"][0]["code"], "field_missing", "{said}");
+        }
+        let old = turn_on(by, Some(&etag(version - 1))).await;
+        assert_eq!(
+            (old.status, old.problem().as_str()),
+            (412, "version_old"),
+            "{}",
+            old.text
+        );
+    }
+    let on = turn_on(&owner, Some(&etag(version))).await.good();
+    assert_eq!(on["enabled"], true, "{on}");
+}
+
 /// The console saves by the version, so that nobody undoes what another did meanwhile without
 /// knowing.
 #[test]
@@ -1676,19 +1741,62 @@ async fn the_description_is_true() {
             let seen = "UPDATE domains SET seen_at = now()";
             api.fixture.database.run(seen).await;
         }
+        if route.id == "turn_on_outside_login" {
+            let version = api.can_be_turned_on(&ids["outside_login"]).await;
+            right.version = Some(etag(version));
+        }
         if route.id == "turn_off_outside_login" {
-            let on = "UPDATE outside_logins SET disabled_at = NULL";
+            // The admin is one again, whom others may end.
+            let on = format!(
+                "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml;
+                DELETE FROM membership_roles WHERE membership_id = '{}' AND role_id = '{}'",
+                a.admin.membership, a.roles.owner
+            );
             api.fixture.database.run(on).await;
         }
-        // While somebody is connected to it, it stays.
-        if route.id == "remove_outside_login" {
-            let none = "DELETE FROM outside_people";
-            api.fixture.database.run(none).await;
+        // Somebody else's, of a person who belongs here still: your own is on your own page.
+        if route.id == "remove_outside_account" {
+            let insert = format!(
+                "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, connected_at)
+                SELECT gen_random_uuid(), organization_id, person_id, 'https://accounts.google.com',
+                    'removed here', now()
+                FROM memberships WHERE organization_id = '{}' AND ended_at IS NULL AND id <> '{}'
+                ORDER BY id LIMIT 1",
+                ids["organization"], ids["person"]
+            );
+            api.fixture.database.run(insert).await;
+            let theirs = "SELECT o.id::text || ' ' || m.id::text FROM outside_people o
+                JOIN memberships m USING (organization_id, person_id) WHERE o.subject = 'removed here'";
+            let theirs = api.fixture.database.value(theirs).await;
+            let (account, whose) = theirs.split_once(' ').unwrap();
+            right.path = right
+                .path
+                .replace(&ids["outside_account"], account)
+                .replace(&ids["person"], whose);
         }
         // The app that is there stayed with it.
         if route.id == "end_saml_key" {
             let none = "DELETE FROM saml_apps_staying";
             api.fixture.database.run(none).await;
+        }
+        // Others can open the app by now.
+        if route.id == "agree_to_preview" {
+            let sql =
+                parts::provisioning::EVERYBODY.replace("{organization}", &ids["organization"]);
+            api.fixture.database.run(sql).await;
+        }
+        // Nobody waits for that.
+        if route.id == "say_whose_workspace" {
+            right.body = Some(json!({ "own": true, "closes": 0 }));
+        }
+        // A yes is to the question that was read.
+        if route.id == "agree_to_accounts" {
+            let list = right.path.trim_end_matches("/yes");
+            let console = api.console(a.admin.person).await;
+            let one = &api.get(list, &console).await.good()["items"][0];
+            right.body = Some(
+                json!({ "accounts": [{ "person": one["person"]["id"], "read": one["read"] }] }),
+            );
         }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
@@ -1698,7 +1806,13 @@ async fn the_description_is_true() {
             | "set_leave_date"
             | "set_leave_dates"
             | "take_back_leave_date"
-            | "turn_off_outside_login" => &api.console(a.admin.person).await,
+            | "turn_on_outside_login"
+            | "turn_off_outside_login"
+            | "say_whose_workspace"
+            | "agree_to_preview"
+            | "agree_to_accounts"
+            | "remove_outside_login"
+            | "remove_outside_account" => &api.console(a.admin.person).await,
             _ => &admin,
         };
         let said = api.ask(&route.method, &right, by).await;
@@ -5115,6 +5229,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(tick.clone()),
+                version: None,
             },
             &auditor,
         )
@@ -5127,6 +5242,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(none),
+                version: None,
             },
             &agent,
         )
@@ -5139,6 +5255,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(wrong),
+                version: None,
             },
             &agent,
         )
@@ -5150,6 +5267,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             &Asked {
                 path: ticks.clone(),
                 body: Some(tick.clone()),
+                version: None,
             },
             &agent,
         )
@@ -5592,8 +5710,15 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
     api.fixture.database.run(used).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "still_used");
-    let elsewhere = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
-    api.fixture.database.run(elsewhere).await;
+    // That nobody can see whether it is still used comes after them.
+    let perhaps = "UPDATE provisioning_steps SET step = step || '{ \"used\": \"perhaps\" }'";
+    api.fixture.database.run(perhaps).await;
+    let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
+    assert_eq!(why["code"], "strange_address");
+    let nothing_else =
+        "UPDATE provisioning_steps SET step = jsonb_set(step, '{step,matched,strange}', '[]')
+        WHERE step #> '{step,matched}' IS NOT NULL";
+    api.fixture.database.run(nothing_else).await;
     let why = api.get(&lines, &person).await.good()["items"][0]["step"]["why"].clone();
     assert_eq!(why["code"], "may_still_be_used");
     // That is all that is said: neither that another organization has the app, nor where.
@@ -5644,7 +5769,7 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         };
         next = format!("&after={after}");
     }
-    assert!(each.len() == 2);
+    assert!(each.len() > 2);
     assert_eq!(
         (&json!(each), &whole["next"]),
         (&whole["items"], &Value::Null)
@@ -5675,6 +5800,324 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         let wrong = api.get(&format!("{lines}?after={after}"), &person).await;
         assert_eq!(wrong.problem(), "request_wrong", "{after}");
     }
+}
+
+/// Refusals R26 and R40. Whoever says whose the workspace at an app is has read how many accounts that closes, and what
+/// becomes of others who use it. An agent's word on it waits for a person, who reads the same.
+#[tokio::test]
+async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let run = async |sql: String| api.fixture.database.run(sql).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let say = format!("{path}/workspace");
+    let sentence = "Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.";
+    let note = async || {
+        let is = api.get(&path, &person).await.good();
+        let note = is["notes"].as_array().unwrap().iter();
+        let note = note.clone().find(|one| one["code"] == "workspace_not_said");
+        (
+            is["own_workspace"].clone(),
+            is["closed_when_said"].clone(),
+            note.cloned(),
+        )
+    };
+    let close = json!({ "step": { "close": {
+        "account": { "id": "robin", "user_name": "robin", "addresses": [], "is_open": true },
+        "by": "external_id", "strange": [], "how": "deactivate"
+    } } });
+    run(format!(
+        "UPDATE app_accounts SET waits = '{close}', waits_since = now(), seen_at = now(),
+            seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{}'",
+        a.member.membership
+    ))
+    .await;
+    let (own, closes, not_said) = note().await;
+    assert_eq!((own, closes), (json!(false), json!(1)));
+    let not_said = not_said.unwrap();
+    assert!(
+        not_said["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("One account waits for that."),
+        "{not_said}"
+    );
+    assert!(
+        not_said["fix"].as_str().unwrap().contains(sentence),
+        "{not_said}"
+    );
+    assert!(
+        not_said["fix"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("POST {say}")),
+        "{not_said}"
+    );
+
+    for (body, status, says) in [
+        (json!({ "own": true }), 422, "closes"),
+        (json!({ "own": true, "closes": -1 }), 422, "closes"),
+        (
+            json!({ "own": true, "closes": 0 }),
+            409,
+            "up to 1 App account",
+        ),
+        (json!({ "closes": 1 }), 422, "own"),
+    ] {
+        let refused = api.post(&say, body.clone(), &person).await;
+        assert_eq!(refused.status, status, "{body} {}", refused.text);
+        assert!(refused.text.contains(says), "{body} {}", refused.text);
+    }
+    let body = json!({ "own": true, "closes": 1 });
+    let waits = api.post(&say, body.clone(), &agent).await;
+    assert_eq!(waits.status, 202, "{}", waits.text);
+    assert!(waits.text.contains(sentence), "{}", waits.text);
+    assert!(
+        waits
+            .text
+            .contains("1 account that waits for that is turned off or deleted by it."),
+        "{}",
+        waits.text
+    );
+    assert_eq!(note().await.0, false);
+
+    let said = api.post(&say, body, &person).await.good();
+    assert_eq!(
+        (&said["own_workspace"], &said["closed_when_said"]),
+        (&json!(true), &json!(0))
+    );
+    assert_eq!(note().await.2, None);
+    let back = api
+        .post(&say, json!({ "own": false }), &person)
+        .await
+        .good();
+    assert_eq!(back["own_workspace"], false);
+}
+
+/// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
+/// look, and is offered no yes that is not taken. An agent gets who it is about, and nothing that an app says.
+#[tokio::test]
+async fn who_waits_is_told_what_a_yes_would_mean() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let run = async |sql: String| api.fixture.database.run(sql).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let (waiting, yes) = (format!("{path}/waiting"), format!("{path}/waiting/yes"));
+    let (robin, admin) = (a.member.membership, a.admin.membership);
+    let first = async || api.get(&waiting, &person).await.good()["items"][0].clone();
+
+    let read = api.get(&waiting, &person).await;
+    let one = &read.good()["items"][0];
+    assert_eq!(one["person"]["id"], json!(robin.to_string()));
+    assert_eq!(one["step"]["strange"][0]["address"], "office@example.com");
+    assert_eq!(one["step"]["why"]["code"], "strange_address");
+    assert_eq!(
+        (&one["answer"], &one["may_answer"], &one["needs_role"]),
+        (&json!("theirs"), &json!(true), &json!("admin"))
+    );
+    let told = api.get(&waiting, &agent).await;
+    for theirs in ["office@example.com", "robin@example.com", "strange"] {
+        assert!(!told.text.contains(theirs), "{}", told.text);
+    }
+    let told = told.good()["items"][0].clone();
+    assert_eq!(
+        (&told["person"], &told["step"]),
+        (&one["person"], &Value::Null)
+    );
+
+    // Each reason, and whether it offers a yes.
+    let account = json!({ "id": "robin", "user_name": "robin", "addresses": [], "is_open": true });
+    let close = json!({ "close": { "account": account, "by": "account", "strange": [], "how": "deactivate" } });
+    let deletes = json!({ "step": { "close": { "account": account, "by": "account", "strange": [], "how": "delete" } } });
+    let another = json!({ "unclear": { "another_id": account } });
+    for (waits, side, answer, why, trouble) in [
+        (
+            json!({ "step": another }),
+            "have",
+            json!("take_over"),
+            json!("another_id"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": another }),
+            "have_none",
+            Value::Null,
+            json!("another_id"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": { "unclear": { "several_accounts": ["1", "2"] } } }),
+            "have",
+            Value::Null,
+            json!("several_accounts"),
+            Value::Null,
+        ),
+        (
+            json!({ "may_be_there": account }),
+            "have_none",
+            Value::Null,
+            json!("may_be_there"),
+            Value::Null,
+        ),
+        (
+            json!({ "step": close }),
+            "have_none",
+            json!("turn_off"),
+            json!("may_still_be_used"),
+            Value::Null,
+        ),
+        // Nothing is deleted before somebody has said whose the workspace is.
+        (
+            deletes.clone(),
+            "have_none",
+            Value::Null,
+            json!("may_still_be_used"),
+            Value::Null,
+        ),
+        (
+            json!({ "refused": { "why": "The app says no.", "step": null } }),
+            "have",
+            Value::Null,
+            Value::Null,
+            json!("The app says no."),
+        ),
+    ] {
+        run(format!(
+            "UPDATE app_accounts SET waits = '{waits}', seen = '{{ \"should\": \"{side}\" }}', seen_at = now()
+            WHERE membership_id = '{robin}'"
+        ))
+        .await;
+        let one = first().await;
+        let step = &one["step"];
+        assert_eq!(
+            (&one["answer"], &step["why"]["code"], &step["trouble"]),
+            (&answer, &why, &trouble),
+            "{waits}"
+        );
+        assert_eq!(one["may_answer"], json!(!answer.is_null()), "{waits}");
+        if answer.is_null() {
+            let fix = step["why"]["fix"].to_string();
+            assert!(!fix.to_lowercase().contains("yes"), "{fix}");
+        }
+    }
+    // The account goes to somebody else here, who gets all that is in it.
+    let theirs = json!({ "step": { "unclear": { "somebody_elses": { "who": { "member": admin.to_string() }, "account": account } } } });
+    let first_look = "Look in the app first whether anybody still works with it";
+    for is_said in [false, true] {
+        run(format!(
+            "UPDATE provisioning SET own_workspace = {is_said};
+            UPDATE app_accounts SET waits = '{theirs}', seen = '{{ \"should\": \"have\" }}' WHERE membership_id = '{robin}'"
+        ))
+        .await;
+        let one = first().await;
+        assert_eq!(one["answer"], "hand_over", "{one}");
+        let fix = one["step"]["why"]["fix"].as_str().unwrap();
+        assert_eq!(fix.contains(first_look), !is_said, "{fix}");
+    }
+    // Once it is said whose the workspace is, nothing else is to be looked at.
+    run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
+    run(format!(
+        "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
+        json!({ "step": close })
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(
+        (&one["answer"], &one["step"]["why"]),
+        (&json!("turn_off"), &Value::Null)
+    );
+    // Somebody works with the account that is to be deleted, and is asked whether it is theirs.
+    run(format!(
+        "UPDATE app_accounts SET waits = '{deletes}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    assert_eq!(first().await["answer"], "delete");
+    let asked = json!({ "step": another });
+    run(format!(
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id, waits, waits_since, seen, seen_at)
+        SELECT organization_id, app_id, '{admin}', '{asked}', waits_since + interval '1 microsecond',
+            '{{ \"should\": \"have\" }}', now() FROM app_accounts WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(
+        (&one["answer"], &one["step"]["why"]["code"]),
+        (&Value::Null, &json!("asked_of_another"))
+    );
+
+    // The list goes on where it stopped.
+    let page = api.get(&format!("{waiting}?limit=1"), &person).await.good();
+    let next = page["next"].as_str().unwrap();
+    let rest = format!("{waiting}?limit=1&after={next}");
+    let page = api.get(&rest, &person).await.good();
+    assert_eq!(
+        (&page["items"][0]["person"]["id"], &page["next"]),
+        (&json!(admin.to_string()), &Value::Null)
+    );
+    for after in ["a", "MSAx"] {
+        let wrong = api.get(&format!("{waiting}?after={after}"), &person).await;
+        assert_eq!(wrong.problem(), "request_wrong", "{after}");
+    }
+
+    // Whose word it takes is told by the rule that refuses the yes.
+    let is_owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{robin}', '{}')",
+        a.organization, a.roles.owner
+    );
+    run(format!(
+        "DELETE FROM app_accounts WHERE membership_id = '{admin}'; {is_owner}"
+    ))
+    .await;
+    let one = |read: &Value| json!({ "accounts": [{ "person": robin.to_string(), "read": read }] });
+    let theirs = first().await;
+    assert_eq!(
+        (
+            &theirs["answer"],
+            &theirs["may_answer"],
+            &theirs["needs_role"]
+        ),
+        (&json!("delete"), &json!(false), &json!("owner"))
+    );
+    let refused = api.post(&yes, one(&theirs["read"]), &person).await;
+    assert_eq!(refused.problem(), "role_above_own");
+    run(format!(
+        "DELETE FROM membership_roles WHERE membership_id = '{robin}' AND role_id = '{}'",
+        a.roles.owner
+    ))
+    .await;
+
+    // A yes is to the question that was read. An agent's waits for a person, whatever else agents may do here.
+    let counts = async || {
+        let is = api.get(&path, &person).await.good();
+        (is["waiting"].clone(), is["being_done"].clone())
+    };
+    assert_eq!(counts().await, (json!(1), json!(0)));
+    for (body, code) in [
+        (json!({ "accounts": [] }), "request_wrong"),
+        (one(&json!("a")), "request_wrong"),
+        (one(&json!("A".repeat(43))), "question_outdated"),
+    ] {
+        assert_eq!(api.post(&yes, body, &person).await.problem(), code);
+    }
+    let read = first().await["read"].clone();
+    let asked = api.post(&yes, one(&read), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.text);
+    let done = api.post(&yes, one(&read), &person).await.good();
+    assert_eq!(done, json!({ "agreed": 1 }));
+    assert_eq!(counts().await, (json!(0), json!(1)));
+    assert_eq!(api.get(&waiting, &person).await.good()["items"], json!([]));
+
+    // Nobody can allow a yes to a preview for longer than it is shown.
+    let whole = format!("{path}/preview/{}/yes", ids["preview"]);
+    let asked = api.post(&whole, json!({ "part": "usual" }), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.text);
+    let fix = asked.json()["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains("within an hour"), "{fix}");
+    let wrong = api.post(&whole, json!({ "part": "all" }), &person).await;
+    assert_eq!(wrong.problem(), "request_wrong");
 }
 
 /// A first and a last name are set and taken away apart from the name, never as empty text, and where an
@@ -5973,7 +6416,8 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     let first = version(&made);
     let made = made.good();
     assert_eq!(made["state"], "setting_up");
-    assert_eq!(codes(&made["notes"]), ["provisioning_not_agreed"]);
+    let still = ["provisioning_not_agreed", "workspace_not_said"];
+    assert_eq!(codes(&made["notes"]), still);
     let connection = &made["connection"];
     assert_eq!(
         (&connection["address"], &connection["closing"]),

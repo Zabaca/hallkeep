@@ -1646,6 +1646,17 @@ fn about_a_person(
             )),
             json!({ "their_id": "guess@example.com" }),
         )],
+        ("post", "/apps/{app}/provisioning/workspace") => {
+            vec![(None, json!({ "own": false }))]
+        }
+        // Whom an app may be told of goes by what they have said here.
+        ("post", "/apps/{app}/provisioning/preview/{preview}/yes") => {
+            vec![(None, json!({ "part": "usual" }))]
+        }
+        ("post", "/apps/{app}/provisioning/waiting/yes") => vec![(
+            None,
+            json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
+        )],
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
@@ -1694,6 +1705,8 @@ fn about_a_person(
         ("delete", "/people/{person}/name") => Vec::new(),
         // A report is only on who has left, and they are here.
         ("put" | "delete", "/people/{person}/departure/ticks") => Vec::new(),
+        // It takes the id of an account that they have connected, which is no address.
+        ("delete", "/people/{person}/outside-accounts/{outside_account}") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
@@ -1720,6 +1733,7 @@ fn about_a_person(
             | "/outside-logins"
             | "/outside-logins/metadata"
             | "/outside-logins/{outside_login}/turn-off"
+            | "/outside-logins/{outside_login}/turn-on"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",

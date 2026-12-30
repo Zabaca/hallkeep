@@ -20,6 +20,11 @@ export const words = {
     old: "The secret that it has now stops working at once.",
     stops: (app: string) =>
       `Nobody can sign in to ${app} through Hallkeep until you paste the new secret into it.`,
+    /** People came from another login server, and the app would know none of them again. */
+    fix: "Ask whoever runs the move to keep the ids: they give the command that brought the people once more, and then you come back here.",
+    never: "It never was at the other login server",
+    neverNote:
+      "Then there is nothing to keep. If it was there, each of these people finds nothing of theirs in it, and that stays so.",
     who: (n: number, more: boolean, app: string) =>
       `${more ? "More than " : ""}${n === 1 ? "1 person uses" : `${n} people use`} ${app}.`,
     yes: "Yes, make a new secret",

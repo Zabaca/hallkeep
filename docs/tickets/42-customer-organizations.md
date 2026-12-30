@@ -157,7 +157,7 @@ Where this differs from what is above, this is newer.
 ##### Result of 42g-2 (2026-12-29)
 
 - **The switch** is `POST` and `DELETE /domains/{own_domain}/joining`. Turning it on takes a proven domain and, of whoever is signed in, a sign-in from the last minutes; an agent waits. The log says it, and says by which domain somebody joined.
-- **On the pages:** somebody whose address is at such a domain reads "Your address is at a domain of …, so you join it" before the last button. Where two let them in, a page names both and they choose by a link. A button does what its page showed: it names that organization or none, and is refused where that one lets them in no more.
+- **On the pages:** somebody whose address is at such a domain reads "Your address is at a domain of …, so you join it" before the last button. Where two let them in, a page names both and they choose by a link. A button does what its page showed: where that organization lets them in no more, nothing is done, and the page says that something has changed and where they would come now.
 - **Whoever is signed in** shows the address anew before any organization is named, also where the app asks no domain of its own.
 - **From the readers of 42g-2:** by a domain, whoever was ended stays out also with something behind a `+` in their address; nobody signed in is offered an organization where the app's own domains do not take their address; an agent turns joining on only with a person's yes, also where agents need none; stopping it goes past a full line.
 - **Who goes elsewhere first:** whoever is invited where the app takes people in, and whoever came through an organization that the app named, go as before.

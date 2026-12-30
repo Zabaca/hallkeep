@@ -30,6 +30,7 @@ accounts_once_known | siud |      |      |      |
 admissions        |      | s    | s    |      |
 agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
+agreements        | si   |      |      |      |
 app_access_taken  | siud |      |      |      |
 app_accounts      | siud |      |      |      |
 app_offers        | siud |      |      |      |
@@ -90,7 +91,7 @@ outside_begun     | i    |      |      |      | sign_in sd
 outside_certificates | siud |      |      |      |
 outside_editions  | sid  | s    |      |      | sign_in s
 outside_logins    | siud |      |      |      |
-outside_people    |      | siu  | s    |      | find_person s
+outside_people    |      | siu  | s    | d    | find_person s
 outside_secrets   | siud |      |      |      |
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s

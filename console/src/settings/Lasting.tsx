@@ -4,27 +4,34 @@ import type { Read } from "../api/read.ts";
 import { Field } from "../kit/Form.tsx";
 import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
-import { useSaving } from "../save/use-saving.ts";
+import { type FieldOf, useSaving } from "../save/use-saving.ts";
 import { words as text } from "./Lasting.words.ts";
 import { lasts } from "./summaries.ts";
 import { useFileWord } from "./use-file-word.ts";
 import { IN_MINUTES, inUnits, type Rules, type Unit } from "./usual.ts";
 import { words } from "./words.ts";
 
-const fieldsOf = (rules: Rules) => {
-  const longest = inUnits(rules.longest_hours * 60);
-  const idle = inUnits(rules.idle_minutes);
-  return {
-    longest: String(longest.value),
-    longest_unit: longest.unit as string,
-    idle: String(idle.value),
-    idle_unit: idle.unit as string,
-  };
+/** A time such as "7 days". Its number and its unit are one value: either alone means nothing beside another's. */
+const timeOf = (minutes: number): string => {
+  const { value, unit } = inUnits(minutes);
+  return `${value} ${unit}`;
 };
 
-/** The minutes that a number of a unit is, when it is a whole number at all. */
-const minutesOf = (value: string, unit: string): number | undefined =>
-  /^\d{1,7}$/.test(value.trim()) ? Number(value) * IN_MINUTES[unit as Unit] : undefined;
+const partsOf = (time: string): { number: string; unit: Unit } => {
+  const at = time.lastIndexOf(" ");
+  return { number: time.slice(0, at), unit: time.slice(at + 1) as Unit };
+};
+
+const fieldsOf = (rules: Rules) => ({
+  longest_hours: timeOf(rules.longest_hours * 60),
+  idle_minutes: timeOf(rules.idle_minutes),
+});
+
+/** The minutes that a time is, when its number is a whole one at all. */
+const minutesOf = (time: string): number | undefined => {
+  const { number, unit } = partsOf(time);
+  return /^\d{1,7}$/.test(number.trim()) ? Number(number) * IN_MINUTES[unit] : undefined;
+};
 
 const wrong = (field: string) =>
   new ProblemError({ code: "value_wrong", title: text.notANumber, detail: "", field });
@@ -39,31 +46,30 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
     value: rules,
     fields: fieldsOf,
     send: async (changes, version) => {
-      const all = { ...fieldsOf(rules), ...changes };
-      const longest = minutesOf(all.longest, all.longest_unit);
-      const idle = minutesOf(all.idle, all.idle_unit);
-      if (longest === undefined) throw wrong("longest");
-      if (idle === undefined) throw wrong("idle");
-      const body = {
-        ...("longest" in changes || "longest_unit" in changes
-          ? { longest_hours: longest / 60 }
-          : {}),
-        ...("idle" in changes || "idle_unit" in changes ? { idle_minutes: idle } : {}),
-      };
+      const body: { longest_hours?: number; idle_minutes?: number } = {};
+      if (changes.longest_hours !== undefined) {
+        const minutes = minutesOf(changes.longest_hours);
+        if (minutes === undefined) throw wrong("longest_hours");
+        body.longest_hours = minutes / 60;
+      }
+      if (changes.idle_minutes !== undefined) {
+        const minutes = minutesOf(changes.idle_minutes);
+        if (minutes === undefined) throw wrong("idle_minutes");
+        body.idle_minutes = minutes;
+      }
       try {
         return file.heard(await api.patch("/rules", {}, body, { version }));
       } catch (thrown) {
         if (!(thrown instanceof ProblemError)) throw thrown;
-        const named = thrown.problem.field ?? Object.keys(body)[0];
-        const field = named === "idle_minutes" ? "idle" : "longest";
+        const field = thrown.problem.field ?? Object.keys(body)[0];
         throw new ProblemError({ ...thrown.problem, field, faults: undefined });
       }
     },
   });
   if (!may) return <p>{words.cannot}</p>;
 
-  const longest = minutesOf(saving.values.longest, saving.values.longest_unit);
-  const idle = minutesOf(saving.values.idle, saving.values.idle_unit);
+  const longest = minutesOf(saving.values.longest_hours);
+  const idle = minutesOf(saving.values.idle_minutes);
   const was = rules.longest_hours * 60;
   return (
     <>
@@ -73,32 +79,21 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
         label={text.form}
         submit={words.save}
         busy={words.busy}
-        labels={{
-          longest: text.longest,
-          longest_unit: text.longestUnit,
-          idle: text.idle,
-          idle_unit: text.idleUnit,
-        }}
+        labels={{ longest_hours: text.longest, idle_minutes: text.idle }}
       >
-        <div className="number-and-unit">
-          <Field {...saving.field("longest")} label={text.longest} />
-          <Units
-            label={text.longestUnit}
-            {...saving.field("longest_unit")}
-            of={["hours", "days"]}
-            one={saving.values.longest === "1"}
-          />
-        </div>
+        <Time
+          {...saving.field("longest_hours")}
+          label={text.longest}
+          unitLabel={text.longestUnit}
+          of={["hours", "days"]}
+        />
         <p className="help">{text.longestHelp}</p>
-        <div className="number-and-unit">
-          <Field {...saving.field("idle")} label={text.idle} />
-          <Units
-            label={text.idleUnit}
-            {...saving.field("idle_unit")}
-            of={["minutes", "hours", "days"]}
-            one={saving.values.idle === "1"}
-          />
-        </div>
+        <Time
+          {...saving.field("idle_minutes")}
+          label={text.idle}
+          unitLabel={text.idleUnit}
+          of={["minutes", "hours", "days"]}
+        />
         <p className="help">{text.idleHelp}</p>
         {saving.unsaved && longest !== undefined && idle !== undefined && (
           <div className="effect" role="status">
@@ -112,6 +107,35 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
       </SavingForm>
       {file.word !== undefined && <p role="status">{file.word}</p>}
     </>
+  );
+};
+
+/** A number and the unit it is of. */
+const Time = ({
+  name,
+  value,
+  onChange,
+  label,
+  unitLabel,
+  of,
+}: FieldOf<string> & { label: string; unitLabel: string; of: readonly Unit[] }) => {
+  const { number, unit } = partsOf(value);
+  return (
+    <div className="number-and-unit">
+      <Field
+        name={name}
+        label={label}
+        value={number}
+        onChange={(typed) => onChange(`${typed} ${unit}`)}
+      />
+      <Units
+        label={unitLabel}
+        value={unit}
+        onChange={(chosen) => onChange(`${number} ${chosen}`)}
+        of={of}
+        one={number === "1"}
+      />
+    </div>
   );
 };
 

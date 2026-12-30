@@ -139,7 +139,7 @@ impl Place {
         there
     }
 
-    async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
+    pub async fn asks_to_sign_up(&self, browser: &mut Browser, prompt: &str) -> Page {
         let asked = self.asked(prompt).await;
         browser.get(&format!("/oauth/authorize?{asked}")).await
     }
@@ -166,8 +166,8 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
     for says in [
         "Sign up to Notes as Robin Vega?",
         "Customers of Notes will show <b class=\"address\">robin@example.com</b> as yours.",
-        "Northwind Dental sees who here uses Notes.",
-        "The server of Notes may invite people here, and give and take access to Notes.",
+        "Northwind Dental sees who there uses Notes.",
+        "The server of Notes may invite people there, and give and take access to Notes.",
         "I am not Robin Vega",
     ] {
         assert!(page.body.contains(says), "{says}: {}", page.body);
