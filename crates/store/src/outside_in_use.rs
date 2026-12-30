@@ -1,0 +1,371 @@
+//! What is changed of a login by SAML that people come in by, or that somebody is connected to (ticket 45, part g,
+//! refusal R69).
+
+use std::fmt::Write as _;
+
+use aws_lc_rs::digest::{SHA256, digest};
+use hallkeep_core::{
+    Acting, ApprovalFailure, Approvals, Asked, OutsideKind, OutsideLoginChange,
+    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Permission, Risk,
+    Role, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, Yes,
+};
+use time::OffsetDateTime;
+
+use crate::approvals::{to_ask, waits};
+use crate::error::{Error, Result};
+use crate::manage::tests::{agent, inside, key_by};
+use crate::testing::{Fixture, Member, Side};
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+fn failed<T>(why: OutsideLoginFailure) -> Result<T> {
+    Err(why.into())
+}
+
+fn certificate(of: u8, key: u8) -> TheirCertificate {
+    TheirCertificate {
+        der: vec![of],
+        fingerprint: digest(&SHA256, &[of]).as_ref().try_into().unwrap(),
+        key: [key; 32],
+        ends_at: now() + time::Duration::days(900),
+        added_at: None,
+        last_signed_at: None,
+        last_tried_by: None,
+    }
+}
+
+/// How the login stands before something is changed of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Is {
+    On,
+    /// It is off, and somebody is connected.
+    Connected,
+    Off,
+}
+
+struct Tried {
+    fixture: Fixture,
+    login: OutsideLoginId,
+}
+
+impl Tried {
+    async fn create() -> Self {
+        let fixture = Fixture::create().await;
+        let of = fixture.a.organization;
+        let login = "SELECT id FROM outside_logins WHERE by_saml AND organization_id";
+        let login = fixture.database.value(format!("{login} = '{of}'")).await;
+        let login = OutsideLoginId::from_uuid(login.parse().unwrap());
+        let quick = "UPDATE organizations SET agents_need_approval = false;
+            DELETE FROM outside_people";
+        fixture.database.run(quick).await;
+        Self { fixture, login }
+    }
+
+    /// Two certificates of the server's own, of which the first one signed, and how it stands. Tried a moment ago.
+    async fn set(&self, is: Is) {
+        let (of, id) = (self.fixture.a.organization, self.login);
+        let mut sql = format!("DELETE FROM outside_certificates WHERE login_id = '{id}';");
+        for one in 1..3 {
+            write!(
+                sql,
+                "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+                VALUES ('{of}', '{id}', '\\x0{one}', '\\x{}', now() + interval '900 days');",
+                format!("0{one}").repeat(32)
+            )
+            .unwrap();
+        }
+        let (off, connected) = match is {
+            Is::On => ("NULL", false),
+            Is::Connected => ("now()", true),
+            Is::Off => ("now()", false),
+        };
+        write!(
+            sql,
+            "UPDATE outside_certificates SET last_signed_at = now() WHERE certificate = '\\x01';
+            UPDATE outside_logins SET disabled_at = {off}, sign_in = 'https://sso.example.com/in',
+                address_in = NULL WHERE id = '{id}';
+            UPDATE outside_logins SET tried_at = now() WHERE id = '{id}';
+            DELETE FROM outside_people;"
+        )
+        .unwrap();
+        if connected {
+            write!(
+                sql,
+                "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject,
+                    connected_at, by_saml)
+                VALUES (gen_random_uuid(), '{of}', '{}', '{id}', 'https://sso.example.com/metadata', 'a', now(), true)",
+                self.fixture.a.member.person.as_uuid()
+            )
+            .unwrap();
+        }
+        self.fixture.database.run(sql).await;
+    }
+
+    async fn is(&self) -> OutsideLoginSettings {
+        let by = Acting::operator(self.fixture.a.organization);
+        let all = self.fixture.store.outside_logins(&by).await.unwrap();
+        all.into_iter().find(|one| one.id == self.login).unwrap()
+    }
+
+    /// The change that takes each of these, by what its certificate says, and adds those that are not there.
+    async fn asks_for(&self, what: &What) -> OutsideLoginChange {
+        let is = self.is().await;
+        let there = &is.kind.saml().unwrap().certificates;
+        let mut saml = TheirSamlChange::default();
+        match what {
+            What::Certificates(all, because) => {
+                let one = |of: &u8| {
+                    let is = there.iter().find(|one| one.der == [*of]);
+                    is.cloned().unwrap_or_else(|| certificate(*of, *of))
+                };
+                saml.certificates = Some(all.iter().map(one).collect());
+                saml.taken_because = *because;
+            }
+            What::Address => saml.sign_in = Some("https://sso.example.com/other".to_owned()),
+            What::Attribute => saml.address_in = Some(Some("mail".to_owned())),
+        }
+        OutsideLoginChange {
+            saml,
+            ..OutsideLoginChange::default()
+        }
+    }
+
+    async fn does(&self, by: &Acting, what: &What) -> Result<Vec<u8>> {
+        let change = self.asks_for(what).await;
+        let store = &self.fixture.store;
+        let changed = store.change_outside_login(by, self.login, None, &change);
+        changed.await.map(|is| of(&is.kind))
+    }
+
+    async fn make_owner(&self, side: &Side, member: &Member) {
+        let sql = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+            side.organization, member.membership, side.roles.owner
+        );
+        self.fixture.database.run(sql).await;
+    }
+}
+
+fn of(kind: &OutsideKind) -> Vec<u8> {
+    let TheirSaml { certificates, .. } = kind.saml().unwrap();
+    let mut all: Vec<_> = certificates.iter().map(|one| one.der[0]).collect();
+    all.sort_unstable();
+    all
+}
+
+#[derive(Debug, PartialEq)]
+enum What {
+    Certificates(&'static [u8], Option<TakenBecause>),
+    Address,
+    Attribute,
+}
+
+const ONE_MORE: What = What::Certificates(&[1, 2, 3], None);
+const REPLACED: What = What::Certificates(&[1], Some(TakenBecause::Replaced));
+const KNOWN: What = What::Certificates(&[1], Some(TakenBecause::KeyMayBeKnown));
+
+/// Refusal R69: whoever has the key to a certificate comes in as anybody who is connected, an owner too, and at the
+/// address they type their password. So both are an owner's word, who has just shown something of their own, from the
+/// moment on at which the login is on or somebody is connected. What lets nobody in is an admin's too.
+#[tokio::test]
+async fn whom_a_login_in_use_believes_is_an_owners_word() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    tried.make_owner(a, &a.member).await;
+    let admin = inside(store, a, &a.admin).await;
+    let owner = inside(store, a, &a.member).await;
+    let (with_key, _) = agent(store, a, "watcher", [5; 32]).await;
+    assert_eq!((admin.role(), owner.role()), (Role::Admin, Role::Owner));
+    let by_owner = failed(OutsideLoginFailure::ByOwner);
+    for is in [Is::On, Is::Connected, Is::Off] {
+        for (what, then, owners) in [
+            (ONE_MORE, vec![1, 2, 3], true),
+            (
+                What::Certificates(&[1, 3], Some(TakenBecause::Replaced)),
+                vec![1, 3],
+                true,
+            ),
+            (What::Address, vec![1, 2], true),
+            (REPLACED, vec![1], false),
+            (KNOWN, vec![1], false),
+            (What::Attribute, vec![1, 2], false),
+        ] {
+            let told = format!("{what:?} while {is:?}");
+            let owners = owners && is != Is::Off;
+            for by in [&admin, &Acting::operator(a.organization)] {
+                tried.set(is).await;
+                let done = tried.does(by, &what).await;
+                if owners {
+                    assert_eq!(done, by_owner, "{told}");
+                    assert_eq!(of(&tried.is().await.kind), [1, 2], "{told}");
+                } else {
+                    assert_eq!(done, Ok(then.clone()), "{told}");
+                }
+            }
+            tried.set(is).await;
+            assert_eq!(tried.does(&owner, &what).await, Ok(then.clone()), "{told}");
+
+            // Agents do everything else at once here.
+            tried.set(is).await;
+            let done = tried.does(&with_key, &what).await;
+            if is == Is::Off || matches!(what, What::Attribute) {
+                assert_eq!(done, Ok(then), "{told}");
+                continue;
+            }
+            let Asked { needs, risks, .. } = waits(done);
+            let (role, risk) = match what {
+                _ if owners => (Role::Owner, Risk::BelievesOthers),
+                KNOWN => (Role::Admin, Risk::ChangesSignInRules),
+                _ => (Role::Admin, Risk::StopsSignIn),
+            };
+            assert_eq!((needs, risks.first()), (role, Some(&risk)), "{told}");
+            assert_eq!(of(&tried.is().await.kind), [1, 2], "{told}");
+        }
+    }
+
+    // A sign-in from before is no word for any of it.
+    let before = format!(
+        "SET session_replication_role = replica;
+        UPDATE session_proofs SET proven_at = now() - interval '16 minutes' WHERE session_id = '{}'",
+        a.member.session.as_uuid()
+    );
+    tried.fixture.database.run(before).await;
+    let again = || Err(Error::from(ApprovalFailure::SignInAgain));
+    for is in [Is::On, Is::Connected] {
+        for what in [ONE_MORE, What::Address, REPLACED, KNOWN] {
+            tried.set(is).await;
+            assert_eq!(
+                tried.does(&owner, &what).await,
+                again(),
+                "{what:?} while {is:?}"
+            );
+        }
+    }
+    tried.set(Is::Off).await;
+    assert_eq!(tried.does(&owner, &ONE_MORE).await, Ok(vec![1, 2, 3]));
+}
+
+/// Refusal R69: a new certificate signs nobody out, or it would be put off until nobody comes in. What somebody else may
+/// have signed ends, in sessions too.
+#[tokio::test]
+async fn what_ends_with_a_change_of_a_login_in_use() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    tried.make_owner(a, &a.admin).await;
+    let by = inside(store, a, &a.admin).await;
+    let edition = format!(
+        "SELECT coalesce((SELECT edition::text FROM outside_editions WHERE login_id = '{}'), 'none')",
+        tried.login
+    );
+    let edition = || tried.fixture.database.value(edition.clone());
+    for (what, ends) in [
+        (ONE_MORE, false),
+        (REPLACED, false),
+        (
+            What::Certificates(&[1, 3], Some(TakenBecause::Replaced)),
+            false,
+        ),
+        (What::Attribute, false),
+        (KNOWN, true),
+        (
+            What::Certificates(&[1, 3], Some(TakenBecause::KeyMayBeKnown)),
+            true,
+        ),
+        (What::Address, true),
+    ] {
+        tried.set(Is::On).await;
+        let was = edition().await;
+        tried.does(&by, &what).await.unwrap();
+        let is = tried.is().await;
+        // Nobody has gone there and back with it as it is now.
+        assert!(is.on && is.tried_at.is_none(), "{what:?}");
+        assert_eq!(edition().await != was, ends, "{what:?}");
+        assert_ne!(edition().await, "none", "{what:?}");
+    }
+    // One that is off has none, and gets none by it.
+    tried.set(Is::Connected).await;
+    tried.does(&by, &KNOWN).await.unwrap();
+    assert_eq!(edition().await, "none");
+}
+
+/// Refusal R69: every certificate with a key that somebody else may have goes with it, and while the login is on one
+/// stays. Without a word of why, none goes from a login in use.
+#[tokio::test]
+async fn a_known_key_goes_whole_and_the_last_certificate_stays() {
+    let tried = Tried::create().await;
+    let by = Acting::operator(tried.fixture.a.organization);
+    let twins = async |is: Is| {
+        tried.set(is).await;
+        let sql = format!(
+            "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+            SELECT organization_id, login_id, '\\x04', key_hash, ends_at FROM outside_certificates
+            WHERE login_id = '{}' AND certificate = '\\x02'",
+            tried.login
+        );
+        tried.fixture.database.run(sql).await;
+    };
+    let known = Some(TakenBecause::KeyMayBeKnown);
+    for is in [Is::On, Is::Connected] {
+        twins(is).await;
+        let all_but_one = What::Certificates(&[1, 4], known);
+        assert_eq!(tried.does(&by, &all_but_one).await, Ok(vec![1]), "{is:?}");
+        twins(is).await;
+        let no_word = What::Certificates(&[1, 4], None);
+        let done = tried.does(&by, &no_word).await;
+        assert_eq!(done, failed(OutsideLoginFailure::TakenWhy), "{is:?}");
+        let none = What::Certificates(&[], Some(TakenBecause::Replaced));
+        let done = tried.does(&by, &none).await;
+        let last = failed(OutsideLoginFailure::LastCertificate);
+        assert_eq!(done, if is == Is::On { last } else { Ok(vec![]) });
+    }
+}
+
+/// Whoever turns the login on reads on whose word an agent set what. The log has it as well, for as long as it keeps an
+/// entry.
+#[tokio::test]
+async fn an_agent_adds_a_certificate_on_somebodys_word() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    tried.make_owner(a, &a.member).await;
+    let admin = inside(store, a, &a.admin).await;
+    let owner = inside(store, a, &a.member).await;
+    let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+    assert!(with_key.may(Permission::ChangeOrganization));
+    let words = format!(
+        "SELECT concat((SELECT added_on_word_of FROM outside_certificates WHERE certificate = '\\x03'
+            AND login_id = l.id), ' ', sign_in_set_on_word_of)
+        FROM outside_logins l WHERE id = '{}'",
+        tried.login
+    );
+    let words = || tried.fixture.database.value(words.clone());
+
+    // At once, on the word of whoever made its key.
+    tried.set(Is::Off).await;
+    tried.does(&with_key, &ONE_MORE).await.unwrap();
+    tried.does(&with_key, &What::Address).await.unwrap();
+    let admins = a.admin.membership;
+    assert_eq!(words().await, format!("{admins} {admins}"));
+
+    // On the word of the owner who said yes.
+    tried.set(Is::On).await;
+    let asked = waits(tried.does(&with_key, &ONE_MORE).await);
+    let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
+    let yes = store.with_yes(Yes {
+        approval: approval.unwrap().id,
+        by: owner,
+        seen: asked.seen,
+    });
+    let change = tried.asks_for(&ONE_MORE).await;
+    let done = yes.change_outside_login(&with_key, tried.login, None, &change);
+    assert_eq!(of(&done.await.unwrap().kind), [1, 2, 3]);
+    let owners = a.member.membership;
+    assert_eq!(words().await, format!("{owners} {admins}"));
+
+    // A person's own is nobody else's.
+    tried.set(Is::Off).await;
+    tried.does(&admin, &ONE_MORE).await.unwrap();
+    tried.does(&admin, &What::Address).await.unwrap();
+    assert_eq!(words().await, " ");
+}

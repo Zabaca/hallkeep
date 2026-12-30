@@ -130,3 +130,61 @@ async fn what_a_login_by_saml_cannot_have_is_refused_at_its_field() {
     let address = json!({ "address": "https://notes.example.com/metadata" });
     assert_eq!(refused("POST", &at, address).await, ["address"]);
 }
+
+/// Refusal R69: which of the two reasons it is decides who is signed out, so nobody is given one.
+#[tokio::test]
+async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
+    let (api, admin) = start().await;
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
+        "saml": {
+            "sign_in_address": read["sign_in_address"],
+            "certificates": [read["certificates"][0]["pem"]],
+        },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let id = login["id"].as_str().unwrap();
+    let at = format!("{LOGINS}/{id}");
+    let is_there = &login["saml"]["certificates"][0]["fingerprint"];
+    let turn = async |to: &str| {
+        let sql = format!("UPDATE outside_logins SET disabled_at = {to} WHERE id = '{id}'");
+        api.fixture.database.run(sql).await;
+    };
+    turn("NULL").await;
+    assert!(note(
+        &api.get(&at, &admin).await.good(),
+        "certificate_not_used"
+    ));
+    for (sent, field) in [
+        (json!({ "certificates": [] }), "taken_because"),
+        (
+            json!({ "certificates": [], "taken_because": "old" }),
+            "taken_because",
+        ),
+        (
+            json!({ "certificates": [], "taken_because": "replaced" }),
+            "certificates",
+        ),
+        (
+            json!({ "certificates": [is_there], "taken_because": "replaced" }),
+            "taken_because",
+        ),
+        (json!({ "taken_because": "replaced" }), "taken_because"),
+    ] {
+        let said = api.patch(&at, json!({ "saml": sent }), &admin).await;
+        let fields = faults(&said).into_iter().map(|(field, _)| field);
+        assert_eq!(
+            fields.collect::<Vec<_>>(),
+            [format!("saml.{field}")],
+            "{sent}"
+        );
+    }
+    turn("now()").await;
+    let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
+    let gone = api.patch(&at, known, &admin).await.good();
+    assert_eq!(gone["saml"]["certificates"], json!([]));
+    assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+}

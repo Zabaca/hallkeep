@@ -350,6 +350,7 @@ pub async fn add(
                 certificates: Some(certificates),
                 address_in: Some(Some("mail".to_owned())),
                 name_in: Some(Some("cn".to_owned())),
+                ..TheirSamlChange::default()
             },
             ..OutsideLoginChange::default()
         },

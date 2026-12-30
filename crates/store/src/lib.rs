@@ -55,6 +55,8 @@ mod oidc;
 mod organization;
 mod outside_answers;
 #[cfg(test)]
+mod outside_in_use;
+#[cfg(test)]
 mod outside_logins;
 mod outside_new;
 mod outside_people;

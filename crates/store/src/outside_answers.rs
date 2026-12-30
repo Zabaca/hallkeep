@@ -434,7 +434,8 @@ mod tests {
     }
 
     /// Refusal R68: after a change of the login, or once it is off, nobody waits there any more who set off before. A
-    /// certificate more or less is no such change: an answer is read with those of now.
+    /// certificate more or less is no such change, nor is another attribute for the address: an answer is read with those of
+    /// now.
     #[tokio::test]
     async fn a_sign_in_waits_for_as_long_as_its_login_stays_as_it_was() {
         const CERTIFICATE: &str = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
@@ -450,7 +451,7 @@ mod tests {
                 "UPDATE outside_logins SET sign_in = 'https://another.example/'",
                 false,
             ),
-            ("UPDATE outside_logins SET address_in = 'another'", false),
+            ("UPDATE outside_logins SET address_in = 'another'", true),
             ("UPDATE outside_logins SET disabled_at = now()", false),
         ] {
             on(&fixture, id).await;

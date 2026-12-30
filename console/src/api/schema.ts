@@ -1680,7 +1680,7 @@ export interface paths {
         head?: never;
         /**
          * Changes an outside login. Whatever changes who is believed or who may come has to be tried again.
-         * @description Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title and its secret change. Another secret takes an owner then, as turning it on does. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are. Needs the permission `change_organization`.
+         * @description Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. Another address signs everybody out who came in by the login. Needs the permission `change_organization`.
          */
         patch: operations["change_outside_login"];
         trace?: never;
@@ -5511,6 +5511,12 @@ export interface components {
              */
             last_signed_at: string | null;
         };
+        /**
+         * @description Why a certificate is taken away.
+         * @example replaced
+         * @enum {string}
+         */
+        OutsideLoginCertificateTaken: "replaced" | "key_may_be_known";
         /** @description Somebody who is connected to an outside login. */
         OutsideLoginConnected: {
             /**
@@ -5692,6 +5698,11 @@ export interface components {
             name_attribute?: string | null;
             /** @description Where people sign in there, by redirect. It begins with https://. */
             sign_in_address?: string;
+            /**
+             * @description Why some of the certificates that were there are not in the list. Needed while people sign in by the login or
+             *     somebody is connected to it, and nothing is taken for granted.
+             */
+            taken_because?: components["schemas"]["OutsideLoginCertificateTaken"];
         };
         /** @description How an outside login is set up. Its title is whatever somebody called it, and this is where it leads. */
         OutsideLoginSetUp: {
@@ -5702,6 +5713,11 @@ export interface components {
              * @example hallkeep
              */
             client_id?: string;
+            /**
+             * @description Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it
+             *     let in.
+             */
+            connected?: boolean;
             /**
              * @description Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.
              * @example https://login.northwind.example
@@ -5717,6 +5733,8 @@ export interface components {
              * @example here_or_invited
              */
             lets_in: string;
+            /** @description Of a change that took certificates away: true when none of those that stayed had ever signed anything. */
+            none_signed?: boolean;
             /** @description True when people came in by it at that time. Absent when nobody could. */
             on?: boolean;
             /**

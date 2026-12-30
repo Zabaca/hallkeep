@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hallkeep_core::{Mention, OutsideLoginId, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{
+    Mention, OutsideLoginChange, OutsideLoginId, OutsideLogins, PendingRequest, Sessions,
+    TakenBecause, TheirCertificate, TheirSamlChange, Visitor, Waiting, decide_inside,
+};
 use hallkeep_keys::{TokenHash, TokenKind};
 use hallkeep_store::testing::end_membership;
 use time::{Duration, OffsetDateTime};
@@ -17,7 +20,7 @@ use crate::outside_coming::{
     way, who,
 };
 use crate::outside_new::{invited, joins};
-use crate::outside_saml_try::{ELSEWHERE, OVER, Saml, Says, form, key};
+use crate::outside_saml_try::{ELSEWHERE, Key, OVER, Saml, Says, form, key};
 use crate::outside_try::{Browser, ISSUER, Page, leads_nowhere};
 
 const STEP: &str = "One more step";
@@ -219,7 +222,7 @@ async fn a_login_by_saml_that_changes_on_the_way_lets_nobody_in() {
     let browser = stranger();
     let changes = [
         "UPDATE outside_logins SET disabled_at = now()",
-        "UPDATE outside_logins SET address_in = gen_random_uuid()::text",
+        "UPDATE outside_logins SET sign_in = 'https://sso.northwind.example/' || gen_random_uuid()",
     ];
     for change in changes {
         // Before the answer comes, and after it.
@@ -260,6 +263,98 @@ async fn a_login_by_saml_that_changes_on_the_way_lets_nobody_in() {
     );
     assert_eq!(last(&saml).await.0, "saml_not_signed ");
     assert_eq!(noted(all, "session_started").await, "0");
+}
+
+/// Refusal R69: a server goes over to another certificate while people come in by it. That signs nobody out, and from the
+/// moment on at which one is taken away nothing counts that it signed, a kept answer neither. When somebody else may
+/// have its key, whoever came in by the login is out as well.
+#[tokio::test]
+async fn a_certificate_changes_while_people_come_in_by_it() {
+    let saml = start().await;
+    let all = &saml.all;
+    let (a, store) = (&all.fixture.a, &all.fixture.store);
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.admin.membership, a.roles.owner
+    );
+    all.fixture.database.run(owner).await;
+    let now = OffsetDateTime::now_utc();
+    let owner = decide_inside(store, a.admin.person, a.organization, a.admin.session, now);
+    let owner = owner.await.unwrap().unwrap();
+    let has = async |keys: &[&Key], taken_because| {
+        let is = store.outside_logins(&owner).await.unwrap();
+        let is = is.into_iter().find(|one| one.id == saml.login.id).unwrap();
+        let there = &is.kind.saml().unwrap().certificates;
+        let each = keys.iter().map(|key| {
+            let same = |one: &&TheirCertificate| one.fingerprint == key.certificate.fingerprint;
+            there.iter().find(same).unwrap_or(&key.certificate).clone()
+        });
+        let change = OutsideLoginChange {
+            saml: TheirSamlChange {
+                certificates: Some(each.collect()),
+                taken_because,
+                ..TheirSamlChange::default()
+            },
+            ..OutsideLoginChange::default()
+        };
+        let changed = store.change_outside_login(&owner, saml.login.id, None, &change);
+        assert!(changed.await.unwrap().on);
+    };
+    // Somebody who is there by the login alone.
+    let member = all.signed_in(a.member.session).await;
+    let came = comes(&saml, &member).await;
+    let (at, page) = unknown(all, &member, &came).await;
+    location(&press(all, &member, &at, &page.body, "connect").await);
+    let came = comes(&saml, &stranger()).await;
+    let session = session_of(&came).unwrap();
+    let is_in = async || {
+        let token = session.split_once('=').unwrap().1;
+        let hash = TokenHash::of_presented(TokenKind::Session, token).unwrap();
+        let person = a.member.person;
+        let session = store.session(*hash.as_bytes(), OffsetDateTime::now_utc());
+        let Some(session) = session.await.unwrap() else {
+            return false;
+        };
+        let now = OffsetDateTime::now_utc();
+        let inside = decide_inside(store, person, a.organization, session.id, now);
+        inside.await.unwrap().is_ok()
+    };
+    assert!(is_in().await);
+
+    let (next, third) = (key(all), key(all));
+    let browser = stranger();
+    let by = async |key: &Key| {
+        let says = saml.says(&leaves(&saml, &browser).await);
+        saml.posted_by(&says, key).await
+    };
+    let lets_in = async |to: String| {
+        let page = all.asks(&browser, &to, None).await;
+        who(all, &page).await.is_some()
+    };
+    let is_refused = async |key: &Key| {
+        let says = saml.says(&leaves(&saml, &browser).await);
+        saml.refused(form(&says.signed(key))).await == "not_signed"
+    };
+    assert!(is_refused(&next).await);
+    has(&[&saml.key, &saml.unused, &next], None).await;
+    assert!(is_in().await);
+    for key in [&saml.key, &next] {
+        assert!(lets_in(by(key).await).await);
+    }
+
+    let kept = by(&saml.key).await;
+    has(&[&next], Some(TakenBecause::Replaced)).await;
+    assert!(!lets_in(kept).await);
+    assert!(is_refused(&saml.key).await);
+    assert!(is_in().await);
+    assert!(lets_in(by(&next).await).await);
+
+    let kept = by(&next).await;
+    has(&[&third], Some(TakenBecause::KeyMayBeKnown)).await;
+    is_nobody(&all.asks(&browser, &kept, None).await, 400, OVER);
+    assert!(is_refused(&next).await);
+    assert!(!is_in().await);
+    assert!(lets_in(by(&third).await).await);
 }
 
 /// What was written down last for the admins, and under which number.

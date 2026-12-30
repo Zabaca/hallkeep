@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Holder, InUse, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named,
+    OrganizationId, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words,
+    origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -328,10 +329,11 @@ impl Event {
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
             Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
             Self::OutsideLoginTurnedOn { .. } => Some(Risk::BelievesOthers),
-            // The other server may not know the new secret.
-            Self::OutsideLoginChanged { .. } => {
-                self.changes_login_in_use().then_some(Risk::StopsSignIn)
-            }
+            Self::OutsideLoginChanged { .. } => self.of_login_in_use().map(|does| match does {
+                InUse::BelievesAnother => Risk::BelievesOthers,
+                InUse::EndsWhatItProved => Risk::ChangesSignInRules,
+                InUse::MayStop { .. } => Risk::StopsSignIn,
+            }),
             // Accounts that are there become the people's whose address is in them.
             Self::AccountsAgreed { .. } => Some(Risk::ChangesAppAccounts),
             Self::AccountAnswered { .. } => Some(Risk::ChangesWhoIsWho),
@@ -527,16 +529,20 @@ impl Event {
             // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
             | Self::OutsideLoginTurnedOff { .. }
             | Self::OutsideLoginTurnedOn { .. } => true,
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            Self::OutsideLoginChanged { .. } => self.of_login_in_use().is_some(),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             _ => false,
         }
     }
 
-    /// Whether an outside login by which people come in gets another secret.
-    fn changes_login_in_use(&self) -> bool {
-        matches!(self, Self::OutsideLoginChanged { changes, set_up, .. }
-            if set_up.on && changes.iter().any(|change| change.field != "title"))
+    /// What it does to an outside login by which people come in, or somebody is connected.
+    fn of_login_in_use(&self) -> Option<InUse> {
+        match self {
+            Self::OutsideLoginChanged {
+                changes, set_up, ..
+            } => InUse::of(changes, set_up),
+            _ => None,
+        }
     }
 
     /// Whether somebody may be able to open an app by it who could open none before.
@@ -774,7 +780,9 @@ impl Event {
             | Self::LeaveDateTakenBack { roles, .. } => roles.contains(&Role::Owner),
             Self::OrganizationChanged { .. } => self.risk() == Some(Risk::ShortensLog),
             Self::OrganizationEnded { .. } | Self::OutsideLoginTurnedOn { .. } => true,
-            Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
+            Self::OutsideLoginChanged { .. } => {
+                self.of_login_in_use().is_some_and(InUse::takes_an_owner)
+            }
             _ => false,
         };
         if owner { Role::Owner } else { Role::Admin }
@@ -2062,6 +2070,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         let google = || Named {
             id: crate::OutsideLoginId::new(),
@@ -2740,6 +2750,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {

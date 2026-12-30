@@ -512,6 +512,13 @@ pub struct OutsideLoginSetUp {
     /// True when people came in by it at that time. Absent when nobody could.
     #[schema(nullable = false)]
     on: Option<bool>,
+    /// Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it
+    /// let in.
+    #[schema(nullable = false)]
+    connected: Option<bool>,
+    /// Of a change that took certificates away: true when none of those that stayed had ever signed anything.
+    #[schema(nullable = false)]
+    none_signed: Option<bool>,
 }
 
 /// Apps that somebody has, or ever had.
@@ -848,6 +855,11 @@ fn fields(changes: &[Change]) -> String {
         "sign_in_address" => "the address where people sign in".to_owned(),
         "address_attribute" => "the attribute with the email address".to_owned(),
         "name_attribute" => "the attribute with the name".to_owned(),
+        "taken_because" => match one.to.as_str() {
+            "key_may_be_known" => "since somebody else may have the key",
+            _ => "since that server uses another certificate now",
+        }
+        .to_owned(),
         SIGN_UP_DOMAINS => "of which domains".to_owned(),
         SIGN_UP_WAITS => "whether they wait for a yes".to_owned(),
         SIGN_UP_OWN => "whether each makes an organization of their own".to_owned(),

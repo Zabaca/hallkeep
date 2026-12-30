@@ -1111,6 +1111,8 @@ impl Event {
             }
             Self::AppOfferAnswered { accepted, .. } => !accepted,
             Self::ApprovalAnswered { approved, .. } => !approved,
+            // A certificate that somebody else may sign with.
+            Self::OutsideLoginChanged { changes, .. } => crate::takes_a_certificate(changes),
             Self::SessionEnded
             | Self::RoleTaken { .. }
             | Self::MembershipEnded { .. }
@@ -1251,7 +1253,6 @@ impl Event {
             | Self::AccountStays { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
-            | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideLoginConnected { .. }
@@ -1443,6 +1444,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         let whole = OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -1453,6 +1456,8 @@ mod tests {
             sign_in_address: Some("https://sso.example.com/in".to_owned()),
             certificates: vec!["AB:CD".to_owned()],
             on: true,
+            connected: false,
+            none_signed: false,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
